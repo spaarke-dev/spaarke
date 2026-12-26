@@ -13,10 +13,12 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using EdgeKind = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.EdgeKind;
 using FamilyKind = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.FamilyKind;
@@ -999,6 +1001,102 @@ public class RecordFamilyReaderTests
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    // ── A lookup the environment may not have yet (the import batch edges) ──
+
+    private const string ImportBatch = "sprk_importbatch";
+    private const string ProcessingJob = "sprk_processingjob";
+    private const string DecisionBatchColumn = "sprk_regardingimportbatch";
+
+    private void NoOnboardingSchema()
+    {
+        _dv.AbsentColumns.Add((DecisionRecord, DecisionBatchColumn));
+        _dv.AbsentColumns.Add((ProcessingJob, ImportBatch));
+    }
+
+    /// <summary>A matter with two Decision Records (one by its regarding lookup, one by its typed matter), a document and a
+    /// Signal.</summary>
+    private Guid[] MatterWithDecisionRecords()
+    {
+        var matter = Record(Matter, ("sprk_mattername", "Ordinary"));
+        var regarding = Record(DecisionRecord, ("sprk_regardingmatter", matter), ("sprk_name", "First"));
+        var typed = Record(DecisionRecord, ("sprk_matter", matter), ("sprk_name", "Second"));
+        var document = Record(Document, ("sprk_matter", matter));
+        var signal = Record(Signal, ("sprk_regardingmatter", matter));
+        return [matter, regarding, typed, document, signal];
+    }
+
+    [Fact]
+    public async Task ReadAsync_BatchLookupsAbsent_AnOrdinaryMatterStillReturnsItsFullFamily()
+    {
+        var family = MatterWithDecisionRecords();
+        var complete = await ReadAsync(Matter, family[0]);
+        var without = new RecordFamilyReaderTests();
+        without.NoOnboardingSchema();
+        without.MatterWithDecisionRecords().Should().Equal(family);
+
+        var read = await without.ReadAsync(Matter, family[0]);
+
+        read.Members.Select(m => m.Id).Should().BeEquivalentTo(family);
+        read.Should().BeEquivalentTo(complete, o => o.WithStrictOrdering(), "only the lookup the environment lacks is left out");
+        without._dv.Calls.Should().Contain(c => c.Query.Contains("_sprk_regardingmatter_value", StringComparison.Ordinal))
+            .And.NotContain(c => c.Query.Contains(DecisionBatchColumn, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ReadAsync_BatchLookupsAbsent_ADecisionRecordOpenedItselfStillFindsItsMatter()
+    {
+        NoOnboardingSchema();
+        var family = MatterWithDecisionRecords();
+
+        var read = await ReadAsync(DecisionRecord, family[1]);
+
+        read.Top!.Id.Should().Be(family[0]);
+        read.Members.Select(m => m.Id).Should().BeEquivalentTo(family);
+    }
+
+    [Fact]
+    public async Task ReadAsync_BatchLookupPresent_IsReadWithEveryDecisionRecord()
+    {
+        var family = MatterWithDecisionRecords();
+
+        var read = await ReadAsync(Matter, family[0]);
+
+        read.Members.Select(m => m.Id).Should().BeEquivalentTo(family);
+        _dv.Calls.Where(c => c.Query.Contains("sprk_decisionrecordid", StringComparison.Ordinal)
+                && !c.Query.Contains("_sprk_decisionrecord_value", StringComparison.Ordinal))
+            .Should().NotBeEmpty().And.OnlyContain(c => c.Query.Contains($"_{DecisionBatchColumn}_value", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ReadAsync_AProbeThatFaults_AsksTheColumn_SoTheReadFailsVisibly()
+    {
+        NoOnboardingSchema();
+        _dv.ColumnMetadata = (_, _) => throw new TimeoutException("metadata read timed out");
+        var family = MatterWithDecisionRecords();
+
+        var act = () => ReadAsync(Matter, family[0]);
+
+        await act.Should().ThrowAsync<HttpRequestException>().WithMessage($"*{DecisionBatchColumn}*");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABatchItself_IsRefusedAsNotFound_NeverAnsweredAsAnEmptyFamily(bool schemaApplied)
+    {
+        // The reader walks no batch today (no entity set for it). Whoever makes one an anchor decides here what a walk DOWN a lookup the
+        // environment does not have answers: a visible failure, not "complete and empty".
+        if (!schemaApplied)
+            NoOnboardingSchema();
+        var batch = Record(ImportBatch);
+
+        var family = await ReadAsync(ImportBatch, batch);
+        var children = await Reader().ReadChildrenAsync(Caller, FamilyKind.Filing, ImportBatch, batch, DecisionRecord, 10, CancellationToken.None);
+
+        family.Outcome.Should().Be(RecordFamilyReadOutcome.AnchorNotFound);
+        children.Outcome.Should().Be(RecordFamilyReadOutcome.AnchorNotFound);
+    }
+
     // ── Fixture ──
 
     private sealed class CapturingLogger : ILogger<RecordFamilyReader>
@@ -1017,7 +1115,7 @@ public class RecordFamilyReaderTests
     }
 
     private RecordFamilyReader Reader(ILogger<RecordFamilyReader>? logger = null) =>
-        new(_dv, _keys, logger ?? NullLogger<RecordFamilyReader>.Instance);
+        new(_dv, _keys, _dv.Columns, logger ?? NullLogger<RecordFamilyReader>.Instance);
 
     private Task<RecordFamilyRead> ReadAsync(
         string table, Guid id, string? continuation = null, RecordFamilyCaller? caller = null,
@@ -1083,6 +1181,18 @@ public class RecordFamilyReaderTests
         public HashSet<Guid> SharedWithCaller { get; } = new();
         public HashSet<Guid> Unreadable { get; } = new();
         public HashSet<(string Table, string Column)> FieldSecured { get; } = new();
+
+        /// <summary>Columns the environment does not have: a query that names one is refused, as Dataverse refuses it.</summary>
+        public HashSet<(string Table, string Column)> AbsentColumns { get; } = new();
+
+        /// <summary>What the metadata read of a column's existence answers; by default what <see cref="AbsentColumns"/> says.</summary>
+        public Func<string, string, bool>? ColumnMetadata { get; set; }
+
+        /// <summary>The real probe over that metadata.</summary>
+        public LandingColumnProbe Columns =>
+            _columns ??= TestLandingColumns.Over((t, c) => ColumnMetadata?.Invoke(t, c) ?? !AbsentColumns.Contains((t, c)));
+
+        private LandingColumnProbe? _columns;
 
         /// <summary>What a query of a table throws instead of answering.</summary>
         public Dictionary<string, Exception> Faults { get; } = new(StringComparer.Ordinal);
@@ -1153,6 +1263,8 @@ public class RecordFamilyReaderTests
                 throw new InvalidOperationException($"The fake knows no family table for the entity set '{entitySetName}'.");
             if (Faults.TryGetValue(table, out var fault))
                 throw fault;
+            foreach (var (_, column) in AbsentColumns.Where(a => a.Table == table && odataQuery!.Contains($"_{a.Column}_value", StringComparison.Ordinal)))
+                throw new HttpRequestException($"Could not find a property named '_{column}_value' on type 'Microsoft.Dynamics.CRM.{table}'.");
 
             var rows = _rows.Where(r => r.Table == table && Readable(r.Id, r.Bu));
             if (options.TryGetValue("$filter", out var filter))

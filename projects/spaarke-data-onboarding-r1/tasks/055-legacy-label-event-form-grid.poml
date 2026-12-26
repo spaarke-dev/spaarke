@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="055" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Legacy label on migrated events (form and grid)</title>
+    <phase>3 Legacy docket crosswalk</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Index-assigned STANDARD: phase 3 work with explicit constraints. It is mostly a Dataverse form/view customisation through a script, plus two named transforms; task-execute may raise it to FULL for the transform code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-patterned: transforms copy 033's `code_list`, and the script copies `Deploy-PrecedentViewsAndForm.ps1`.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>G</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012, 050</deps>
+    <tags>dataverse, fields, solution, backend, unit-test, e2e-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make every migrated docket event carry and show its legacy name. Add two named transforms that fill the event type and `sprk_legacytypelabel` from the crosswalk. Show the column on the event main form, the Task and Action side-pane forms, and the main event views, which also drive the Events page DataGrid. Spec FR-23.</prompt>
+  <role>SPAARKE platform developer. Expert in C# transforms and Dataverse form/view customisation through the Web API. Follow ADRs strictly.</role>
+  <goal>`docket_crosswalk_event_type` and `docket_crosswalk_legacy_label` are registered in 030's `TransformFunctionRegistry` and unit-tested. `scripts/Deploy-EventLegacyLabelFormAndViews.ps1` adds the read-only column to 3 forms and 2 views idempotently. After the owner-approved run on DEV, a migrated test event shows its legacy label on the form and in the Events page grid, in light and dark mode.</goal>
+
+  <context>
+    <background>FR-23 and spec Assumption "Legacy label column": one text column holds "legacy code - label". Task 012 creates `sprk_event.sprk_legacytypelabel` (text 250); there is no separate code column, because the exact code stays in lineage and in the crosswalk key. 034's `MapStage` runs named `ITransformFunction`s and keeps per-field provenance for lineage, so no stage change is needed. The Events page (`src/solutions/EventsPage/src/App.tsx`, config `e15c2b93-a05f-f111-a825-70a8a59455f4`, source `savedquery-set`) takes its columns from the views' layoutXml (`docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md` §3), so a view change is all the grid needs, with no code-page change. Forms: "Event main form" `eaf22dcb-9aff-f011-8406-7c1e525abd8b`, "Event Task side pane form" `c4d7c4ee-4502-f111-8406-7c1e525abd8b`, "Event Action side pane form" `c4c2a2ba-c302-f111-8407-7c1e520aa4df`. Views: "All Events" `b836398f-6900-f111-8407-7c1e520aa4df`, "All Active Events" `7690f9d7-9cb1-4837-ac76-d0705e9e1b75`.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Transforms/DocketCrosswalkEventTypeFunction.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Transforms/DocketCrosswalkLegacyLabelFunction.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Transforms/CrosswalkTransformsServiceCollectionExtensions.cs (registers both functions; own extension, avoids overlap with 052)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (one call line)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Transforms/</file>
+      <file role="new">scripts/Deploy-EventLegacyLabelFormAndViews.ps1</file>
+      <file role="modify">docs/data-model/sprk_event-views-guids.md and docs/data-model/sprk_event-forms-guids.md (one line each: the column is on these views and forms)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/CodeLists/ (task 033: the `code_list` function and reference-row resolution; copy its shape)</file>
+      <file role="canonical-reference">scripts/Deploy-PrecedentViewsAndForm.ps1 (token, Web API helper, form/view XML edit, publish)</file>
+      <file role="canonical-reference">scripts/Check-SprkEventFormViewDeps.ps1 (reads sprk_event forms and views)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/FormXml/main/{eaf22dcb-9aff-f011-8406-7c1e525abd8b}.xml and SavedQueries/{b836398f-6900-f111-8407-7c1e520aa4df}.xml (current shapes)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">`sprk_legacytypelabel` exists on `sprk_event` in DEV.</dependency>
+      <dependency task="050" status="pending">`CrosswalkResolver`, header defaults `customEventTypeCode` / `historyOnlyEventTypeCode`.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-23">Scope: `docket_crosswalk_event_type`. It resolves the row with 050's resolver and returns the event-type code: the entry's `eventTypeCode` for EventType, `customEventTypeCode` for Custom, `historyOnlyEventTypeCode` for HistoryOnly. The `sprk_eventtype_ref` lookup and `sprk_eventtypecode` are filled from that code, using the same reference resolution as 033's `code_list`. A row that resolves to nothing, or to a Proposed or Unmapped entry, is rejected with reason `CROSSWALK_NOT_CONFIRMED` and the entry key (it then appears in the validation report and never reaches Dataverse).</constraint>
+    <constraint source="FR-23">Scope: `docket_crosswalk_legacy_label`. It returns `"{legacyCode} - {raw label}"` with the raw label as in the source row (trimmed). The total is at most 250 characters: the label part is cut with "…", and the code is never cut. A code longer than 246 characters rejects the row with `LEGACY_LABEL_TOO_LONG`. An empty label gives `"{legacyCode}"`.</constraint>
+    <constraint source="FR-27">Scope: lineage. Both functions report their rule name as `docket_crosswalk:{entry key hash}` in the per-field provenance `MapStage` keeps, so 056 and the lineage query can find which entry mapped each event.</constraint>
+    <constraint source="project">Scope: the script. It must be idempotent (a second run changes nothing and says so), support `-WhatIf`, and target `https://spaarkedev1.crm.dynamics.com` by default. It adds `sprk_legacytypelabel`, read-only with label "Legacy type", next to the Event Type field on the 3 forms. It adds it as a column (width 200) after Event Type in both views' layoutXml and as an attribute in their fetchXml. It adds the forms and views to the solution 012 used, then publishes `sprk_event`. No other form, view, field or entity is changed.</constraint>
+    <constraint source="project">Scope: live changes. Running the script against DEV is a live change that needs the owner's explicit OK first, in chat. Test data on DEV is one synthetic migrated event created and deleted by the test steps; no customer data.</constraint>
+    <constraint source="ADR-002">Scope: Dataverse. No plugin, flow or form JavaScript. The label is written by the job's writer (task 014) only.</constraint>
+    <constraint source="NFR-07">Scope: function logs. Entry key hash and counts only, never a label.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md</file>
+      <file>docs/guides/DATAGRID-FRAMEWORK-CONFIGURATION-GUIDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+    </files>
+    <patterns>
+      <pattern name="Form and view script" location="scripts/Deploy-PrecedentViewsAndForm.ps1">Web API token, retrieve form/view XML, edit, PATCH, add to solution, publish.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 012 has created `sprk_legacytypelabel` in DEV (read its metadata). If it is missing, STOP.</step>
+    <step order="2">Implement both functions and their unit tests (acceptance criteria 1–4); build and run the job tests.</step>
+    <step order="3">Write the script. Run it with `-WhatIf` against DEV and save the planned diff in notes.</step>
+    <step order="4">Ask the owner for an OK to run the script on DEV, showing the `-WhatIf` diff. Wait for an explicit yes.</step>
+    <step order="5">Run the script, then run it again to prove idempotency.</step>
+    <step order="6">Create one synthetic migrated event on DEV (via the Web API, `sprk_source` = Migration, label `SYN-RSP - Synthetic response`), run the ui-tests below, then delete the event.</step>
+    <step order="7">Update the two data-model docs. If `src/dataverse/solutions/SpaarkeMaster` is kept in sync by export in this repo, follow `dataverse-deploy`'s export step for `sprk_event`; otherwise list the drift in notes for task 083.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed token mandatory).</step>
+    <step order="9">Record the owner OK, the diff, the test results and any deviation in `projects/spaarke-data-onboarding-r1/notes/055-legacy-label.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before step 5, the owner's explicit OK in chat is required. No OK means stop after step 4.</trigger>
+    <trigger>If the Events page grid does not show a layoutXml column after the view change (the framework drops it), STOP: that is a DataGrid framework defect to file (`/project-defer-issue-tracking`), not something to patch here in the code page.</trigger>
+    <trigger>If the owner wants the column on more forms (Approval, Communication, Meeting) or views, that is new scope: record it and stop.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (code lists and transforms reused; crosswalk inside the mapping engine); spec New Components row "legacy type label column on `sprk_event`" (the column itself is 012's). CAPABILITY-INDEX row 22 (data grid: configuration-driven, so no grid code is needed). Transform registry: 030 `TransformFunctionRegistry`; the nearest function is 033's `code_list`.</existing>
+    <extension>Yes, extended: two functions in the existing closed transform list, and existing forms and views edited. The `code_list` function cannot do context-keyed crosswalk resolution or build the label.</extension>
+    <cost-of-doing-nothing>Migrated deadlines show only a generic Spaarke type, so users cannot recognise their old docket names in week one, and FR-23's acceptance (label visible on the form and grid) fails.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="legacy-label-on-main-form">
+      <steps><step>Open the synthetic event in `https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_event&amp;id={eventId}`.</step></steps>
+      <expected>"Legacy type" shows `SYN-RSP - Synthetic response`, read-only, next to Event Type; no console errors.</expected>
+    </test>
+    <test name="legacy-label-in-events-grid">
+      <steps><step>Open the Events page; select the "All Events" view; find the synthetic event.</step></steps>
+      <expected>A "Legacy type" column shows the label; sorting by it works; no console errors.</expected>
+    </test>
+    <test name="legacy-label-side-pane">
+      <steps><step>Open the synthetic event (type Deadline or Task) from the Events page row.</step></steps>
+      <expected>The side-pane form shows "Legacy type" with the label.</expected>
+    </test>
+    <test name="legacy-label-dark-mode">
+      <steps><step>Switch the app to dark mode (ADR-021); repeat the grid and form checks.</step></steps>
+      <expected>The column header, cell text and form field are legible with theme tokens; no hard-coded light colours.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="dotnet">Build and test the job</tool>
+    <tool name="pwsh">Run the deploy script (`-WhatIf` first)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Transforms/*.cs</output>
+    <output type="code">scripts/Deploy-EventLegacyLabelFormAndViews.ps1</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Transforms/</output>
+    <output type="docs">docs/data-model/sprk_event-views-guids.md, docs/data-model/sprk_event-forms-guids.md, projects/spaarke-data-onboarding-r1/notes/055-legacy-label.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A row resolving to a Confirmed EventType entry (code `DDLN`) maps to event-type code `DDLN`. A Custom entry gives the header's `customEventTypeCode`, and a Confirmed HistoryOnly entry gives `historyOnlyEventTypeCode`.</criterion>
+    <criterion testable="true">Negative: rows that resolve to nothing, to a Proposed entry or to an Unmapped entry are rejected with `CROSSWALK_NOT_CONFIRMED` and the entry key, and no event field is produced.</criterion>
+    <criterion testable="true">Label: code `RSP` with label "Response to OA" gives "RSP - Response to OA". A 300-character label is cut to exactly 250 characters ending in "…" with the code intact. A 247-character code is rejected `LEGACY_LABEL_TOO_LONG`. An empty label gives "RSP".</criterion>
+    <criterion testable="true">The per-field provenance of both fields names `docket_crosswalk:{entry key hash}`; captured logs contain no label text.</criterion>
+    <criterion testable="true">The script's `-WhatIf` lists exactly 3 form and 2 view changes and writes nothing. The second real run reports no changes.</criterion>
+    <criterion testable="true">After the owner-approved run, the 4 ui-tests pass on DEV, including dark mode, and the synthetic event is deleted afterwards.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract and the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Rules-engine fields (deadline family, task kind, closure group) have no `sprk_event` column yet and are not written here. The visual anchor is the existing OOB-parity column style of the DataGrid; nothing is styled by hand.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

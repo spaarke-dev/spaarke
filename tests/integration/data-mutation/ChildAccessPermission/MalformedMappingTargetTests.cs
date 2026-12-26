@@ -75,7 +75,7 @@ public class MalformedMappingTargetTests
     [Fact]
     public void TheShownTarget_IsEscaped_AndCapped()
     {
-        var message = InheritedAccessPermission.MalformedMappingTargetSkipped("sprk_x\u00A0" + new string('y', 100));
+        var message = InheritedAccessPermission.MalformedMappingTargetSkipped("sprk_x\u00A0" + new string('y', 200));
 
         message.Should().Contain("\\u00A0").And.Contain("...").And.NotContain("\u00A0");
     }

@@ -176,4 +176,12 @@ internal sealed record RecordCreationRefusal
 
     /// <summary>The owner or secure-create plan answer that refused, when one did.</summary>
     public RecordOwnerResolution? OwnerDecision { get; init; }
+
+    /// <summary>True when the resolver named no owner and refused none: the row would keep its creator, which no application write
+    /// can do. The code is <see cref="RecordOwnerRefusal.NoOwnerSource"/>.</summary>
+    internal bool OwnerWouldKeepCreator { get; init; }
+
+    /// <summary>What faulted, on a refusal of the owner step (steps 6½ and 7) that a fault or an underivable stamp caused. Never
+    /// rendered: it lets <c>OwnerAnswersService</c> give a denied read and a missing record one answer.</summary>
+    internal Exception? Cause { get; init; }
 }

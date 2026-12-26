@@ -26,7 +26,7 @@ namespace Spaarke.ArchTests;
 ///   <item><b>HandlerDecision</b> — a per-route declaration (<see cref="HandlerDecisions"/>) whose handler BODY
 ///   (never its signature), followed through at most two named hops (three for the routes in ThreeHopHandlerDecisionRoutes), reaches a decision seam. Verified in source,
 ///   not trusted.</item>
-///   <item><b>Admin</b> — one of exactly four admin mechanisms (<see cref="AdminMechanisms"/>), on a route in
+///   <item><b>Admin</b> — one of exactly seven admin mechanisms (<see cref="AdminMechanisms"/>), on a route in
 ///   the pinned <see cref="AdminOnlyRoutes"/> set.</item>
 ///   <item><b>Waiver</b> — Permanent with a basis from a closed set, or Pending with an owning task
 ///   (<see cref="Waivers"/>).</item>
@@ -1980,7 +1980,7 @@ public partial class RouteAuthorizationGuardTests
             + "  1. Attach a credited per-resource filter (CreditedForms) — e.g. .AddDocumentAuthorizationFilter(\"read\").\n"
             + "  2. If the decision lives in the handler, add a HandlerDecisions entry naming the handler, its seam and\n"
             + "     up to two hops; the guard verifies the seam is reached.\n"
-            + "  3. If the route is an operator surface, gate it with one of the four AdminMechanisms and pin it in\n"
+            + "  3. If the route is an operator surface, gate it with one of the seven AdminMechanisms and pin it in\n"
             + "     AdminOnlyRoutes with the group's reason.\n"
             + "  4. If the route should not exist, DELETE it (owner round 10 item 1: no caller and not published).\n"
             + "  5. Otherwise a Waiver: Permanent with a PermanentBasis whose reason cites the handler file:line that\n"
@@ -2068,7 +2068,7 @@ public partial class RouteAuthorizationGuardTests
     }
 
     /// <summary>Every route of an <see cref="AdminOnlyRoutes"/> group carries the group's declared mechanism, which is one
-    /// of the four <see cref="AdminMechanisms"/>; a route appears in one group only.</summary>
+    /// of the seven <see cref="AdminMechanisms"/>; a route appears in one group only.</summary>
     private static List<string> AdminOnlyMechanismViolations(IReadOnlyList<Assessment> routes, IReadOnlyList<AdminOnlyGroup> groups)
     {
         var byKey = routes.GroupBy(a => a.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -2077,7 +2077,7 @@ public partial class RouteAuthorizationGuardTests
         {
             if (!AdminMechanisms.Any(m => m.Form == group.Mechanism))
             {
-                violations.Add($"{group.File}: '{group.Mechanism}' is not one of the four admin mechanisms");
+                violations.Add($"{group.File}: '{group.Mechanism}' is not one of the seven admin mechanisms");
             }
 
             foreach (var route in group.Routes)
@@ -6417,7 +6417,7 @@ public partial class RouteAuthorizationGuardTests
         Assert.Contains(AdminOnlyMechanismViolations(new[] { ragKey }, With(SystemAdminPolicy).TakeLast(1).ToList()),
             v => v.StartsWith(route + " is in the Api/Admin/RecordMatchingAdminEndpoints.cs group gated by", StringComparison.Ordinal));
         Assert.Contains(AdminOnlyMechanismViolations(Array.Empty<Assessment>(), new[] { new AdminOnlyGroup("Api/X.cs", "AddFooFilter", reason, Array.Empty<string>()) }),
-            v => v.Contains("is not one of the four admin mechanisms", StringComparison.Ordinal));
+            v => v.Contains("is not one of the seven admin mechanisms", StringComparison.Ordinal));
         Assert.Contains(AdminOnlyMechanismViolations(Array.Empty<Assessment>(), With(SystemAdminPolicy).Append(
                 new AdminOnlyGroup("Api/Y.cs", SpeAdminPolicy, reason, new[] { route })).ToList()),
             v => v.Contains("is listed in 2 AdminOnlyRoutes groups", StringComparison.Ordinal));
@@ -6480,20 +6480,26 @@ public partial class RouteAuthorizationGuardTests
         Assert.Empty(UnusedEntryViolations(used, CreditedForms.Select(c => c.Form)));
     }
 
-    [Fact(DisplayName = "Task 167 controls: admin credit is exactly seven mechanisms, and the admin pin fires both ways")]
-    public void Admin_NegativeControl_PinFiresAndOnlySevenMechanismsCount()
+    [Fact(DisplayName = "Task 167 controls: admin credit is exactly nine mechanisms, and the admin pin fires both ways")]
+    public void Admin_NegativeControl_PinFiresAndOnlyNineMechanismsCount()
     {
         // Five since customer-provisioning task 230b added AddKeylessProofAuthorizationFilter (an application role on
         // an app-only token, held only by the L2 Worker identity). Six since external-access-r3 slice C3 added
         // AddExternalAccessAdministratorAuthorizationFilter (standing-grant administrators profile membership, direct or
-        // through a team, the caller from WhoAmI over their own token; reviewed with that slice). Seven since spaarke-ip-module-r1 task 027
-        // added AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration, assigned to the caller directly).
-        // An eighth needs the same review.
+        // through a team, the caller from WhoAmI over their own token; reviewed with that slice). Seven since
+        // spaarke-data-onboarding-r1 task 036c added AddImportBatchAuthorizationFilter (configured batch approver team
+        // membership, the caller from WhoAmI over their own token, membership read app-only; reviewed with that task).
+        // Eight since spaarke-data-onboarding-r1 task 015 slice 4e-2 added AddOwnerAnswersAuthorizationFilter (an application role of its own
+        // on an app-only token, and one enabled application user, held by the migration identity; reviewed with that slice).
+        // Nine since spaarke-ip-module-r1 task 027 added AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration,
+        // assigned to the caller directly). A tenth needs the same review.
         Assert.Equal(new[]
         {
             "AddExternalAccessAdministratorAuthorizationFilter",
+            "AddImportBatchAuthorizationFilter",
             "AddIpAdministratorAuthorizationFilter",
             "AddKeylessProofAuthorizationFilter",
+            "AddOwnerAnswersAuthorizationFilter",
             "AddRegistrationAuthorizationFilter", "AddSpeAdminAuthorizationFilter",
             "RequireAuthorization(\"SystemAdmin\")", "RequireAuthorization(AuthPolicies.RagApiKey)",
         }, AdminMechanisms.Select(a => a.Form).OrderBy(f => f, StringComparer.Ordinal));

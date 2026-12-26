@@ -348,6 +348,8 @@ public class RecordFamilyEdgesGuardTests
     /// ebilling-r1 (UAC-r2 review accepted, 2026-10-28): the 21 rows of sprk_externalidentifier, sprk_invoiceapproval,
     /// sprk_invoicecorrection and sprk_invoicesubmission, sprk_billingevent / sprk_invoice .sprk_regardingworkassignment and
     /// sprk_decisionrecord / sprk_signal .sprk_regardinginvoiceline (RecordFamilyEdges, the ebilling-r1 block).
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): the 2 not-secure rows of an import batch's own family,
+    /// sprk_decisionrecord.sprk_regardingimportbatch and sprk_processingjob.sprk_importbatch (source: OwnershipParentEntities).
     /// spaarke-ip-module-r1 task 030 (UAC-r2 review pending: notes/task-030-uac-review-packet.md): the 20 IP rows (the right,
     /// its link, inventor link and ownership rows, and the activity tables' family stamp and right lookups), plus 4 rows of task 050 (the class and design item tables: right and family stamp), plus 2 rows of task 060 (the renewal table: right and family stamp), plus 1 row of task 037b (the wizard run table: family stamp).
     /// </summary>
@@ -407,6 +409,7 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_decisionrecord.sprk_regardingcommunication -> sprk_communication | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingdocument -> sprk_document | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingevent -> sprk_event | LineageHop | secure",
+        "Filing | sprk_decisionrecord.sprk_regardingimportbatch -> sprk_importbatch | LineageHop | not-secure",
         // UAC-r2 review: task 023 criterion 4 (accepted 2026-12-09, Decision Record only; the Signal gets neither).
         "Filing | sprk_decisionrecord.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
         "Filing | sprk_decisionrecord.sprk_regardingipright -> sprk_ipright | LineageHop | secure",
@@ -510,6 +513,7 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_memo.sprk_reportcard -> sprk_reportcard | LineageHop | secure",
         "Filing | sprk_policy.sprk_matter -> sprk_matter | LineageHop | secure",
         "Filing | sprk_policyversion.sprk_policy -> sprk_policy | LineageHop | secure",
+        "Filing | sprk_processingjob.sprk_importbatch -> sprk_importbatch | LineageHop | not-secure",
         "Filing | sprk_project.sprk_regardingrecordid -> sprk_matter | Pair | secure",
         "Filing | sprk_project.sprk_regardingrecordid -> sprk_project | Pair | secure",
         "Filing | sprk_reportcard.sprk_regardingmatter -> sprk_matter | Stamp | secure",

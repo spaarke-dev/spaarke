@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Role id="{49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa}" name="Spaarke Onboarding Approver" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <IsCustomizable>1</IsCustomizable>
+  <IsAutoAssigned>0</IsAutoAssigned>
+  <Description>The onboarding batch approver team's role (spaarke-data-onboarding-r1 036c, owner D-ON-24): Read on import batches, their stage runs and their stored reports. An add-on to the holder's normal Spaarke user role; grants no write. Assign to the configured approver team (BatchApproverTeamId).</Description>
+  <RolePrivileges>
+    <RolePrivilege name="prvCreateSharePointData" level="Global" />
+    <RolePrivilege name="prvReadPluginAssembly" level="Global" />
+    <RolePrivilege name="prvReadPluginType" level="Global" />
+    <RolePrivilege name="prvReadSdkMessage" level="Global" />
+    <RolePrivilege name="prvReadSdkMessageProcessingStep" level="Global" />
+    <RolePrivilege name="prvReadSdkMessageProcessingStepImage" level="Global" />
+    <RolePrivilege name="prvReadSharePointData" level="Global" />
+    <RolePrivilege name="prvReadSharePointDocument" level="Global" />
+    <RolePrivilege name="prvReadsprk_importbatch" level="Basic" />
+    <RolePrivilege name="prvReadsprk_ProcessingJob" level="Basic" />
+    <RolePrivilege name="prvReadsprk_StoredFile" level="Basic" />
+    <RolePrivilege name="prvWriteSharePointData" level="Global" />
+  </RolePrivileges>
+</Role>

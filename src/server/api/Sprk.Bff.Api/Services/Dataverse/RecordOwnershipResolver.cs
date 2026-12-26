@@ -689,7 +689,9 @@ public sealed record RecordOwnershipContext
 
             if (value is EntityReference reference
                 && reference.Id != Guid.Empty
-                && RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName))
+                && RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName)
+                // An import batch named by any column but a batch filing lookup is a citation (IsCitation with its target).
+                && !RecordOwnershipResolver.IsCitation(table, column, reference.LogicalName))
             {
                 parents.Add(new RecordOwnershipParent(reference.LogicalName, reference.Id));
             }
@@ -780,7 +782,7 @@ public sealed record RecordOwnershipContext
         var filed = lookups
             .Where(l => l.Value is { IsSpecified: true } parent
                         && RecordOwnershipResolver.IsOwnershipParent(parent.EntityLogicalName)
-                        && !RecordOwnershipResolver.IsCitation(table, l.Key)
+                        && !RecordOwnershipResolver.IsCitation(table, l.Key, parent.EntityLogicalName)
                         // V-fix 3: a Secure-only parent is never in the primary order (SecureOnlyParents carries it).
                         && !RecordOwnershipResolver.IsSecureOnlyParent(table, l.Key))
             .Select(l => new KeyValuePair<string, RecordOwnershipParent>(l.Key, l.Value!))
@@ -1961,7 +1963,8 @@ public sealed record RecordReparent
                 : raw;
             if (value is EntityReference reference)
             {
-                if (RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName))
+                if (RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName)
+                    && !RecordOwnershipResolver.IsCitation(table, column, reference.LogicalName))
                     changes[column] = reference.Id == Guid.Empty ? null : reference;
             }
             else if (value is null)
@@ -2346,6 +2349,19 @@ public static class RecordOwnerRefusal
     /// (2) Extension — one more code in the set every re-file writer already renders. (3) Cost of doing nothing — a refused filing
     /// would carry a code naming an owner fault, which a client cannot tell from a retryable one.</remarks>
     public const string PrivateMessageNotFileable = "sdap.communication.private.not_fileable";
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): a Decision Record with no core record whose subject is an
+    /// import batch (<c>sprk_importbatch</c>) is owned by the configured batch approver team, and that team cannot be used: unset,
+    /// misconfigured, no non-default Owner team matches, or two match (<see cref="ConfiguredOwnerTeam"/>). Nothing is written; the
+    /// record is never given another team. An administrator fixes the setting. HTTP 409.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="CustomerContactTeamUnresolved"/> and
+    /// <see cref="NoOwnerSource"/>, which name the customer unit's team or a missing parent, not the approver team. (2) Extension — one
+    /// more code in the set every Decision Record writer already carries (<c>DecisionRecordRefusedException.OwnerRefusalCode</c>).
+    /// (3) Cost of doing nothing — the refusal would carry a code naming the wrong cause, and an operator could not tell an unset
+    /// approver team from a missing parent.</remarks>
+    public const string ImportBatchApproverTeamUnresolved = "record_owner_import_batch_approver_team_unresolved";
 }
 
 /// <summary>
@@ -2726,6 +2742,29 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         OwnershipParents.IsCitation(table, column);
 
     /// <summary>
+    /// <see cref="IsCitation(string?, string?)"/> for a lookup whose TARGET is known: also true for a lookup to an import batch
+    /// (<c>sprk_importbatch</c>) that is not one of <see cref="OwnershipParents.IsImportBatchFiling"/>. The batch is an ownership parent only
+    /// for the rows filed under it; every other row that names a batch (a landed row's <c>sprk_importbatch</c> stamp, written by
+    /// <c>BulkRecordWriter</c> on every landing table) cites it, and that lookup never decides the row's owner. Every derivation
+    /// that reads a row's lookups with their targets asks this overload: <see cref="RecordOwnershipContext.ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>,
+    /// the primary order (<see cref="RecordOwnershipContext.ForRow"/>, <see cref="RecordOwnershipContext.ForExistingRowAsync"/>), the
+    /// re-file's (<see cref="OwnershipParentColumnsOf"/>, <see cref="ReparentAsync"/>) and the family reader.
+    /// </summary>
+    public static bool IsCitation(string? table, string? column, string? target) =>
+        OwnershipParents.IsCitation(table, column, target);
+
+    /// <summary>True when <paramref name="column"/> of <paramref name="table"/> files the row under an import batch
+    /// (<see cref="OwnershipParents.IsImportBatchFiling"/>).</summary>
+    public static bool IsImportBatchFiling(string? table, string? column) => OwnershipParents.IsImportBatchFiling(table, column);
+
+    /// <summary>True when <paramref name="table"/> may have an import batch as an ownership parent
+    /// (<see cref="OwnershipParents.MayBeFiledUnderImportBatch"/>).</summary>
+    internal static bool MayBeFiledUnderImportBatch(string? table) => OwnershipParents.MayBeFiledUnderImportBatch(table);
+
+    private static bool IsImportBatch(string? table) =>
+        string.Equals(table?.Trim(), ImportBatchEntity, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// UAC task 194b V-fix 3 (coordinator ruling, 2026-10-28): lookups to an ownership-parent table that count for
     /// SECURE-IF-ANY only — (table, column). The opposite rule to a citation (<see cref="IsCitation"/>): a citation is left out of
     /// secure-if-any; one of these is IN secure-if-any and OUT of the primary order. An editable copy's link to the
@@ -2854,7 +2893,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
     /// <summary>
     /// True for a CHILD table whose owner a generic re-filing must re-derive: an ownership parent that is not itself a
-    /// root. A root's own ownership (the three secure-flagged roots and the service request) is not re-derived by a generic
+    /// root. A root's own ownership (the three secure-flagged roots and the non-secure cores, <see cref="NonSecureCoreRoots"/>) is not re-derived by a generic
     /// re-filing: Make Secure and Remove Secure stay provisioning's — a secure root is provisioned into isolation through task
     /// 144's endpoint, never by a bare re-own (owner S6) — so a generic update that changes a root's lookups does not reassign
     /// it. Owner amendment 2026-10-29 ("the family members have the same ownership"): in ORDINARY (non-secure) mode a FILED
@@ -2866,16 +2905,27 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     public static bool IsReparentableChild(string? entityLogicalName) =>
         IsOwnershipParent(entityLogicalName)
         && !SecureFlaggedRoots.Contains(entityLogicalName!)
-        && !string.Equals(entityLogicalName, "sprk_servicerequest", StringComparison.OrdinalIgnoreCase);
+        && !NonSecureCoreRoots.Contains(entityLogicalName!);
 
     /// <summary>
-    /// A CORE record: a root (the three secure-flagged roots) or the service request. Never content of a row asked on the
-    /// content path (<see cref="RecordOwnershipContext.KeepCreatorUnlessTargetIsTeamOwned"/>): it stays in the secure check.
+    /// The NON-SECURE core records: ownership parents that are each a core of their own family, outside the Secure family —
+    /// the service request and (spaarke-data-onboarding-r1 task 036a, uac-r2 ruling 2026-12-08) the import batch. Never secure,
+    /// never handed to the Secure Record Owners team, never a reparentable child (<see cref="IsReparentableChild"/>) and never a
+    /// <c>SecureChildLineage</c> target; a row filed under one is decided through <see cref="OwnershipParentEntities"/> and
+    /// <c>RecordFamilyEdges</c>, never the Secure lineage. Each is UserOwned (the <see cref="OwnershipParentEntities"/> remarks).
+    /// The one list the guards read (Task 146 b2, the client ownership-child agreement) instead of a second hard-coded name.
+    /// </summary>
+    public static readonly IReadOnlySet<string> NonSecureCoreRoots =
+        new HashSet<string>(["sprk_servicerequest", ImportBatchEntity], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A CORE record: a root (the three secure-flagged roots) or a non-secure core (<see cref="NonSecureCoreRoots"/>). Never content
+    /// of a row asked on the content path (<see cref="RecordOwnershipContext.KeepCreatorUnlessTargetIsTeamOwned"/>): it stays in the
+    /// secure check.
     /// </summary>
     private static bool IsCoreRecord(string? entityLogicalName) =>
         !string.IsNullOrWhiteSpace(entityLogicalName)
-        && (SecureFlaggedRoots.Contains(entityLogicalName)
-            || string.Equals(entityLogicalName, "sprk_servicerequest", StringComparison.OrdinalIgnoreCase));
+        && (SecureFlaggedRoots.Contains(entityLogicalName) || NonSecureCoreRoots.Contains(entityLogicalName));
 
     /// <summary>
     /// A parent whose filing answers for it when it is not team-owned (the owner question's look-through and the secure
@@ -3062,6 +3112,64 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         return await CustomerContactOwnerAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>spaarke-data-onboarding-r1 task 036a: the parent table whose children the approver-team rule owns.</summary>
+    internal const string ImportBatchEntity = "sprk_importbatch";
+
+    /// <summary>
+    /// Task 036a (uac-r2 rulings 2026-12-08): the answer for a row whose PRIMARY parent is an import batch — the Decision Record of its
+    /// approval, its StoredFile report, its stage runs (<c>sprk_processingjob</c>): the configured batch approver team
+    /// (<see cref="ConfiguredOwnerTeamReference.ImportBatchApprover"/>, read from this resolver's configuration where it is used, as the
+    /// Secure Record keys are), resolved to exactly one non-default Owner team INSIDE the customer's main business-unit subtree by
+    /// <see cref="ConfiguredOwnerTeam.ResolveInCustomerUnitAsync"/> — the resolution the approval filter (task 036c) reuses. The
+    /// customer's main unit is the customer top business unit of <c>ExternalAccess:CustomerBusinessUnitId</c>
+    /// (<see cref="ExternalAccessOptionsValidator.CustomerBusinessUnitKey"/>, the setting that already names the customer's unit for
+    /// contacts). Unset, misconfigured, missing, ambiguous or outside that subtree refuses
+    /// (<see cref="RecordOwnerRefusal.ImportBatchApproverTeamUnresolved"/>); never another team. A read fault propagates.
+    /// </summary>
+    private async Task<RecordOwnerResolution> ImportBatchApproverTeamAsync(CancellationToken ct)
+    {
+        var customerUnit = Guid.TryParse(_configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey]?.Trim(), out var unit)
+            ? unit
+            : (Guid?)null;
+        var team = await ConfiguredOwnerTeam.ResolveInCustomerUnitAsync(
+            _dataverse, _configuration, ConfiguredOwnerTeamReference.ImportBatchApprover(_configuration), customerUnit, ct).ConfigureAwait(false);
+        if (team.IsResolved)
+            return RecordOwnerResolution.Owned(team.TeamId!.Value);
+
+        _logger.LogError(
+            "Refusing to resolve the owner of a row filed under an import batch: the batch approver team ({TeamIdKey}, or {TeamNameKey} "
+            + "with {BusinessUnitKey}, inside the customer unit {CustomerKey}) cannot be used ({Status}: {Reason}). The row is not given "
+            + "another team.",
+            ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey, ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey,
+            ConfiguredOwnerTeamReference.ImportBatchApproverBusinessUnitIdKey, ExternalAccessOptionsValidator.CustomerBusinessUnitKey,
+            team.Status, team.Reason);
+        return RecordOwnerResolution.Refused(
+            RecordOwnerRefusal.ImportBatchApproverTeamUnresolved,
+            $"the import batch approver team cannot be resolved ({team.Status}: {team.Reason})");
+    }
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 048 (owner D-ON-24, 2026-12-09): the owner of an import batch row itself — the configured batch
+    /// approver team, bound by its immutable id ONLY (uac-r2 gate K-a, as the approval capability: a team found by name could be
+    /// renamed and replaced). No <see cref="ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey"/> refuses
+    /// (<see cref="RecordOwnerRefusal.ImportBatchApproverTeamUnresolved"/>) without reading; with it, the team is resolved exactly as
+    /// for the rows filed under a batch (<see cref="ImportBatchApproverTeamAsync"/>). Never another team; a read fault propagates.
+    /// </summary>
+    private async Task<RecordOwnerResolution> ImportBatchRowOwnerAsync(CancellationToken ct)
+    {
+        if (ConfiguredOwnerTeamReference.ImportBatchApprover(_configuration).TeamId is null)
+        {
+            _logger.LogError(
+                "Refusing to resolve the owner of an import batch: the batch approver team is not configured by id ({TeamIdKey}); a name "
+                + "and business unit alone are not used for the batch row.", ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.ImportBatchApproverTeamUnresolved,
+                "the import batch approver team is not configured by its id");
+        }
+
+        return await ImportBatchApproverTeamAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>The owner decision alone — <see cref="ResolveOwnerAsync"/> without the person who asked.</summary>
     /// <param name="committedParentReads">#2143 round 3 (K1): <c>true</c> on the re-file path only — every parent fact
     /// (owning business unit, owning team, <c>sprk_issecure</c>, a parent's own filing) is read committed
@@ -3097,6 +3205,12 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // secure decision (ContactOwnerAsync).
         if (string.Equals(context.ChildEntityLogicalName, ContactEntity, StringComparison.OrdinalIgnoreCase))
             return await ContactOwnerAsync(parents, context, committedParentReads, ct).ConfigureAwait(false);
+
+        // spaarke-data-onboarding-r1 task 048 (owner D-ON-24, 2026-12-09): an import batch ROW is owned by the configured batch
+        // approver team, so its approvers read it through team ownership. It is a non-secure core with no ownership parent of its own;
+        // without this rule a new batch would fall to the acting user's business-unit team (the fallback below).
+        if (string.Equals(context.ChildEntityLogicalName, ImportBatchEntity, StringComparison.OrdinalIgnoreCase))
+            return await ImportBatchRowOwnerAsync(ct).ConfigureAwait(false);
 
         // #2468: a DOCUMENT whose primary parent is a communication filed under nothing. Such a communication keeps its
         // creating identity (E1: the application user, or a root team) — a technical owner, never the family the document
@@ -3397,7 +3511,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                     Remember(column);
                 }
             }
-            else if (IsOwnershipParent(value.LogicalName) && !IsCitation(request.EntityLogicalName, column))
+            else if (IsOwnershipParent(value.LogicalName) && !IsCitation(request.EntityLogicalName, column, value.LogicalName))
             {
                 // 095a review K2: a citation column (it names a record, it files nothing) is never a parent, on a change as on the row read.
                 // #2091 round 4: re-binding the parent the column already holds moves nothing (a push from the parent it
@@ -4055,7 +4169,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         {
             if (value is EntityReference reference && reference.Id != Guid.Empty
                 && IsOwnershipParent(reference.LogicalName)
-                && !IsCitation(row.LogicalName, column))
+                && !IsCitation(row.LogicalName, column, reference.LogicalName))
             {
                 byColumn[column] = new RecordOwnershipParent(reference.LogicalName, reference.Id);
             }
@@ -5300,7 +5414,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private static List<RecordOwnershipParent> CollectParents(RecordOwnershipContext context)
     {
         var parents = new List<RecordOwnershipParent>();
-        if (context.HasTarget)
+        if (context.HasTarget && !CitesImportBatchOnly(context, context.TargetEntityLogicalName))
         {
             parents.Add(new RecordOwnershipParent(
                 ToTargetLogicalName(context.TargetEntityLogicalName!), context.TargetRecordId!.Value));
@@ -5308,7 +5422,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         foreach (var parent in context.Parents)
         {
-            if (!parent.IsSpecified || !IsOwnershipParent(parent.EntityLogicalName))
+            if (!parent.IsSpecified || !IsOwnershipParent(parent.EntityLogicalName)
+                || CitesImportBatchOnly(context, parent.EntityLogicalName))
                 continue;
 
             var normalized = parent with { EntityLogicalName = parent.EntityLogicalName.Trim().ToLowerInvariant() };
@@ -5318,6 +5433,17 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         return parents;
     }
+
+    /// <summary>
+    /// The table-level fence behind <see cref="IsCitation(string?, string?, string?)"/>: a question about a row of a named child
+    /// table that is not one of <see cref="OwnershipParents.MayBeFiledUnderImportBatch"/> never takes an import batch as a parent, however the question
+    /// was built (a writer's own parent list included). A question that names no child table (a content row of the batch,
+    /// <see cref="RecordOwnershipContext.ContentOf"/>) is unchanged.
+    /// </summary>
+    private static bool CitesImportBatchOnly(RecordOwnershipContext context, string? parentTable) =>
+        IsImportBatch(parentTable)
+        && !string.IsNullOrWhiteSpace(context.ChildEntityLogicalName)
+        && !MayBeFiledUnderImportBatch(context.ChildEntityLogicalName);
 
     /// <summary>One parent's ownership facts.</summary>
     private sealed record ParentFacts(
@@ -5381,6 +5507,17 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             }
 
             facts.Add(fact);
+        }
+
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 rulings 2026-12-08): an import batch is a parent whose ANSWER is the configured
+        // batch approver team, for every row filed under it (the approval Decision Record, the report StoredFile, the stage runs): one
+        // answer per parent. Secure-if-any over every parent still comes first; the batch itself (owned by the same approver team, task
+        // 048, owner D-ON-24) is never looked through to its own lookups, and the answer is no business unit's default team.
+        if (string.Equals(facts[0].Parent.EntityLogicalName, ImportBatchEntity, StringComparison.OrdinalIgnoreCase))
+        {
+            if (await SecureDecisionAsync(facts, context, committedReads, ct).ConfigureAwait(false) is { } secureOverBatch)
+                return secureOverBatch;
+            return await ImportBatchApproverTeamAsync(ct).ConfigureAwait(false);
         }
 
         // A content row of a parent that is not team-owned: the PARENT's own filing decides (task 146 verifier item 3).

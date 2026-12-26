@@ -211,6 +211,7 @@ public sealed class EligibleApproverResolverTests
         var services = new ServiceCollection();
         services.AddSingleton(w.Entities.Object);
         services.AddScoped(_ => w.Resolver());
+        services.AddSingleton(TestMigrationGuard.Native()); // data onboarding task 016: the job asks the guard for each approval's invoice
         return new EligibleApproverRefreshJob(
             services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             Options.Create(new EbillingOptions { Enabled = enabled }),

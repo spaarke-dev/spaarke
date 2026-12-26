@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
@@ -44,6 +45,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
     private readonly IActionResolver? _actionResolver;
     private readonly IActionRunner? _actionRunner;
     private readonly ILogger<AppOnlyAnalysisService> _logger;
+    private readonly MigrationGuard _migrationGuard;
 
     // FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): the one run-record writer. Optional so fixtures construct without it;
     // null means no run row (as before task 030).
@@ -88,6 +90,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         ITextExtractor textExtractor,
         ILogger<AppOnlyAnalysisService> logger,
         RecordContainerResolver containerResolver,
+        MigrationGuard migrationGuard,
         IActionResolver? actionResolver = null,
         IActionRunner? actionRunner = null,
         PlaybookRuns.PlaybookRunRecordStore? runRecordStore = null)
@@ -96,6 +99,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         _speFileOperations = speFileOperations;
         _textExtractor = textExtractor;
         _containerResolver = containerResolver ?? throw new ArgumentNullException(nameof(containerResolver));
+        _migrationGuard = migrationGuard ?? throw new ArgumentNullException(nameof(migrationGuard));
         _actionResolver = actionResolver;
         _actionRunner = actionRunner;
         _logger = logger;
@@ -176,6 +180,20 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             _logger.LogDebug(
                 "Document retrieved: Id={DocumentId}, Name={Name}, GraphDriveId={DriveId}, GraphItemId={ItemId}",
                 documentId, document.Name, document.GraphDriveId, document.GraphItemId);
+
+            // Data onboarding task 016 (FR-19, design §9.3): a migrated document of an unreleased batch, or one whose content
+            // was not migrated, is never profiled: no status write, no download, no AI call, no field write. Asked from the
+            // row just read, before any side effect; logged with ids and the reason code only.
+            var suppression = await _migrationGuard.GetContentSuppressionAsync(
+                new MigrationGuardRow(MigrationGuard.DocumentTable, document.ImportBatchId, ContentNotMigrated: document.ContentNotMigrated),
+                cancellationToken);
+            if (suppression.IsSuppressed)
+            {
+                _logger.LogInformation(
+                    "App-only document profile skipped for {DocumentId}: suppressed ({ReasonCode})",
+                    documentId, suppression.ReasonCode);
+                return AppOnlyDocumentAnalysisResult.Suppressed(documentId, suppression.ReasonCode!);
+            }
 
             // 2. Validate document has SPE file reference
             if (string.IsNullOrEmpty(document.GraphDriveId) || string.IsNullOrEmpty(document.GraphItemId))
@@ -503,5 +521,21 @@ public class AppOnlyDocumentAnalysisResult
             DocumentId = documentId,
             IsSuccess = false,
             ErrorMessage = errorMessage
+        };
+
+    /// <summary>
+    /// Data onboarding task 016: <c>MigrationGuard</c> suppressed the document, so nothing was done. Not a failure to retry:
+    /// <see cref="IsSuccess"/> is false (no profile exists) and <see cref="SuppressedReasonCode"/> carries the guard's code.
+    /// </summary>
+    public string? SuppressedReasonCode { get; init; }
+
+    /// <summary>The document was suppressed by <c>MigrationGuard</c> (<paramref name="reasonCode"/>); nothing was read from SPE or written.</summary>
+    public static AppOnlyDocumentAnalysisResult Suppressed(Guid documentId, string reasonCode)
+        => new()
+        {
+            DocumentId = documentId,
+            IsSuccess = false,
+            ErrorMessage = $"Suppressed by MigrationGuard ({reasonCode})",
+            SuppressedReasonCode = reasonCode,
         };
 }

@@ -77,6 +77,10 @@ public sealed class TypeOnlyRegardingPairCheck : IRowCheck
     /// <inheritdoc />
     public string Name => InvariantName;
 
+    /// <summary>What to do about half a pair, on every table: the pair is what a row is filed by, so it is completed, never dropped.</summary>
+    private const string CompleteThePair =
+        "complete the pair from the source record and do not drop it; a person decides when the source has only half.";
+
     /// <inheritdoc />
     public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
     {
@@ -93,17 +97,17 @@ public sealed class TypeOnlyRegardingPairCheck : IRowCheck
             RegardingPairShape.None or RegardingPairShape.Whole => CheckResult.Accept,
             RegardingPairShape.TypeOnly => CheckResult.Reject(TypeOnlyPairCode, typeColumn,
                 $"A {_table} names what kind of record it is regarding ('{typeColumn}') but not which one ('{idColumn}'); "
-                + "send both or neither."),
+                + CompleteThePair, isLasting: true),
             RegardingPairShape.IdOnly => CheckResult.Reject(IdOnlyPairCode, idColumn,
                 $"A {_table} names which record it is regarding ('{idColumn}') but not what kind ('{typeColumn}'); "
-                + "send both or neither."),
+                + CompleteThePair, isLasting: true),
             RegardingPairShape.Undecided => CheckResult.Reject(UndecidedCode, typeColumn,
                 $"A {_table} does not name its record type ('{typeColumn}') by its id alone, so which record type it is cannot be told; "
                 + "send the record type's id and no alternate key."),
             _ => CheckResult.Reject(UnusablePairCode, pair.FaultColumn,
                 pair.FaultColumn == idColumn
                     ? $"The regarding id ('{idColumn}') of a {_table} is not a record id."
-                    : $"The regarding type ('{typeColumn}') of a {_table} is not a reference to a record type."),
+                    : $"The regarding type ('{typeColumn}') of a {_table} is not a reference to a record type.", isLasting: true),
         };
     }
 }

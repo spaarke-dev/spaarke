@@ -51,7 +51,7 @@ public class RecordFamilyReaderCommunicationPrimaryTests
     }
 
     private Task<RecordFamilyRead> ReadAsync(string table, Guid id) =>
-        new RecordFamilyReader(_dv, _keys, NullLogger<RecordFamilyReader>.Instance)
+        new RecordFamilyReader(_dv, _keys, _dv.Columns, NullLogger<RecordFamilyReader>.Instance)
             .ReadAsync(Caller, FamilyKind.Filing, table, id, RecordFamilyDirection.Full, null, CancellationToken.None);
 
     private static RecordFamilyRecordRef? ParentOf(RecordFamilyRead read, Guid id) => read.Members.Single(m => m.Id == id).Parent;

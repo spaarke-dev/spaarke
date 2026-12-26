@@ -274,8 +274,13 @@ public class EventReadPathTests
         var doc = DocumentedColumns();
         var select = Regex.Match(url, @"\$select=([^&]+)").Groups[1].Value.Split(',');
         select.Should().NotBeEmpty();
-        select.Select(Column).Should().OnlyContain(c => doc.ContainsKey(c),
+        // sprk_importbatch is task 012's column (data onboarding task 016): not in the live-column doc until task 012 is applied,
+        // so the event reads select it only where a metadata probe finds it (TolerantLandingReadTests). Every other column is live.
+        select.Select(Column).Where(c => c != Spaarke.Dataverse.Onboarding.MigrationGuard.ImportBatchColumn).Should().OnlyContain(
+            c => doc.ContainsKey(c),
             "a column sprk_event does not have makes Dataverse answer 400 for the whole request");
+        select.Select(Column).Should().Contain(Spaarke.Dataverse.Onboarding.MigrationGuard.ImportBatchColumn,
+            "the full select carries the guard's batch column (left out per environment by the probe)");
 
         var expand = Regex.Match(url, @"\$expand=([A-Za-z_]+)\(").Groups[1].Value;
         expand.Should().Be(doc["sprk_eventtype_ref"], "the expand must use the case-sensitive navigation property");

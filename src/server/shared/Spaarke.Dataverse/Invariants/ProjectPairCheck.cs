@@ -35,6 +35,7 @@ public sealed class ProjectPairCheck : IRowCheck
         ArgumentNullException.ThrowIfNull(row);
         var handed = OwnerJudgment.AsHandedIn(row);
         var named = 0;
+        var supplied = 0;
         foreach (var column in new[] { RecordColumnSets.RegardingPairTypeColumn, RecordColumnSets.RegardingPairIdColumn })
         {
             if (!InheritedAccessPermissionJudgment.TryMerge(handed, column, out var value))
@@ -45,11 +46,13 @@ public sealed class ProjectPairCheck : IRowCheck
             }
 
             named += value is null ? 0 : 1;
+            supplied += InheritedAccessPermissionJudgment.Supplies(handed, column) ? 1 : 0;
         }
 
         return named == 2
             ? CheckResult.Reject(RefileCode, RecordColumnSets.RegardingPairIdColumn,
-                "A load writes a project filed under nothing. Load it without the regarding pair; the re-file pass files it afterwards.")
+                "A load writes a project filed under nothing. Load it without the regarding pair; the re-file pass files it afterwards.",
+                isLasting: supplied == 2) // a stored half can change
             : CheckResult.Accept;
     }
 }
