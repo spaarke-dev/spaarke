@@ -4,6 +4,7 @@ Every entry has a GitHub issue, and every issue has an entry here (project CLAUD
 
 | Date | Issue | Found in | What | Why deferred |
 |---|---|---|---|---|
+| 2026-12-26 | [#4704](https://github.com/spaarke-dev/spaarke/issues/4704) | 509 | US.PAT.FILING.RECEIPT, US.PAT.ISSUE.NOTIFICATION and US.PAT.OA.ADVISORY.MAILED are in the catalog without a signal map entry, so neither the map nor the interpreter can propose them. | Content work outside the task. |
 | 2026-12-22 | [#4436](https://github.com/spaarke-dev/spaarke/issues/4436) | 409c adversarial review | A forged Task source link reveals whether an `sprk_event` id exists on the close route: 422 `stamp_mismatch` for an absent row, 403 `source_action_not_writable` for one the caller cannot read. Pre-existing; fails closed; nothing written. | Not deferred after all: uac-r2 ruled it is fixed in 409c (PR #4437), by asking the caller check before the origin check. |
 | 2026-12-22 | [#4430](https://github.com/spaarke-dev/spaarke/issues/4430) | 306 | The reminder-set loader accepts two reminders with the same offset in one set; they collapse onto one delivery key. | Loader change, outside the table task. |
 | 2026-12-22 | [#4431](https://github.com/spaarke-dev/spaarke/issues/4431) | 306 | The reminder delivery log has no retention rule. | Not needed before the table is live. |
