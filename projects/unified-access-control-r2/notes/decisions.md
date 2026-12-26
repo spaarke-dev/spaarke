@@ -3449,3 +3449,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-25: rules PR 4707 (Action type passage in the subject and one attachment): AGREE 57c41cdb5c4c736ef5615dab822fcfd04f766936. The Email Interpreter's input uses the part name constants; a mail attached to a mail is not an attachment in this sense.
 - 2026-12-25: watch of dev build 102 ended clean (Release coordinator); two looks open: a Message to test users, a task from a sent HTML email.
 - 2026-12-25 (relayed by rules, owner "Keep and list it"): at a lapse a later renewal with a recorded payment or "Not payable" stays and is listed for a person. Final rule for 405ah.
+- 2026-12-25: IP branch MERGED to master 85c236d745e0cea9a93b94a21038045ab4a29327 (plain merge). Next dev build waits until `sprk_ipright.sprk_keychangebyid` and its audit are on DEV: dry run from IP, checked by uac-r2, owner's go here; no -Probe.
