@@ -129,6 +129,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | Deferred: it fails closed (nothing is created); the fix needs new interface surface beyond 017's scope |
 | **Owner task** | Follow-up (chat / AIR2-034 owner) |
 | **Failure** | `ValidateChat` is sync with no I/O, and only a metadata read tells an Owned table from an org-owned (RunAsUser) one, so `table_unsupported` comes after confirmation. Fix: an async pre-suspend hook on `IToolHandler` that reads `OwnershipType`, or a tool description that names the creatable tables |
+| **Status** | In Progress (2026-12-25): branch `work/fm-chat-unsupported-table`. The pre-confirm hook it needed exists since DI-181 (#3291); the create tool now uses it. |
 
 ## DI-012 — `rag/index-file` lets a client choose a document's search index
 
@@ -272,7 +273,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2652 |
 | **Class** | Follow-up; blocked on unified-access-control-r2 task 198 reaching master |
 | **Failure** | `DirectMessageRecipient.ReadParticipantsAsync` deliberately duplicates the participant rule of `IDirectThreadAccessService.GetParticipantSystemUserIdsAsync`: the thread typed Direct; the user owner plus systemuser shares carrying the Read bit; a strict read. Two readers can drift, and then the stamp and the grant path would disagree on who a message's participants are. Fix: once 198 is on master, call the shared reader and delete the duplicate, keeping the stamp's tests passing |
-| **Status** | Handed to unified-access-control-r2 (2026-12-10, its answer). Unblocked (uac-r2 task 198 is on master), but it is duplication, not a defect: the private reader already gates on Direct and reads the owner and Read shares strictly. #2652 stays open on uac-r2's side, with the Read-bit and principal-type equivalence check as its precondition. This project does not edit `DirectMessageRecipient` (call-only). 2026-12-25: this project wrote the change by mistake, without reading this entry: PR #4698, a draft. uac-r2 decides whether it is used, taken over or closed. |
+| **Status** | Handed to unified-access-control-r2 (2026-12-10, its answer). Unblocked (uac-r2 task 198 is on master), but it is duplication, not a defect: the private reader already gates on Direct and reads the owner and Read shares strictly. #2652 stays open on uac-r2's side, with the Read-bit and principal-type equivalence check as its precondition. This project does not edit `DirectMessageRecipient` (call-only). 2026-12-25: this project wrote the change by mistake, without reading this entry: PR #4698, a draft. uac-r2 chose to use it: AGREE at 3a2d93c7e9 as owner of the file; this project merges it when the checks are clean. |
 ## DI-026 — Check that no strict Direct pair thread is Record-Anchored before the Direct settings go live
 
 | Field | Value |
