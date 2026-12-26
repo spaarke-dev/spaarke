@@ -121,7 +121,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-26 ~18:10Z)
+## Open for the owner (survey of the sessions, 2026-12-26 ~19:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -131,6 +131,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 4. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3` (NEW 18:10Z): the owner said "Yes, build it" (16:13Z; the fix for the refused attachment save), and the turn was cancelled by hand at 16:49Z, in the middle, before it had sent uac-r2 its question on storage locations. Not nudged, because a person stopped it. Continue, or leave it stopped (recommend continue).
 5. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82` (NEW 18:10Z): second half of the deploy window test: the owner opens a test window from his own terminal, with the command in that session, and writes "open" there (recommend yes; empty test group, at most 20 minutes). First half passed: refused without a window.
 6. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca` (NEW 18:10Z): should a reply in an email-only conversation be linked to that conversation (#4734); it would then also be filed under the record, and be internal-only in a private conversation. Its other questions are answered; #4732 (reply box sends a Message) is being finished.
+   NEW 19:50Z: rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`, four decisions there: the two corrected US rules L540 and L793; the check seven days after the letter; the new rule replaces L91; the AI test repeated once, at most $0.60 (recommend yes to the last; the first three are the owner's legal and office choices). uac-r2: column codes and start of sealing (recommend yes)
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
@@ -144,6 +145,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
+19:50Z: one nudge each to messaging (#4732 all checks finished, clean at `4d2d512218`; merge under root section 6 if its conditions hold) and admin monitoring (tasks 002, 003, 012; no environment change). If either stops again for the same reason, it goes on the owner's list. All others work or wait for the owner.
 18:10Z: no nudge. Working: intake, rre-414 (#4733), IP, rules-engine, uac-r2, admin monitoring, data-onboarding (#4731 merged), provisioning, rre-408b (500b), messaging (#4732). Finished: daily triage, field-mapping, cleanup-rule. On master since the build SHA: #4727 (docs), #4729 `a3c96ea498` (rules-engine 503), #4731 `5c90ea8bb1` (data onboarding): for the build after next.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
