@@ -387,26 +387,41 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// #2485: the refusal <see cref="ValidateChat"/> cannot make without a read — a table the service does not create
     /// (<see cref="RecordTableRules.Find"/> has no rule for it) whose rows have an owner, so the create would take the owned path
     /// (<see cref="OwnedChildWrite.PathFor"/>) and be refused after the confirmation. Asked as the caller, in the words of that
-    /// refusal. A registered table, a per-user table and a communication or thread are answered without a read. A table that
-    /// cannot be read is no proof, so it keeps its dialog and the post-confirm check decides.
+    /// refusal. A registered table and a per-user table are answered without a read. A thread is refused only when it is filed
+    /// (unfiled, it keeps its creator and is created as the user), so its item is mapped first. A table or an item that cannot be
+    /// read is no proof, so it keeps its dialog and the post-confirm check decides.
     /// </remarks>
     public async ValueTask<ToolValidationResult> ValidateChatBeforeConfirmAsync(
         ChatInvocationContext context, AnalysisTool tool, CancellationToken cancellationToken)
     {
-        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out _, out _)
+        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out var item, out _)
             || RecordTableRules.Find(tablename) is not null
-            || OwnedChildWrite.PerUserTables.Contains(tablename)
-            || OwnedChildWrite.KeepsItsCreatorWhenUnfiled(tablename))
+            || OwnedChildWrite.PerUserTables.Contains(tablename))
         {
             return ToolValidationResult.Success();
         }
 
-        var metadata = await ChatToolMetadataReads.For(_dataverse, _requests)
-            .GetAsync(TableMetadataPath(tablename), cancellationToken).ConfigureAwait(false);
-        return metadata is { IsSuccess: true, Body: { } body } && OwnedChildWrite.HasRowOwner(GetString(body, "OwnershipType"))
-            ? ToolValidationResult.Failure(
-                RefusalText(RecordCreationRefusal.TableUnsupported(tablename), tablename, correlationId: string.Empty))
-            : ToolValidationResult.Success();
+        var metadata = ChatToolMetadataReads.For(_dataverse, _requests);
+        var table = await metadata.GetAsync(TableMetadataPath(tablename), cancellationToken).ConfigureAwait(false);
+        if (table is not { IsSuccess: true, Body: { } body }
+            || GetString(body, "OwnershipType") is not { } ownershipType
+            || !OwnedChildWrite.HasRowOwner(ownershipType))
+        {
+            return ToolValidationResult.Success();
+        }
+
+        if (OwnedChildWrite.KeepsItsCreatorWhenUnfiled(tablename))
+        {
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, tablename, item, cancellationToken).ConfigureAwait(false);
+            if (mapped.ValidationError is not null || mapped.ClientFailure is not null
+                || OwnedChildWrite.PathFor(tablename, mapped.Item!, ownershipType) != OwnedChildWrite.WritePath.Owned)
+            {
+                return ToolValidationResult.Success();
+            }
+        }
+
+        return ToolValidationResult.Failure(
+            RefusalText(RecordCreationRefusal.TableUnsupported(tablename), tablename, correlationId: string.Empty));
     }
 
     /// <summary>The one table-metadata read of this tool, before and after the confirmation.</summary>
