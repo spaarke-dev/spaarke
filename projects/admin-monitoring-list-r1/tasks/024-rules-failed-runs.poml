@@ -35,7 +35,7 @@
   </context>
   <constraints>
     <constraint source="FR-24">New alert code rules:run-failed (Warning) with AlertSubject.Reason. The call is made only where the run ends for good (the last delivery, or a fault that is not retried), not on a retry. The list of reason codes holds the engine's existing codes; an unknown code uses one general code.</constraint>
-    <constraint source="FR-24">The link opens a view of failed runs on sprk_processingjob. If no such view exists, the code has no link and the view is a follow-up, because the spec adds no view on that table.</constraint>
+    <constraint source="FR-24">The link opens a view of failed runs on sprk_processingjob. The view must select by the job type of rules runs, because other projects keep their own job types in the same table; a view without that filter does not count. If no such view exists, the code has no link and the view is a follow-up, because the spec adds no view on that table.</constraint>
     <constraint source="project">spaarke-rules-engine-r1 owns Services/Rules: agree on who makes the change before starting. The change to the handler is the one call.</constraint>
     <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
     <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
