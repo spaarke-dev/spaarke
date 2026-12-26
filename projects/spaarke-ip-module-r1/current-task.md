@@ -8,13 +8,13 @@
 | Field | Value |
 |-------|-------|
 | **Work branch** | `work/spaarke-ip-module-r1`: 69441114550e plus notes. rules-engine lands here too: **never rebase or force-push**; fetch, then `git merge --ff-only origin/work/spaarke-ip-module-r1`. The renewal switch is off by default. |
-| **Merge of master** | DONE up to e71cf61d31. Bringing the IP branch TO master needs the owner's go (asked 2026-12-25). |
+| **Merge of master** | DONE up to e71cf61d31. The IP branch goes TO master after build 102 (owner, 2026-12-25). |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
-| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The IP branch to master, deploys and live steps each need a go. |
+| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The IP branch to master: after build 102 (2026-12-25). Deploys and live steps each need a go. |
 
 ## In progress
 
-2. **To master: the candidate is 69441114550e37577882a587b45a32943a370c4f**, landed on the work branch 2026-12-25 (master e71cf61d31 in it; hand close S5 to S9 not in it; reinstatement answers "not available"). uac-r2 AGREE on eee0c46334, only PCF lock files and release-order.md since. Complete run 0 failures on eee0c46334 (one CRLF working-copy failure in Rules.Migration, 276 of 276 after restoring the file); 75 UI test files, 1,804 passed on the candidate; size 45.176 MB against 44.200. DEV has the preparatory builds (build 101). OPEN OWNER QUESTION: may it go to master, once uac-r2, field-mapping-r1 (difference from 3be5bbe089 and 22f6d28be7) and provisioning-r1 (seeder) agree on it. Then: branch of its own at the candidate, PR with release-order.md as text, CI green, tell provisioning-r1 and the Release coordinator, merge pinned to the head.
+2. **To master: PR #4702** (`ip-r1/to-master`, 073cbfbc7a, worktree `C:\wt\ipstagecheck`). **Owner, 2026-12-25: "After build 102".** The Release coordinator says when 102 is live on DEV. Then: merge master in, checks green, uac-r2 agrees on the final head, tell provisioning-r1 and the Release coordinator, merge pinned to the head, send the merge commit to rules-engine-r1, onboarding, field-mapping-r1 and the coordinator with the open DEV conditions. field-mapping-r1, provisioning-r1 and uac-r2 agreed on 69441114550e; uac-r2 reads the fix in 073cbfbc7a. That PR's commits after 69441114550e come back to this branch with the hand close. Details and later notes work: shared notes `ip-next-master-merge.md`.
 2a. **Hand close, S1 to S9, review fixes done**: `C:\wt\ipmerge`, `ip-r1/close-period-2a`, 074d9c505f (66a0f4e81e server, 074d9c505f client). Next: join with the combined head, complete run, uac-r2 pass 2a, land, head to rules-engine-r1. Not needed for master.
 2b. **Lapse design agreed** (draft 3 plus shared notes `lapse-design-draft-3-uac-r2-answer-2026-12-25.md` and `lapse-ip-answer-two-writes-2026-12-25.md`): slice A is ours after 2a: outcome "Not paid", closed reason, lapse record kind, readers, `LastPayableDateAsync` with its default; contract text to uac-r2 and rules-engine-r1 before code.
 
