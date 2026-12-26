@@ -1,3 +1,5 @@
+using Spaarke.Dataverse.Ip;
+
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>A right's filing date as the fact document gives it, and its <c>dates.filingBasis</c>: null when there is none.</summary>
@@ -14,17 +16,11 @@ internal readonly record struct IpFilingDate(DateOnly? Date, string? Basis);
 /// </remarks>
 internal static class IpFilingDateFact
 {
-    /// <summary>The filing type of a PCT application.</summary>
-    internal const string PctApplicationCode = "WO-PAT-PCT";
-
     /// <summary>The date equals the filing date of the recorded PCT application, compared at this read.</summary>
     internal const string BasisPctRecorded = "PCT_RECORDED";
 
     /// <summary>A person or an import stated the date, and no PCT application with a filing date is recorded. The application's read only.</summary>
     internal const string BasisEntered = "ENTERED";
-
-    /// <summary>Whether a route is one of the two a right enters from a PCT application.</summary>
-    internal static bool IsPctPhaseRoute(string? route) => route is "PCT_NATIONAL_PHASE" or "REGIONAL_PCT_PHASE";
 
     /// <summary>Judges <paramref name="right"/>'s filing date.</summary>
     /// <param name="right">The right.</param>
@@ -35,10 +31,10 @@ internal static class IpFilingDateFact
     internal static IpFilingDate Judge(IpFactRight right, IpFactFilingType? type, IpFactRight? parent, IpFactFilingType? parentType, bool asApplication)
     {
         ArgumentNullException.ThrowIfNull(right);
-        if (!IsPctPhaseRoute(IpFactCodes.Route(type?.Route)) || right.FilingDate is not { } filed)
+        if (!IpInternationalFilingDate.IsPhaseRoute(type?.Route) || right.FilingDate is not { } filed)
             return new(right.FilingDate, null);
 
-        if (parentType?.Code == PctApplicationCode && parent?.FilingDate is { } international)
+        if (parentType?.Code == IpInternationalFilingDate.PctApplicationCode && parent?.FilingDate is { } international)
             return filed == international ? new(filed, BasisPctRecorded) : default;
 
         // "Not loaded" is not "none recorded". The two are kept apart for the application only: a person's answer never shows a parent they can't read.

@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
@@ -29,6 +30,7 @@ public class IpFactSourceFilingDateTests
     private static readonly Instant Now = Instant.FromUtc(2026, 12, 13, 9, 0);
     private static readonly Guid Pct = Guid.Parse("a0610000-0000-4000-8000-000000000131");
     private static readonly Guid PctType = Guid.Parse("a0610000-0000-4000-8000-000000000132");
+    private static readonly Guid Child = Guid.Parse("a0610000-0000-4000-8000-000000000134");
     private const string RightSet = "sprk_iprights";
     private const string PctRelease = "ip-ref-pct.7";
     private const string OpenFiled = "2026-07-15";
@@ -96,7 +98,7 @@ public class IpFactSourceFilingDateTests
         (LinkDate(person), EarliestPriority(person)).Should().Be((null, "2024-06-01"), "this person can read the PCT application");
         foreach (var document in new[] { agrees, disagrees, person })
         {
-            document.GetRawText().Should().NotContain(Pct.ToString("D")).And.NotContain(PctType.ToString("D")).And.NotContain(IpFilingDateFact.PctApplicationCode);
+            document.GetRawText().Should().NotContain(Pct.ToString("D")).And.NotContain(PctType.ToString("D")).And.NotContain(IpInternationalFilingDate.PctApplicationCode);
             document.GetProperty("referenceRelease").GetString().Should().Be("ip-ref-test.1", "its filing type is no reference row of the document");
         }
 
@@ -151,6 +153,102 @@ public class IpFactSourceFilingDateTests
         LinkDate(read.Document!.Value).Should().Be(TargetFiled, "from that right's own row");
         probe.AppOnlyCalls.Count(c => c.RecordId == Pct).Should().Be(1, "the access question comes first, once");
         rowsAsked.Should().NotContain(Pct).And.Contain(IpFactsScenario.ReadableTarget);
+    }
+
+    /// <summary>
+    /// An ancestor, a child and the other end of a link: access is asked by id first, and the row of one the person can't read is not requested. Its own
+    /// read fails here, and the document is the one of a world without that row. The query that finds the children gives their ids only.
+    /// </summary>
+    [Theory]
+    [InlineData("ancestor")]
+    [InlineData("second ancestor")]
+    [InlineData("child")]
+    [InlineData("link end")]
+    public async Task AsAPerson_ARelatedRightTheyCantRead_IsNeverAskedFor_AndTheDocumentIsTheOneWithoutIt(string kind)
+    {
+        var second = Guid.Parse("a0610000-0000-4000-8000-000000000133");
+        void Related(IpFactsScenario s, bool present)
+        {
+            switch (kind)
+            {
+                case "ancestor":
+                    ParentOfOpen(OpenFiled)(s);
+                    break;
+                case "second ancestor":
+                    s.AddRight(second, IpFactsScenario.FamilyId, "2025-03-01");
+                    Parent(s, IpFactsScenario.Open, second);
+                    AddPct(s, OpenFiled);
+                    Parent(s, second);
+                    break;
+                case "child":
+                    AddPct(s, OpenFiled);
+                    Parent(s, Pct, IpFactsScenario.Open);
+                    break;
+                default:
+                    ParentOfTarget(TargetFiled)(s);
+                    s.World.Row("sprk_iprightlink", IpFactsScenario.ReadableLink)["sprk_torightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Pct);
+                    break;
+            }
+
+            if (!present)
+                s.World.Remove("sprk_ipright", Pct);
+        }
+
+        CallerRecordAccessProbeDouble Probe(IpFactsScenario s) => MayNotRead(s).AnswerAppOnly(IpFactsScenario.CallerSystemUser, RightSet, second, AccessRights.Read);
+        var scenario = Build(s => Related(s, present: true));
+        var rowsAsked = RightsAskedFor(scenario);
+        var childQueries = ChildQueries(scenario);
+        FaultOn(scenario, Pct);
+        var (source, probe) = SourceFor(scenario, Probe);
+
+        var read = await source.ReadAsync(IpFactsScenario.Open, Now, UserCaller());
+
+        read.Status.Should().Be(IpFactReadStatus.Found);
+        read.Document!.Value.GetRawText().Should().Be((await ReadAsync(s => Related(s, present: false), Probe, UserCaller())).GetRawText())
+            .And.NotContain(Pct.ToString("D"));
+        rowsAsked.Should().NotContain(Pct);
+        probe.AppOnlyCalls.Count(c => c.RecordId == Pct).Should().Be(1, "the access question comes first, once");
+        childQueries.Should().ContainSingle().Which.Should().Equal("sprk_iprightid");
+    }
+
+    /// <summary>What the application and a person who can read everything get from the related rights is the same as the rows say.</summary>
+    [Fact]
+    public async Task ReadableRelatedRights_AreInTheDocument_ForAPersonAsForTheApplication()
+    {
+        void Related(IpFactsScenario s)
+        {
+            ParentOfOpen(OpenFiled)(s);
+            var designation = Guid.NewGuid();
+            s.World.Add("sprk_ipfilingtype_ref", designation, ("sprk_code", "XX-TM-MAD"), ("sprk_route", InMemoryEntityWorld.Opt(659490008)), ("sprk_contentversion", "ip-ref-test.1"));
+            s.AddRight(Child, IpFactsScenario.FamilyId, "2026-09-01", ("sprk_filingtypeid", InMemoryEntityWorld.Ref("sprk_ipfilingtype_ref", designation)));
+            Parent(s, Child, IpFactsScenario.Open);
+        }
+
+        var person = await PersonAsync(Related, s => Reads(s).AnswerAppOnly(IpFactsScenario.CallerSystemUser, RightSet, Child, AccessRights.Read));
+        var application = await ApplicationAsync(Related);
+
+        person.GetRawText().Should().Be(application.GetRawText());
+        person.GetProperty("parentChain").GetArrayLength().Should().Be(1);
+        person.GetRawText().Should().Contain(Child.ToString("D")).And.Contain(IpFactsScenario.ReadableTarget.ToString("D"));
+    }
+
+    [Theory]
+    [InlineData("ancestor")]
+    [InlineData("child")]
+    public async Task AsAPerson_NoAnswerAboutARelatedRight_RefusesTheRead(string kind)
+    {
+        void Related(IpFactsScenario s)
+        {
+            AddPct(s, OpenFiled);
+            if (kind == "ancestor")
+                Parent(s, IpFactsScenario.Open);
+            else
+                Parent(s, Pct, IpFactsScenario.Open);
+        }
+
+        var (source, _) = SourceFor(Build(Related), s => Reads(s).AnswerAppOnly(IpFactsScenario.CallerSystemUser, RightSet, Pct, null));
+
+        (await source.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Forbidden);
     }
 
     /// <summary>No Read on the parent, and a parent whose row is not found, are one answer for a person: the document without a PCT application, never a fault.</summary>
@@ -231,7 +329,7 @@ public class IpFactSourceFilingDateTests
 
     private static void AddPct(IpFactsScenario s, string? filed)
     {
-        s.World.Add("sprk_ipfilingtype_ref", PctType, ("sprk_code", IpFilingDateFact.PctApplicationCode), ("sprk_route", InMemoryEntityWorld.Opt(659490001)),
+        s.World.Add("sprk_ipfilingtype_ref", PctType, ("sprk_code", IpInternationalFilingDate.PctApplicationCode), ("sprk_route", InMemoryEntityWorld.Opt(659490001)),
             ("sprk_filingkind", InMemoryEntityWorld.Opt(659490000)), ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)), ("sprk_contentversion", PctRelease));
         var row = s.AddRight(Pct, IpFactsScenario.OtherFamilyId, filed ?? OpenFiled, ("sprk_filingtypeid", InMemoryEntityWorld.Ref("sprk_ipfilingtype_ref", PctType)));
         if (filed is null)
@@ -283,6 +381,22 @@ public class IpFactSourceFilingDateTests
         scenario.World.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => Record(q, asked)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
         return asked;
+    }
+
+    /// <summary>The columns each query for the rights under a right asks for.</summary>
+    private static List<IReadOnlyList<string>> ChildQueries(IpFactsScenario scenario)
+    {
+        var queries = new List<IReadOnlyList<string>>();
+        scenario.World.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => RecordChildQuery(q, queries)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        return queries;
+    }
+
+    private static bool RecordChildQuery(QueryExpression query, List<IReadOnlyList<string>> queries)
+    {
+        if (query.EntityName == "sprk_ipright" && query.Criteria.Conditions.Any(c => c.AttributeName == "sprk_parentrightid"))
+            queries.Add([.. query.ColumnSet.Columns]);
+        return false;
     }
 
     /// <summary>Notes the ids a query asks for and never matches it: the world answers.</summary>

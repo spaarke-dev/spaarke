@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
@@ -247,8 +248,9 @@ internal sealed class IpFactSource : IIpFactSource
         // A user sees a related right (an ancestor, a child or designation, the other end of a link), in this family or another, only when
         // the person may read THAT right: reading the subject and its family says nothing about a sibling whose inherited share was removed.
         // One answer per right (the verdicts), the subject's own already established by the caller path. A background run shows everything.
+        // The question is asked by id, BEFORE the row is read: a row the person may not read is not requested, so nothing about it can fail
+        // or change their document.
         var verdicts = new Dictionary<Guid, bool> { [subject.Id] = true };
-        Task<bool> MayShowAsync(IpFactRight other) => MayShowIdAsync(other.Id);
         async Task<bool> MayShowIdAsync(Guid otherId)
         {
             if (userSystemUserId is not { } person)
@@ -262,6 +264,20 @@ internal sealed class IpFactSource : IIpFactSource
             return allowed;
         }
 
+        // The rows of the rights this reader may read, in the order asked.
+        async Task<List<Entity>> ReadableRowsAsync(IEnumerable<Guid> ids)
+        {
+            var readable = new List<Guid>();
+            foreach (var id in ids)
+            {
+                if (await MayShowIdAsync(id).ConfigureAwait(false))
+                    readable.Add(id);
+            }
+
+            var rows = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, readable, ct).ConfigureAwait(false)).ToDictionary(e => e.Id);
+            return readable.Where(rows.ContainsKey).Select(id => rows[id]).ToList();
+        }
+
         // A user must also be able to read the family (uac-r2 §1: every right and family the operation reads). One answer, fail closed.
         if (userSystemUserId is { } reader && subject.FamilyId is { } familyOfSubject
             && !await MayReadAsync(reader, FamilyEntitySet, familyOfSubject, ct).ConfigureAwait(false))
@@ -271,32 +287,27 @@ internal sealed class IpFactSource : IIpFactSource
 
         // The procedural ancestors, nearest first (the chain ends at a cycle or at the depth bound).
         var rights = new Dictionary<Guid, IpFactRight> { [subject.Id] = subject };
-        var shownChain = new HashSet<Guid> { subject.Id };
         IpFactRight? parent = null;
         var nextParent = subject.ParentId;
         for (var depth = 0; depth < 25 && nextParent is { } pid && !rights.ContainsKey(pid); depth++)
         {
+            if (!await MayShowIdAsync(pid).ConfigureAwait(false))
+                break; // the chain ends where the person cannot read: nothing of it, and nothing above it, is shown
             var row = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, [pid], ct).ConfigureAwait(false)).FirstOrDefault();
             if (row is null)
                 break;
             var ancestor = RightOf(row);
-            if (!await MayShowAsync(ancestor).ConfigureAwait(false))
-                break; // the chain ends where the person cannot read: nothing of it, and nothing above it, is shown
             rights[ancestor.Id] = ancestor;
-            shownChain.Add(ancestor.Id);
             parent ??= ancestor;
             nextParent = ancestor.ParentId;
         }
 
-        // Children (the designations of an international registration).
-        var childRows = await WhereAsync(RightTable, RightColumns, q => q.Criteria.AddCondition("sprk_parentrightid", ConditionOperator.Equal, rightId), ct)
-            .ConfigureAwait(false);
-        var children = new List<IpFactRight>();
-        foreach (var child in childRows.Select(RightOf))
-        {
-            if (await MayShowAsync(child).ConfigureAwait(false))
-                children.Add(child);
-        }
+        // Children (the designations of an international registration). For a person the query gives the ids only; the rows they may read come after.
+        var childRows = await WhereAsync(RightTable, userSystemUserId is null ? RightColumns : [RightIdColumn],
+            q => q.Criteria.AddCondition("sprk_parentrightid", ConditionOperator.Equal, rightId), ct).ConfigureAwait(false);
+        if (userSystemUserId is not null)
+            childRows = await ReadableRowsAsync(childRows.Select(c => c.Id)).ConfigureAwait(false);
+        var children = childRows.Select(RightOf).ToList();
 
         // Links: from the subject or its parent (the parent's own priority claims), and into the subject.
         var linkOwners = new List<Guid> { subject.Id };
@@ -313,21 +324,14 @@ internal sealed class IpFactSource : IIpFactSource
             }, ct).ConfigureAwait(false);
         var links = linkRows.Select(LinkOf).ToList();
 
-        // The other ends of the links.
+        // The other ends of the links: those this reader may read.
         var needed = links.SelectMany(l => new[] { l.FromRightId, l.ToRightId }).OfType<Guid>().Where(i => !rights.ContainsKey(i)).Distinct().ToList();
-        foreach (var row in await ByIdsAsync(RightTable, RightIdColumn, RightColumns, needed, ct).ConfigureAwait(false))
+        foreach (var row in await ReadableRowsAsync(needed).ConfigureAwait(false))
             rights[row.Id] = RightOf(row);
 
-        // A user sees a link only when they may read the right at the other end (each end asked once, whatever its family).
+        // A user sees a link only when the right at its other end was read for them (each end asked once, whatever its family).
         if (userSystemUserId is not null)
-        {
-            links = await VisibleLinksAsync(subject, links, rights, MayShowAsync).ConfigureAwait(false);
-
-            // A right loaded only as the end of a link that is not shown is not in the answer at all (the document reads `parent` from it).
-            var shownEnds = links.SelectMany(l => new[] { l.FromRightId, l.ToRightId }).OfType<Guid>().ToHashSet();
-            foreach (var hidden in rights.Keys.Where(k => !shownChain.Contains(k) && !shownEnds.Contains(k)).ToList())
-                rights.Remove(hidden);
-        }
+            links = links.Where(l => IsVisible(subject, l, rights)).ToList();
 
         // Reference rows.
         var allRights = rights.Values.Concat(children).ToList();
@@ -495,30 +499,15 @@ internal sealed class IpFactSource : IIpFactSource
     }
 
     /// <summary>
-    /// The links a user may see: a link is kept only when the person may read the right at its other end (in the subject's family or
-    /// another); an outside-target link (no right at the other end) is kept. A right that was not found is not shown.
+    /// Whether a user may see a link: only when the right at its other end (in the subject's family or another) is among
+    /// <paramref name="rights"/>, which hold what the person may read and was found; an outside-target link (no right at the other end) is kept.
     /// </summary>
-    private static async Task<List<IpFactLink>> VisibleLinksAsync(
-        IpFactRight subject, List<IpFactLink> links, Dictionary<Guid, IpFactRight> rights, Func<IpFactRight, Task<bool>> mayShow)
+    private static bool IsVisible(IpFactRight subject, IpFactLink link, Dictionary<Guid, IpFactRight> rights)
     {
-        var visible = new List<IpFactLink>();
-        foreach (var link in links)
-        {
-            // The end that is not the subject's: a link into the subject names its from-end; every other link here is the subject's or its
-            // parent's outgoing link and names its to-end (the parent's serve its priority date and are held to the same check).
-            var otherId = link.ToRightId == subject.Id ? link.FromRightId : link.ToRightId;
-            if (otherId is not { } other)
-            {
-                visible.Add(link);
-                continue;
-            }
-
-            // An end that was not found cannot be shown (a dangling link has no readable right): the same as a right the person cannot read.
-            if (rights.TryGetValue(other, out var row) && await mayShow(row).ConfigureAwait(false))
-                visible.Add(link);
-        }
-
-        return visible;
+        // The end that is not the subject's: a link into the subject names its from-end; every other link here is the subject's or its
+        // parent's outgoing link and names its to-end (the parent's serve its priority date and are held to the same check).
+        var otherId = link.ToRightId == subject.Id ? link.FromRightId : link.ToRightId;
+        return otherId is not { } other || rights.ContainsKey(other);
     }
 
     // ── Dataverse reads (as the application) ────────────────────────────────────────────────────
@@ -533,7 +522,7 @@ internal sealed class IpFactSource : IIpFactSource
         var ids = new List<Guid>();
         foreach (var id in rights.Values
                      .Where(r => r.FilingDate is not null && r.FilingTypeId is { } typeId
-                                 && IpFilingDateFact.IsPctPhaseRoute(IpFactCodes.Route(filingTypes.GetValueOrDefault(typeId)?.Route)))
+                                 && IpInternationalFilingDate.IsPhaseRoute(filingTypes.GetValueOrDefault(typeId)?.Route))
                      .Select(r => r.ParentId).OfType<Guid>().Where(id => !rights.ContainsKey(id)).Distinct().ToList())
         {
             if (await mayShow(id).ConfigureAwait(false))

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
 
@@ -16,7 +17,7 @@ public class IpFilingDateFactTests
 
     private static readonly IpFactFilingType NationalPhase = Type("US-PAT-NS", 659490002);
     private static readonly IpFactFilingType RegionalPhase = Type("EP-PAT-EPCT", 659490004);
-    private static readonly IpFactFilingType Pct = Type(IpFilingDateFact.PctApplicationCode, 659490001);
+    private static readonly IpFactFilingType Pct = Type(IpInternationalFilingDate.PctApplicationCode, 659490001);
     private static readonly IpFactFilingType Provisional = Type("US-PAT-PROV", 659490000);
     private static readonly Guid ParentId = Guid.NewGuid();
 

@@ -73,7 +73,7 @@ internal static class IpFactReadModel
         var links = LinksOf(world);
         var earliestPriority = world.LinksPending ? null : EarliestPriority(world, right.Id);
         var parent = right.ParentId is { } pid ? world.Rights.GetValueOrDefault(pid) : null;
-        var nationalPhase = IpFilingDateFact.IsPctPhaseRoute(route);
+        var nationalPhase = IpInternationalFilingDate.IsPhaseRoute(filingType?.Route);
         var filing = FilingDateOf(world, right);
 
         var doc = new JsonObject
