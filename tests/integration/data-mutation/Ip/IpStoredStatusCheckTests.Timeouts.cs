@@ -145,8 +145,8 @@ public partial class IpStoredStatusCheckTests
 
     [Theory]
     [InlineData(StageRoute, 19)]
-    [InlineData(KeyFieldRoute, 21)]
-    [InlineData(BaseDateRoute, 11)]
+    [InlineData(KeyFieldRoute, 23)]
+    [InlineData(BaseDateRoute, 12)]
     public async Task ACallThatTimesOut_IsARefusal_AndNothingIsWritten(string route, int calls)
     {
         var outcomes = await CancelledAtEachCall(route, byTheCaller: false);

@@ -1,0 +1,207 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1: the filing date of a right on a phase route through the typed base-date change. It is the one recorded on the right's PCT
+/// application; with none recorded, a day before the entry date. A person who can't open the parent changes no filing date, whatever the body
+/// says. The parent is read as the caller only (the application's mock is strict: any other read of it throws).
+/// </summary>
+public sealed partial class IpBaseDateChangeTests
+{
+    private const string FromPctText = "The filing date comes from the PCT application, which you can't open.";
+    private static readonly Guid PctRight = Guid.Parse("0b400000-0000-4000-8000-0000000000c1");
+    private static readonly Guid PctFilingType = Guid.Parse("0b400000-0000-4000-8000-0000000000c2");
+
+    private static string PctPath => $"sprk_iprights({PctRight:D})";
+
+    /// <summary>The right on a phase route (its Action runs from the entry date, 2025-01-10), under a PCT application with <paramref name="recorded"/>.</summary>
+    private void PhaseWorld(string? recorded = "2023-06-01", string? stored = "2023-06-01", long route = 659490002, bool parent = true)
+    {
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_route"] = route;
+        Code(NpeCode);
+        StoredRight["sprk_filingdate"] = stored;
+        StoredRight["sprk_nationalphaseentrydate"] = "2025-01-10";
+        StoredRight["_sprk_parentrightid_value"] = parent ? PctRight.ToString("D") : null;
+        _caller.Rows[PctPath] = new Dictionary<string, object?>
+        {
+            ["_sprk_filingtypeid_value"] = PctFilingType.ToString("D"),
+            ["_sprk_officeid_value"] = null,
+            ["sprk_filingdate"] = recorded,
+        };
+        _caller.Rows[$"sprk_ipfilingtype_refs({PctFilingType:D})"] = new Dictionary<string, object?> { ["sprk_code"] = "WO-PAT-PCT" };
+    }
+
+    private void NothingWritten()
+    {
+        _writes.Should().BeEmpty();
+        _committed.Should().BeEmpty();
+    }
+
+    private static string Text(ProblemHttpResult problem) => JsonSerializer.Serialize(problem.ProblemDetails);
+
+    [Theory]
+    [InlineData(659490002)]
+    [InlineData(659490004)]
+    public async Task Phase_TheRecordedDate_IsAdmitted_AndAnotherOneOrAClear_IsRefused(long route)
+    {
+        PhaseWorld(stored: null, route: route);
+        (await Change("""{"sprk_filingdate":"2023-06-01"}""")).Should().BeOfType<NoContent>();
+        Written()["sprk_filingdate"].Should().Be(new DateTime(2023, 6, 1, 0, 0, 0, DateTimeKind.Unspecified));
+        Written()[IpKeyChangePerson.Column].Should().Be(new EntityReference("systemuser", ActingUser), "a change of the date names who made it");
+        _writes.Clear();
+
+        foreach (var body in new[] { """{"sprk_filingdate":"2023-06-02"}""", """{"sprk_filingdate":null}""", """{"sprk_filingdate":"2025-01-10"}""" })
+        {
+            var problem = Problem(await Change(body), StatusCodes.Status400BadRequest, "ip_filing_date_not_pct");
+            problem.ProblemDetails.Detail.Should().Be("The filing date must be the filing date of the PCT application. Nothing was changed.");
+            Text(problem).Should().NotContain("2023-06-01").And.NotContain(PctRight.ToString("D"), "a refusal holds neither the date nor the record");
+        }
+
+        NothingWritten();
+    }
+
+    [Theory]
+    [InlineData("""{"sprk_filingdate":"2025-01-10"}""", "ip_filing_date_is_entry_date")]
+    [InlineData("""{"sprk_filingdate":"2025-01-11"}""", "ip_filing_date_after_entry")]
+    [InlineData("""{"sprk_filingdate":"2025-02-01","sprk_nationalphaseentrydate":"2025-02-01"}""", "ip_filing_date_is_entry_date")]
+    [InlineData("""{"sprk_filingdate":"2025-01-10","sprk_nationalphaseentrydate":"2025-02-01"}""", null)]
+    [InlineData("""{"sprk_filingdate":"2023-06-02"}""", null)]
+    [InlineData("""{"sprk_filingdate":null}""", null)]
+    public async Task Phase_WithNoneRecorded_ADateIsBeforeTheEntryDateAsItWillBe(string body, string? code)
+    {
+        foreach (var parent in new[] { true, false })
+        {
+            PhaseWorld(recorded: null, parent: parent);
+            _writes.Clear();
+
+            var result = await Change(body);
+
+            if (code is null)
+            {
+                result.Should().BeOfType<NoContent>();
+                Written().Should().ContainKey("sprk_filingdate");
+            }
+            else
+            {
+                Problem(result, StatusCodes.Status400BadRequest, code).ProblemDetails.Detail.Should().EndWith("Nothing was changed.").And.NotContain("2025");
+                NothingWritten();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Phase_AChangeOfTheEntryDateAlone_IsCheckedAgainstTheStoredFilingDate_UnlessThatIsTheRecordedOne()
+    {
+        PhaseWorld(recorded: null, stored: "2024-06-01");
+        Problem(await Change("""{"sprk_nationalphaseentrydate":"2024-06-01"}"""), StatusCodes.Status400BadRequest, "ip_filing_date_is_entry_date");
+        Problem(await Change("""{"sprk_nationalphaseentrydate":"2024-05-31"}"""), StatusCodes.Status400BadRequest, "ip_filing_date_after_entry");
+        NothingWritten();
+        (await Change("""{"sprk_nationalphaseentrydate":"2024-06-02"}""")).Should().BeOfType<NoContent>();
+
+        // The stored date is not the recorded one: the entry date is checked against what is stored.
+        PhaseWorld(recorded: "2023-06-01", stored: "2024-06-01");
+        Problem(await Change("""{"sprk_nationalphaseentrydate":"2024-05-31"}"""), StatusCodes.Status400BadRequest, "ip_filing_date_after_entry");
+
+        // It is the recorded one: never compared.
+        _writes.Clear();
+        PhaseWorld();
+        (await Change("""{"sprk_nationalphaseentrydate":"2023-05-31"}""")).Should().BeOfType<NoContent>();
+        Written().Should().NotContainKey("sprk_filingdate");
+    }
+
+    [Theory]
+    [InlineData("denied")]
+    [InlineData("missing")]
+    public async Task Phase_AParentTheCallerCantOpen_RefusesEveryBodyThatNamesTheFilingDate_WithTheSameAnswer(string how)
+    {
+        PhaseWorld();
+        (how == "denied" ? _caller.Denied : _caller.Missing).Add(PctPath);
+
+        var answers = new List<string>();
+        foreach (var body in new[]
+                 {
+                     """{"sprk_filingdate":"2023-06-01"}""", // the recorded, stored one
+                     """{"sprk_filingdate":"2023-06-02"}""",
+                     """{"sprk_filingdate":"2025-01-10"}""",
+                     """{"sprk_filingdate":null}""",
+                     """{"sprk_filingdate":"2023-06-01","sprk_nationalphaseentrydate":"2025-02-01"}""",
+                 })
+        {
+            var problem = Problem(await Change(body), StatusCodes.Status400BadRequest, "ip_filing_date_from_pct");
+            problem.ProblemDetails.Detail.Should().Be(FromPctText, "the whole text");
+            answers.Add(Text(problem));
+        }
+
+        answers.Distinct().Should().ContainSingle("the answer does not depend on the date");
+        answers[0].Should().NotContain(PctRight.ToString("D")).And.NotContain("2023");
+        NothingWritten();
+        _caller.Reads.Count(r => r.StartsWith(PctPath, StringComparison.Ordinal)).Should().Be(5, "the parent is asked as the caller, once for each change");
+
+        // The entry date is the right's own: it changes, checked against the stored filing date only.
+        (await Change("""{"sprk_nationalphaseentrydate":"2025-02-01"}""")).Should().BeOfType<NoContent>();
+        Problem(await Change("""{"sprk_nationalphaseentrydate":"2023-06-01"}"""), StatusCodes.Status400BadRequest, "ip_filing_date_is_entry_date");
+    }
+
+    [Theory]
+    [InlineData("parent")]
+    [InlineData("route")]
+    [InlineData("parent_type")]
+    public async Task Phase_AFaultedRead_IsCheckFailed_NeverTheRefusal(string which)
+    {
+        PhaseWorld();
+        _caller.Faulted.Add(which switch
+        {
+            "parent" => PctPath,
+            "route" => $"sprk_ipfilingtype_refs({FilingType:D})",
+            _ => $"sprk_ipfilingtype_refs({PctFilingType:D})",
+        });
+
+        foreach (var body in new[] { """{"sprk_filingdate":"2023-06-01"}""", """{"sprk_nationalphaseentrydate":"2025-02-01"}""" })
+            Problem(await Change(body), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        NothingWritten();
+    }
+
+    [Fact]
+    public async Task Phase_TheCallersWrite_IsAskedBeforeTheParent()
+    {
+        PhaseWorld();
+        _caller.Denied.Add(PctPath);
+        Rights(Spaarke.Dataverse.AccessRights.Read);
+
+        (await Change("""{"sprk_filingdate":"2023-06-01"}""")).Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        _caller.Reads.Should().NotContain(r => r.StartsWith(PctPath, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Phase_TheActionThatRunsFromTheEntryDate_IsUntouchedByTheFilingDate()
+    {
+        PhaseWorld(stored: null);
+        AddAction(IpCreatingTrigger.Created, code: NpeCode);
+
+        (await Change("""{"sprk_filingdate":"2023-06-01"}""")).Should().BeOfType<NoContent>();
+        ActionUntouched();
+        Written().Should().ContainKey("sprk_filingdate");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(659490000L)]
+    [InlineData(659490001L)]
+    public async Task ARightOnAnotherRoute_IsUnchanged_AndItsParentIsNotRead(long? route)
+    {
+        PhaseWorld();
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_route"] = route;
+        _caller.Denied.Add(PctPath);
+
+        (await Change("""{"sprk_filingdate":"2025-01-10"}""")).Should().BeOfType<NoContent>();
+        _caller.Reads.Should().NotContain(r => r.StartsWith(PctPath, StringComparison.Ordinal));
+    }
+}

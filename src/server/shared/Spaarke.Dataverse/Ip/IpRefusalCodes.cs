@@ -294,6 +294,30 @@ public static class IpRefusalCodes
     /// date the rules engine runs deadlines from. Nothing was written. 400.</summary>
     public const string BaseDateRequired = "ip_base_date_required";
 
+    // ── The filing date of a right on a phase route (IpInternationalFilingDate) ───────────────────────────────────────────
+
+    /// <summary>The filing date is cleared or is not the one recorded on the right's PCT application. Nothing was written. 400.</summary>
+    public const string FilingDateNotPct = "ip_filing_date_not_pct";
+
+    /// <summary>No filing date is recorded on a PCT application, and the filing date given is the national-phase entry date. Nothing was written. 400.</summary>
+    public const string FilingDateIsEntryDate = "ip_filing_date_is_entry_date";
+
+    /// <summary>No filing date is recorded on a PCT application, and the filing date given is after the national-phase entry date. Nothing was
+    /// written. 400.</summary>
+    public const string FilingDateAfterEntry = "ip_filing_date_after_entry";
+
+    /// <summary>A change of the filing date, the parent or the filing type of a right on a phase route, by a person who can't open its parent.
+    /// Nothing was written. 400.</summary>
+    public const string FilingDateFromPct = "ip_filing_date_from_pct";
+
+    /// <summary>A filing type change into or out of a phase route, on a right that holds a filing date, does not name the filing date. Nothing was
+    /// written. 400.</summary>
+    public const string FilingDateRequiredWithType = "ip_filing_date_required_with_type";
+
+    /// <summary>A filing type or parent change would change the filing date that the right's creating Action runs from. The filing date is changed
+    /// first, on its own route, which changes both. Nothing was written. 400.</summary>
+    public const string FilingDateHasAction = "ip_filing_date_has_action";
+
     /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned (or a first move into an active stage), or a create straight into an
     /// active stage, for a right with no filing type.
     /// The filing type's creating Action code decides which base date the move needs, so the right must name its filing type first

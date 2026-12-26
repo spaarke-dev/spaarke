@@ -1,0 +1,346 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1: the filing date of a right whose parent or filing type changes. On a phase route it is the one recorded on the PCT
+/// application, set in the same write; a filing type that enters or leaves the phase routes with none recorded asks the change to name it; a
+/// person who can't open the stored parent changes neither. The parents are read as the caller only (the application's mock is strict).
+/// </summary>
+public partial class IpKeyFieldChangeTests
+{
+    private const string FromPctText = "The filing date comes from the PCT application, which you can't open.";
+    private static readonly Guid PhaseType = Guid.Parse("a0260000-0000-4000-8000-0000000000c1");
+    private static readonly Guid PctType = Guid.Parse("a0260000-0000-4000-8000-0000000000c2");
+    private static readonly Guid PctOne = Guid.Parse("a0260000-0000-4000-8000-0000000000d1");
+    private static readonly Guid PctTwo = Guid.Parse("a0260000-0000-4000-8000-0000000000d2");
+    private const string FilingActionCode = "ASSET.FILING.RECORDED", EntryActionCode = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
+
+    private static string RightRow(Guid id) => $"sprk_iprights({id:D})";
+
+    private static string TypeRow(Guid id) => $"sprk_ipfilingtype_refs({id:D})";
+
+    /// <summary>Two PCT applications (recorded 2023-06-01 and 2023-07-01), a phase filing type, an ordinary one, and the right on one of the two.</summary>
+    private void PhaseWorld(bool onPhase, Guid? parent, string? filingDate, bool active = false, string? entryDate = "2025-01-10")
+    {
+        _caller.Rows[TypeRow(PhaseType)] = FilingTypeRow("TT-PAT-NP", requiredFacts: null);
+        _caller.Rows[TypeRow(PhaseType)]["sprk_parentrule"] = 659490001;
+        _caller.Rows[TypeRow(PhaseType)]["sprk_route"] = 659490002;
+        _caller.Rows[TypeRow(PhaseType)]["sprk_creatingactioncode"] = EntryActionCode;
+        _caller.Rows[TypeRow(FilingType)]["sprk_parentrule"] = 659490001;
+        _caller.Rows[TypeRow(FilingType)]["sprk_route"] = 659490000;
+        _caller.Rows[TypeRow(FilingType)]["sprk_creatingactioncode"] = FilingActionCode;
+        _caller.Rows[TypeRow(PctType)] = FilingTypeRow("WO-PAT-PCT", requiredFacts: null);
+        foreach (var (pct, date) in new[] { (PctOne, "2023-06-01"), (PctTwo, "2023-07-01") })
+        {
+            _caller.Rows[RightRow(pct)] = new Dictionary<string, object?>
+            {
+                ["_sprk_filingtypeid_value"] = PctType.ToString("D"),
+                ["_sprk_officeid_value"] = Office.ToString("D"),
+                ["sprk_filingdate"] = date,
+            };
+        }
+
+        var lifecycle = active ? 659490001 : 659490000;
+        StoredRightRow["_sprk_stageid_value"] = Stage.ToString("D");
+        StoredRightRow["sprk_lifecycle"] = lifecycle;
+        _caller.Rows[$"sprk_ipstage_refs({Stage:D})"]["sprk_lifecycle"] = lifecycle;
+        StoredRightRow["_sprk_filingtypeid_value"] = (onPhase ? PhaseType : FilingType).ToString("D");
+        StoredRightRow["_sprk_parentrightid_value"] = parent?.ToString("D");
+        StoredRightRow["sprk_filingdate"] = filingDate;
+        StoredRightRow["sprk_nationalphaseentrydate"] = entryDate;
+        ActionsHeld();
+    }
+
+    /// <summary>The right's creating Actions, by trigger and code, as the application reads them at their two ids.</summary>
+    private void ActionsHeld(params (IpCreatingTrigger Trigger, string? Code)[] held) =>
+        _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) =>
+            {
+                var asked = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_eventid").Values.Single();
+                return new EntityCollection(held.Where(h => IpCreatingActionWriter.ActionIdOf(RightId, h.Trigger) == asked)
+                    .Select(h => new Entity("sprk_event", asked) { ["sprk_eventtypecode"] = h.Code }).ToList());
+            });
+
+    private static Dictionary<string, object?> Body(params (string Column, object? Value)[] fields) => fields.ToDictionary(f => f.Column, f => f.Value);
+
+    private static (string, object?) Type(Guid id) => ("sprk_filingtypeid", id.ToString("D"));
+
+    private static (string, object?) Parent(Guid? id) => ("sprk_parentrightid", id?.ToString("D"));
+
+    private static (string, object?) Filed(string? date) => ("sprk_filingdate", date);
+
+    /// <summary>The one write's filing date: its text, <c>"null"</c> for a clear, or <c>"kept"</c> when the write does not name it.</summary>
+    private string WrittenFilingDate()
+    {
+        var (_, json, version) = _caller.Patches.Should().ContainSingle().Subject;
+        version.Should().Be(Version);
+        using var written = JsonDocument.Parse(json);
+        return written.RootElement.TryGetProperty("sprk_filingdate", out var date)
+            ? date.ValueKind == JsonValueKind.Null ? "null" : date.GetString()!
+            : "kept";
+    }
+
+    private ProblemHttpResult Refused(IResult result, string code, int status = StatusCodes.Status400BadRequest)
+    {
+        var problem = Problem(result, status, code);
+        _caller.Patches.Should().BeEmpty();
+        var all = JsonSerializer.Serialize(problem.ProblemDetails);
+        foreach (var held in new[] { "2023-", PctOne.ToString("D"), PctTwo.ToString("D") })
+            all.Should().NotContain(held, "a refusal holds neither the date nor the record");
+        return problem;
+    }
+
+    // ── The recorded date is set in the same write ──────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Phase_AnotherParent_SetsItsRecordedDate_InTheSameWrite(bool active)
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01", active);
+
+        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2023-07-01");
+        _caller.Patches[0].Json.Should().Contain("sprk_ParentRightId@odata.bind").And.NotContain(IpKeyChangePerson.Column, "the write is the caller's own");
+    }
+
+    [Fact]
+    public async Task Phase_AFilingTypeThatEntersAPhaseRoute_SetsTheRecordedDate_WithoutBeingAsked()
+    {
+        PhaseWorld(onPhase: false, PctOne, "2025-01-10", active: true);
+
+        (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2023-06-01");
+    }
+
+    [Fact]
+    public async Task Phase_TheRecordedDateNamedOrStored_IsKept_AndAnotherOrAClearIsRefused()
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        Refused(await Change(Body(Parent(PctTwo), Filed("2023-06-01"))), "ip_filing_date_not_pct")
+            .ProblemDetails.Detail.Should().Be("The filing date must be the filing date of the PCT application. Nothing was changed.");
+        Refused(await Change(Body(Parent(PctTwo), Filed(null))), "ip_filing_date_not_pct");
+
+        (await Change(Body(Parent(PctTwo), Filed("2023-07-01")))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2023-07-01");
+
+        _caller.Patches.Clear();
+        PhaseWorld(onPhase: false, PctOne, "2023-06-01");
+        (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("kept", "it is the recorded one already");
+    }
+
+    // ── Into and out of the phase routes with none recorded ─────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Phase_AFilingTypeThatEntersOrLeaves_WithNoneRecorded_NamesTheFilingDate(bool leaves, bool active)
+    {
+        PhaseWorld(onPhase: leaves, leaves ? PctOne : null, "2023-06-01", active);
+        var next = Type(leaves ? FilingType : PhaseType);
+
+        Refused(await Change(Body(next)), "ip_filing_date_required_with_type")
+            .ProblemDetails.Detail.Should().Be("Give the filing date for the new filing type.");
+
+        (await Change(Body(next, Filed("2024-03-01")))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2024-03-01");
+
+        _caller.Patches.Clear();
+        (await Change(Body(next, Filed("2023-06-01")))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("kept", "the person says the stored date is right");
+
+        _caller.Patches.Clear();
+        var cleared = await Change(Body(next, Filed(null)));
+        if (leaves && active)
+        {
+            Refused(cleared, IpErrorCodes.BaseDateRequired).ProblemDetails.Detail.Should().StartWith("Set the filing date before changing the filing type");
+        }
+        else
+        {
+            cleared.Should().BeOfType<NoContent>();
+            WrittenFilingDate().Should().Be("null");
+        }
+    }
+
+    [Theory]
+    [InlineData("2025-01-10", "ip_filing_date_is_entry_date")]
+    [InlineData("2025-01-11", "ip_filing_date_after_entry")]
+    public async Task Phase_TheNamedDate_WithNoneRecorded_IsBeforeTheEntryDate(string named, string code)
+    {
+        PhaseWorld(onPhase: false, parent: null, "2025-01-10");
+        Refused(await Change(Body(Type(PhaseType), Filed(named))), code);
+
+        // The stored date is judged the same way when the change removes the recorded one.
+        PhaseWorld(onPhase: true, PctOne, named);
+        Refused(await Change(Body(Parent(null))), code);
+        (await Change(Body(Parent(null), Filed("2025-01-09")))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2025-01-09");
+    }
+
+    [Fact]
+    public async Task Phase_AMoveWithNoStoredFilingDate_IsNotAskedForOne()
+    {
+        PhaseWorld(onPhase: true, PctOne, filingDate: null);
+        (await Change(Body(Type(FilingType)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("kept");
+    }
+
+    // ── A person who can't open the stored parent ───────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("denied")]
+    [InlineData("missing")]
+    public async Task Phase_AStoredParentTheCallerCantOpen_RefusesAnotherParentOrType_WithTheSameAnswer_BeforeTheOtherChecks(string how)
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        (how == "denied" ? _caller.Denied : _caller.Missing).Add(RightRow(PctOne));
+
+        var answers = new List<string>();
+        foreach (var body in new[]
+                 {
+                     Body(Parent(PctTwo)), Body(Parent(null)), Body(Type(FilingType)),
+                     Body(Type(FilingType), Filed("2023-06-01")), Body(Type(FilingType), Filed("2023-06-02")), Body(Type(FilingType), Filed(null)),
+                     Body(Type(MissingFilingType)), // another check would refuse this one
+                 })
+        {
+            var problem = Refused(await Change(body), "ip_filing_date_from_pct");
+            problem.ProblemDetails.Detail.Should().Be(FromPctText, "the whole text");
+            answers.Add(JsonSerializer.Serialize(problem.ProblemDetails));
+        }
+
+        answers.Distinct().Should().ContainSingle();
+
+        // A change that gives neither another value runs none of this.
+        _caller.Reads.Clear();
+        (await Change(Body(("sprk_register", "X"), Parent(PctOne), Type(PhaseType)))).Should().BeOfType<ProblemHttpResult>()
+            .Which.ProblemDetails.Extensions["errorCode"].Should().NotBe("ip_filing_date_from_pct", "the classification reads the parent on every change, as before");
+    }
+
+    [Fact]
+    public async Task Phase_AStoredParentTheCallerCantOpen_OfAnOrdinaryRight_MayBeReplaced_AndKeepsTheClassificationsRefusalOnAPhaseRoute()
+    {
+        PhaseWorld(onPhase: false, PctOne, "2024-06-01");
+        _caller.Denied.Add(RightRow(PctOne));
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", PctOne, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_ipright", PctOne));
+
+        var entering = (await Change(Body(Type(PhaseType), Filed("2023-06-01")))).Should().BeOfType<ProblemHttpResult>().Subject;
+        entering.ProblemDetails.Extensions["errorCode"].Should().NotBe("ip_filing_date_from_pct", "the classification reads the parent first");
+        _caller.Patches.Should().BeEmpty();
+
+        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("kept");
+    }
+
+    [Theory]
+    [InlineData("stored_parent")]
+    [InlineData("stored_type")]
+    [InlineData("parent_type")]
+    public async Task Phase_AFaultedRead_IsCheckFailed_NeverTheRefusal(string which)
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        _caller.Faulted.Add(which switch
+        {
+            "stored_parent" => RightRow(PctOne),
+            "stored_type" => TypeRow(PhaseType),
+            _ => TypeRow(PctType),
+        });
+
+        Refused(await Change(Body(Type(FilingType), Filed("2023-06-01"))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    // ── The body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheFilingDate_IsTakenOnlyBesideAFilingTypeOrParentChange()
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+
+        foreach (var body in new[]
+                 {
+                     Body(Filed("2023-06-01")),
+                     Body(Filed("2023-06-01"), ("sprk_register", "X")),
+                     Body(Type(FilingType), Filed("01/06/2023")),
+                     Body(Type(FilingType), Filed("1752-12-31")),
+                     Body(Type(FilingType), Filed("2023-06-01"), ("SPRK_FILINGDATE", null)),
+                     Body(Type(FilingType), ("sprk_nationalphaseentrydate", "2025-01-10")),
+                 })
+        {
+            Problem(await Change(body), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
+        }
+
+        _caller.Reads.Should().BeEmpty("decided on the shape");
+
+        // Beside the type or parent the right already holds: nothing it goes with changes.
+        Problem(await Change(Body(Type(PhaseType), Parent(PctOne), Filed("2023-06-02"))), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnotherParentOfAnActiveOrdinaryRight_MayNameTheFilingDate_ButNotClearIt()
+    {
+        PhaseWorld(onPhase: false, PctOne, "2024-06-01", active: true);
+
+        Refused(await Change(Body(Parent(PctTwo), Filed(null))), IpErrorCodes.BaseDateRequired)
+            .ProblemDetails.Detail.Should().Be("The filing date is required while the right is in an active stage, so it cannot be cleared. Nothing was changed.");
+        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("kept", "an ordinary right's filing date is its own");
+        _caller.Patches.Clear();
+        (await Change(Body(Parent(PctTwo), Filed("2024-06-02")))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2024-06-02");
+    }
+
+    // ── The creating Action ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(IpCreatingTrigger.Created, FilingActionCode, true)]
+    [InlineData(IpCreatingTrigger.Confirmed, FilingActionCode, true)]
+    [InlineData(IpCreatingTrigger.Confirmed, "SOMETHING.ELSE", true)]
+    [InlineData(IpCreatingTrigger.Created, null, true)]
+    [InlineData(IpCreatingTrigger.Created, EntryActionCode, false)]
+    internal async Task AnActionThatRunsFromTheFilingDate_RefusesAnotherOneHere(IpCreatingTrigger trigger, string? code, bool refused)
+    {
+        PhaseWorld(onPhase: false, PctOne, "2025-01-10", active: true);
+        ActionsHeld((trigger, code));
+
+        var result = await Change(Body(Type(PhaseType)));
+
+        if (refused)
+        {
+            Refused(result, "ip_filing_date_has_action").ProblemDetails.Detail.Should().Be(
+                "The right has an Action that runs from the filing date. Change the filing date on its own, in a separate change. Nothing was changed.");
+            // With the filing date changed first, on its own route, the type follows.
+            StoredRightRow["sprk_filingdate"] = "2023-06-01";
+            (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
+            WrittenFilingDate().Should().Be("kept");
+        }
+        else
+        {
+            result.Should().BeOfType<NoContent>();
+            WrittenFilingDate().Should().Be("2023-06-01");
+        }
+    }
+
+    [Fact]
+    public async Task TheActionsRead_ThatFaults_IsCheckFailed()
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+}

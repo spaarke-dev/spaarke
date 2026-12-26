@@ -1,21 +1,192 @@
+using System.Globalization;
+
 namespace Spaarke.Dataverse.Ip;
 
+/// <summary>What a write knows of the procedural parent of a right on a phase route.</summary>
+public enum IpPctParentState
+{
+    /// <summary>The right names no parent.</summary>
+    None,
+
+    /// <summary>The parent, its filing type or its filing date could not be read. Never "none recorded".</summary>
+    Unreadable,
+
+    /// <summary>The parent was read.</summary>
+    Read,
+}
+
+/// <summary>The parent as the filing date rule reads it: its filing type's code and its filing date.</summary>
+public sealed record IpPctParent
+{
+    private IpPctParent(IpPctParentState state, string? filingTypeCode = null, DateOnly? filingDate = null)
+    {
+        State = state;
+        FilingTypeCode = filingTypeCode;
+        FilingDate = filingDate;
+    }
+
+    /// <summary>The right names no parent.</summary>
+    public static IpPctParent None { get; } = new(IpPctParentState.None);
+
+    /// <summary>The parent could not be read.</summary>
+    public static IpPctParent Unreadable { get; } = new(IpPctParentState.Unreadable);
+
+    /// <summary>A parent that was read.</summary>
+    public static IpPctParent Of(string? filingTypeCode, DateOnly? filingDate) => new(IpPctParentState.Read, filingTypeCode, filingDate);
+
+    /// <summary>What is known of the parent.</summary>
+    public IpPctParentState State { get; }
+
+    /// <summary>The parent's filing type's code.</summary>
+    public string? FilingTypeCode { get; }
+
+    /// <summary>The parent's filing date.</summary>
+    public DateOnly? FilingDate { get; }
+
+    /// <summary>The recorded international filing date: the parent's filing date when the parent is a PCT application; otherwise <c>null</c>.</summary>
+    public DateOnly? RecordedDate =>
+        string.Equals(FilingTypeCode, IpInternationalFilingDate.PctApplicationCode, StringComparison.Ordinal) ? FilingDate : null;
+}
+
+/// <summary>What the filing date rule came to.</summary>
+public enum IpFilingDateDecisionKind
+{
+    /// <summary>The filing date stays as the row gives it.</summary>
+    Admit,
+
+    /// <summary>The filing date becomes <see cref="IpFilingDateDecision.Date"/>.</summary>
+    Set,
+
+    /// <summary>The write is refused with <see cref="IpFilingDateDecision.Code"/>.</summary>
+    Refuse,
+
+    /// <summary>The parent could not be read: the writer's own rule applies.</summary>
+    ParentUnreadable,
+}
+
+/// <summary>The decision: the date to set, or the refusal's code (<see cref="IpRefusalCodes"/>).</summary>
+public sealed record IpFilingDateDecision(IpFilingDateDecisionKind Kind, DateOnly? Date = null, string? Code = null)
+{
+    /// <summary>Admitted as given.</summary>
+    public static IpFilingDateDecision Admit { get; } = new(IpFilingDateDecisionKind.Admit);
+
+    /// <summary>The parent could not be read.</summary>
+    public static IpFilingDateDecision ParentUnreadable { get; } = new(IpFilingDateDecisionKind.ParentUnreadable);
+
+    /// <summary>The date to set.</summary>
+    public static IpFilingDateDecision Set(DateOnly date) => new(IpFilingDateDecisionKind.Set, Date: date);
+
+    /// <summary>The refusal.</summary>
+    public static IpFilingDateDecision Refuse(string code) => new(IpFilingDateDecisionKind.Refuse, Code: code);
+}
+
 /// <summary>
-/// spaarke-ip-module-r1 (owner, 2026-12-26; fact contract 1.11.0): the filing date of a right that came through the PCT is the filing date of its PCT
-/// application, the international filing date. Which rights those are, in one place.
+/// spaarke-ip-module-r1: the filing date of a right on one of the two phase routes (national, regional) is the filing date of its PCT
+/// application (its procedural parent, <see cref="PctApplicationCode"/>). The ONE decision (<see cref="Decide"/>) every writer of
+/// <c>sprk_filingdate</c> asks: the BFF's create, base-date change and key-field change (<c>IpInternationalFilingDateRule</c>), and the import
+/// (<see cref="IpInternationalFilingDateDerivation"/>, <see cref="IpInternationalFilingDateCheck"/>). Pure: it reads nothing.
 /// </summary>
-/// <remarks>ADR-010: a static class; no DI registration.</remarks>
+/// <remarks>
+/// <para><b>The recorded date</b> is the PCT application's own filing date. A write that gives none gets it; the same date is admitted; another
+/// date, or a clear, is refused. It is never compared with the entry date.</para>
+/// <para><b>None recorded.</b> A date is a person's or an import's, and must be before the entry date. No date is admitted without one.</para>
+/// <para><b>Not read is not "none recorded"</b> (<see cref="IpPctParentState.Unreadable"/>): each writer has its own answer.</para>
+/// <para><b>Limit.</b> The PCT application is read before the right is written, and the two are not one transaction. A PCT application whose date
+/// changes in between is found by the comparison that follows a changed PCT date, not here.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpBaseDateMap"/> says which date a right needs, and
+/// <c>IpFilingDateFact</c> judges a stored date for the fact document. (2) Extension: neither decides what a write sets, and the import cannot call
+/// a BFF type. (3) Cost of doing nothing: a right entered from the PCT keeps no filing date, or one that is not the international one.</para>
+/// </remarks>
 public static class IpInternationalFilingDate
 {
-    /// <summary>The filing type of a PCT application.</summary>
+    /// <summary>The filing type code of a PCT application.</summary>
     public const string PctApplicationCode = "WO-PAT-PCT";
 
-    /// <summary>The route of a national phase of a PCT application (<c>sprk_ipfilingtype_ref.sprk_route</c>).</summary>
+    /// <summary>Filing type route: national phase of a PCT application.</summary>
     public const long NationalPhaseRoute = 659490002;
 
-    /// <summary>The route of a regional phase of a PCT application (<c>sprk_ipfilingtype_ref.sprk_route</c>).</summary>
+    /// <summary>Filing type route: regional phase of a PCT application.</summary>
     public const long RegionalPhaseRoute = 659490004;
 
-    /// <summary>Whether a filing type's route is one of the two a right enters from a PCT application.</summary>
+    /// <summary>Whether a filing type's route enters a phase of a PCT application.</summary>
     public static bool IsPhaseRoute(long? route) => route is NationalPhaseRoute or RegionalPhaseRoute;
+
+    /// <summary>
+    /// The decision on a right as it will be written.
+    /// </summary>
+    /// <param name="phaseRight">Whether its filing type's route is a phase route (<see cref="IsPhaseRoute"/>).</param>
+    /// <param name="parent">Its procedural parent as it will be.</param>
+    /// <param name="namesFilingDate">Whether the request names the filing date. A create that gives an empty one does not; an update that clears it does.</param>
+    /// <param name="filingDate">Its filing date as it will be.</param>
+    /// <param name="entryDate">Its national phase entry date as it will be.</param>
+    public static IpFilingDateDecision Decide(
+        bool phaseRight, IpPctParent parent, bool namesFilingDate, DateOnly? filingDate, DateOnly? entryDate)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        if (!phaseRight)
+            return IpFilingDateDecision.Admit;
+        if (parent.State == IpPctParentState.Unreadable)
+            return IpFilingDateDecision.ParentUnreadable;
+
+        if (parent.RecordedDate is { } recorded)
+        {
+            if (filingDate == recorded)
+                return IpFilingDateDecision.Admit;
+            return namesFilingDate ? IpFilingDateDecision.Refuse(IpRefusalCodes.FilingDateNotPct) : IpFilingDateDecision.Set(recorded);
+        }
+
+        return AgainstEntry(filingDate, entryDate);
+    }
+
+    /// <summary>A filing date that is not the recorded one, against the entry date: it must be before it. Either one empty is admitted.</summary>
+    public static IpFilingDateDecision AgainstEntry(DateOnly? filingDate, DateOnly? entryDate)
+    {
+        if (filingDate is not { } filed || entryDate is not { } entered || filed < entered)
+            return IpFilingDateDecision.Admit;
+        return IpFilingDateDecision.Refuse(filed == entered ? IpRefusalCodes.FilingDateIsEntryDate : IpRefusalCodes.FilingDateAfterEntry);
+    }
+
+    /// <summary>The words of a refusal <see cref="Decide"/> gives. They name dates, never a value of one.</summary>
+    public static string Detail(string code) => code switch
+    {
+        IpRefusalCodes.FilingDateNotPct => "The filing date must be the filing date of the PCT application.",
+        IpRefusalCodes.FilingDateIsEntryDate =>
+            "The filing date is the same day as the national-phase entry date. Give the filing date of the PCT application.",
+        IpRefusalCodes.FilingDateAfterEntry =>
+            "The filing date is after the national-phase entry date. Give the filing date of the PCT application.",
+        _ => throw new ArgumentOutOfRangeException(nameof(code), code, "Not a refusal of this rule."),
+    };
+
+    /// <summary>
+    /// A date column's value as a row or a reader holds it: a <see cref="DateTime"/> (its own year, month and day, never converted), a
+    /// <see cref="DateOnly"/>, or text as the Web API answers it (<c>yyyy-MM-dd</c>, a time after it ignored). Null and blank text are "no date".
+    /// </summary>
+    /// <returns><c>false</c> for any other value: what it holds is not known, which is never "no date".</returns>
+    public static bool TryReadDate(object? value, out DateOnly? date)
+    {
+        date = null;
+        switch (value)
+        {
+            case null:
+                return true;
+            case DateOnly day:
+                date = day;
+                return true;
+            case DateTime moment:
+                date = DateOnly.FromDateTime(moment);
+                return true;
+            case string text:
+                var trimmed = text.Trim();
+                if (trimmed.Length == 0)
+                    return true;
+                if (trimmed.Length > 10 && trimmed[10] == 'T')
+                    trimmed = trimmed[..10];
+                if (!DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                    return false;
+                date = parsed;
+                return true;
+            default:
+                return false;
+        }
+    }
 }

@@ -132,6 +132,10 @@ public class IpCreatingActionWriterGuardTests
         "System.Guid", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange/StoredRow", BaseDateChange + "/Change",
         "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Entities, Logger, "System.String", Ct);
 
+    /// <summary>The key-field change's question whether the right has an Action that runs from the filing date. It writes no Action: it refuses the change.</summary>
+    internal static readonly MemberSig KeyFieldChangeAsksActions = Sig("Sprk.Bff.Api.Services.Ip.IpKeyFieldChange", "FilingDateActionRefusalAsync",
+        "System.Guid", Entities, Logger, "System.String", Ct);
+
     /// <summary>The one caller of <see cref="BaseDateUpdate"/>.</summary>
     internal static readonly IReadOnlySet<MemberSig> BaseDateUpdateCallers = new HashSet<MemberSig> { BaseDateChangeApply };
 
@@ -139,10 +143,11 @@ public class IpCreatingActionWriterGuardTests
     internal static readonly MemberSig IsActionOfRight = Sig(Writer, "IsActionOfRight", "System.Guid", "System.Guid");
 
     /// <summary>
-    /// The callers of <see cref="ActionIdOf"/>: the writer's create, the base-date change's lookup and <see cref="IsActionOfRight"/>, which calls it only to
-    /// compare an id and writes nothing.
+    /// The callers of <see cref="ActionIdOf"/>: the writer's create, the base-date change's lookup, the key-field change's question
+    /// (<see cref="KeyFieldChangeAsksActions"/>) and <see cref="IsActionOfRight"/>, which calls it only to compare an id. The last two write nothing.
     /// </summary>
-    internal static readonly IReadOnlySet<MemberSig> ActionIdCallers = new HashSet<MemberSig> { WriteAsync, BaseDateChangeFindActions, IsActionOfRight };
+    internal static readonly IReadOnlySet<MemberSig> ActionIdCallers = new HashSet<MemberSig>
+        { WriteAsync, BaseDateChangeFindActions, KeyFieldChangeAsksActions, IsActionOfRight };
 
     /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
     internal static readonly IReadOnlySet<MemberSig> WriterCallers = new HashSet<MemberSig> { RaiserRaise };

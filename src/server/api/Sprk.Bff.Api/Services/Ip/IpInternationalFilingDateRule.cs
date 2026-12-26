@@ -1,0 +1,187 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1: the BFF's side of the filing date rule of a right on a phase route (<see cref="IpInternationalFilingDate"/>, the one
+/// decision). It holds the create's pre-write rule (<see cref="CreateRule"/>) and the reads the typed changes share
+/// (<see cref="IpBaseDateChange"/>, <see cref="IpKeyFieldChange"/>): the filing type's route and the parent, always AS THE CALLER.
+/// </summary>
+/// <remarks>
+/// <para><b>The create</b> (every one, a wizard's member included). A right that gives no filing date gets the one recorded on its PCT
+/// application; the same date is admitted; another one is 400 <see cref="IpErrorCodes.FilingDateNotPct"/>. With none recorded, the entry day and a
+/// later day are 400 <see cref="IpErrorCodes.FilingDateIsEntryDate"/> and <see cref="IpErrorCodes.FilingDateAfterEntry"/>. It runs after the
+/// classification, which refuses a parent that is missing or not read; a read that faults here is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
+/// <para><b>Not in <see cref="IpRightChecks"/></b>: the key-field change runs that list on every change, and it asks this rule only for a change of
+/// the parent or the filing type.</para>
+/// <para><b>Limit.</b> The PCT application is read before the right is written. One whose date changes in between is found by the comparison that
+/// follows a changed PCT date, not here.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpBaseDateRule"/> asks which date an active right needs.
+/// (2) Extension: this rule sets a value, holds in every stage and reads the parent, none of which that rule does. (3) Cost of doing nothing: a
+/// right entered from the PCT is created with no filing date, or with one that is not the international one.</para>
+/// <para>ADR-010: a static class; no DI registration. ADR-015: nothing here logs; a refusal names dates, never a value.</para>
+/// </remarks>
+internal static class IpInternationalFilingDateRule
+{
+    /// <summary>The rule's name.</summary>
+    internal const string RuleCode = "IpInternationalFilingDate";
+
+    /// <summary>The refusal of a change by a person who can't open the right's parent: the whole text, whatever the change names.</summary>
+    internal const string FromPctDetail = "The filing date comes from the PCT application, which you can't open.";
+
+    /// <summary>The refusal of a filing type change into or out of a phase route that does not name the filing date: the whole text.</summary>
+    internal const string RequiredWithTypeDetail = "Give the filing date for the new filing type.";
+
+    /// <summary>The refusal of a filing type or parent change that would move the date the right's creating Action runs from.</summary>
+    internal const string HasActionDetail =
+        "The right has an Action that runs from the filing date. Change the filing date on its own, in a separate change. Nothing was changed.";
+
+    /// <summary>The server-log code of a read that faulted on the create (<see cref="PreWriteRefusal.LogCode"/>, Warning).</summary>
+    internal const string ReadFaultCode = "ip_filing_date.read_fault";
+
+    private const string RouteColumn = "sprk_route";
+
+    /// <summary>The create path's pre-write rule over <see cref="CheckCreateAsync"/>: registered on the right after its checks, before the base-date rule.</summary>
+    internal static readonly PreWriteRule CreateRule = IpRuleRow.Rule(
+        new NamedRule(RuleCode,
+            "spaarke-ip-module-r1: the filing date of a right on a phase route is the one recorded on its PCT application, set when the create " +
+            "gives none; with none recorded it is before the national-phase entry date. Read as the caller; fails closed. Create only."),
+        CheckCreateAsync);
+
+    /// <summary>The create-path core: the row as it will be created, read through <paramref name="read"/> (the create's caller reader).</summary>
+    internal static async Task<PreWriteResult> CheckCreateAsync(IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!string.Equals(row.Table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
+            || row.Lookup(IpIdentity.FilingTypeColumn) is not { } filingTypeId)
+        {
+            return PreWriteResult.Admit;
+        }
+
+        bool? phaseRight;
+        IpPctParent? parent;
+        try
+        {
+            phaseRight = await IsPhaseRightAsync(read.ToShared(), filingTypeId, ct).ConfigureAwait(false);
+            if (phaseRight == false)
+                return PreWriteResult.Admit;
+            parent = await ParentAsync(read.ToShared(), row.Lookup(IpClassificationRules.ParentColumn), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return CheckFailed(ReadFaultCode);
+        }
+
+        if (phaseRight is null || parent is null
+            || !IpInternationalFilingDate.TryReadDate(row.Values.GetValueOrDefault(IpBaseDateMap.FilingDateColumn), out var filingDate)
+            || !IpInternationalFilingDate.TryReadDate(row.Values.GetValueOrDefault(IpBaseDateMap.NationalPhaseEntryDateColumn), out var entryDate))
+        {
+            return CheckFailed(null);
+        }
+
+        // An empty filing date on a create is none given, not a clear.
+        var decision = IpInternationalFilingDate.Decide(phaseRight: true, parent, namesFilingDate: filingDate is not null, filingDate, entryDate);
+        return decision.Kind switch
+        {
+            IpFilingDateDecisionKind.Admit => PreWriteResult.Admit,
+            IpFilingDateDecisionKind.Set => PreWriteResult.Add(new Dictionary<string, object?>
+            {
+                [IpBaseDateMap.FilingDateColumn] = Text(decision.Date!.Value),
+            }),
+            IpFilingDateDecisionKind.Refuse => PreWriteResult.Refuse(PreWriteRefusal.Refused(decision.Code!,
+                $"{IpInternationalFilingDate.Detail(decision.Code!)} Nothing was created.")),
+            _ => CheckFailed(null),
+        };
+    }
+
+    private static PreWriteResult CheckFailed(string? logCode) =>
+        PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, IpBaseDateRule.CreateCheckFailedDetail) with { LogCode = logCode });
+
+    /// <summary>A date as the Web API takes a date-only column.</summary>
+    internal static string Text(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    // =====================================================================================
+    // The reads, as the caller
+    // =====================================================================================
+
+    /// <summary>
+    /// The caller's own reads for a typed change: rights and filing types. A row they may not read and a row that is not found are both
+    /// <c>null</c> (missing) and nothing is asked as the application. Any other failed read throws.
+    /// </summary>
+    internal static IpRecordLookup CallerReads(IDataverseUserClient user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return async (table, id, columns, ct) =>
+        {
+            var set = table == IpFamilyInvariant.RightTable ? "sprk_iprights"
+                : table == IpIdentity.FilingTypeTable ? "sprk_ipfilingtype_refs"
+                : throw new ArgumentOutOfRangeException(nameof(table), table, "Not a table this rule reads.");
+            var read = await user.GetAsync($"{set}({id:D})?$select={string.Join(",", columns)}", ct).ConfigureAwait(false);
+            if (read is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } values })
+            {
+                var row = new Entity(table, id);
+                foreach (var column in columns)
+                {
+                    row[column] = values.TryGetProperty(column, out var value) && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                        ? value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText()
+                        : null;
+                }
+
+                return row;
+            }
+
+            return !read.IsSuccess && read.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
+                ? null
+                : throw new InvalidOperationException("The record could not be read as the caller.");
+        };
+    }
+
+    /// <summary>A date column of a stored row read as the caller; <c>false</c> when what it holds is not a date.</summary>
+    internal static bool TryReadStoredDate(JsonElement row, string column, out DateOnly? date)
+    {
+        date = null;
+        return !row.TryGetProperty(column, out var value)
+               || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
+               || (value.ValueKind == JsonValueKind.String && IpInternationalFilingDate.TryReadDate(value.GetString(), out date));
+    }
+
+    /// <summary>Whether the filing type's route is a phase route; <c>null</c> when it could not be read. A right with no filing type is on none.</summary>
+    internal static async Task<bool?> IsPhaseRightAsync(IpRecordLookup? read, Guid? filingTypeId, CancellationToken ct)
+    {
+        if (filingTypeId is not { } id)
+            return false;
+        var (state, row) = await IpFilingTypeReader.ReadRowAsync(read, IpIdentity.FilingTypeTable, id, [RouteColumn], ct).ConfigureAwait(false);
+        if (state != IpRecordReadState.Read)
+            return null;
+        var route = IpFilingTypeReader.NumberOf(row!, RouteColumn);
+        return route is null && row!.Attributes.TryGetValue(RouteColumn, out var value) && value is not null
+            ? null
+            : IpInternationalFilingDate.IsPhaseRoute(route);
+    }
+
+    /// <summary>
+    /// The parent as the decision takes it: none, one the caller can't open (<see cref="IpPctParent.Unreadable"/>), or read. <c>null</c> when the
+    /// parent was opened and its filing type or filing date could not be read. A read that faults throws.
+    /// </summary>
+    internal static async Task<IpPctParent?> ParentAsync(IpRecordLookup? read, Guid? parentId, CancellationToken ct)
+    {
+        if (parentId is not { } id)
+            return IpPctParent.None;
+        var parent = await IpFilingTypeReader.ReadParentRightAsync(read, id, ct).ConfigureAwait(false);
+        if (parent.State != IpRecordReadState.Read)
+            return IpPctParent.Unreadable;
+        if (parent.Value!.FilingDate is not { State: IpReadState.Read } date)
+            return null;
+        if (parent.Value.FilingTypeId is not { } filingType)
+            return IpPctParent.Of(null, date.Value?.Date);
+        var code = await IpFilingTypeReader.ReadFilingTypeCodeAsync(read, filingType, ct).ConfigureAwait(false);
+        return code.State == IpRecordReadState.Read ? IpPctParent.Of(code.Value, date.Value?.Date) : null;
+    }
+}

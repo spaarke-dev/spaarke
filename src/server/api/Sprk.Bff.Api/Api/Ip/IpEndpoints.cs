@@ -55,7 +55,13 @@ public static class IpEndpoints
                 "(500 ip_check_failed when it cannot be confirmed; 409 ip_change_conflict when the right changed); " +
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
                 "ip_identity_duplicate. A new filing type on a right in an active stage needs the base date its creating Action code names, " +
-                "already on the right (400 ip_base_date_required; set it first through PATCH /api/ip/rights/{id}/base-date).")
+                "already on the right (400 ip_base_date_required; set it first through PATCH /api/ip/rights/{id}/base-date). A right on a phase " +
+                "route takes the filing date recorded on its PCT application, in the same write (400 ip_filing_date_not_pct for another one named here); " +
+                "with none recorded, sprk_filingdate (yyyy-MM-dd or null) is sent beside a filing type that enters or leaves the phase routes (400 " +
+                "ip_filing_date_required_with_type), and is before the national-phase entry date (400 ip_filing_date_is_entry_date, " +
+                "ip_filing_date_after_entry). sprk_filingdate is taken only with a filing type or parent change. Changing the parent or filing type " +
+                "of a right on a phase route needs its PCT application to be open to the caller (400 ip_filing_date_from_pct). A right whose creating " +
+                "Action runs from the filing date gets no other one here (400 ip_filing_date_has_action).")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -168,8 +174,10 @@ public static class IpEndpoints
             .WithName("ChangeIpRightBaseDate")
             .WithSummary("Set, correct or clear an IP right's base dates")
             .WithDescription("Changes a right's filing date and/or national-phase entry date: the base dates every generic update refuses. Body: " +
-                "sprk_filingdate and/or sprk_nationalphaseentrydate, each a date as yyyy-MM-dd (1753-01-01 or later) or null to clear it. Setting or correcting a date is " +
-                "always allowed. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
+                "sprk_filingdate and/or sprk_nationalphaseentrydate, each a date as yyyy-MM-dd (1753-01-01 or later) or null to clear it. The filing " +
+                "date of a right on a phase route is the one recorded on its PCT application (400 ip_filing_date_not_pct; 400 ip_filing_date_from_pct " +
+                "for a caller who can't open it), or with none recorded a day before the entry date (400 ip_filing_date_is_entry_date, " +
+                "ip_filing_date_after_entry). Any other date may be set or corrected. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
                 "(neither Planned nor Closed) is 400 ip_base_date_required and nothing is written; clearing the other date is allowed; a right with " +
                 "no filing type is 400 ip_filing_type_required; a code that cannot be read or names no known date is 500 ip_check_failed. The right " +
                 "is read and the code read as the caller, Write on the right is checked as the caller (403 when denied), its stored status is confirmed (500 ip_check_failed when it cannot be), and the dates are written " +

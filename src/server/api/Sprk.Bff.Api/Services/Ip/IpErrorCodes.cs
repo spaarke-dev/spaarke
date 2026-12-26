@@ -151,6 +151,24 @@ public static class IpErrorCodes
     /// (<see cref="IpBaseDateRule"/>), for a right without the base date its filing type's creating Action code names. Nothing was written. 400.</summary>
     public const string BaseDateRequired = IpRefusalCodes.BaseDateRequired;
 
+    /// <summary>The filing date of a right on a phase route is not the one recorded on its PCT application. Nothing was written. 400.</summary>
+    public const string FilingDateNotPct = IpRefusalCodes.FilingDateNotPct;
+
+    /// <summary>The filing date given is the national-phase entry date. Nothing was written. 400.</summary>
+    public const string FilingDateIsEntryDate = IpRefusalCodes.FilingDateIsEntryDate;
+
+    /// <summary>The filing date given is after the national-phase entry date. Nothing was written. 400.</summary>
+    public const string FilingDateAfterEntry = IpRefusalCodes.FilingDateAfterEntry;
+
+    /// <summary>The filing date comes from a PCT application the person can't open. Nothing was written. 400.</summary>
+    public const string FilingDateFromPct = IpRefusalCodes.FilingDateFromPct;
+
+    /// <summary>A filing type change into or out of a phase route does not name the filing date. Nothing was written. 400.</summary>
+    public const string FilingDateRequiredWithType = IpRefusalCodes.FilingDateRequiredWithType;
+
+    /// <summary>A filing type or parent change would change the filing date the right's creating Action runs from. Nothing was written. 400.</summary>
+    public const string FilingDateHasAction = IpRefusalCodes.FilingDateHasAction;
+
     /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned, or a create straight into an active stage, for a right with no filing
     /// type, which decides the base date it needs. Nothing was written. 400.</summary>
     public const string FilingTypeRequired = IpRefusalCodes.FilingTypeRequired;

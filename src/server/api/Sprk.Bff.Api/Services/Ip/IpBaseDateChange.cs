@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -23,7 +24,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Shape</b> (<c>PATCH /api/ip/rights/{id}/base-date</c>): a JSON object naming <c>sprk_filingdate</c> and/or
 /// <c>sprk_nationalphaseentrydate</c>, each a date as <c>yyyy-MM-dd</c> or <c>null</c> (cleared). Any other column, a column named twice, an empty
 /// body, another value or a date before 1753-01-01 (the earliest Dataverse stores) is 400 <see cref="IpErrorCodes.KeyChangeInvalid"/>.</para>
-/// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) is always allowed. Clearing a date
+/// <para><b>The filing date of a right on a phase route</b> (<see cref="Spaarke.Dataverse.Ip.IpInternationalFilingDate"/>), after Write and the stored status and
+/// before the rule below. The filing type's route and the right's stored parent are read as the caller. A person who can't open the parent changes
+/// no filing date: any body naming it is 400 <see cref="IpErrorCodes.FilingDateFromPct"/>, whatever the date. Otherwise the date is the one
+/// recorded on the PCT application, or with none recorded a day before the entry date. A change of the entry date alone is checked against the
+/// stored filing date, unless that is the recorded one. A read that faults is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
+/// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) needs nothing more. Clearing a date
 /// of a right that is active (stored lifecycle neither Planned nor Closed; a stage with no readable lifecycle is refused at the read) reads its filing type's
 /// creating-Action code AS THE CALLER and decides with <see cref="IpBaseDateRule.Decide"/> on the right as it will be: clearing the date the code
 /// needs is 400 <see cref="IpErrorCodes.BaseDateRequired"/>; clearing the other date is allowed; no filing type is 400
@@ -99,32 +105,36 @@ internal static class IpBaseDateChange
                 return (null, Invalid($"'{property.Name}' is named twice."));
 
             var value = property.Value;
-            if (value.ValueKind == JsonValueKind.Null)
-            {
-                dates[column] = null;
-            }
-            else if (value.ValueKind == JsonValueKind.String
-                     && DateOnly.TryParseExact(value.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-            {
-                // Dataverse stores no date before 1753-01-01: refused here, by shape, rather than as a failed write.
-                if (date < EarliestDataverseDate)
-                    return (null, Invalid($"'{property.Name}' must be on or after 1753-01-01."));
-                dates[column] = date;
-            }
-            else
-            {
-                return (null, Invalid($"'{property.Name}' must be a date as yyyy-MM-dd, or null."));
-            }
+            var (date, refusal) = ParseDate(property);
+            if (refusal is not null)
+                return (null, refusal);
+            dates[column] = date;
         }
 
         return (new Change(dates), null);
+    }
+
+    /// <summary>A named date's value: a date as <c>yyyy-MM-dd</c>, or <c>null</c> (cleared); or the refusal. Pure.</summary>
+    internal static (DateOnly? Date, IpKeyFieldChange.ShapeRefusal? Refusal) ParseDate(JsonProperty property)
+    {
+        var value = property.Value;
+        if (value.ValueKind == JsonValueKind.Null)
+            return (null, null);
+        if (value.ValueKind != JsonValueKind.String
+            || !DateOnly.TryParseExact(value.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            return (null, Invalid($"'{property.Name}' must be a date as yyyy-MM-dd, or null."));
+        }
+
+        // Dataverse stores no date before 1753-01-01: refused here, by shape, rather than as a failed write.
+        return date < EarliestDataverseDate ? (null, Invalid($"'{property.Name}' must be on or after 1753-01-01.")) : (date, null);
     }
 
     private static IpKeyFieldChange.ShapeRefusal Invalid(string detail) => new(IpErrorCodes.KeyChangeInvalid, detail);
 
     /// <summary>
     /// Changes right <paramref name="id"/>'s base dates: shape, the caller's read, the caller's Write, the comparison of the stored status
-    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the rule on a clear, then one version-conditional application write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
+    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right on a phase route, the rule on a clear, then one version-conditional application write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, WriteAccess? access, ILogger logger, string traceId,
@@ -151,7 +161,11 @@ internal static class IpBaseDateChange
         if (await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false) is { } unconfirmed)
             return unconfirmed;
 
-        // ── The rule: only a clear of an active right's date is checked; a set is always allowed ───────────────────────
+        // ── The filing date of a right on a phase route comes from its PCT application ──────────────────────────────────
+        if (await PhaseFilingDateRefusalAsync(id, stored!, change!, user, logger, traceId, ct).ConfigureAwait(false) is { } filingDateRefusal)
+            return filingDateRefusal;
+
+        // ── The rule: only a clear of an active right's date is checked; a set needs nothing more ──────────────────────
         var cleared = change!.Cleared;
         if (cleared.Count > 0 && !IpStageChange.StoredIsNotActive(stored!.Values))
         {
@@ -227,6 +241,68 @@ internal static class IpBaseDateChange
 
         return Results.NoContent();
     }
+
+    /// <summary>
+    /// The filing date rule on the right as it will be (<see cref="IpInternationalFilingDate"/>); <c>null</c> = allowed, or the right is on no phase
+    /// route. The route and the stored parent are read as the caller; the parent is never read as the application.
+    /// </summary>
+    private static async Task<IResult?> PhaseFilingDateRefusalAsync(
+        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+    {
+        IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "A check could not be completed, so nothing was changed.", traceId);
+
+        bool? phaseRight;
+        IpPctParent? parent;
+        try
+        {
+            var read = IpInternationalFilingDateRule.CallerReads(user);
+            phaseRight = await IpInternationalFilingDateRule.IsPhaseRightAsync(
+                read, stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
+            if (phaseRight == false)
+                return null;
+            parent = await IpInternationalFilingDateRule.ParentAsync(
+                read, stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("{Tag} {Id}: the filing type or the parent could not be read ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                Tag, id, ex.GetType().Name, traceId);
+            return CheckFailed();
+        }
+
+        if (phaseRight is null || parent is null
+            || !WillHold(stored.Row, change, IpBaseDateMap.FilingDateColumn, out var filingDate)
+            || !WillHold(stored.Row, change, IpBaseDateMap.NationalPhaseEntryDateColumn, out var entryDate))
+        {
+            logger.LogWarning("{Tag} {Id}: the filing date could not be checked; nothing was changed (traceId={TraceId})", Tag, id, traceId);
+            return CheckFailed();
+        }
+
+        IpFilingDateDecision decision;
+        if (change.Dates.ContainsKey(IpBaseDateMap.FilingDateColumn))
+            decision = IpInternationalFilingDate.Decide(phaseRight: true, parent, namesFilingDate: true, filingDate, entryDate);
+        else
+            decision = parent.RecordedDate is { } recorded && recorded == filingDate
+                ? IpFilingDateDecision.Admit
+                : IpInternationalFilingDate.AgainstEntry(filingDate, entryDate);
+
+        var (code, detail) = decision.Kind switch
+        {
+            IpFilingDateDecisionKind.Admit => (null, null),
+            IpFilingDateDecisionKind.ParentUnreadable => (IpErrorCodes.FilingDateFromPct, IpInternationalFilingDateRule.FromPctDetail),
+            _ => (decision.Code, $"{IpInternationalFilingDate.Detail(decision.Code!)} Nothing was changed."),
+        };
+        if (code is null)
+            return null;
+
+        logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", Tag, id, code, traceId);
+        return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, code, detail!, traceId);
+    }
+
+    /// <summary>The date <paramref name="column"/> holds on the right as it will be; <c>false</c> when the stored value is not a date.</summary>
+    private static bool WillHold(JsonElement storedRow, Change change, string column, out DateOnly? date) =>
+        change.Dates.TryGetValue(column, out date) || IpInternationalFilingDateRule.TryReadStoredDate(storedRow, column, out date);
 
     /// <summary>The right's update inside the transaction: the named date columns and who changed them (a cleared one null), conditional on <paramref name="rowVersion"/>.</summary>
     private static UpdateRequest RightUpdate(Guid id, string rowVersion, IReadOnlyDictionary<string, object> fields)
