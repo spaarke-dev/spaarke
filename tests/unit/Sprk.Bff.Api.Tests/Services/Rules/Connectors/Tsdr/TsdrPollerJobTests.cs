@@ -348,6 +348,31 @@ public class TsdrPollerJobTests
         Count(second, "unchanged").Should().Be(0);
     }
 
+    [Theory]
+    [InlineData("Non-Final Action E-Mailed")] // the same phrase, written differently
+    [InlineData("OFFC ACTION OUTGOING")] // another phrase of the same action
+    public async Task An_entry_whose_wording_the_office_changes_brings_no_second_candidate(string changed)
+    {
+        using var world = Answering(new TsdrWorld(), OneAction(WatchedNumber));
+        await world.RunAsync();
+        var before = world.Store.All.Should().ContainSingle().Subject;
+
+        world.Time.Advance(TimeSpan.FromDays(1));
+        world.Office.Answer = _ => FakeOffice.Json(Status(WatchedNumber, ("SYN2", "2026-09-30", changed)));
+        var result = await world.RunAsync();
+
+        result.Success.Should().BeTrue();
+        Count(result, "created").Should().Be(0);
+        Count(result, "merged").Should().Be(1, "the changed entry is read and joins the candidate");
+        var after = world.Store.All.Should().ContainSingle().Subject;
+        after.Id.Should().Be(before.Id);
+        after.Resolution.Should().Be(new CandidateResolution("US.TM.OA.ISSUED", ResolutionMethod.Title));
+        after.OfficeDate.Should().Be(new DateOnly(2026, 9, 30));
+        after.Band.Should().Be(ConfidenceBand.Yellow);
+
+        (await world.RunAsync()).ProcessedItems.Should().Be(0);
+    }
+
     [Fact]
     public async Task An_unplaced_entry_is_listed_by_its_code_and_its_wording_is_not_logged()
     {

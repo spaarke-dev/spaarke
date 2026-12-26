@@ -29,18 +29,33 @@ public class TsdrClientTests
     }
 
     [Fact]
-    public async Task Requests_are_paced_by_the_configured_interval_and_not_by_the_other_office()
+    public async Task Requests_are_paced_by_the_configured_interval_and_neither_paced_nor_held_up_by_the_other_office()
     {
         using var world = new TsdrWorld();
-        await world.Services.GetRequiredService<OdpClient>()
-            .GetTransactionsAsync("not a number", SentinelKey, TimeSpan.Zero, new CancellationToken(true))
-            .ContinueWith(_ => { }, TaskScheduler.Default);
+        var underWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Office.Hold = request =>
+        {
+            if (request.RequestUri!.Host != new Uri(OdpClient.BaseAddress).Host)
+                return Task.CompletedTask;
+            underWay.TrySetResult();
+            return answered.Task;
+        };
+        var limit = TimeSpan.FromSeconds(30);
+        var other = world.Services.GetRequiredService<OdpClient>()
+            .GetTransactionsAsync(WatchedNumber, SentinelKey, TimeSpan.Zero, CancellationToken.None);
+        await underWay.Task.WaitAsync(limit);
         var client = world.Services.GetRequiredService<TsdrClient>();
 
-        await client.GetStatusAsync(WatchedNumber, SentinelKey, TimeSpan.FromSeconds(2), CancellationToken.None);
-        await client.GetStatusAsync(WatchedNumber, SentinelKey, TimeSpan.FromSeconds(2), CancellationToken.None);
+        await client.GetStatusAsync(WatchedNumber, SentinelKey, TimeSpan.FromSeconds(2), CancellationToken.None).WaitAsync(limit);
+        await client.GetStatusAsync(WatchedNumber, SentinelKey, TimeSpan.FromSeconds(2), CancellationToken.None).WaitAsync(limit);
 
+        other.IsCompleted.Should().BeFalse("the other office has not answered yet");
+        world.Office.Requests.Should().HaveCount(3);
         world.Time.Delays.Should().Equal(TimeSpan.FromSeconds(2));
+
+        answered.SetResult();
+        (await other.WaitAsync(limit)).State.Should().Be(ConnectorFetchState.NoRecord);
     }
 
     [Fact]
