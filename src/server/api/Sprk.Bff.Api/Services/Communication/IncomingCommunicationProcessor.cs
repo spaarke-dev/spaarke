@@ -6,9 +6,12 @@ using Microsoft.Extensions.Options;
 using Microsoft.Graph.Models;
 using Microsoft.Graph.Models.ODataErrors;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
@@ -131,7 +134,52 @@ public sealed class IncomingCommunicationProcessor
     /// <param name="graphMessageId">The Graph message ID to fetch.</param>
     /// <param name="subscriptionId">Graph subscription ID from the notification (used to resolve the correct account).</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task ProcessAsync(string mailboxEmail, string graphMessageId, string? subscriptionId = null, CancellationToken ct = default)
+    /// <param name="jobId">The job of this delivery (part of the lock's owner).</param>
+    /// <param name="isRetry">An earlier delivery of the job did not succeed.</param>
+    /// <remarks>
+    /// #2625: a run finishes what an earlier run started. The whole run holds a lock and leaves markers (<see cref="InboundRun"/>); a
+    /// row whose run did not finish is resumed (<see cref="ResumeAsync"/>). A failure after the row exists, and a file that could not
+    /// be stored, end the run with an <see cref="InboundEmailUnfinishedException"/>, so the job is retried and never reports success.
+    /// </remarks>
+    public async Task ProcessAsync(
+        string mailboxEmail, string graphMessageId, string? subscriptionId = null, CancellationToken ct = default, Guid jobId = default,
+        bool isRetry = false)
+    {
+        // IIdempotencyService is Scoped; the run keeps its scope. None (a bare test host): no lock and no markers.
+        using var runScope = _scopeFactory.CreateScope();
+        var run = new InboundRun(runScope.ServiceProvider.GetService<IIdempotencyService>(), graphMessageId, jobId, _logger)
+        {
+            IsRetry = isRetry,
+        };
+        await run.AcquireAsync(ct);
+        try
+        {
+            await RunAsync(run, mailboxEmail, graphMessageId, subscriptionId, ct);
+        }
+        catch (Exception ex) when (ex is not InboundEmailUnfinishedException { Reason: InboundEmailUnfinishedReason.LockNotAcquired })
+        {
+            await run.KeepStartedAsync();
+            if (run.CommunicationId is null || ex is InboundEmailUnfinishedException || IsStopping(ex, ct))
+            {
+                throw;
+            }
+
+            // The row exists: whatever failed, the email is unfinished and the next delivery resumes it. The type and the stack only:
+            // a message can carry a name.
+            _logger.LogWarning(
+                "The run over communication {CommunicationId} stopped: {Failure}\n{StackTrace}",
+                run.CommunicationId, DescribeFailure(ex), ex.StackTrace);
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.Other, run.CommunicationId, innerException: ex);
+        }
+        finally
+        {
+            await run.ReleaseAsync();
+        }
+    }
+
+    /// <summary>The steps of <see cref="ProcessAsync"/>, under the run's lock.</summary>
+    private async Task RunAsync(
+        InboundRun run, string mailboxEmail, string graphMessageId, string? subscriptionId, CancellationToken ct)
     {
         _logger.LogInformation(
             "Processing incoming communication | Mailbox: {Mailbox}, GraphMessageId: {GraphMessageId}, SubscriptionId: {SubscriptionId}",
@@ -139,13 +187,14 @@ public sealed class IncomingCommunicationProcessor
 
         // ── Step 1: Deduplication check ──────────────────────────────────────────
         // Query sprk_communication where sprk_graphmessageid == graphMessageId.
-        // If a record already exists, log and skip to prevent duplicates.
+        // If a record already exists, log and skip to prevent duplicates, unless its run did not finish (#2625): then resume it.
         if (await ExistsByGraphMessageIdAsync(graphMessageId, ct))
         {
-            _logger.LogInformation(
-                "Duplicate detected for GraphMessageId {GraphMessageId}. Skipping.",
-                graphMessageId);
-            return;
+            run.CommunicationId = await FindRowOfThisMessageAsync(graphMessageId, ct);
+            if (!await IsResumableAsync(run, ct))
+            {
+                return;
+            }
         }
 
         // ── Step 2: Get account details ──────────────────────────────────────────
@@ -254,6 +303,19 @@ public sealed class IncomingCommunicationProcessor
                 }, ct) ?? throw new InvalidOperationException(
                     $"Graph returned null for message {graphMessageId} in mailbox {mailboxEmail}");
         }
+        catch (ODataError ex) when (run.CommunicationId is not null && ex.ResponseStatusCode == 404
+            && string.Equals(ex.Error?.Code, "ErrorItemNotFound", StringComparison.OrdinalIgnoreCase))
+        {
+            // #2625: the message left the mailbox before its run finished. No retry brings it back. Any other 404 is about the
+            // mailbox, says nothing about the message, and is retried.
+            _logger.LogError(
+                "Inbound email {CommunicationId} cannot be finished: its message is no longer in the mailbox. What is not done yet "
+                + "(files, filing, thread) stays undone. GraphMessageId: {GraphMessageId}",
+                run.CommunicationId, graphMessageId);
+            await AlertAdministratorsAsync(InboundAlert.MessageGone, graphMessageId, run.CommunicationId, missingFiles: 0, ct);
+            await run.MarkAsync(InboundRun.Finished);
+            return;
+        }
         catch (ODataError ex)
         {
             _logger.LogError(
@@ -273,6 +335,16 @@ public sealed class IncomingCommunicationProcessor
             message.ReceivedDateTime,
             message.HasAttachments);
 
+        // The archive step keys its markers on the message's own id.
+        message.Id = graphMessageId;
+
+        // #2625: the row is there and its run did not finish: do what is left, decide nothing again.
+        if (run.CommunicationId is not null)
+        {
+            await ResumeAsync(run, account, message, mailboxEmail, ct);
+            return;
+        }
+
         // ── Step 3.5: Canonical internet-message-id dedup (FR-C1 / task 021) ─────
         // The Step-1 graph-id check only catches SAME-mailbox redelivery. The SAME email delivered to N
         // monitored mailboxes carries N distinct Graph ids but ONE internet-message-id — so check the
@@ -281,10 +353,22 @@ public sealed class IncomingCommunicationProcessor
         // window where two deliveries pass this check concurrently.
         if (!string.IsNullOrWhiteSpace(message.InternetMessageId))
         {
-            // Fail-open lookup (Dataverse error → null → falls through to the race-proof create, task 021).
+            // A lookup fault is never "no duplicate": the delivery is retried (#2625).
             var canonicalDuplicate = await TryGetCanonicalByInternetMessageIdAsync(message.InternetMessageId, ct);
             if (canonicalDuplicate is not null)
             {
+                // #2625: the row of THIS message, written since step 1: the same question as there.
+                if (await IsRowOfThisMessageAsync(canonicalDuplicate.Id, graphMessageId, ct))
+                {
+                    run.CommunicationId = canonicalDuplicate.Id;
+                    if (await IsResumableAsync(run, ct))
+                    {
+                        await ResumeAsync(run, account, message, mailboxEmail, ct);
+                    }
+
+                    return;
+                }
+
                 // FR-C2 (task 022): the SAME email delivered to ANOTHER monitored mailbox. Before short-circuiting,
                 // MERGE this delivering mailbox onto the canonical row so the delivery fact is not lost — the
                 // canonical reflects every mailbox that received it. Idempotent set-union + non-fatal (NFR-04).
@@ -310,6 +394,7 @@ public sealed class IncomingCommunicationProcessor
         // Best-effort + non-fatal: on any failure the envelope keeps its subject/body-only match surface.
         // Ebilling-r1 task 151c-1a (D2 b): a verified server-only send is checked FIRST, and its attachment text is not a match signal,
         // so the export files cannot file this copy under a record named inside them (that record's readers would read the email).
+        await run.RenewAsync(ct);
         var verifiedServerSend = await IsVerifiedServerSendAsync(message, mailboxEmail, graphMessageId, ct);
         if (!verifiedServerSend)
         {
@@ -325,8 +410,39 @@ public sealed class IncomingCommunicationProcessor
         // StatusCode = Delivered (659490003)
         // An email OWNED from its filing is created WITH that filing (task 146 r2, verifier item 9); an unfiled one has
         // its (non-ownership) association fields set in step 4.5 by IncomingAssociationResolver, as before.
-        var (communicationId, wasDuplicate) = await CreateCommunicationRecordAsync(
-            message, mailboxEmail, graphMessageId, owner, filingFields, ct);
+        // #2625: the start markers come first, so a row whose run stops at any later point is known to be unfinished.
+        await run.RenewAsync(ct);
+        await run.StartAsync(verifiedServerSend, ct);
+
+        Guid communicationId;
+        bool wasDuplicate;
+        try
+        {
+            (communicationId, wasDuplicate) = await CreateCommunicationRecordAsync(
+                message, mailboxEmail, graphMessageId, owner, filingFields, ct);
+        }
+        catch (Exception ex) when (!IsStopping(ex, ct))
+        {
+            // A failed answer does not say that no row was written. With a row, the next delivery resumes it.
+            if (!await ExistsByGraphMessageIdAsync(graphMessageId, ct))
+            {
+                throw;
+            }
+
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.Other, communicationId: null, innerException: ex);
+        }
+
+        // #2625: the create race was lost to a row of THIS message: the same question as in step 1.
+        if (wasDuplicate && await IsRowOfThisMessageAsync(communicationId, graphMessageId, ct))
+        {
+            run.CommunicationId = communicationId;
+            if (await IsResumableAsync(run, ct))
+            {
+                await ResumeAsync(run, account, message, mailboxEmail, ct);
+            }
+
+            return;
+        }
 
         if (wasDuplicate)
         {
@@ -345,6 +461,49 @@ public sealed class IncomingCommunicationProcessor
                 message.InternetMessageId, communicationId, mailboxEmail);
             return;
         }
+
+        run.CommunicationId = communicationId;
+        _logger.LogInformation(
+            "Created sprk_communication record | CommunicationId: {CommunicationId}, " +
+            "Direction: Incoming, GraphMessageId: {GraphMessageId}",
+            communicationId, graphMessageId);
+
+        await CompleteAsync(
+            new InboundMail(run, account, mailboxEmail, envelope, communicationId, verifiedServerSend, owner, Resumed: false) { Message = message },
+            // ── Steps 4.5 and 4.6 (with 4.6b) ──
+            async mail =>
+            {
+                await FileAndThreadNewRecordAsync(communicationId, envelope, graphMessageId, decision, filingFields, inquiryReply, ct);
+                return mail;
+            },
+            ct);
+    }
+
+    /// <summary>One inbound email as the steps after its row need it (#2625): the same for a first run and for a resumed one.</summary>
+    /// <param name="VerifiedServerSend"><see langword="null"/>: a resumed run that no longer knows its first run's answer.</param>
+    /// <param name="Owner">The owner the row was given (a resumed run: the row's present owner).</param>
+    private sealed record InboundMail(
+        InboundRun Run, CommunicationAccount? Account, string Mailbox, NormalizedMessage Envelope,
+        Guid CommunicationId, bool? VerifiedServerSend, RecordOwnerResolution Owner, bool Resumed)
+    {
+        /// <summary>Not public: a Graph type (ADR-007).</summary>
+        internal required Message Message { get; init; }
+    }
+
+    /// <summary>
+    /// The steps after the row, for a first run and a resumed one alike (#2625). What must not run twice carries a marker of its own;
+    /// everything else can be repeated.
+    /// </summary>
+    /// <param name="fileAndThread">Steps 4.5 and 4.6, the part a resumed run does differently.</param>
+    /// <exception cref="InboundEmailUnfinishedException">A file is not stored. Thrown at the very end: a file that cannot be stored
+    /// holds nothing else of the email back.</exception>
+    private async Task CompleteAsync(InboundMail mail, Func<InboundMail, Task<InboundMail>> fileAndThread, CancellationToken ct)
+    {
+        var (run, _, mailboxEmail, envelope, communicationId, _, _, _) = mail;
+        var message = mail.Message;
+        var graphMessageId = run.GraphMessageId;
+        ct.ThrowIfCancellationRequested();
+        await run.RenewAsync(ct);
 
         // FR-C2 (task 022): seed the canonical row's delivering-mailbox set with ITS OWN originating mailbox, so
         // the set is COMPLETE (first mailbox + every later duplicate's mailbox), not just the duplicates. Done via
@@ -369,13 +528,10 @@ public sealed class IncomingCommunicationProcessor
                 linkScope.ServiceProvider.GetService<EmailDocumentFilingMirror>(), linkedArchiveIds);
         }
 
-        _logger.LogInformation(
-            "Created sprk_communication record | CommunicationId: {CommunicationId}, " +
-            "Direction: Incoming, GraphMessageId: {GraphMessageId}",
-            communicationId, graphMessageId);
-
-        // ── Steps 4.5 and 4.6 (with 4.6b) ──
-        await FileAndThreadNewRecordAsync(communicationId, envelope, graphMessageId, decision, filingFields, inquiryReply, ct);
+        ct.ThrowIfCancellationRequested();
+        await run.RenewAsync(ct);
+        mail = await fileAndThread(mail);
+        ct.ThrowIfCancellationRequested(); // the steps above swallow a stop; the next run then does what they did not
 
         // Task 155d (decision b): the link above ran before step 4.5, so a capture that keeps its creator had no status then and
         // its archives got no filing entry. Now that C's status is known, the archives that link step linked are handed over
@@ -412,8 +568,11 @@ public sealed class IncomingCommunicationProcessor
         // fan-out reads the participant junction just written, and the envelope needs the thread/regarding just
         // stamped — so this is the correct emit point, NOT the raw CreateCommunicationRecordAsync. The producer is
         // internally non-fatal (never throws), so capture never fails on a producer error (NFR-05).
-        if (_arrivedProducer is not null)
+        // #2625: once per email, its marker written first: one missed signal is better than two.
+        ct.ThrowIfCancellationRequested();
+        if (_arrivedProducer is not null && !await run.HasAsync(InboundRun.ArrivedMarker(communicationId), ct))
         {
+            await run.MarkAsync(InboundRun.ArrivedMarker(communicationId));
             await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, ct);
         }
 
@@ -435,89 +594,37 @@ public sealed class IncomingCommunicationProcessor
                 "Inquiry outcome To Do failed (non-fatal) | CommunicationId: {CommunicationId}", communicationId);
         }
 
-        // ── Step 5: Process attachments ──────────────────────────────────────────
-        // Process attachments when: account has AutoCreateRecords enabled, OR account
-        // could not be resolved (default to processing rather than silently dropping).
-        // Ebilling-r1 task 151c-1a (D2 b): a verified server-only send (this server sent these exact files, which are already stored
-        // on their own record) files no attachment document and archives no .eml (checked before step 3.6). Anything unverified is processed as before.
-        if (verifiedServerSend)
-        {
-            _logger.LogInformation(
-                "Verified server-only send: attachment text match, attachment documents and .eml archive skipped | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}",
-                communicationId, graphMessageId);
-        }
-
-        var shouldProcessAttachments = !verifiedServerSend && (account is null || account.AutoCreateRecords);
-        if (shouldProcessAttachments && message.HasAttachments == true
-            && message.Attachments is { Count: > 0 })
-        {
-            try
-            {
-                await ProcessIncomingAttachmentsAsync(
-                    message.Attachments, mailboxEmail, graphMessageId, communicationId, owner, ct);
-            }
-            catch (Exception ex)
-            {
-                // Attachment processing failure is non-fatal
-                _logger.LogWarning(
-                    ex,
-                    "Attachment processing failed (non-fatal) | CommunicationId: {CommunicationId}, " +
-                    "GraphMessageId: {GraphMessageId}",
-                    communicationId, graphMessageId);
-            }
-        }
-
-        // ── Step 6: Archive .eml to SPE (best-effort, if opt-in) ─────────────────
-        // FR-17: archiving is DEFAULT-ON, forward-only for monitored (receive-enabled) accounts.
-        // The gate archives unless the account has EXPLICITLY opted out (ArchiveIncomingOptIn == false);
-        // an unset flag (null) is the intended default and archives. An unresolved account (null) also
-        // defaults to archiving. Decision lives in CommunicationAccount.ShouldArchiveIncoming() so the
-        // default-on contract is pinned by unit test. No historical mail is backfilled (forward-only).
-        if (!verifiedServerSend && (account?.ShouldArchiveIncoming() ?? true))
-        {
-            try
-            {
-                await ArchiveEmlAsync(message, mailboxEmail, communicationId, owner, ct);
-            }
-            catch (Exception ex)
-            {
-                // Archival failure is non-fatal
-                _logger.LogWarning(
-                    ex,
-                    "EML archival failed (non-fatal) | CommunicationId: {CommunicationId}, " +
-                    "GraphMessageId: {GraphMessageId}",
-                    communicationId, graphMessageId);
-            }
-        }
-        else if (!verifiedServerSend)
-        {
-            _logger.LogInformation(
-                "EML archival skipped: ArchiveIncomingOptIn is disabled for account {Mailbox} | " +
-                "CommunicationId: {CommunicationId}",
-                mailboxEmail, communicationId);
-        }
+        // ── Steps 5 and 6: the email's files (#2625: the one storage step of both paths) ──
+        ct.ThrowIfCancellationRequested();
+        var files = await StoreFilesAsync(mail, ct);
+        ct.ThrowIfCancellationRequested();
 
         // ── Step 7: Optionally mark message as read in Graph ─────────────────────
-        try
+        // #2625: not while a file is missing; the message then stays listed for the backup poll.
+        if (files.IsComplete)
         {
-            await MarkAsReadAsync(mailboxEmail, graphMessageId, ct);
-        }
-        catch (Exception ex)
-        {
-            // Non-fatal; log and continue
-            _logger.LogWarning(
-                ex,
-                "Failed to mark message as read (non-fatal) | Mailbox: {Mailbox}, " +
-                "GraphMessageId: {GraphMessageId}",
-                mailboxEmail, graphMessageId);
+            try
+            {
+                await MarkAsReadAsync(mailboxEmail, graphMessageId, ct);
+            }
+            catch (Exception ex)
+            {
+                // Non-fatal; log and continue
+                _logger.LogWarning(
+                    ex,
+                    "Failed to mark message as read (non-fatal) | Mailbox: {Mailbox}, " +
+                    "GraphMessageId: {GraphMessageId}",
+                    mailboxEmail, graphMessageId);
+            }
         }
 
         // ── Step 8: Inline notification (non-fatal) ────────────────────────────
         // Notify the matter owner when a new email is received for their matter.
         // Requires a resolved regarding matter with an owning user.
+        ct.ThrowIfCancellationRequested();
         try
         {
-            await SendEmailReceivedNotificationAsync(communicationId, message, ct);
+            await SendEmailReceivedNotificationAsync(run, communicationId, message, ct);
         }
         catch (Exception ex)
         {
@@ -530,13 +637,169 @@ public sealed class IncomingCommunicationProcessor
         }
 
         // ── Step 9: Direction-agnostic enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-06) ──
-        // Wires the SAME enrichment entry point invoked by the outbound send path (direction symmetry
-        // at the entry-point level). Reuses the SAME normalized envelope built at the boundary above
-        // (task 011). archivedDocumentId is passed null: the inbound .eml + attachments are ALREADY
-        // RAG-indexed + AI-analyzed inline above (steps 5–6), so EnrichAsync's RAG/analysis steps
-        // intentionally no-op for inbound (the enrichment service gates those to outbound). Consolidating
-        // the inbound inline sequence into EnrichAsync is out of scope for FR-09 (task 011) and tracked
-        // separately. EnrichAsync is itself non-fatal; the guard is defense-in-depth.
+        ct.ThrowIfCancellationRequested();
+        await run.RenewAsync(ct);
+        await EnrichOnceAsync(mail, ct);
+
+        if (!files.IsComplete)
+        {
+            _logger.LogWarning(
+                "Inbound email {CommunicationId} is filed with up to {Missing} file(s) not stored yet; the job is retried.",
+                communicationId, files.Missing.Count);
+            throw new InboundEmailUnfinishedException(
+                InboundEmailUnfinishedReason.StorageIncomplete, communicationId, files.Missing.Count);
+        }
+
+        // THE LAST WRITE OF THE RUN (#2625). It says that nothing is left to do for this email, so a step added to the run goes
+        // before it.
+        await run.MarkAsync(InboundRun.Finished);
+
+        _logger.LogInformation(
+            "Incoming communication processed successfully | CommunicationId: {CommunicationId}, " +
+            "GraphMessageId: {GraphMessageId}, Mailbox: {Mailbox}, Files refused by their container: {Refused}, Resumed: {Resumed}",
+            communicationId, graphMessageId, mailboxEmail, files.Refused, mail.Resumed);
+    }
+
+    /// <summary>
+    /// #2625: finishes the run of an email whose row exists. Its association, owner and internal-only flag are not decided again: a
+    /// person may have changed them since. The one exception is a row that was never judged (<see cref="FileAndThreadOnResumeAsync"/>).
+    /// </summary>
+    private async Task ResumeAsync(
+        InboundRun run, CommunicationAccount? account, Message message, string mailboxEmail, CancellationToken ct)
+    {
+        var communicationId = run.CommunicationId!.Value;
+        var verifiedServerSend = await run.ReadServerSendAsync(ct);
+        var owner = await PresentOwnerAsync(
+            communicationId, RecordOwnerResolution.Unchanged("the row names no owner"), ct);
+        _logger.LogInformation(
+            "Resuming the unfinished inbound email {CommunicationId} | GraphMessageId: {GraphMessageId}",
+            communicationId, run.GraphMessageId);
+
+        await CompleteAsync(
+            new InboundMail(
+                run, account, mailboxEmail, _messageNormalizer.Normalize(message, CommunicationDirection.Incoming),
+                communicationId, verifiedServerSend, owner, Resumed: true)
+            { Message = message },
+            mail => FileAndThreadOnResumeAsync(mail, ct),
+            ct);
+    }
+
+    /// <summary>
+    /// Steps 4.5 and 4.6 of a resumed run (#2625). The association runs only for a row that was never judged: its status and every
+    /// regarding field are empty. It is then written only while the row is unchanged; a changed row was decided by somebody else. The
+    /// thread is resolved only when the row has none, and is created private when the email is under a service request. Internal-only
+    /// (4.6b) is never lowered here: a person may have set it, and whether the email answers an inquiry is known to the first run only.
+    /// </summary>
+    private async Task<InboundMail> FileAndThreadOnResumeAsync(InboundMail mail, CancellationToken ct)
+    {
+        var (run, account, mailboxEmail, envelope, communicationId, verifiedServerSend, _, _) = mail;
+        var message = mail.Message;
+        var graphMessageId = run.GraphMessageId;
+        var row = await ReadCommunicationAsync(communicationId, ResumeColumns, ct);
+
+        var neverJudged = !JudgedColumns.Any(column => row.Attributes.TryGetValue(column, out var value) && value is not null);
+        if (neverJudged)
+        {
+            // The attachment text is a match signal only for an email known not to be a send of this server (step 3.6).
+            if (verifiedServerSend == false)
+            {
+                envelope = await AddAttachmentTextAsync(envelope, message, mailboxEmail, graphMessageId, ct);
+            }
+
+            var version = row.GetAttributeValue<long?>("versionnumber")?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                ?? row.RowVersion;
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                throw new InvalidOperationException("The communication was read without its row version, so its filing cannot be written.");
+            }
+
+            var (decision, _, _, _) = await ResolveInboundFilingAsync(envelope, account, graphMessageId, ct);
+            try
+            {
+                await _associationResolver.ApplyToNewRecordAsync(communicationId, decision, ct, onlyIfRowVersion: version);
+            }
+            catch (Exception ex) when (!IsStopping(ex, ct))
+            {
+                // Non-fatal, as in step 4.5 of a first run.
+                _logger.LogError(
+                    "Association of resumed communication {CommunicationId} failed (non-fatal, {Failure}); it is not filed as decided.",
+                    communicationId, DescribeFailure(ex));
+            }
+
+            row = await ReadCommunicationAsync(communicationId, ResumeColumns, ct);
+        }
+
+        if (row.GetAttributeValue<EntityReference>(ThreadColumn) is null)
+        {
+            await ResolveThreadAsync(
+                communicationId, envelope, graphMessageId,
+                createPrivate: row.GetAttributeValue<EntityReference>(InquiryRequestLookup) is not null, ct);
+        }
+
+        _logger.LogInformation(
+            "Internal-only is left as it is on a resumed email | CommunicationId: {CommunicationId}", communicationId);
+        return mail with { Envelope = envelope };
+    }
+
+    private const string AssociationStatusColumn = "sprk_associationstatus";
+    private const string ThreadColumn = "sprk_communicationthread";
+
+    /// <summary>The columns an association fills. All of them empty: the row was never judged.</summary>
+    private static readonly string[] JudgedColumns =
+        [AssociationStatusColumn, "sprk_regardingrecordid", .. RegardingFieldMap.FilingRegardingFields];
+
+    /// <summary>What a resumed run reads of the row before it files or threads it.</summary>
+    private static readonly string[] ResumeColumns = [.. JudgedColumns, ThreadColumn, "versionnumber"];
+
+    /// <summary>
+    /// Step 9, at most once per email (#2625), as <see cref="CommunicationPostSendJobHandler"/> runs it for a saved email: marked before
+    /// it starts and after it ends, and on a resume not run when a review row already names the email. It runs without the host's token
+    /// from the start marker on: its steps swallow a stop, and it is never run a second time.
+    /// Wires the SAME enrichment entry point invoked by the outbound send path, over the SAME normalized envelope built at the
+    /// boundary. archivedDocumentId is null: the inbound .eml and attachments are RAG-indexed and analysed in steps 5 and 6.
+    /// </summary>
+    private async Task EnrichOnceAsync(InboundMail mail, CancellationToken ct)
+    {
+        var communicationId = mail.CommunicationId;
+        var graphMessageId = mail.Run.GraphMessageId;
+        using var scope = _scopeFactory.CreateScope();
+        var idempotency = scope.ServiceProvider.GetService<IIdempotencyService>();
+        var startedKey = CommunicationPostSendJobHandler.EnrichStartedKeyFor(communicationId);
+        var enrichedKey = CommunicationPostSendJobHandler.EnrichedKeyFor(communicationId);
+        var envelope = mail.Envelope;
+
+        if (idempotency is not null && await idempotency.IsEventProcessedAsync(enrichedKey, ct))
+        {
+            return;
+        }
+
+        if (mail.Resumed)
+        {
+            if ((idempotency is not null && await idempotency.IsEventProcessedAsync(startedKey, ct))
+                || await CommunicationPostSendJobHandler.HasReviewRowsAsync(_genericEntityService, communicationId, ct))
+            {
+                _logger.LogWarning(
+                    "Enrichment of inbound email {CommunicationId} was started before; it is not run again and may be incomplete.",
+                    communicationId);
+                return;
+            }
+
+            // The enrichment reads the attachments too (an action named only in an attachment). Extracted again for it, not for the
+            // association; never for a send of this server, nor when that is not known.
+            if (mail.VerifiedServerSend == false && envelope.AttachmentText is null)
+            {
+                envelope = await AddAttachmentTextAsync(envelope, mail.Message, mail.Mailbox, graphMessageId, ct);
+                ct.ThrowIfCancellationRequested();
+                await mail.Run.RenewAsync(ct);
+            }
+        }
+
+        if (idempotency is not null)
+        {
+            await idempotency.MarkEventAsProcessedAsync(
+                startedKey, CommunicationPostSendJobHandler.EnrichStartedRetention, CancellationToken.None);
+        }
+
         try
         {
             await _enrichmentService.EnrichAsync(
@@ -544,7 +807,7 @@ public sealed class IncomingCommunicationProcessor
                 CommunicationDirection.Incoming,
                 envelope,
                 archivedDocumentId: null,
-                ct);
+                CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -552,12 +815,14 @@ public sealed class IncomingCommunicationProcessor
                 ex,
                 "Enrichment failed (non-fatal) | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}",
                 communicationId, graphMessageId);
+            return;
         }
 
-        _logger.LogInformation(
-            "Incoming communication processed successfully | CommunicationId: {CommunicationId}, " +
-            "GraphMessageId: {GraphMessageId}, Mailbox: {Mailbox}",
-            communicationId, graphMessageId, mailboxEmail);
+        if (idempotency is not null)
+        {
+            await idempotency.MarkEventAsProcessedAsync(
+                enrichedKey, CommunicationPostSendJobHandler.MarkerRetention, CancellationToken.None);
+        }
     }
 
     // ═════════════════════════════════════════════════════════════════════════════
@@ -580,26 +845,23 @@ public sealed class IncomingCommunicationProcessor
         {
             return await _communicationService.ExistsCommunicationByGraphMessageIdAsync(graphMessageId, ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IsStopping(ex, ct))
         {
-            // If the Dataverse query fails, log and return false to allow processing.
-            // Other dedup layers (webhook cache, ServiceBus idempotency) still protect against duplicates.
+            // #2625: a fault is never "none". Two rows for one email, or a row nobody finishes, would follow.
             _logger.LogWarning(
                 ex,
-                "Dataverse dedup check failed for GraphMessageId {GraphMessageId}; " +
-                "falling back to other dedup layers",
+                "Dataverse dedup check failed for GraphMessageId {GraphMessageId}; the delivery is retried",
                 graphMessageId);
-            return false;
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.LookupFailed, communicationId: null, innerException: ex);
         }
     }
 
     /// <summary>
-    /// Checks if a sprk_communication already exists with the given canonical internet-message-id
+    /// Finds the sprk_communication with the given canonical internet-message-id
     /// (FR-C1 / task 021). Complements <see cref="ExistsByGraphMessageIdAsync"/>: the graph id is
     /// per-mailbox, the internet-message-id is cross-mailbox — so this catches the SAME email delivered
     /// to multiple monitored mailboxes (a distinct graph id per delivery, one shared internet-message-id).
-    /// Non-fatal: on a Dataverse query failure, returns false and lets the race-proof create (the task-020
-    /// UNIQUE alternate key) be the backstop — same fail-open contract as the graph-id helper.
+    /// A lookup fault is never "none" (#2625): the delivery is retried.
     /// </summary>
     private async Task<DataverseEntity?> TryGetCanonicalByInternetMessageIdAsync(string internetMessageId, CancellationToken ct)
     {
@@ -607,16 +869,103 @@ public sealed class IncomingCommunicationProcessor
         {
             return await _communicationService.GetCommunicationByInternetMessageIdAsync(internetMessageId, ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IsStopping(ex, ct))
         {
             _logger.LogWarning(
                 ex,
-                "Dataverse dedup check failed for InternetMessageId {InternetMessageId}; " +
-                "falling back to the race-proof alternate-key create",
+                "Dataverse dedup check failed for InternetMessageId {InternetMessageId}; the delivery is retried",
                 internetMessageId);
-            return null;
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.LookupFailed, communicationId: null, innerException: ex);
         }
     }
+
+    /// <summary>
+    /// #2625: whether the run of this message's existing row is to be resumed: it was started and did not finish. A row without the
+    /// start marker is an older one, or one whose markers are lost; it is left as it is. Markers that could not be read are not lost:
+    /// the delivery is retried.
+    /// </summary>
+    private async Task<bool> IsResumableAsync(InboundRun run, CancellationToken ct)
+    {
+        switch (await run.ReadStateAsync(ct))
+        {
+            case InboundRun.Started:
+                return true;
+            case InboundRun.Finished:
+                _logger.LogInformation(
+                    "Duplicate detected for GraphMessageId {GraphMessageId}. Skipping.",
+                    run.GraphMessageId);
+                return false;
+        }
+
+        // On a retry an earlier delivery failed, so the row may be unfinished with its markers lost.
+        _logger.Log(
+            run.IsRetry ? LogLevel.Warning : LogLevel.Information,
+            "Duplicate detected for GraphMessageId {GraphMessageId}; no run of it is known to be unfinished. Skipping.",
+            run.GraphMessageId);
+        return false;
+    }
+
+    /// <summary>The row step 1 found for this message.</summary>
+    private async Task<Guid> FindRowOfThisMessageAsync(string graphMessageId, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _communicationService.GetCommunicationByGraphMessageIdAsync(graphMessageId, ct)
+                ?? throw new InvalidOperationException("The row of the message was found and then not read.");
+            return row.Id;
+        }
+        catch (Exception ex) when (!IsStopping(ex, ct))
+        {
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.LookupFailed, communicationId: null, innerException: ex);
+        }
+    }
+
+    /// <summary>
+    /// #2625: whether the row found for the email's internet message id is the row of THIS mailbox message. Another Graph id is a copy
+    /// of the email in another mailbox, whose delivery only merges.
+    /// </summary>
+    private async Task<bool> IsRowOfThisMessageAsync(Guid communicationId, string graphMessageId, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _genericEntityService.RetrieveAsync("sprk_communication", communicationId, [GraphMessageIdColumn], ct);
+            return string.Equals(row?.GetAttributeValue<string>(GraphMessageIdColumn), graphMessageId, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (!IsStopping(ex, ct))
+        {
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.LookupFailed, communicationId: null, innerException: ex);
+        }
+    }
+
+    private const string GraphMessageIdColumn = "sprk_graphmessageid";
+
+    /// <summary>The email's row as it is now. A row that is not returned is a fault, never "empty".</summary>
+    private async Task<DataverseEntity> ReadCommunicationAsync(Guid communicationId, string[] columns, CancellationToken ct) =>
+        await _genericEntityService.RetrieveAsync("sprk_communication", communicationId, columns, ct)
+        ?? throw new InvalidOperationException("The communication could not be read.");
+
+    /// <summary>
+    /// #2625: the owner a row created under the email gets: the email's owner at this moment when that is a team, else none (it stays
+    /// as created). <paramref name="decided"/> only when the row answers without an owner. A fault propagates: nothing is created under
+    /// an email whose owner is not known.
+    /// </summary>
+    private Task<RecordOwnerResolution> PresentOwnerAsync(
+        Guid communicationId, RecordOwnerResolution decided, CancellationToken ct) =>
+        RecordOwnerResolution.OfStoredRowAsync(_genericEntityService, "sprk_communication", communicationId, decided, ct);
+
+    /// <summary>The host is stopping: not a failure of the email. The delivery is redelivered and resumes.</summary>
+    private static bool IsStopping(Exception ex, CancellationToken ct) =>
+        ex is OperationCanceledException && ct.IsCancellationRequested;
+
+    /// <summary>A failure for a log line: the exception types and the storage status. Never the message, which can carry a file name.</summary>
+    private static string DescribeFailure(Exception ex) => ex switch
+    {
+        ODataError graph => $"{nameof(ODataError)} {graph.ResponseStatusCode}",
+        SpaarkeStorageException storage => $"{nameof(SpaarkeStorageException)} {storage.StatusCode}",
+        Infrastructure.Exceptions.SdapProblemException problem => $"{problem.Code} {problem.StatusCode}",
+        { InnerException: { } inner } => $"{ex.GetType().Name} ({inner.GetType().Name})",
+        _ => ex.GetType().Name,
+    };
 
     /// <summary>
     /// Gets the receive-enabled communication account for a mailbox email.
@@ -883,32 +1232,7 @@ public sealed class IncomingCommunicationProcessor
         Guid communicationId, NormalizedMessage envelope, string graphMessageId, CancellationToken ct,
         bool keepInternalOnly = false)
     {
-        Guid? resolvedThreadId = null;
-        if (_threadResolver is not null)
-        {
-            try
-            {
-                resolvedThreadId = await _threadResolver.ResolveAndAssignThreadAsync(
-                    new ThreadResolutionRequest
-                    {
-                        CommunicationId = communicationId,
-                        ChannelType = CommunicationType.Email,
-                        Direction = CommunicationDirection.Incoming,
-                        Message = envelope,
-                        // Ontology task 176 (D-216): a reply to an inquiry that CREATES its thread creates it Private. A join
-                        // leaves the thread as it is; the reply stays internal-only below either way.
-                        CreatePrivate = keepInternalOnly,
-                    },
-                    ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(
-                    ex,
-                    "Thread resolution failed (non-fatal) | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}",
-                    communicationId, graphMessageId);
-            }
-        }
+        var resolvedThreadId = await ResolveThreadAsync(communicationId, envelope, graphMessageId, createPrivate: keepInternalOnly, ct);
 
         // ── Step 4.6b: Internal-only (task 065 fix round 3, owner 2026-10-14) — fail closed, non-fatal ──
         // CreateCommunicationRecordAsync wrote the row internal-only because its thread was unknown. Lower it to shareable
@@ -942,6 +1266,39 @@ public sealed class IncomingCommunicationProcessor
                     communicationId, graphMessageId);
             }
         }
+    }
+
+    /// <summary>Step 4.6: joins or creates the email's thread. Best-effort: <see langword="null"/> when it could not be resolved.</summary>
+    private async Task<Guid?> ResolveThreadAsync(
+        Guid communicationId, NormalizedMessage envelope, string graphMessageId, bool createPrivate, CancellationToken ct)
+    {
+        if (_threadResolver is not null)
+        {
+            try
+            {
+                return await _threadResolver.ResolveAndAssignThreadAsync(
+                    new ThreadResolutionRequest
+                    {
+                        CommunicationId = communicationId,
+                        ChannelType = CommunicationType.Email,
+                        Direction = CommunicationDirection.Incoming,
+                        Message = envelope,
+                        // Ontology task 176 (D-216): a reply to an inquiry that CREATES its thread creates it Private. A join
+                        // leaves the thread as it is; the reply stays internal-only either way.
+                        CreatePrivate = createPrivate,
+                    },
+                    ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Thread resolution failed (non-fatal) | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}",
+                    communicationId, graphMessageId);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -1049,11 +1406,6 @@ public sealed class IncomingCommunicationProcessor
             communication, message.InternetMessageId, ct);
     }
 
-    /// <summary>
-    /// Processes incoming email attachments: filters signature images, uploads to SPE,
-    /// and creates sprk_communicationattachment records.
-    /// Asks IEmailAttachmentProcessor.ShouldFilterAttachment which attachments to skip.
-    /// </summary>
     /// <summary>
     /// Extracts bounded plain text from the message's attachments and returns the envelope with
     /// <see cref="NormalizedMessage.AttachmentText"/> populated (Phase 2 match signal). Best-effort/non-fatal:
@@ -1168,7 +1520,7 @@ public sealed class IncomingCommunicationProcessor
             // EVERY listed file, not only those that came with bytes (uac-r2 re-check F4): a file left out of the digest would let a message
             // with the copied header, the batch files and one more file verify, and that file would then never be filed.
             var files = (message.Attachments ?? []).OfType<FileAttachment>().ToList();
-            if ((files.Count == 0 && message.HasAttachments == true) || files.Any(f => f.ContentBytes is not { Length: > 0 }))
+            if (!ListsEveryAttachment(message) || files.Any(f => f.ContentBytes is not { Length: > 0 }))
             {
                 // Listed as having attachments but some or all came without bytes: fetch the whole collection, as the attachment step does.
                 var fetched = await _graphClientFactory.ForApp().Users[mailboxEmail].Messages[graphMessageId]
@@ -1227,46 +1579,298 @@ public sealed class IncomingCommunicationProcessor
     }
 
     /// <summary>
-    /// Uploads the message's file attachments and creates their <c>sprk_document</c> and <c>sprk_communicationattachment</c>
-    /// rows. Internal (not private) so the test assembly runs the real loop (InternalsVisibleTo), as task 145's same-name test does.
+    /// #2625: whether the message as fetched lists all its attachments. Its own <c>$expand=attachments</c> can come back empty for a
+    /// message that has some, and names a next page when the list is cut.
     /// </summary>
-    internal async Task ProcessIncomingAttachmentsAsync(
-        IList<Attachment> graphAttachments, string mailboxEmail, string graphMessageId,
-        Guid communicationId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
-    {
-        var fileAttachments = graphAttachments
-            .OfType<FileAttachment>()
-            .Where(a => a.ContentBytes is { Length: > 0 })
-            .ToList();
+    private static bool ListsEveryAttachment(Message message) =>
+        (message.HasAttachments != true || message.Attachments is { Count: > 0 })
+        && message.AdditionalData?.ContainsKey("attachments@odata.nextLink") != true;
 
-        // The inline `$expand=attachments` on the message GET frequently returns attachment
-        // METADATA without `contentBytes` (size-dependent Graph behavior). When we have
-        // attachments but none carry usable bytes, re-fetch the attachments collection from
-        // the dedicated endpoint, which returns contentBytes for file attachments. Without
-        // this, incoming attachments silently never materialize into sprk_document records.
-        if (fileAttachments.Count == 0 && graphAttachments.Count > 0)
+    /// <summary>#2625: the message's whole attachment list, read on its own, page by page. A page that cannot be read throws.</summary>
+    private async Task<List<Attachment>> ReadAttachmentListAsync(string mailboxEmail, string graphMessageId, CancellationToken ct)
+    {
+        var attachments = _graphClientFactory.ForApp().Users[mailboxEmail].Messages[graphMessageId].Attachments;
+        var page = await attachments.GetAsync(cancellationToken: ct);
+        var list = new List<Attachment>(page?.Value ?? throw NoList());
+        while (page.OdataNextLink is { Length: > 0 } next)
+        {
+            page = await attachments.WithUrl(next).GetAsync(cancellationToken: ct);
+            list.AddRange(page?.Value ?? throw NoList());
+        }
+
+        return list;
+
+        static InvalidOperationException NoList() => new("The read of the message's attachments answered no list.");
+    }
+
+    /// <summary>What the storage step did (#2625).</summary>
+    /// <param name="Refused">Files their container permanently refused (<see cref="IsPermanentContainerRefusal"/>): done, not stored.</param>
+    /// <param name="Missing">The names of the files that are not stored and must be tried again. Never logged, never in an alert.</param>
+    internal sealed record StoredFiles(int Refused, IReadOnlyList<string> Missing)
+    {
+        public bool IsComplete => Missing.Count == 0;
+
+        public static readonly StoredFiles Complete = new(0, []);
+
+        public StoredFiles And(StoredFiles other) => new(Refused + other.Refused, [.. Missing, .. other.Missing]);
+    }
+
+    /// <summary>
+    /// Steps 5 and 6, the one storage step a first run and a resumed one both reach (#2625): every attachment and the <c>.eml</c> is
+    /// stored, filtered out, permanently refused, or named in <see cref="StoredFiles.Missing"/>. Safe to repeat: a file that has its
+    /// document is never uploaded or created again, and nothing in the container is overwritten.
+    /// </summary>
+    private async Task<StoredFiles> StoreFilesAsync(InboundMail mail, CancellationToken ct)
+    {
+        var (run, account, mailboxEmail, _, communicationId, verifiedServerSend, owner, _) = mail;
+        var message = mail.Message;
+        var graphMessageId = run.GraphMessageId;
+
+        if (verifiedServerSend is null)
+        {
+            // Whether this server sent the email, with files that are already stored on their own record, is asked once, before the
+            // row is created. That answer is gone: nothing is stored, and a person is told. No retry brings it back.
+            _logger.LogError(
+                "Inbound email {CommunicationId} is resumed without its first run's answer whether this server sent it; none of its "
+                + "files are stored.", communicationId);
+            await AlertAdministratorsAsync(InboundAlert.ServerSendUnknown, graphMessageId, communicationId, missingFiles: 0, ct);
+            return StoredFiles.Complete;
+        }
+
+        // Ebilling-r1 task 151c-1a (D2 b): a verified server-only send (this server sent these exact files, which are already stored
+        // on their own record) files no attachment document and archives no .eml (checked before step 3.6). Anything unverified is processed as before.
+        if (verifiedServerSend == true)
+        {
+            _logger.LogInformation(
+                "Verified server-only send: attachment text match, attachment documents and .eml archive skipped | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}",
+                communicationId, graphMessageId);
+            return StoredFiles.Complete;
+        }
+
+        var result = StoredFiles.Complete;
+
+        // Process attachments when: account has AutoCreateRecords enabled, OR account
+        // could not be resolved (default to processing rather than silently dropping).
+        var shouldProcessAttachments = account is null || account.AutoCreateRecords;
+
+        // FR-17: archiving is DEFAULT-ON, forward-only for monitored (receive-enabled) accounts.
+        // The gate archives unless the account has EXPLICITLY opted out (ArchiveIncomingOptIn == false);
+        // an unset flag (null) is the intended default and archives. An unresolved account (null) also
+        // defaults to archiving. Decision lives in CommunicationAccount.ShouldArchiveIncoming() so the
+        // default-on contract is pinned by unit test. No historical mail is backfilled (forward-only).
+        var shouldArchive = account?.ShouldArchiveIncoming() ?? true;
+
+        // #2625: both steps need the whole list (the .eml holds the attachments too). Without it neither is done, and it is not known
+        // how many files are missing: each step counts as one.
+        if ((shouldProcessAttachments || shouldArchive) && !ListsEveryAttachment(message))
         {
             try
             {
-                var graphClient = _graphClientFactory.ForApp();
-                var fetched = await graphClient.Users[mailboxEmail].Messages[graphMessageId]
-                    .Attachments.GetAsync(cancellationToken: ct);
-                fileAttachments = (fetched?.Value ?? new List<Attachment>())
-                    .OfType<FileAttachment>()
-                    .Where(a => a.ContentBytes is { Length: > 0 })
-                    .ToList();
-                _logger.LogInformation(
-                    "Re-fetched {Count} file attachment(s) with content for communication {CommunicationId} " +
-                    "(inline expand returned no contentBytes)",
-                    fileAttachments.Count, communicationId);
+                message.Attachments = await ReadAttachmentListAsync(mailboxEmail, graphMessageId, ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsFileFailure(ex, ct))
             {
-                _logger.LogWarning(ex,
-                    "Attachment re-fetch failed for communication {CommunicationId}; " +
-                    "attachments may be larger than the inline limit and require per-item $value fetch",
-                    communicationId);
+                _logger.LogWarning(
+                    "The attachment list of communication {CommunicationId} could not be read ({Failure})",
+                    communicationId, DescribeFailure(ex));
+                return new StoredFiles(0, (shouldProcessAttachments, shouldArchive) switch
+                {
+                    (true, true) => [AttachmentStep, EmlStep],
+                    (true, _) => [AttachmentStep],
+                    _ => [EmlStep],
+                });
             }
+
+            if (message.Attachments.Count == 0)
+            {
+                _logger.LogInformation(
+                    "Communication {CommunicationId} is marked as having attachments, but its message holds none", communicationId);
+            }
+        }
+
+        // ── Step 5: Process attachments ──────────────────────────────────────────
+        if (shouldProcessAttachments && message.HasAttachments == true
+            && message.Attachments is { Count: > 0 })
+        {
+            try
+            {
+                var attachments = await ProcessIncomingAttachmentsAsync(
+                    message.Attachments, mailboxEmail, run, communicationId, owner, ct);
+                result = result.And(attachments);
+            }
+            catch (Exception ex) when (IsFileFailure(ex, ct))
+            {
+                _logger.LogWarning(
+                    "Attachment processing failed | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}, {Failure}",
+                    communicationId, graphMessageId, DescribeFailure(ex));
+                result = result.And(new StoredFiles(
+                    0, [.. message.Attachments.OfType<FileAttachment>().Select((file, index) => OwnNameOf(file, index))]));
+            }
+        }
+
+        // ── Step 6: Archive .eml to SPE (if opt-in) ─────────────────
+        if (shouldArchive)
+        {
+            await run.RenewAsync(ct);
+            try
+            {
+                var archived = await ArchiveEmlAsync(message, mailboxEmail, communicationId, owner, ct);
+                result = result.And(archived);
+            }
+            catch (Exception ex) when (IsFileFailure(ex, ct))
+            {
+                _logger.LogWarning(
+                    "EML archival failed | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}, {Failure}",
+                    communicationId, graphMessageId, DescribeFailure(ex));
+                result = result.And(new StoredFiles(0, [EmlStep]));
+            }
+        }
+        else
+        {
+            _logger.LogInformation(
+                "EML archival skipped: ArchiveIncomingOptIn is disabled for account {Mailbox} | " +
+                "CommunicationId: {CommunicationId}",
+                mailboxEmail, communicationId);
+        }
+
+        return result;
+    }
+
+    /// <summary>A failure of one file leaves that file missing; a stop of the host and a lock another run holds end the run.</summary>
+    private static bool IsFileFailure(Exception ex, CancellationToken ct) =>
+        ex is not InboundEmailUnfinishedException && !IsStopping(ex, ct);
+
+    /// <summary>The steps a file's fixed row ids and markers are derived with.</summary>
+    private const string AttachmentStep = "attachment";
+    private const string AttachmentRowStep = "attachment-row";
+    private const string FilteredStep = "attachment-filtered";
+    private const string EmlStep = "eml";
+
+    /// <summary>How long a path conflict waits for the document of the run that took the path.</summary>
+    private const int ConflictTries = 3;
+    private static readonly TimeSpan ConflictPause = TimeSpan.FromSeconds(1);
+
+    /// <summary>The name an attachment came with; without one, its place in the email's list.</summary>
+    private static string OwnNameOf(FileAttachment attachment, int index) => attachment.Name ?? $"attachment_{index + 1}";
+
+    /// <summary>The names of the attachment at the same place in the list. <paramref name="StoredName"/> is <see langword="null"/> when the
+    /// file is filtered out.</summary>
+    private sealed record PlannedAttachment(string FileName, string? StoredName, string DocumentName);
+
+    /// <summary>
+    /// #2625: the names the email's attachments are stored under, decided over the whole list, so every run gives a file the same name
+    /// and with it the same row ids. A filtered file takes no name.
+    /// </summary>
+    private static List<PlannedAttachment> PlanAttachments(IReadOnlyList<FileAttachment> attachments, Func<int, bool> isFiltered)
+    {
+        // Task 145 (D2): the names already taken under this communication's id, so two attachments of one email that share a name
+        // are stored apart (SpeUploadPath.UniqueFileName, the outbound archive's rule). The caller's order is the same on every run, so
+        // a retry of this message writes the same names again.
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Task 146: how many of the email's attachments carry each own name (case-insensitive, as the stored names are kept
+        // apart), so a repeated name's document carries its stored file's " (n)" and a name that occurs once keeps its own.
+        var ownNameCounts = attachments
+            .Where(a => !string.IsNullOrEmpty(a.Name))
+            .GroupBy(a => a.Name!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+        var plan = new List<PlannedAttachment>(attachments.Count);
+        for (var index = 0; index < attachments.Count; index++)
+        {
+            var fileName = OwnNameOf(attachments[index], index);
+            if (isFiltered(index))
+            {
+                plan.Add(new PlannedAttachment(fileName, StoredName: null, fileName));
+                continue;
+            }
+
+            // Task 145 (D2): two different attachments of one email with the same name used to share this path, so the second
+            // replaced the first. A repeated name now gets " (n)" (a name that occurs once keeps exactly this path).
+            var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
+            // Task 146 (owner 2026-11-30): the second document of a repeated name is "exhibit1 (2).pdf" — its stored file's
+            // " (n)" on the attachment's own name. sprk_filename and the attachment record keep the own name.
+            // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
+            var documentName = SpeUploadPath.AttachmentDocumentName(
+                fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200);
+            plan.Add(new PlannedAttachment(fileName, storedName, documentName));
+        }
+
+        return plan;
+    }
+
+    /// <summary>
+    /// Whether the attachment is filtered out (a signature image etc., <see cref="IEmailAttachmentProcessor.ShouldFilterAttachment"/>).
+    /// The filter reads the size: an attachment listed without its content is fetched when the size decides.
+    /// <see langword="null"/>: its size is needed and could not be read.
+    /// </summary>
+    private async Task<bool?> IsFilteredAsync(
+        IEmailAttachmentProcessor filter, FileAttachment attachment, string fileName, string mailboxEmail, string graphMessageId,
+        CancellationToken ct)
+    {
+        var contentType = attachment.ContentType ?? "application/octet-stream";
+        if (attachment.ContentBytes is { Length: > 0 } listed)
+        {
+            return filter.ShouldFilterAttachment(fileName, listed.Length, contentType);
+        }
+
+        var whenSmallest = filter.ShouldFilterAttachment(fileName, 0, contentType);
+        if (whenSmallest == filter.ShouldFilterAttachment(fileName, long.MaxValue, contentType))
+        {
+            return whenSmallest;
+        }
+
+        try
+        {
+            attachment.ContentBytes = await FetchAttachmentContentAsync(attachment, mailboxEmail, graphMessageId, ct);
+            return filter.ShouldFilterAttachment(fileName, attachment.ContentBytes.Length, contentType);
+        }
+        catch (Exception ex) when (IsFileFailure(ex, ct))
+        {
+            _logger.LogWarning(
+                "The size of an attachment could not be read, so whether it is filtered out is not known | GraphMessageId: {GraphMessageId}, {Failure}",
+                graphMessageId, DescribeFailure(ex));
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The bytes of one attachment, fetched on its own: the message's own <c>$expand=attachments</c> often lists an attachment without
+    /// its content (size-dependent Graph behaviour). An empty answer is a file of really 0 bytes; no answer throws.
+    /// </summary>
+    private async Task<byte[]> FetchAttachmentContentAsync(
+        FileAttachment attachment, string mailboxEmail, string graphMessageId, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(attachment.Id))
+        {
+            throw new InvalidOperationException("The attachment is listed without content and without an id to fetch it by.");
+        }
+
+        var fetched = await _graphClientFactory.ForApp().Users[mailboxEmail].Messages[graphMessageId]
+            .Attachments[attachment.Id].GetAsync(cancellationToken: ct) as FileAttachment;
+        return fetched?.ContentBytes
+            ?? (fetched?.Size == 0 ? [] : throw new InvalidOperationException("The attachment was returned without its content."));
+    }
+
+    /// <summary>
+    /// Stores the message's file attachments: uploads each and creates its <c>sprk_document</c> and <c>sprk_communicationattachment</c>
+    /// rows. Internal (not private) so the test assembly runs the real loop (InternalsVisibleTo), as task 145's same-name test does.
+    /// </summary>
+    /// <remarks>#2625, per file: the marker; the document by its fixed id; the container of the email's present filing; the item at the
+    /// planned path; the upload; the rows. One file's failure leaves that file missing and the others stored.</remarks>
+    internal async Task<StoredFiles> ProcessIncomingAttachmentsAsync(
+        IList<Attachment> graphAttachments, string mailboxEmail, InboundRun run,
+        Guid communicationId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
+    {
+        var graphMessageId = run.GraphMessageId;
+        // The order feeds the stored names, so it is the same on every run, whichever read the list came from (#2625).
+        var fileAttachments = graphAttachments.OfType<FileAttachment>().OrderBy(file => file.Id, StringComparer.Ordinal).ToList();
+
+        if (graphAttachments.Count > fileAttachments.Count)
+        {
+            _logger.LogInformation(
+                "{Count} attached email(s) or link(s) of communication {CommunicationId} are not stored: only files are",
+                graphAttachments.Count - fileAttachments.Count, communicationId);
         }
 
         if (fileAttachments.Count == 0)
@@ -1274,181 +1878,420 @@ public sealed class IncomingCommunicationProcessor
             _logger.LogDebug(
                 "No file attachments to process for communication {CommunicationId}",
                 communicationId);
-            return;
+            return StoredFiles.Complete;
         }
 
         _logger.LogInformation(
             "Processing {Count} file attachments for incoming communication {CommunicationId}",
             fileAttachments.Count, communicationId);
 
-        var processedCount = 0;
-
-        // FR-D1 / FR-06: resolve the RAG grounding key ONCE for this communication — every attachment
-        // shares the same regarding, so resolving inside the per-attachment enqueue would refetch it N times.
-        // Task 177: the shared index-parent rule (the record that governs the communication) is Scoped.
-        ParentEntityContext? parentEntity;
-        using (var parentScope = _scopeFactory.CreateScope())
+        // Which files are filtered out, then the plan. A file whose filter answer is not known is planned both ways, and only the
+        // files whose names are the same either way are stored in this run.
+        var filtered = new bool?[fileAttachments.Count];
+        using (var filterScope = _scopeFactory.CreateScope())
         {
-            parentEntity = await RegardingParentEntityMapper.ResolveAsync(
-                _genericEntityService, parentScope.ServiceProvider.GetService<DocumentIndexParentResolver>(),
-                communicationId, _logger, ct);
-        }
-
-        // SpeFileStore + IEmailAttachmentProcessor + CommunicationContainerResolver are Scoped — resolve
-        // them once per message from one scope (R4 / R10); shared across this message's attachments
-        // (stateless per unit of work).
-        using var scope = _scopeFactory.CreateScope();
-        var speFileStore = scope.ServiceProvider.GetRequiredService<SpeFileStore>();
-        var attachmentProcessor = scope.ServiceProvider.GetRequiredService<IEmailAttachmentProcessor>();
-
-        // unified-access-control-r2 task 075, STRATEGY 2. The archive container is no longer read straight
-        // from config: if this communication regards a SECURE record, its attachments belong in that record's
-        // own container, and if that container is missing they are not written anywhere at all. Reading
-        // _options.ArchiveContainerId directly here is what put secure attachments in the shared archive.
-        var driveId = await ResolveContainerForContentAsync(
-            scope, communicationId, "attachment processing", ct);
-
-        if (string.IsNullOrWhiteSpace(driveId))
-        {
-            return;
-        }
-
-        // Task 145 (D2): the names already taken under this communication's id, so two attachments of one email that share a name
-        // are stored apart (SpeUploadPath.UniqueFileName, the outbound archive's rule). Graph returns a message's attachments in the
-        // same order every time, so a retry of this message writes the same names again.
-        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // Task 146: how many of the email's attachments carry each own name (case-insensitive, as the stored names are kept
-        // apart), so a repeated name's document carries its stored file's " (n)" and a name that occurs once keeps its own.
-        var ownNameCounts = fileAttachments
-            .Where(a => !string.IsNullOrEmpty(a.Name))
-            .GroupBy(a => a.Name!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-
-        foreach (var attachment in fileAttachments)
-        {
-            var fileName = attachment.Name ?? $"attachment_{processedCount + 1}";
-            var contentType = attachment.ContentType ?? "application/octet-stream";
-            var sizeBytes = attachment.ContentBytes?.Length ?? 0;
-
-            // Use EmailAttachmentProcessor's filter logic to skip signature images etc.
-            if (attachmentProcessor.ShouldFilterAttachment(fileName, sizeBytes, contentType))
+            var attachmentProcessor = filterScope.ServiceProvider.GetRequiredService<IEmailAttachmentProcessor>();
+            for (var index = 0; index < fileAttachments.Count; index++)
             {
-                _logger.LogDebug(
-                    "Filtered attachment '{FileName}' ({Size} bytes) for communication {CommunicationId}",
-                    fileName, sizeBytes, communicationId);
+                var ownName = OwnNameOf(fileAttachments[index], index);
+                var filteredMarker = InboundRun.FileMarker(communicationId, InboundRun.FileKey(FilteredStep, $"{index}:{ownName}"));
+                if (await run.HasAsync(filteredMarker, ct))
+                {
+                    filtered[index] = true;
+                    continue;
+                }
+
+                filtered[index] = await IsFilteredAsync(
+                    attachmentProcessor, fileAttachments[index], ownName, mailboxEmail, graphMessageId, ct);
+                if (filtered[index] == true)
+                {
+                    await run.MarkAsync(filteredMarker);
+                }
+            }
+        }
+
+        var plan = PlanAttachments(fileAttachments, index => filtered[index] == true);
+        var otherPlan = PlanAttachments(fileAttachments, index => filtered[index] != false);
+
+        var (storedCount, refusedCount) = (0, 0);
+        var missing = new List<string>();
+
+        for (var index = 0; index < plan.Count; index++)
+        {
+            var attachment = fileAttachments[index];
+            var (fileName, storedName, documentName) = plan[index];
+            if (storedName is null)
+            {
+                continue; // filtered out
+            }
+
+            if (otherPlan[index].StoredName != storedName)
+            {
+                missing.Add(fileName);
                 continue;
             }
 
+            await run.RenewAsync(ct);
             try
             {
-                // Upload attachment to SPE — FLAT, in the container root, with the communication id folded
-                // into the FILENAME. The old "/communications/{id}/attachments/{name}" path implicitly
-                // minted three folder levels (Graph creates every segment of an upload path in SPE), but
-                // the {id} segment was also the ONLY thing stopping two emails' identically-named
-                // attachments — image001.png is the canonical case — from silently replacing each other:
-                // UploadSmallAsync is Graph's path-keyed simple PUT, which takes no conflictBehavior and
-                // unconditionally overwrites. Uniqueness therefore has to survive the flattening, so it
-                // moves into the name (as in UploadFinalizationWorker's attachment upload).
-                // SANITIZED 2026-08-29: `fileName` is `attachment.Name` off a Graph message — an
-                // ATTACKER-INFLUENCED value, since anyone who can send this mailbox an email chooses it. A
-                // '/' in an attachment name would make Graph create that folder inside the container, so an
-                // inbound email could mint folders in a customer's SPE container by naming an attachment
-                // "a/b.pdf". Folding the id in front does not protect it.
-                // Task 145 (D2): two different attachments of one email with the same name used to share this path, so the second
-                // replaced the first. A repeated name now gets " (n)" (a name that occurs once keeps exactly this path).
-                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
-                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
-                // Task 146 (owner 2026-11-30): the second document of a repeated name is "exhibit1 (2).pdf" — its stored file's
-                // " (n)" on the attachment's own name. sprk_filename and the attachment record keep the own name.
-                // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
-                var documentName = SpeUploadPath.AttachmentDocumentName(
-                    fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200);
-                using var stream = new MemoryStream(attachment.ContentBytes!);
-                var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ct);
-
-                // Create sprk_document record for the attachment (mirrors outbound pattern)
-                Guid? attachmentDocumentId = null;
-                if (fileHandle?.Id is not null)
+                var fileKey = InboundRun.FileKey(AttachmentStep, storedName);
+                var fileMarker = InboundRun.FileMarker(communicationId, fileKey);
+                if (await run.HasAsync(fileMarker, ct))
                 {
-                    var attachmentDoc = new DataverseEntity("sprk_document")
+                    storedCount++;
+                    continue;
+                }
+
+                // 1. The document. Its row, wherever its file is now, means stored: nothing is uploaded or created again.
+                var documentId = InboundRun.RowIdFor(communicationId, AttachmentStep, storedName);
+                var attachmentRowId = InboundRun.RowIdFor(communicationId, AttachmentRowStep, storedName);
+                var stored = await FindStoredFileAsync(documentId, communicationId, ct);
+                if (stored is null
+                    && (await RetrieveIfPresentAsync("sprk_communicationattachment", attachmentRowId, ["sprk_document"], ct))
+                        ?.GetAttributeValue<EntityReference>("sprk_document") is not null)
+                {
+                    // The on-demand archive made this file's document, with an id of its own.
+                    await run.MarkAsync(fileMarker);
+                    storedCount++;
+                    continue;
+                }
+
+                // A fresh scope per file: the container is the one of the email's filing at this moment (the resolver remembers its reads).
+                using var scope = _scopeFactory.CreateScope();
+                if (stored is null)
+                {
+                    var speFileStore = scope.ServiceProvider.GetRequiredService<SpeFileStore>();
+
+                    // unified-access-control-r2 task 075, STRATEGY 2. The archive container is no longer read straight
+                    // from config: if this communication regards a SECURE record, its attachments belong in that record's
+                    // own container, and if that container is missing they are not written anywhere at all. Reading
+                    // _options.ArchiveContainerId directly here is what put secure attachments in the shared archive.
+                    var driveId = await ResolveContainerForContentAsync(
+                        scope, communicationId, "attachment processing", ct);
+                    if (string.IsNullOrWhiteSpace(driveId))
                     {
-                        ["sprk_documentname"] = TruncateTo(documentName, 200),
-                        ["sprk_filename"] = fileName, // AI analyzer reads this for file type detection
-                        ["sprk_documenttype"] = new OptionSetValue(100000006), // Email
-                        ["sprk_sourcetype"] = new OptionSetValue(659490004), // Email Attachment
-                        ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
-                        ["sprk_graphitemid"] = fileHandle.Id,
-                        [Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = fileHandle.Id, // Task 171 round 72 (F4): the field-secured copy the pointer check compares — same write, same value.
-                        ["sprk_graphdriveid"] = driveId,
-                    };
-                    ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication (kept when it is not filed below)
+                        refusedCount++;
+                        continue;
+                    }
 
-                    // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
-                    attachmentDocumentId = await CreateEmailDocumentAsync(scope, attachmentDoc, communicationId, ct);
+                    // Upload attachment to SPE — FLAT, in the container root, with the communication id folded
+                    // into the FILENAME. The old "/communications/{id}/attachments/{name}" path implicitly
+                    // minted three folder levels (Graph creates every segment of an upload path in SPE), but
+                    // the {id} segment was also the ONLY thing stopping two emails' identically-named
+                    // attachments — image001.png is the canonical case — from sharing one path. Uniqueness
+                    // therefore has to survive the flattening, so it moves into the name (as in
+                    // UploadFinalizationWorker's attachment upload).
+                    // SANITIZED 2026-08-29: `fileName` is `attachment.Name` off a Graph message — an
+                    // ATTACKER-INFLUENCED value, since anyone who can send this mailbox an email chooses it. A
+                    // '/' in an attachment name would make Graph create that folder inside the container, so an
+                    // inbound email could mint folders in a customer's SPE container by naming an attachment
+                    // "a/b.pdf". Folding the id in front does not protect it.
+                    var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
 
-                    _logger.LogInformation(
-                        "Created sprk_document for inbound attachment | DocumentId: {DocumentId}, FileName: {FileName}, CommunicationId: {CommunicationId}",
-                        attachmentDocumentId, fileName, communicationId);
+                    // 2. The item an earlier run uploaded and gave no row.
+                    var found = await FindUploadedItemAsync(speFileStore, scope, communicationId, driveId, spePath, ct);
+                    var itemId = found.ItemId;
+                    Guid? attachmentDocumentId = found.DocumentId;
 
-                    // Enqueue AI analysis for the attachment (best-effort)
-                    await EnqueueDocumentAnalysisAsync(attachmentDocumentId.Value, communicationId, ct);
+                    // 3. The upload. Never over an item that is there.
+                    if (itemId is null)
+                    {
+                        // Kept on the attachment: the .eml this run builds afterwards holds it too.
+                        var content = attachment.ContentBytes is { Length: > 0 } listed
+                            ? listed
+                            : attachment.ContentBytes = await FetchAttachmentContentAsync(attachment, mailboxEmail, graphMessageId, ct);
+                        if (content.Length == 0)
+                        {
+                            _logger.LogInformation(
+                                "An attachment of communication {CommunicationId} has 0 bytes; there is nothing to store", communicationId);
+                            await run.MarkAsync(fileMarker);
+                            continue;
+                        }
 
-                    // Enqueue RAG indexing for semantic search (best-effort); grounding resolved once above.
-                    await EnqueueRagIndexingAsync(driveId, fileHandle.Id, attachmentDocumentId.Value, fileName, communicationId, parentEntity, ct);
+                        await NoteUploadAsync(run, fileKey, driveId, communicationId, documentId, ct);
+                        using var stream = new MemoryStream(content);
+                        try
+                        {
+                            var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ConflictBehavior.Fail, ct);
+                            itemId = fileHandle?.Id
+                                ?? throw new InvalidOperationException("The upload of an attachment returned no item.");
+                        }
+                        catch (SpaarkeStorageException ex) when (ex.StatusCode == 409)
+                        {
+                            stored = await WaitForStoredFileAsync(documentId, communicationId, ct)
+                                ?? throw new InvalidOperationException("Another run is storing the attachment.", ex);
+                        }
+                    }
+
+                    // 4. The document, once, with the owner and the filing the email has now.
+                    if (stored is null && attachmentDocumentId is null)
+                    {
+                        owner = await PresentOwnerAsync(communicationId, owner, ct);
+                        await EnsureContainerUnchangedAsync(communicationId, driveId, "attachment processing", ct);
+
+                        // Create sprk_document record for the attachment (mirrors outbound pattern)
+                        var attachmentDoc = new DataverseEntity("sprk_document")
+                        {
+                            Id = documentId,
+                            ["sprk_documentname"] = TruncateTo(documentName, 200),
+                            ["sprk_filename"] = fileName, // AI analyzer reads this for file type detection
+                            ["sprk_documenttype"] = new OptionSetValue(100000006), // Email
+                            ["sprk_sourcetype"] = new OptionSetValue(659490004), // Email Attachment
+                            ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
+                            ["sprk_graphitemid"] = itemId,
+                            [Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = itemId, // Task 171 round 72 (F4): the field-secured copy the pointer check compares — same write, same value.
+                            ["sprk_graphdriveid"] = driveId,
+                        };
+                        ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication (kept when it is not filed below)
+
+                        // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+                        attachmentDocumentId = await CreateEmailDocumentAsync(scope, attachmentDoc, communicationId, ct);
+
+                        _logger.LogInformation(
+                            "Created sprk_document for inbound attachment | DocumentId: {DocumentId}, CommunicationId: {CommunicationId}",
+                            attachmentDocumentId, communicationId);
+                    }
+
+                    stored ??= new StoredFile(attachmentDocumentId!.Value, driveId, itemId!);
                 }
 
-                // Create sprk_communicationattachment record
-                var attachmentRecord = new DataverseEntity("sprk_communicationattachment")
+                // 5. The attachment row and the enqueues (best-effort), then the marker that says the file needs nothing more.
+                await EnsureAttachmentRowAsync(attachmentRowId, stored, fileName, communicationId, owner, ct);
+                await EnqueueDocumentAnalysisAsync(stored.DocumentId, communicationId, ct);
+                if (stored.ItemId is not null && stored.DriveId is not null)
                 {
-                    ["sprk_name"] = TruncateTo(fileName, 200),
-                    ["sprk_communication"] = new EntityReference("sprk_communication", communicationId),
-                    ["sprk_attachmenttype"] = new OptionSetValue(100000000), // File
-                };
-
-                // Link to SPE if upload succeeded
-                if (fileHandle?.Id is not null)
-                {
-                    attachmentRecord["sprk_graphitemid"] = fileHandle.Id;
-                    attachmentRecord["sprk_graphdriveid"] = driveId;
+                    await EnqueueRagIndexingAsync(stored.DriveId, stored.ItemId, stored.DocumentId, fileName, communicationId, ct);
                 }
 
-                // Link to document record if created
-                if (attachmentDocumentId.HasValue)
-                {
-                    attachmentRecord["sprk_document"] = new EntityReference("sprk_document", attachmentDocumentId.Value);
-                }
-
-                ApplyOwner(attachmentRecord, owner); // task 146 — owned like its communication
-                await _genericEntityService.CreateAsync(attachmentRecord, ct);
-                processedCount++;
-
-                _logger.LogDebug(
-                    "Processed attachment '{FileName}' for communication {CommunicationId}",
-                    fileName, communicationId);
+                ct.ThrowIfCancellationRequested(); // the enqueues swallow a stop; the next run then repeats them
+                await run.MarkAsync(fileMarker);
+                storedCount++;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsFileFailure(ex, ct))
             {
+                missing.Add(fileName);
                 _logger.LogWarning(
-                    ex,
-                    "Failed to process attachment '{FileName}' for communication {CommunicationId} (non-fatal)",
-                    fileName, communicationId);
-                // Continue with remaining attachments
+                    "An attachment of communication {CommunicationId} could not be stored ({Failure}); the others go on",
+                    communicationId, DescribeFailure(ex));
             }
         }
 
         _logger.LogInformation(
             "Attachment processing complete for communication {CommunicationId}: " +
-            "{Processed}/{Total} attachments processed",
-            communicationId, processedCount, fileAttachments.Count);
+            "{Stored} stored, {Refused} refused by the container, {Missing} missing, of {Total}",
+            communicationId, storedCount, refusedCount, missing.Count, fileAttachments.Count);
+        return new StoredFiles(refusedCount, missing);
+    }
+
+    /// <summary>A stored file: its document and where the document says the file is.</summary>
+    private sealed record StoredFile(Guid DocumentId, string? DriveId, string? ItemId);
+
+    /// <summary>A row by its id; <see langword="null"/> only for a real "does not exist" answer. Any other fault throws.</summary>
+    private async Task<DataverseEntity?> RetrieveIfPresentAsync(string table, Guid id, string[] columns, CancellationToken ct)
+    {
+        try
+        {
+            return await _genericEntityService.RetrieveAsync(table, id, columns, ct)
+                ?? throw new InvalidOperationException($"The read of a {table} row answered nothing.");
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// #2625: the document a file's fixed id names, or <see langword="null"/> when there is none. It counts only when it belongs to this
+    /// email: it is related to it, or an attachment row of the email names it. A row of anything else under that id throws.
+    /// </summary>
+    private async Task<StoredFile?> FindStoredFileAsync(Guid documentId, Guid communicationId, CancellationToken ct)
+    {
+        var document = await RetrieveIfPresentAsync(
+            "sprk_document", documentId, ["sprk_relatedcommunication", "sprk_graphitemid", "sprk_graphdriveid"], ct);
+        if (document is null)
+        {
+            return null;
+        }
+
+        if (document.GetAttributeValue<EntityReference>("sprk_relatedcommunication")?.Id != communicationId
+            && !(await AttachmentRowsAsync(communicationId, documentId, ct)).Any())
+        {
+            throw new InvalidOperationException("The file's document id names a document of something else.");
+        }
+
+        return new StoredFile(
+            documentId, document.GetAttributeValue<string>("sprk_graphdriveid"), document.GetAttributeValue<string>("sprk_graphitemid"));
+    }
+
+    /// <summary>After a path conflict: the other run's document, when it appears within a short wait.</summary>
+    private async Task<StoredFile?> WaitForStoredFileAsync(Guid documentId, Guid communicationId, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < ConflictTries; attempt++)
+        {
+            await Task.Delay(ConflictPause, ct);
+            if (await FindStoredFileAsync(documentId, communicationId, ct) is { } stored)
+            {
+                return stored;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// #2625: the item at the file's planned path, or none (Graph's 404 only; every other answer throws). An item without a row is taken
+    /// only after both checks of the on-demand archive: it is one the archive wrote for this email
+    /// (<see cref="RecordContainerResolver.CommunicationAttachmentItemRefusalAsync"/>), and no document names it already
+    /// (<see cref="CommunicationService.ItemAlreadyBoundAsync"/>; this email's own unlinked document is returned to be linked).
+    /// </summary>
+    private async Task<(string? ItemId, Guid? DocumentId)> FindUploadedItemAsync(
+        SpeFileStore speFileStore, IServiceScope scope, Guid communicationId, string driveId, string path, CancellationToken ct)
+    {
+        var item = await speFileStore.GetDriveItemByPathAsync(driveId, path, ct);
+        if (item is null)
+        {
+            return (null, null);
+        }
+
+        var verifier = scope.ServiceProvider.GetRequiredService<RecordContainerResolver>();
+        var containers = await verifier.DeriveCommunicationContainersAsync(communicationId, ct);
+        var refusal = await verifier.CommunicationAttachmentItemRefusalAsync(communicationId, containers, driveId, item.Id, ct);
+        Guid? documentId = null;
+        if (refusal is null)
+        {
+            var linkedDocuments = (await AttachmentRowsAsync(communicationId, documentId: null, ct))
+                .Select(row => row.GetAttributeValue<EntityReference>("sprk_document")?.Id)
+                .OfType<Guid>()
+                .ToHashSet();
+            (refusal, documentId) = await CommunicationService.ItemAlreadyBoundAsync(
+                _genericEntityService, _logger, communicationId, item.Id, linkedDocuments, ct);
+        }
+
+        if (refusal is not null)
+        {
+            _logger.LogWarning(
+                "An item at the planned path of a file of communication {CommunicationId} is not taken: {Reason} | Drive: {DriveId}, Item: {ItemId}",
+                communicationId, refusal, driveId, item.Id);
+            throw new InvalidOperationException("The item at the file's path is not one this run may take.");
+        }
+
+        return (item.Id, documentId);
+    }
+
+    /// <summary>Marks that an upload is begun, before it (#2625). When the file was begun in another container, its bytes may still be
+    /// there without a row: logged with the ids.</summary>
+    private async Task NoteUploadAsync(
+        InboundRun run, string fileKey, string driveId, Guid communicationId, Guid documentId, CancellationToken ct)
+    {
+        var (anywhere, here) = (
+            InboundRun.UploadMarker(communicationId, fileKey), InboundRun.UploadMarker(communicationId, fileKey, driveId));
+        if (await run.HasAsync(anywhere, ct) && !await run.HasAsync(here, ct))
+        {
+            _logger.LogWarning(
+                "A file of communication {CommunicationId} (document id {DocumentId}) was begun in another container before the email "
+                + "was refiled; bytes without a row may remain there. It is stored in drive {DriveId} now.",
+                communicationId, documentId, driveId);
+        }
+
+        await run.MarkAsync(anywhere);
+        await run.MarkAsync(here);
+    }
+
+    /// <summary>The email's attachment rows; with <paramref name="documentId"/>, those that name that document.</summary>
+    private async Task<IEnumerable<DataverseEntity>> AttachmentRowsAsync(Guid communicationId, Guid? documentId, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_communicationattachment") { ColumnSet = new ColumnSet("sprk_document") };
+        query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, communicationId);
+        if (documentId is { } id)
+        {
+            query.Criteria.AddCondition("sprk_document", ConditionOperator.Equal, id);
+        }
+
+        return (await _genericEntityService.RetrieveMultipleAsync(query, ct)).Entities;
+    }
+
+    /// <summary>
+    /// #2625: the attachment row of a stored file. Looked up by its document, never by the item id (a refile moves the file to a new
+    /// item). A missing row is created with its fixed id and the owner the email has now.
+    /// </summary>
+    private async Task EnsureAttachmentRowAsync(
+        Guid attachmentRowId, StoredFile stored, string fileName, Guid communicationId, RecordOwnerResolution owner,
+        CancellationToken ct)
+    {
+        if ((await AttachmentRowsAsync(communicationId, stored.DocumentId, ct)).Any())
+        {
+            return;
+        }
+
+        if (await RetrieveIfPresentAsync("sprk_communicationattachment", attachmentRowId, ["sprk_document"], ct) is { } unlinked)
+        {
+            if (unlinked.GetAttributeValue<EntityReference>("sprk_document") is not null)
+            {
+                throw new InvalidOperationException("The file's attachment row names another document.");
+            }
+
+            await _genericEntityService.UpdateAsync(
+                "sprk_communicationattachment", attachmentRowId,
+                new Dictionary<string, object> { ["sprk_document"] = new EntityReference("sprk_document", stored.DocumentId) }, ct);
+            return;
+        }
+
+        owner = await PresentOwnerAsync(communicationId, owner, ct);
+        var attachmentRecord = new DataverseEntity("sprk_communicationattachment")
+        {
+            Id = attachmentRowId,
+            ["sprk_name"] = TruncateTo(fileName, 200),
+            ["sprk_communication"] = new EntityReference("sprk_communication", communicationId),
+            ["sprk_attachmenttype"] = new OptionSetValue(100000000), // File
+            ["sprk_document"] = new EntityReference("sprk_document", stored.DocumentId),
+        };
+        if (stored.ItemId is not null)
+        {
+            attachmentRecord["sprk_graphitemid"] = stored.ItemId;
+            attachmentRecord["sprk_graphdriveid"] = stored.DriveId;
+        }
+
+        ApplyOwner(attachmentRecord, owner); // task 146 — owned like its communication
+        await _genericEntityService.CreateAsync(attachmentRecord, ct);
+    }
+
+    /// <summary>
+    /// #2625: whether the server already archived this email's <c>.eml</c> (the on-demand archive, or an earlier run). Its stored name
+    /// starts with the communication's id; an archive a person saved does not, and does not count. Nor does one whose file is gone: it
+    /// archives nothing. An archive whose stored name cannot be read throws: it is not known whose it is.
+    /// </summary>
+    private async Task<bool> HasServerArchiveAsync(SpeFileStore speFileStore, Guid communicationId, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_document") { ColumnSet = new ColumnSet("sprk_graphitemid", "sprk_graphdriveid") };
+        query.Criteria.AddCondition("sprk_relatedcommunication", ConditionOperator.Equal, communicationId);
+        query.Criteria.AddCondition("sprk_isemailarchive", ConditionOperator.Equal, true);
+
+        foreach (var archive in (await _genericEntityService.RetrieveMultipleAsync(query, ct)).Entities)
+        {
+            var driveId = archive.GetAttributeValue<string>("sprk_graphdriveid");
+            var itemId = archive.GetAttributeValue<string>("sprk_graphitemid");
+            if (string.IsNullOrWhiteSpace(driveId) || string.IsNullOrWhiteSpace(itemId))
+            {
+                continue; // it names no file, so it archives nothing
+            }
+
+            // Null is Graph's "no such item"; every other answer throws.
+            if (await speFileStore.GetItemCreatorAsync(driveId.Trim(), itemId.Trim(), ct) is { } item
+                && RecordContainerResolver.IsArchiveItemNameFor(item.Name, communicationId))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
     /// unified-access-control-r2 task 075, STRATEGY 2 — decide where this communication's content belongs,
     /// instead of reading <c>Communication:ArchiveContainerId</c> directly.
     ///
-    /// <para>Returns the container to write into, or <c>null</c> meaning <b>write nothing anywhere</b>. The
-    /// caller MUST treat null as "skip", never as "use the archive container".</para>
+    /// <para>Returns the container to write into, or <c>null</c> meaning <b>permanently refused: write nothing anywhere</b>. The
+    /// caller MUST treat null as "skip and count", never as "use the archive container". Every other failure throws.</para>
     ///
     /// <para><b>The transient / permanent split, and why it matters here.</b> Two very different failures can
     /// stop this returning a container:</para>
@@ -1487,11 +2330,12 @@ public sealed class IncomingCommunicationProcessor
             {
                 // Unreachable for a secure record by construction — the resolver throws first — so this is
                 // only ever the pre-existing unconfigured-archive case.
-                _logger.LogWarning(
+                // #2625: no refusal, so the files are missing, not done: the run stays unfinished and is retried.
+                _logger.LogError(
                     "No SPE container resolved (ArchiveContainerId not configured and no secure regarding); "
-                    + "skipping {Operation} for {CommunicationId}",
+                    + "{Operation} for {CommunicationId} has nowhere to store to",
                     operation, communicationId);
-                return null;
+                throw new InvalidOperationException("No storage container is configured for inbound email.");
             }
 
             return containerId;
@@ -1507,6 +2351,21 @@ public sealed class IncomingCommunicationProcessor
                 operation, communicationId, ex.Code, PermanentRefusalRemedy(ex));
 
             return null;
+        }
+    }
+
+    /// <summary>
+    /// #2625: just before a document is created over an item in <paramref name="driveId"/>: the email's container is still that one. When
+    /// the email was refiled since the container was chosen, no document is created: the file counts as missing and the next run stores
+    /// it in the container of the present filing. A scope of its own, because the resolver remembers its reads.
+    /// </summary>
+    private async Task EnsureContainerUnchangedAsync(Guid communicationId, string driveId, string operation, CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        if (!string.Equals(
+                await ResolveContainerForContentAsync(scope, communicationId, operation, ct), driveId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The email was refiled to another container while its file was being stored.");
         }
     }
 
@@ -1561,71 +2420,135 @@ public sealed class IncomingCommunicationProcessor
     /// Archives the incoming email as a .eml file in SPE and creates a sprk_document record.
     /// Follows the same pattern as CommunicationService.ArchiveToSpeAsync.
     /// </summary>
-    internal async Task ArchiveEmlAsync(
+    /// <remarks>#2625: the checks of an attachment, in the same order, under the on-demand archive's lock (a held lock throws; the job is
+    /// retried). The markers are keyed on the id of <paramref name="message"/>, which the run sets to the Graph id it
+    /// was asked for.</remarks>
+    internal async Task<StoredFiles> ArchiveEmlAsync(
         Message message, string mailboxEmail, Guid communicationId,
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
     {
+        // SpeFileStore + CommunicationContainerResolver are Scoped — resolve per-operation from a scope (R4).
+        using var scope = _scopeFactory.CreateScope();
+        var speFileStore = scope.ServiceProvider.GetRequiredService<SpeFileStore>();
+        var run = new InboundRun(
+            message.Id is null ? null : scope.ServiceProvider.GetService<IIdempotencyService>(), message.Id ?? string.Empty,
+            jobId: Guid.Empty, _logger);
+
         // Use GraphMessageToEmlConverter for proper RFC 2822 .eml with preserved headers
         // (InternetMessageId, In-Reply-To, References) and inline attachments
         var emlResult = _emlConverter.ConvertToEml(message);
+        var storedName = SpeUploadPath.SanitizeFileName(emlResult.FileName);
+        var fileKey = InboundRun.FileKey(EmlStep, storedName);
+        var fileMarker = InboundRun.FileMarker(communicationId, fileKey);
+        if (await run.HasAsync(fileMarker, ct))
+        {
+            return StoredFiles.Complete;
+        }
+
+        await using var archiveLock = await CommunicationService.AcquireArchiveLockAsync(
+            _scopeFactory, _logger, communicationId, owner: null, ct);
 
         // FLAT container root, communication id folded into the filename — same reasoning as the
         // attachment leg above: the folder segments were minted implicitly by Graph on every upload, and
-        // the {id} segment was carrying the uniqueness that the path-keyed PUT does not provide.
+        // the {id} segment was carrying the uniqueness.
         // SANITIZED 2026-08-29 (defence in depth): the name comes from GraphMessageToEmlConverter, which
         // derives it from the SENDER-CONTROLLED subject line. That converter now sanitizes through the same
         // SpeUploadPath helper, but this site does not get to assume its supplier did.
         var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(emlResult.FileName)}";
-        using var emlStream = new MemoryStream(emlResult.Content);
-        // SpeFileStore + CommunicationContainerResolver are Scoped — resolve per-operation from a scope (R4).
-        using var scope = _scopeFactory.CreateScope();
-        var speFileStore = scope.ServiceProvider.GetRequiredService<SpeFileStore>();
 
-        // unified-access-control-r2 task 075, STRATEGY 2. A .eml is the FULL message body — for a secure
-        // matter it is at least as disclosing as any attachment, and it was previously archived to the
-        // shared container unconditionally.
-        var driveId = await ResolveContainerForContentAsync(
-            scope, communicationId, ".eml archival", ct);
-
-        if (string.IsNullOrWhiteSpace(driveId))
+        var fixedDocumentId = InboundRun.RowIdFor(communicationId, EmlStep, storedName);
+        var stored = await FindStoredFileAsync(fixedDocumentId, communicationId, ct);
+        if (stored is null)
         {
-            return;
+            if (await HasServerArchiveAsync(speFileStore, communicationId, ct))
+            {
+                _logger.LogInformation("The .eml of communication {CommunicationId} is archived already", communicationId);
+                await run.MarkAsync(fileMarker);
+                return StoredFiles.Complete;
+            }
+
+            // unified-access-control-r2 task 075, STRATEGY 2. A .eml is the FULL message body — for a secure
+            // matter it is at least as disclosing as any attachment, and it was previously archived to the
+            // shared container unconditionally.
+            var driveId = await ResolveContainerForContentAsync(
+                scope, communicationId, ".eml archival", ct);
+
+            if (string.IsNullOrWhiteSpace(driveId))
+            {
+                return new StoredFiles(1, []);
+            }
+
+            var (itemId, boundDocumentId) = await FindUploadedItemAsync(speFileStore, scope, communicationId, driveId, spePath, ct);
+            if (boundDocumentId is not null)
+            {
+                throw new InvalidOperationException("The item at the .eml's path is the file of an attachment.");
+            }
+
+            if (itemId is null)
+            {
+                // The archive is made once, so it is made whole: an attachment still without its content (filtered out, stored by an
+                // earlier run, or not readable just now) is fetched, and one that cannot be fetched leaves the .eml for the next run.
+                var withoutContent = (message.Attachments ?? []).OfType<FileAttachment>()
+                    .Where(file => file.ContentBytes is not { Length: > 0 }).ToList();
+                foreach (var file in withoutContent)
+                {
+                    file.ContentBytes = await FetchAttachmentContentAsync(file, mailboxEmail, run.GraphMessageId, ct);
+                }
+
+                if (withoutContent.Count > 0)
+                {
+                    emlResult = _emlConverter.ConvertToEml(message);
+                }
+
+                await NoteUploadAsync(run, fileKey, driveId, communicationId, fixedDocumentId, ct);
+                using var emlStream = new MemoryStream(emlResult.Content);
+                try
+                {
+                    var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, emlStream, ConflictBehavior.Fail, ct);
+                    itemId = fileHandle?.Id ?? throw new InvalidOperationException("The upload of the .eml returned no item.");
+                    _logger.LogInformation(
+                        "Archived incoming communication .eml to SPE | CommunicationId: {CommunicationId}, Item: {ItemId}",
+                        communicationId, itemId);
+                }
+                catch (SpaarkeStorageException ex) when (ex.StatusCode == 409)
+                {
+                    stored = await WaitForStoredFileAsync(fixedDocumentId, communicationId, ct)
+                        ?? throw new InvalidOperationException("Another run is storing the .eml.", ex);
+                }
+            }
+
+            if (stored is null)
+            {
+                owner = await PresentOwnerAsync(communicationId, owner, ct);
+                await EnsureContainerUnchangedAsync(communicationId, driveId, ".eml archival", ct);
+
+                // Create sprk_document record linking to the archived file
+                var document = ArchivedEmlDocument(message, emlResult.FileName, communicationId, itemId, driveId, owner);
+                document.Id = fixedDocumentId;
+
+                // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+                var documentId = await CreateEmailDocumentAsync(scope, document, communicationId, ct);
+                stored = new StoredFile(documentId, driveId, itemId);
+
+                _logger.LogInformation(
+                    "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, " +
+                    "CommunicationId: {CommunicationId}",
+                    documentId, communicationId);
+            }
         }
-
-        var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, emlStream, ct);
-
-        _logger.LogInformation(
-            "Archived incoming communication .eml to SPE | CommunicationId: {CommunicationId}, Path: {Path}",
-            communicationId, spePath);
-
-        // Create sprk_document record linking to the archived file
-        var document = ArchivedEmlDocument(message, emlResult.FileName, communicationId, fileHandle?.Id, driveId, owner);
-
-        // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
-        var documentId = await CreateEmailDocumentAsync(scope, document, communicationId, ct);
-
-        _logger.LogInformation(
-            "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, " +
-            "CommunicationId: {CommunicationId}",
-            documentId, communicationId);
 
         // Enqueue AI analysis for the archived .eml (best-effort)
-        await EnqueueDocumentAnalysisAsync(documentId, communicationId, ct);
+        await EnqueueDocumentAnalysisAsync(stored.DocumentId, communicationId, ct);
 
         // Enqueue RAG indexing for semantic search (best-effort)
-        if (fileHandle?.Id is not null)
+        if (stored.ItemId is not null && stored.DriveId is not null)
         {
-            // FR-D1 / FR-06: resolve the grounding key for the archived .eml (single doc, one resolve).
-            // Task 177: the shared index-parent rule (the record that governs the communication) is Scoped.
-            ParentEntityContext? parentEntity;
-            using (var parentScope = _scopeFactory.CreateScope())
-            {
-                parentEntity = await RegardingParentEntityMapper.ResolveAsync(
-                    _genericEntityService, parentScope.ServiceProvider.GetService<DocumentIndexParentResolver>(),
-                    communicationId, _logger, ct);
-            }
-            await EnqueueRagIndexingAsync(driveId, fileHandle.Id, documentId, emlResult.FileName, communicationId, parentEntity, ct);
+            await EnqueueRagIndexingAsync(stored.DriveId, stored.ItemId, stored.DocumentId, emlResult.FileName, communicationId, ct);
         }
+
+        ct.ThrowIfCancellationRequested(); // the enqueues swallow a stop; the next run then repeats them
+        await run.MarkAsync(fileMarker);
+        return StoredFiles.Complete;
     }
 
     /// <summary>
@@ -1768,7 +2691,7 @@ public sealed class IncomingCommunicationProcessor
     /// </summary>
     private async Task EnqueueRagIndexingAsync(
         string driveId, string itemId, Guid documentId, string fileName,
-        Guid communicationId, ParentEntityContext? parentEntity, CancellationToken ct)
+        Guid communicationId, CancellationToken ct)
     {
         var tenantId = _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"] ?? "";
 
@@ -1780,10 +2703,9 @@ public sealed class IncomingCommunicationProcessor
             FileSizeBytes: null,
             ContentType: null,
             DocumentId: documentId.ToString(),
-            // FR-D1 / FR-06: the communication's resolved regarding, resolved ONCE per communication by
-            // the caller (avoids a per-attachment refetch) so matter-scoped RAG returns this correspondence
-            // (was null). Best-effort/non-fatal (NFR-04): null when no representable regarding is set.
-            ParentEntity: parentEntity,
+            // The index parent is decided from the document's own row when the job runs (DocumentIndexParentResolver; a document
+            // that names no record gets its email's, FR-D1 / FR-06).
+            ParentEntity: null,
             Source: "InboundEmail",
             CorrelationId: communicationId.ToString("N"));
 
@@ -1801,8 +2723,14 @@ public sealed class IncomingCommunicationProcessor
     /// then queries the matter for its owning user.
     /// </summary>
     private async Task SendEmailReceivedNotificationAsync(
-        Guid communicationId, Message message, CancellationToken ct)
+        InboundRun run, Guid communicationId, Message message, CancellationToken ct)
     {
+        // #2625: once per email. The marker is written just before the send: one missed notice is better than two.
+        if (await run.HasAsync(InboundRun.NotifiedMarker(communicationId), ct))
+        {
+            return;
+        }
+
         // Retrieve the communication record to check if a matter was resolved
         var commRecord = await _genericEntityService.RetrieveAsync(
             "sprk_communication", communicationId,
@@ -1838,6 +2766,7 @@ public sealed class IncomingCommunicationProcessor
         var title = $"New email received for {matterName}";
         var body = $"From: {sender}\nSubject: {subject}";
 
+        await run.MarkAsync(InboundRun.NotifiedMarker(communicationId));
         await _notificationService.CreateNotificationAsync(
             userId: ownerRef.Id,
             title: title,
@@ -1850,6 +2779,127 @@ public sealed class IncomingCommunicationProcessor
             "Email-received notification sent | CommunicationId: {CommunicationId}, " +
             "MatterId: {MatterId}, UserId: {UserId}",
             communicationId, matterRef.Id, ownerRef.Id);
+    }
+
+    /// <summary>What the administrators are told about an inbound email (#2625).</summary>
+    internal enum InboundAlert
+    {
+        /// <summary>The email is filed; files of it are not stored and no try is left.</summary>
+        FilesMissing,
+
+        /// <summary>The email is filed; a later step failed and no try is left.</summary>
+        NotFinished,
+
+        /// <summary>Whether the email has a row could not be read, to the last try: it may not be in Spaarke at all.</summary>
+        MayBeAbsent,
+
+        /// <summary>The email has no row, and nothing was written to the last try: its start could not be recorded.</summary>
+        NotStarted,
+
+        /// <summary>The email is filed; whether its processing finished could not be read, to the last try.</summary>
+        StateUnknown,
+
+        /// <summary>The email has a row; its message left the mailbox before its processing finished.</summary>
+        MessageGone,
+
+        /// <summary>The email is filed; nothing of it was stored, because it is no longer known whether this server sent it.</summary>
+        ServerSendUnknown,
+    }
+
+    /// <summary>
+    /// #2625: one in-app notification per administrator (<c>Communication:OwnershipHoldAlertUserIds</c>), once per email. Fixed wording,
+    /// the count and the communication's id: never a subject, a sender, a file name or a record name. The link and the regarding only
+    /// for a recipient who can read the email. Best-effort per recipient; the caller's Error log is the floor, and the only alert when
+    /// no administrator is configured.
+    /// </summary>
+    internal async Task AlertAdministratorsAsync(
+        InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct)
+    {
+        var recipients = (_options.OwnershipHoldAlertUserIds ?? []).Where(id => id != Guid.Empty).Distinct().ToList();
+        if (recipients.Count == 0)
+        {
+            _logger.LogWarning(
+                "No administrators configured (Communication:OwnershipHoldAlertUserIds) for inbound email {CommunicationId}; "
+                + "the Error log entry is the only alert.", communicationId);
+            return;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var run = new InboundRun(scope.ServiceProvider.GetService<IIdempotencyService>(), graphMessageId, jobId: Guid.Empty, _logger);
+        // "It may not be in Spaarke" and "it is filed, but" are two different facts about one email: each is told once.
+        var marker = alert is InboundAlert.MayBeAbsent or InboundAlert.NotStarted
+            ? InboundRun.AlertedAbsent
+            : InboundRun.AlertedMarker(communicationId);
+        if (await run.HasAsync(marker, ct))
+        {
+            return;
+        }
+
+        var (title, text) = alert switch
+        {
+            InboundAlert.FilesMissing => (
+                "Inbound email filed with missing files",
+                $"An inbound email is filed, but up to {missingFiles} file(s) of it could not be stored. Resubmit its message from the "
+                + "ingestion queue's dead-letter to try again."),
+            InboundAlert.MayBeAbsent => (
+                "Inbound email may be missing",
+                "Whether an inbound email is already in Spaarke could not be read, so it was not processed and may be missing. Resubmit "
+                + "its message from the ingestion queue's dead-letter."),
+            InboundAlert.NotStarted => (
+                "Inbound email not processed",
+                "An inbound email is not in Spaarke: the start of its processing could not be recorded, so nothing was written. Resubmit "
+                + "its message from the ingestion queue's dead-letter."),
+            InboundAlert.StateUnknown => (
+                "Inbound email may be incomplete",
+                "An inbound email is in Spaarke, but whether it is complete could not be read. Resubmit its message from the ingestion "
+                + "queue's dead-letter to finish it."),
+            InboundAlert.MessageGone => (
+                "Inbound email not finished",
+                "An inbound email is in Spaarke, but its processing did not finish: its message left the mailbox before that. Its files, "
+                + "filing or thread may be missing."),
+            InboundAlert.ServerSendUnknown => (
+                "Inbound email filed without its files",
+                "An inbound email is filed, but none of its files were stored: it is no longer known whether Spaarke sent it itself. "
+                + "Save its files by hand if they are needed."),
+            _ => (
+                "Inbound email not finished",
+                "An inbound email is filed, but its processing stopped before its end. Resubmit its message from the ingestion queue's "
+                + "dead-letter to finish it."),
+        };
+        var body = communicationId is { } emailId ? $"{text}\nCommunication: {emailId:D}" : text;
+
+        var probe = scope.ServiceProvider.GetService<Infrastructure.ExternalAccess.CallerRecordAccessProbe>();
+        var told = false;
+        foreach (var userId in recipients)
+        {
+            try
+            {
+                var link = communicationId is { } id && probe is not null
+                    && await probe.GetPrincipalRightsAppOnlyOrUnknownAsync(userId, "sprk_communications", id, ct) is { } rights
+                    && rights.HasFlag(AccessRights.Read);
+                await _notificationService.CreateNotificationAsync(
+                    userId,
+                    title: title,
+                    body: body,
+                    category: "error",
+                    priority: AppNotificationOptions.Priority.High,
+                    actionUrl: link ? CommunicationPostSendJobHandler.CommunicationFormLink(communicationId!.Value) : null,
+                    regardingId: link ? communicationId : null,
+                    actionTitle: link ? "Open email" : null,
+                    cancellationToken: ct);
+                told = true;
+            }
+            catch (Exception ex) when (!IsStopping(ex, ct))
+            {
+                _logger.LogError(
+                    ex, "Could not alert administrator {UserId} about inbound email {CommunicationId}", userId, communicationId);
+            }
+        }
+
+        if (told)
+        {
+            await run.MarkAsync(marker);
+        }
     }
 
     /// <summary>

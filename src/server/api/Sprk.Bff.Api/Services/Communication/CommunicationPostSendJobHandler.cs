@@ -568,7 +568,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         {
             if (payload.CapturedIncoming
                 && (await _idempotency.IsEventProcessedAsync(EnrichStartedKeyFor(id), ct).ConfigureAwait(false)
-                    || await HasReviewRowsAsync(id, ct).ConfigureAwait(false)))
+                    || await HasReviewRowsAsync(_entities, id, ct).ConfigureAwait(false)))
             {
                 _logger.LogWarning(CommunicationPostSendEvents.EnrichmentMayBeIncomplete,
                     "[COMM-POSTSEND] job {JobId}: enrichment of saved email {CommunicationId} was started before and is not known to have " +
@@ -577,7 +577,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             }
 
             // Run 3 (review F1): the review-row read is part of a send's best-effort enrichment; its fault never fails that job.
-            if (!payload.CapturedIncoming && await HasReviewRowsAsync(id, ct).ConfigureAwait(false))
+            if (!payload.CapturedIncoming && await HasReviewRowsAsync(_entities, id, ct).ConfigureAwait(false))
             {
                 await _idempotency.MarkEventAsProcessedAsync(enrichedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
                 return "already-enriched";
@@ -660,8 +660,9 @@ public class CommunicationPostSendJobHandler : IJobHandler
         InReplyTo = null,
     };
 
-    /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do).</summary>
-    private async Task<bool> HasReviewRowsAsync(Guid id, CancellationToken ct)
+    /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do). Static,
+    /// so a resumed mailbox capture asks the same question (#2625).</summary>
+    internal static async Task<bool> HasReviewRowsAsync(IGenericEntityService entities, Guid id, CancellationToken ct)
     {
         var query = new QueryExpression("sprk_emailreviewlog")
         {
@@ -669,7 +670,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             TopCount = 1,
         };
         query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, id);
-        var result = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var result = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
         return result?.Entities.Count > 0;
     }
 

@@ -12,6 +12,7 @@
 // resolver, mirror and restamper). Doubled at module boundaries only (ADR-038 §4): Dataverse, SPE, the job queues, the noise
 // filter and the container resolver's securable lookup.
 
+using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Graph.Models;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
@@ -76,7 +78,7 @@ public sealed class InboundEmailDocumentCreateFilingTests
             .Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Returns((Entity row, CancellationToken _) =>
             {
-                var id = Guid.NewGuid();
+                var id = row.Id == Guid.Empty ? Guid.NewGuid() : row.Id; // a preset id is kept, as Dataverse keeps it
                 var snapshot = Snapshot(row);
                 snapshot.Id = id;
                 _creates.Add(snapshot);
@@ -93,6 +95,24 @@ public sealed class InboundEmailDocumentCreateFilingTests
 
                 return Task.FromResult(id);
             });
+
+        // #2625: before it creates, the storage step asks for the row under its fixed id, the attachment rows and an earlier archive.
+        // They are answered from what was created here; a row that was not created does not exist, as Dataverse says it.
+        _world.AppOnly
+            .Setup(e => e.RetrieveAsync(
+                It.Is<string>(t => t == "sprk_document" || t == "sprk_communicationattachment"),
+                It.Is<Guid>(id => _creates.All(row => row.Id != id)), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220969 }, "Does Not Exist"));
+        _world.AppOnly
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationattachment"
+                    || q.Criteria.Conditions.Any(condition => condition.AttributeName == "sprk_isemailarchive")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => new EntityCollection(_creates
+                .Where(row => row.LogicalName == query.EntityName && query.Criteria.Conditions.All(condition =>
+                    row.Attributes.TryGetValue(condition.AttributeName, out var held)
+                    && Equals(held is EntityReference reference ? reference.Id : held, condition.Values.Single())))
+                .ToList()));
 
         // A new inbound email as step 4 creates it when it keeps its creator: filed to nothing, no status, internal-only.
         _world.EmailCommunication();
@@ -166,8 +186,9 @@ public sealed class InboundEmailDocumentCreateFilingTests
             new UserOperations(gcf, Mock.Of<ILogger<UserOperations>>()),
             null!);
         var items = 0;
-        spe.Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, string path, Stream _, CancellationToken _) =>
+        spe.Setup(s => s.UploadSmallAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), Sprk.Bff.Api.Models.ConflictBehavior.Fail, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string path, Stream _, Sprk.Bff.Api.Models.ConflictBehavior _, CancellationToken _) =>
                 (FileHandleDto?)new FileHandleDto($"item-{++items}", path, null, 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, false, null));
 
         var services = new ServiceCollection();
@@ -255,8 +276,11 @@ public sealed class InboundEmailDocumentCreateFilingTests
         var unchanged = RecordOwnerResolution.Unchanged("kept its creator");
         await processor.FileAndThreadNewRecordAsync(
             CommunicationId, Envelope(), "graph-158-4b", decision, filingFields: null, inquiryReply: false, CancellationToken.None);
-        await processor.ProcessIncomingAttachmentsAsync(Exhibit(), Mailbox, "graph-158-4b", CommunicationId, unchanged, CancellationToken.None);
-        await processor.ArchiveEmlAsync(Inbound(), Mailbox, CommunicationId, unchanged, CancellationToken.None);
+        var run = new InboundRun(null, "graph-158-4b", Guid.Empty, NullLogger.Instance);
+        (await processor.ProcessIncomingAttachmentsAsync(Exhibit(), Mailbox, run, CommunicationId, unchanged, CancellationToken.None))
+            .IsComplete.Should().BeTrue();
+        (await processor.ArchiveEmlAsync(Inbound(), Mailbox, CommunicationId, unchanged, CancellationToken.None))
+            .IsComplete.Should().BeTrue();
     }
 
     private (Entity Eml, Entity Attachment) CreatedDocuments()
@@ -291,6 +315,18 @@ public sealed class InboundEmailDocumentCreateFilingTests
 
         _world.DocumentWrites.Should().BeEmpty("filing, owner and Access Permission are in the one create (condition 2)");
         (_world.CommunicationRow.GetAttributeValue<string>(Marker)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AFiledEmailsDocuments_AreCreatedWithTheirFixedIds()
+    {
+        // #2625: the id derived from the email, the step and the stored name passes through the create-time helper unchanged.
+        await ProcessAsync(Decision(OldMatter, AssociationStatusCodes.Resolved));
+
+        var (eml, attachment) = CreatedDocuments();
+        attachment.Id.Should().Be(InboundRun.RowIdFor(CommunicationId, "attachment", "exhibit.pdf"));
+        eml.Id.Should().Be(InboundRun.RowIdFor(CommunicationId, "eml", eml.GetAttributeValue<string>("sprk_filename")));
+        Held(attachment, "sprk_matter").Should().Be(OldMatter, "it went through the filing");
     }
 
     [Fact]
