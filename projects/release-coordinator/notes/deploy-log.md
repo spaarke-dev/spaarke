@@ -2,6 +2,24 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-26 — Dev BFF build 102: `e25dd1a715` (master): LIVE, watch running
+
+- **Contents since 101:** messaging #4675 (a Message notifies everyone in its conversation), field-mapping #4674, #4684, #4689, #4692, #4693, #4698, word-add-in #4680 (HTML email text; the welcome email's stored copy no longer holds the password), rules-engine #4690, #4696 (docket interpreter, off). No IP module, no setting, schema or role step.
+- **Decision:** the coordinator's. intake agreed that it goes before the owner's NDA test; the hold had been the coordinator's own precaution. The owner decided that the IP module merges after 102 (reported by IP).
+- **Checks before:** `master-full-unit-tests` success on this commit (run 51882882845, started by hand); 48 job logs read: 19 test assemblies, 87,408 passed, 0 failed, no retry; uac-r2 AGREE at the exact SHA; messaging, word-add-in and intake OK; both schema verifies exit 0; 245 settings; five switches absent (now also `Rules:Interpreter`); three parked intake runs, no engine job, queues empty.
+- **Build:** ahead in `C:\wtbffe-e25dd1a715`, 185 files, all 7 widgets embedded. Deployed with `-SkipBuild` 02:54:30Z to 02:56:41Z.
+- **Read-back 02:56:52Z:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings, switches absent, both DirectMessage settings present. Application started 02:55:55Z.
+- **Watch:** to 03:25:55Z.
+- **Rollback target:** build 101, `deploy/rollback/wwwroot-20261226T022915Z`; let the `CommunicationPostSend` queue run empty first. The newer add-ins may stay.
+
+## 2026-12-26 — Office add-ins at master `e25dd1a715`: LIVE
+
+- **Contents since `95ed14b0dc`:** #4680 (Quick Save), and through shared code #4118 (`@spaarke/auth` 2.1.0) and #4643 (Email tab says "may have been sent" when the mail service does not confirm). No manifest change.
+- **Upload:** run 51886207716, 02:48:49Z to 02:51:20Z, success, just before BFF build 102 as #4680 needs.
+- **Read-back 02:51Z:** all 66 public files identical to the run's build (the settings file cannot be downloaded).
+- **Not checked:** that the pane still signs in (#4118); needs a person in Outlook or Word. Reopen a pane left open from before.
+- **Rollback target:** the same workflow with `95ed14b0dc` (full SHA).
+
 ## 2026-12-25 — Console `sprk_spaarkeai`, `sprk_procedurespage` and `sprk_invoicereviewpage`: LIVE
 
 - **Why now:** they needed BFF build 101 first. Console: #4632 (mcp-r3). Pages: #4642 (ebilling).
