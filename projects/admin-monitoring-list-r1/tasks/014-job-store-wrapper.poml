@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="014" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Wrapper around IBackgroundJobStore</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>after 010, 012, 013</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api; depends on three tasks</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>FULL rigor with three dependencies; touches every scheduled job</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010, 012, 013</deps>
+    <tags>bff-api, job, background, di</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Wrap IBackgroundJobStore so that each completed run raises or resolves the alert of its job, without changing any job.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>A failed run of any scheduled job opens or counts its row, and a successful one closes it.</goal>
+  <context>
+    <background>Every run ends in IBackgroundJobStore.RecordRunCompleteAsync, so one wrapper covers all jobs, also those added later (design.md §6). Requirements: FR-08, FR-09, FR-10.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/AlertingBackgroundJobStore.cs</file>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/AlertingBackgroundJobStoreTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/SchedulingModule.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Scheduling/IBackgroundJobStore.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Scheduling/InMemoryBackgroundJobStore.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Scheduling/ScheduledJobHost.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissSweepJob.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">Mark cancelled runs on JobRunResult</dependency>
+      <dependency task="012" status="pending">SystemAlertService: raise and resolve</dependency>
+      <dependency task="013" status="pending">Recipients and bell</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-08">The wrapper calls the inner store first and passes its result and its exceptions on unchanged. Then: Skipped or Cancelled does nothing; Success false raises jobs:failed for the job; Success true resolves it. The trigger (scheduled or manual) makes no difference.</constraint>
+    <constraint source="FR-08">RecordRunCompleteAsync gets the run id only, so the wrapper keeps run id, job id and correlation id from RecordRunStartAsync and removes the entry on completion. An entry whose run never completes must not pile up: the memory is limited. A run id it does not know writes nothing and logs a warning.</constraint>
+    <constraint source="FR-11">The job definition for AlertSubject.Job (display name, schedule) comes from the inner store's LoadJobsAsync.</constraint>
+    <constraint source="FR-10">This task changes no IScheduledJob class and neither interface. SchedulingModule registers the wrapper as IBackgroundJobStore over InMemoryBackgroundJobStore, without a condition.</constraint>
+    <constraint source="ADR-036">Only the wrapper connects the store with the service; no job gets a dependency on the store, the host or the registry.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="IBackgroundJobStore.cs" location="src/server/shared/Spaarke.Scheduling/IBackgroundJobStore.cs">Reference to follow for this task</pattern>
+      <pattern name="InMemoryBackgroundJobStore.cs" location="src/server/shared/Spaarke.Scheduling/InMemoryBackgroundJobStore.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read ScheduledJobHost where it records start and completion, including the undispatched tick.</step>
+    <step order="2">Write the wrapper; members that are not about start and completion are passed through.</step>
+    <step order="3">Register it.</step>
+    <step order="4">Write the tests with a real ScheduledJobHost and test jobs.</step>
+    <step order="5">Start the whole host once, to prove there is no dependency cycle.</step>
+    <step order="6">Run Spaarke.Scheduling.Tests, the job route tests and WorkloadPlacementGuardTests; measure the publish size.</step>
+    <step order="7">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="8">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>notes/reuse-scan.md row 3; src/server/shared/Spaarke.Scheduling/InMemoryBackgroundJobStore.cs</existing>
+    <extension>No. It is in the shared library, which must not reference the BFF.</extension>
+    <cost-of-doing-nothing>Every job must be changed, and a job added later can be forgotten.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/AlertingBackgroundJobStore.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/AlertingBackgroundJobStoreTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests for success, failure after retries, a handler that returns "not successful", skipped, host shutdown, lost lease, and an unreachable lease store (raises).</criterion>
+    <criterion testable="true">A successful manual run closes the row.</criterion>
+    <criterion testable="true">A new test job registered through AddScheduledJob is covered without further code.</criterion>
+    <criterion testable="true">Negative: with an alert write that throws, and one that never answers, the recorded result of the run is unchanged.</criterion>
+    <criterion testable="true">The BFF host starts, and the job routes answer as before.</criterion>
+    <criterion testable="true">The pull request changes no IScheduledJob class.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

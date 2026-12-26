@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Script for views, form and the ADMIN menu entry</title>
+    <phase>1 Table, screen and role</phase>
+    <gate>after 001</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>6+ steps; changes a shared menu</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copies existing scripts</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>dataverse, solution</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Write the script that gives sprk_systemalert its two views and its form, and adds "System alerts" to the ADMIN area of the model-driven app. Do not run it with -Apply.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>scripts/Deploy-SystemAlertUi.ps1 exists with dry run (default), -Apply and -Verify.</goal>
+  <context>
+    <background>Administrators work in the native list and form; there is no client code (spec.md FR-16, FR-17). Requirements: FR-16, FR-17.</background>
+    <relevant-files>
+      <file role="new">scripts/Deploy-SystemAlertUi.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-IpMatterManagementUi.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-IpAdministration.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-NoAccessEntryForms.ps1</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/sprk_MatterManagement/AppModuleSiteMap.xml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Schema script and data-model page for sprk_systemalert</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-16">View "Active system alerts" (default): Open and Acknowledged, sorted by severity ascending (Critical is the lowest value) and then last seen, newest first. View "All system alerts": every row, newest last seen first. Columns of both: title, area, severity, status, last seen, times seen, affected, handled by.</constraint>
+    <constraint source="FR-17">On the main form only status, handled by and note can be edited; every other field is read-only. Under the note stands "Don't enter client or matter names". The label or description of affected says "may include records you can't open".</constraint>
+    <constraint source="FR-16">The menu entry goes into the existing group group_admin of the sprk_MatterManagement site map. Other entries stay byte for byte the same; the script proves it by comparing before and after and saves a backup first.</constraint>
+    <constraint source="ADR-027">The table joins the app and the views and form join SpaarkeMaster; publishing covers only the parts this script changed.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+    </files>
+    <patterns>
+      <pattern name="Deploy-IpMatterManagementUi.ps1" location="scripts/Deploy-IpMatterManagementUi.ps1">Reference to follow for this task</pattern>
+      <pattern name="Deploy-IpAdministration.ps1" location="scripts/Deploy-IpAdministration.ps1">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the reference scripts.</step>
+    <step order="2">Write the views and the form.</step>
+    <step order="3">Write the menu change with backup and comparison.</step>
+    <step order="4">Write -Verify: views, sort order, read-only fields, both texts, menu entry, solution membership.</step>
+    <step order="5">Run the dry run and SchemaScriptSolutionMembershipGuardTests.</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before running -Apply on any environment, because it changes a menu people use (a live step). That run is task 004; finish the script and the dry run without it.</trigger>
+  </escalation>
+  <justification>
+    <existing>scripts/Deploy-IpMatterManagementUi.ps1 (another table); native views need no component of ours</existing>
+    <extension>No. That script is tied to the IP tables; its approach is copied.</extension>
+    <cost-of-doing-nothing>The rows exist but nobody can open them from the app.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">scripts/Deploy-SystemAlertUi.ps1</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Without a switch the script writes nothing.</criterion>
+    <criterion testable="true">The script stops when any menu entry other than the new one would change.</criterion>
+    <criterion testable="true">-Verify exits 1 when a field other than the three can be edited, a text is missing or the sort order differs.</criterion>
+    <criterion testable="true">SchemaScriptSolutionMembershipGuardTests passes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Schema script and data-model page for sprk_systemalert</title>
+    <phase>1 Table, screen and role</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Schema of a new table; 6+ steps</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One script with an exact reference to copy</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse, fields</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Write the script that creates the table sprk_systemalert with its columns, choices and auditing, and the data-model page that describes it. Do not run it against an environment with -Apply.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>scripts/Set-SystemAlertSchema.ps1 exists with dry run (default), -Apply and -Verify, and docs/data-model/sprk_systemalert.md describes every column.</goal>
+  <context>
+    <background>All later work writes to or shows this table (spec.md FR-01 and "Columns"). It holds one row per problem and is organization-owned. Requirements: FR-01, NFR-05.</background>
+    <relevant-files>
+      <file role="new">scripts/Set-SystemAlertSchema.ps1</file>
+      <file role="new">docs/data-model/sprk_systemalert.md</file>
+      <file role="modify">docs/data-model/INDEX.md</file>
+      <file role="canonical-reference">scripts/Set-IpWizardRunSchema.ps1</file>
+      <file role="canonical-reference">scripts/Create-BackgroundJobEntity.ps1</file>
+      <file role="canonical-reference">scripts/common/DataverseSolutionMembership.ps1</file>
+      <file role="canonical-reference">docs/data-model/sprk_backgroundjob.md</file>
+    </relevant-files>
+    <dependencies>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-01">The table is organization-owned. Columns created by this script: sprk_name (title, text 200, primary), sprk_key (text 200), sprk_area, sprk_severity and sprk_alertstatus (choices local to the column), sprk_firstseen and sprk_lastseen (date and time), sprk_timesseen (whole number), sprk_affected (whole number, optional), sprk_reasoncode (text 100), sprk_correlationid (text 100), sprk_whattodo (text 1000), sprk_link (text 400), sprk_handledby (lookup to systemuser, no cascade), sprk_note (multi-line, 2000).</constraint>
+    <constraint source="FR-01">Choice values are 100000000 plus the position. Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical, Warning, Information. Status: Open, Acknowledged, Closed. sprk_alertstatus is used, not statuscode, so the state of the row stays Active.</constraint>
+    <constraint source="NFR-05">Auditing is on for the table and for title, key, area, severity, what to do, link, status, first seen, handled by and note. It is off for last seen, times seen, affected, reason code and correlation id.</constraint>
+    <constraint source="ADR-027">Every part this script creates is added to SpaarkeMaster, and membership is decided through scripts/common/DataverseSolutionMembership.ps1.</constraint>
+    <constraint source="project">This script creates no plugin, no global choice, no alternate key (the calculated row id makes a row unique) and no relationship to a business table.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/patterns/dataverse/web-api-client.md</file>
+    </files>
+    <patterns>
+      <pattern name="Set-IpWizardRunSchema.ps1" location="scripts/Set-IpWizardRunSchema.ps1">Reference to follow for this task</pattern>
+      <pattern name="Create-BackgroundJobEntity.ps1" location="scripts/Create-BackgroundJobEntity.ps1">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the reference scripts and the "Columns" table in spec.md.</step>
+    <step order="2">Write the script: check, then create; a second -Apply writes nothing; a conflicting existing item stops with exit code 2.</step>
+    <step order="3">Write -Verify: every column with type and length, each choice value and label, table ownership, each audit flag, solution membership; exit 0 or 1.</step>
+    <step order="4">Write the data-model page and add it to docs/data-model/INDEX.md.</step>
+    <step order="5">Parse the script with the PowerShell parser, run the dry run, and run SchemaScriptSolutionMembershipGuardTests.</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before running -Apply on any environment, because creating a table is a live step that needs a yes per environment (CLAUDE.md §5 of the project). That run is task 004; finish the script and the dry run without it.</trigger>
+  </escalation>
+  <justification>
+    <existing>notes/reuse-scan.md row 1 (none found to extend): sprk_signal, sprk_SpendSignal, sprk_backgroundjob, sprk_notificationoutbox</existing>
+    <extension>No. The signals are user-owned and about a business record, the job table has one row per job definition, the outbox one row per person.</extension>
+    <cost-of-doing-nothing>Administrators have no shared list, and two of them cannot see that one is already handling a problem.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">scripts/Set-SystemAlertSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_systemalert.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Without a switch the script prints every item it would create and writes nothing.</criterion>
+    <criterion testable="true">-Apply and -Verify together stop with an error before connecting.</criterion>
+    <criterion testable="true">-Verify reports each missing or different column, choice, audit flag or membership and exits 1; on an environment without the table it exits 1 with one clear line.</criterion>
+    <criterion testable="true">SchemaScriptSolutionMembershipGuardTests passes.</criterion>
+    <criterion testable="true">The data-model page lists every column with its writer and whether it is audited, equal to spec.md.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

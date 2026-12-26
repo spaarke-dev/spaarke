@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Recipients and bell</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>after 012</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api and auth</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Decides who is told: access checks</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>bff-api, backend, auth</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>When a raise is due for a bell, send it to each member of the configured administrator group who passes the three checks, with a link to the row.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>One bell per allowed recipient and opening; nobody else gets one, and no fault stops the others.</goal>
+  <context>
+    <background>Being in the group and being able to read the list are two things (design.md §7). Requirements: FR-11 to FR-15, NFR-02.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertRecipients.cs</file>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/SystemAlertBellTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertOptions.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/NoticeGroupGrantsNothingGuardTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/NoticeGroups.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/CallerRecordAccessProbe.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Identity/SystemUserIdentityResolver.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/ExternalAccess/GrantAccessNotifier.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/NotificationService.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">SystemAlertService: raise and resolve</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-13">Members come from NoticeGroups.ResolveAsync for the team id in SystemAlerts:AdministratorTeamId, with its default limit of 50. For every status other than a usable group, and for no setting, nobody gets a bell and one warning is logged with the outcome code. This task uses no fallback role or person.</constraint>
+    <constraint source="FR-14">Before each bell: enabled (from the member), internal (ISystemUserIdentityResolver.IsExternalAsync is false) and Read on sprk_systemalert (CallerRecordAccessProbe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync). "No", "no answer" and a fault all mean no bell for that person, with a warning that holds the user id only. The answers are not cached.</constraint>
+    <constraint source="FR-12">The bell goes through NotificationService.CreateNotificationAsync with actionUrl /main.aspx?etn=sprk_systemalert&amp;id={id}&amp;pagetype=entityrecord and an actionTitle. Title and body come from the alert code.</constraint>
+    <constraint source="FR-15">Each person is handled on their own: one failed bell is logged and the next follows. A failed bell is not sent again in the same opening.</constraint>
+    <constraint source="NFR-02">All bells of one call end within 30 seconds after the row work, or are given up and logged.</constraint>
+    <constraint source="project">NoticeGroupGrantsNothingGuardTests gets the new file in AllowedFiles with a written reason; no other part of that guard changes.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-047-notification-action-spine.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="NoticeGroups.cs" location="src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/NoticeGroups.cs">Reference to follow for this task</pattern>
+      <pattern name="CallerRecordAccessProbe.cs" location="src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/CallerRecordAccessProbe.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the five references.</step>
+    <step order="2">Write SystemAlertRecipients: group, then the three checks per person.</step>
+    <step order="3">Call it from the raise path when SystemAlertState says the bell is due.</step>
+    <step order="4">Add the guard entry.</step>
+    <step order="5">Write the tests.</step>
+    <step order="6">Measure the publish size.</step>
+    <step order="7">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="8">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before sending a bell to anyone outside the configured group or skipping one of the three checks, because the recipients are an owner decision (design.md §10, decision 2). Ask uac-r2 when a check cannot be made with the named method.</trigger>
+  </escalation>
+  <justification>
+    <existing>notes/reuse-scan.md row 5: NoticeGroups and the probe exist; ReminderNotifier is tied to a Task record</existing>
+    <extension>No. ReminderNotifier checks access to one Task; here the question is Read on a table. Both existing readers are reused.</extension>
+    <cost-of-doing-nothing>A bell could go to a person who cannot open the row.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertRecipients.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/SystemAlertBellTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests for a group that is missing, not eligible, empty, too large, unreadable and not configured: no bell, one warning, the row stays.</criterion>
+    <criterion testable="true">Tests for a person who is disabled, external, without Read, and without an answer: no bell for that person, and the others get theirs.</criterion>
+    <criterion testable="true">With three recipients where the second bell fails, the first and third arrive.</criterion>
+    <criterion testable="true">One opening gives one bell per person, however often it repeats; a new opening rings again.</criterion>
+    <criterion testable="true">The link and action title have the stated form.</criterion>
+    <criterion testable="true">Negative: no log line holds a name or an e-mail address.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="015" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Guard: nothing decides from this table</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>after 012</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Tag testing (review and ADR check always run)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One source guard with examples to copy</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>testing</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Add a source guard that fails when code outside Services/SystemAlerts names sprk_systemalert.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>tests/Spaarke.ArchTests/SystemAlertTableGuardTests.cs runs in CI with controls in both directions.</goal>
+  <context>
+    <background>The table is information only; that is why administrators may edit whole rows (design.md §5). Requirements: FR-19.</background>
+    <relevant-files>
+      <file role="new">tests/Spaarke.ArchTests/SystemAlertTableGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/NoticeGroupGrantsNothingGuardTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">SystemAlertService: raise and resolve</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-19">The guard scans every .cs, .ts and .tsx file under src/ except build output, ignores case, and allows only src/server/api/Sprk.Bff.Api/Services/SystemAlerts/. The unpacked solution source is XML and is not scanned.</constraint>
+    <constraint source="tests/CLAUDE.md">The guard carries one sample that must fail, one that must pass, a written reason with ADR citation for each allowed path, and its maintenance procedure in the file.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="NoticeGroupGrantsNothingGuardTests.cs" location="tests/Spaarke.ArchTests/NoticeGroupGrantsNothingGuardTests.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Copy the structure of the reference guard.</step>
+    <step order="2">Write the scan and both controls.</step>
+    <step order="3">Run the ArchTests project (one local run at a time on this PC).</step>
+    <step order="4">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="5">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>tests/Spaarke.ArchTests/NoticeGroupGrantsNothingGuardTests.cs</existing>
+    <extension>No. It guards other types; its helpers are reused.</extension>
+    <cost-of-doing-nothing>A later change can start to rely on rows that administrators may edit freely.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="test">tests/Spaarke.ArchTests/SystemAlertTableGuardTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">The guard passes on the current source.</criterion>
+    <criterion testable="true">Negative: a sample file outside the folder that names the table fails it, also in other letter case.</criterion>
+    <criterion testable="true">A sample inside the folder passes.</criterion>
+    <criterion testable="true">The guard fails when it scans no files.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

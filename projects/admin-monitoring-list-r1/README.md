@@ -1,6 +1,6 @@
 # One monitoring list for administrators (admin-monitoring-list-r1)
 
-> **Status**: Design agreed by the owner and [spec](spec.md) written (2026-12-25). No tasks or code, and nothing changed on any environment.
+> **Status**: Ready to build. Design agreed and [spec](spec.md) written (2026-12-25), [plan](plan.md) and [27 tasks](tasks/TASK-INDEX.md) created (2026-12-26). No code yet, and nothing changed on any environment.
 
 ## In plain language
 
@@ -22,7 +22,18 @@ If the whole system is down, this list cannot tell you. The Azure e-mail stays f
 
 **Decided:** the owner agreed to all six recommendations on 2026-12-25; see [design.md, section 10](design.md#10-owner-decisions). Each change on an environment still needs a separate yes.
 
+## Done when
+
+- [ ] A job that fails twice gives one line and one bell message per administrator; a third failure only raises the counter
+- [ ] A success closes the line, and a new failure opens it again
+- [ ] A problem with the list never changes the result of a job
+- [ ] Someone without the role cannot read the list, and gets no bell message
+- [ ] No line, message or log entry holds the name of a client, matter, person or document
+- [ ] Failed messages, held e-mails, rules engine problems and Azure alerts are in the same list (steps 2 and 3)
+
+The exact criteria are in [spec.md](spec.md).
+
 ## Next steps
 
-1. The owner reviews `spec.md`, above all its assumptions.
-2. `/project-pipeline`, which also registers the project on the portfolio board.
+1. The project is registered on the portfolio board, under the Epic the owner names.
+2. On the owner's go: the first three tasks (001, 010 and 011).

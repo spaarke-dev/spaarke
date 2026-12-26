@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="004" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Create table, screen and role on dev</title>
+    <phase>1 Table, screen and role</phase>
+    <gate>owner yes for dev; uac-r2 review of 002 done</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Runs written scripts</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live change; one operator at a time</parallel-reason>
+    <deps>001, 002, 003</deps>
+    <tags>deploy, dataverse, solution</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Have the table, views, form, menu entry and role created on dev through the release coordinator, after the owner's yes, and check the result.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Both scripts pass -Verify on dev, and the role holds exactly the pinned rights there.</goal>
+  <context>
+    <background>This is the first live step (design.md §8). It must be done before the setting is switched on in task 018. Requirements: FR-01, FR-16, FR-17, FR-18.</background>
+    <relevant-files>
+      <file role="new">projects/admin-monitoring-list-r1/notes/004-dev-schema.md</file>
+      <file role="canonical-reference">scripts/Set-SystemAlertSchema.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-SystemAlertUi.ps1</file>
+      <file role="canonical-reference">scripts/Set-FeatureRolePrivileges.ps1</file>
+      <file role="canonical-reference">docs/procedures/release-coordination.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Schema script and data-model page for sprk_systemalert</dependency>
+      <dependency task="002" status="pending">Role for the alerts table, pinned in the guard</dependency>
+      <dependency task="003" status="pending">Script for views, form and the ADMIN menu entry</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">This task changes dev only. Every other environment needs its own yes and gets these parts through the SpaarkeMaster package.</constraint>
+    <constraint source="project">Creating the table and menu entry, and creating the role, are two separate questions to the owner. Giving the role to people belongs to task 018.</constraint>
+    <constraint source="docs/procedures/release-coordination.md">The release coordinator runs the live steps; this session sends the request with the exact commands.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+    <patterns>
+      <pattern name="Set-SystemAlertSchema.ps1" location="scripts/Set-SystemAlertSchema.ps1">Reference to follow for this task</pattern>
+      <pattern name="Deploy-SystemAlertUi.ps1" location="scripts/Deploy-SystemAlertUi.ps1">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="prescriptive">
+    <step order="1">Check that 001 to 003 are on master and that uac-r2 agreed to the rights.</step>
+    <step order="2">Ask the owner for the two yeses, naming dev and what is created.</step>
+    <step order="3">Send the request to the release coordinator with the commands: schema -Apply, UI -Apply, role creation.</step>
+    <step order="4">Read the results of both -Verify runs and compare the live role with the pinned set.</step>
+    <step order="5">Write the result to notes/004-dev-schema.md.</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before each of the two live steps, because each needs an explicit yes for this environment (design.md §8). Prepare the commands meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>No new component: the notes file records a live run</existing>
+    <extension>No existing notes file covers it.</extension>
+    <cost-of-doing-nothing>The next session cannot tell what exists on dev.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/004-dev-schema.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">The owner's two yeses are recorded with their date before the runs.</criterion>
+    <criterion testable="true">Both -Verify runs exit 0 on dev, and a second -Apply writes nothing.</criterion>
+    <criterion testable="true">The live role holds exactly the pinned rights, and the other menu entries are unchanged.</criterion>
+    <criterion testable="true">No other environment was touched.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

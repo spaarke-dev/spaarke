@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Alert codes, reason codes, subjects, key and state rules</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api; .cs files</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern that every producer uses</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, backend, options</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Write the pure part of the alert service: the closed lists of alert codes and reason codes, the closed subject type, the key and row id, and the rules that turn a starting point plus raise or resolve into the change to write.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Pure, tested types under Services/SystemAlerts that need no Dataverse and hold every fixed text.</goal>
+  <context>
+    <background>All producers use these lists, so a producer cannot pass free text (design.md §5, spec.md state table). Requirements: FR-02, FR-03, FR-04, FR-06, FR-11, NFR-01.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/AlertSubject.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertState.cs</file>
+      <file role="new">tests/unit/domain/SystemAlerts/SystemAlertCodesTests.cs</file>
+      <file role="new">tests/unit/domain/SystemAlerts/SystemAlertStateTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Notifications/Envelopes/NotificationKind.cs</file>
+    </relevant-files>
+    <dependencies>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-06">Each alert code fixes area, kind, severity, title, "what to do" and an optional link. This task adds one code: jobs:failed (Warning, no link). The title has one place, filled only with the display name of a registered job or queue.</constraint>
+    <constraint source="FR-06">AlertSubject is made only by its factory methods: Job(BackgroundJobDefinition), Queue(name, allowed names) and Reason(reason code). A value that is not on its list gives no subject; the caller then writes no row and logs the code only.</constraint>
+    <constraint source="FR-02">Key: area:kind:subject in lower case, or area:kind without a subject. Row id: IntakeRunStore.NameGuid("system-alert|" + key).</constraint>
+    <constraint source="FR-03">SystemAlertState follows the state table in spec.md line by line and returns the columns to write, or "nothing". It never returns a change from Acknowledged to Open.</constraint>
+    <constraint source="FR-11">The bell threshold is part of the same rules: Information never; other producers 1; a job 1 when the smallest gap between its next 8 occurrences is 24 hours or more, otherwise 2. The bell is due only when the new counter equals the threshold and the status is Open.</constraint>
+    <constraint source="FR-06">A link is empty or on a fixed list of paths inside the app. No code, key or link holds the id of a business record.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="IntakeRunStore.cs" location="src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs">Reference to follow for this task</pattern>
+      <pattern name="NotificationKind.cs" location="src/server/api/Sprk.Bff.Api/Services/Notifications/Envelopes/NotificationKind.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read spec.md "Functional Requirements" 1 to 7 and 11, and NameGuid.</step>
+    <step order="2">Write the code list, reason codes and link list.</step>
+    <step order="3">Write AlertSubject and the key.</step>
+    <step order="4">Write the state rules and the threshold.</step>
+    <step order="5">Write the tests, one per line of the state table and one over the whole code list.</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>notes/reuse-scan.md row 2 (none found to extend); NotificationService sends one bell to one person</existing>
+    <extension>No. It knows no key, counter or status.</extension>
+    <cost-of-doing-nothing>Each producer builds its own texts and grouping, as the held-e-mail alert does today.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/AlertSubject.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertState.cs</output>
+    <output type="test">tests/unit/domain/SystemAlerts/SystemAlertCodesTests.cs</output>
+    <output type="test">tests/unit/domain/SystemAlerts/SystemAlertStateTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">One test per line of the state table, for raise and resolve, eight in all.</criterion>
+    <criterion testable="true">A test over the whole code list: every code has title, "what to do", area and severity; its link is empty or on the list; its only open place is the display name.</criterion>
+    <criterion testable="true">The same key gives the same id, checked against one fixed value.</criterion>
+    <criterion testable="true">Threshold: hourly gives 2, every 15 minutes gives 2, daily gives 1, weekly gives 1; Information never rings; counter 2 while Acknowledged does not ring.</criterion>
+    <criterion testable="true">Negative: an unknown queue or reason code gives no subject.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

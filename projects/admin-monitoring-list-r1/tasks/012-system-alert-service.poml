@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>SystemAlertService: raise and resolve</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>after 011</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api; new service</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>High-risk item: concurrent writes from several servers</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011</deps>
+    <tags>bff-api, backend, di, options</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Write SystemAlertService with RaiseAsync and ResolveAsync over Dataverse, its options and its feature module.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>An always-registered service that keeps one correct row per problem under concurrent writers and never lets a fault reach its caller.</goal>
+  <context>
+    <background>The service is the only writer of sprk_systemalert (spec.md FR-02 to FR-07, FR-20). Bells follow in task 013. Requirements: FR-02 to FR-07, FR-20, NFR-02, NFR-03.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertService.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertOptions.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Infrastructure/DI/SystemAlertsModule.cs</file>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/SystemAlertServiceTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Program.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/appsettings.template.json</file>
+      <file role="modify">docs/guides/CONFIGURATION-MATRIX.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunRowStore.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs</file>
+      <file role="canonical-reference">tests/integration/data-mutation/DurableRuns/DurableRunRowStoreTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">Alert codes, reason codes, subjects, key and state rules</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-05">Every update goes through IGenericEntityService.UpdateIfRowVersionMatchesAsync with the version read, and sends only the BFF columns. After DBConcurrencyException the service reads again and retries, at most 3 attempts in all. sprk_handledby and sprk_note are only cleared, and only on a new opening.</constraint>
+    <constraint source="FR-02">A create uses the calculated id. When the row already exists because another server was first, the service reads it and goes on as a repeat.</constraint>
+    <constraint source="FR-07">RaiseAsync and ResolveAsync return normally for every fault and log ids and codes. One time limit of 10 seconds covers the row work of one call, also when Dataverse never answers.</constraint>
+    <constraint source="FR-20">SystemAlerts:Enabled (default false) is read inside the service; it is registered without a condition. When off, a call reads and writes nothing.</constraint>
+    <constraint source="project">The constructor of SystemAlertService takes no IBackgroundJobStore, ScheduledJobRegistry or ScheduledJobRegistration: the registrations create the sweep job of task 020, which depends on this service, and that would be a cycle at start.</constraint>
+    <constraint source="ADR-010">SystemAlertService is a concrete class without an interface; options are validated at start.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/patterns/dataverse/entity-operations.md</file>
+    </files>
+    <patterns>
+      <pattern name="DurableRunRowStore.cs" location="src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunRowStore.cs">Reference to follow for this task</pattern>
+      <pattern name="IGenericEntityService.cs" location="src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the reference store and its tests.</step>
+    <step order="2">Write the options and the module; call the module from Program.cs beside its neighbours.</step>
+    <step order="3">Write raise and resolve: read by id, apply SystemAlertState, write.</step>
+    <step order="4">Add the time limit and the catch.</step>
+    <step order="5">Write the tests with a fake Dataverse that can throw, never answer, and return a version conflict.</step>
+    <step order="6">Measure the publish size.</step>
+    <step order="7">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="8">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>notes/reuse-scan.md row 2; src/server/api/Sprk.Bff.Api/Services/NotificationService.cs</existing>
+    <extension>No. It sends one bell to one person and knows no key, counter or status; the new service calls it.</extension>
+    <cost-of-doing-nothing>Each producer builds its own grouping, and 200 failures give 200 messages.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertOptions.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/SystemAlertsModule.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/SystemAlertServiceTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Two concurrent first raises leave one row with counter 2.</criterion>
+    <criterion testable="true">A status, name or note that an administrator changed between read and write is kept.</criterion>
+    <criterion testable="true">Three version conflicts in a row end in a log line, not in an exception.</criterion>
+    <criterion testable="true">Resolve with no row, or with a Closed one, writes nothing; a successful call on a row that is not open costs at most one read.</criterion>
+    <criterion testable="true">Negative: with a write that throws, and with one that never answers, the call returns within the limit.</criterion>
+    <criterion testable="true">With the setting off there is no read and no write.</criterion>
+    <criterion testable="true">The host starts with the setting on and off.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>
