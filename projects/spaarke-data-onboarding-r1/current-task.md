@@ -7,9 +7,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`, fast-forwarded to master 9aad3e9ac4 |
-| **Active** | Task 031, FULL: built, reviewed (one Opus pass) and fixed, master f2af4b17e0 merged in. Complete run (`run-049.ps1` in the scratchpad, output `tpr049`) running or done; uac-r2 reads the code. |
-| **Next action** | (a) Complete run clean, then PR (no PR open yet); CI must show the Blob store's new members green. Merge under the standing go once checks are clean AND uac-r2 agrees at the exact head. Then close 031 (POML, index, drift check) and go on with 033, 035, 034. (b) Owner's answer, not blocking: may the image workflow start Microsoft's SQL Server container (accepting its licence terms)? Yes: apply `sql-container-step.patch` from the scratchpad. The same tests passed here against LocalDB (`notes/031-sql-adapter.md`). (c) Open with uac-r2: where a person may read which file made a source unreadable (042). (d) SpaarkeMaster 1.6.0.0 (PR #4723): row agreed; provisioning-r1 says when it is published and when imported. |
+| **Branch** | `work/spaarke-data-onboarding-r1`, fast-forwarded to master 2b99622153 |
+| **Active** | Task 031 closed (PR #4726). Next: task 033 (code lists and load order), not started, FULL, sonnet / high. |
+| **Next action** | (a) Task 033 from its POML and notes/032-mapping-definition.md, then 035, 034. (b) Owner's answer, not blocking: may the image workflow start Microsoft's SQL Server container (accepting its licence terms)? Yes: apply `sql-container-step.patch` from the scratchpad. (c) SpaarkeMaster 1.6.0.0 (PR #4723): row agreed; provisioning-r1 says when it is published and when imported. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup, and the owner's renewal answer. |
 | **Open owner questions** | (1) Migrated IP rights carry renewal instruction, from-period, scope and service start: yes when the source has them (recommended; uac-r2 must also approve) / no. (2) Before the first load: the import identity's extra Read, its field security profile, and CREATE only on the communication's access record. None blocks work now. |
 
