@@ -66,5 +66,7 @@ Notes:
   - The Ontology writer's identity resolves.
   - The held renewal items made by planner 2 and 3 are counted, and counted again after they have been calculated again (DEV: 0 on 2026-12-25).
   - `sprk_fieldmappingprofile.sprk_purposekey` exists, as `sprk_ipright.sprk_familyvalues` does: the BFF filters on it when it reads the mapping of a pair.
-- **Control plane.** It deploys apart from the BFF. The build whose seeder looks a pair up with `sprk_purposekey eq null` needs SpaarkeMaster 1.3.7.0 or later in the environment first.
+- **Control plane.** It deploys apart from the BFF. The build whose seeder looks a pair up with `sprk_purposekey eq null` needs SpaarkeMaster 1.3.7.0 or later in the environment first. In a provisioning run H6 brings the published SpaarkeMaster before H7b, H7c, H9 (the BFF) and H12b (provisioning-r1, 2026-12-25). A run whose H6 completed before this control plane was deployed is not resumed: start a new run.
 - **Rules releases.** One with a list of triggers or a notPayableAction is published in an environment only when every instance there runs a build with 5546d40522, and the new rules browser is live there.
+- **A BFF deployed outside a provisioning run, as on DEV:** the columns named here are in the environment before that BFF goes live (`sprk_purposekey` is on DEV, read 2026-12-25).
+- **The preparatory builds on DEV:** #4487, #4490 and #4660 are live there since build 101 (421a7378f5, 2026-12-25; Release coordinator). Once a build with the IP branch has written plan content on DEV, build 101 is the oldest server to roll back to. The Release coordinator reads the live commit again at the gate of the first IP build.
