@@ -196,7 +196,7 @@ A fresh build more than twice the committed size means development mode or a mis
 
 | {Folder} | Manifest in | Solution unique name |
 |---|---|---|
-| CommunicationActions, CommunicationAttachments, CommunicationConnections, CommunicationConversationPanel, CommunicationMessageActions, CommunicationTimeline, CommunicationTimelineRegarding | `{Folder}/{Folder}/` | `{Folder}Solution` |
+| CommunicationActions, CommunicationAttachments, CommunicationConnections, CommunicationConversationPanel, CommunicationMessageActions, CommunicationTimeline | `{Folder}/{Folder}/` | `{Folder}Solution` |
 | DocumentRelationshipViewer | `{Folder}/{Folder}/` | `SpaarkeDocumentRelationshipViewer` |
 | FormWizardHost | `control/` | `SpaarkeFormWizardHost` |
 | RecordHeader, RecordSection | `control/` | `RecordHeaderPcf`, `RecordSectionPcf` |
