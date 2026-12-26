@@ -38,6 +38,7 @@
     </dependencies>
   </context>
   <constraints>
+    <constraint source="uac-r2 review, 2026-12-26">The commit is pushed and uac-r2 gets its full SHA with the dry-run list. The owner's yes is for that SHA; another commit needs a new dry run. -Apply runs from a clean export of that commit, never from a working folder. The table, the new role and the four rights are three separate steps with a read-back each; if one fails, stop there.</constraint>
     <constraint source="project">This task changes dev only. Every other environment needs its own yes and gets these parts through the SpaarkeMaster package.</constraint>
     <constraint source="project">Creating the table and menu entry, and creating the role, are two separate questions to the owner. Giving the role to people belongs to task 018.</constraint>
     <constraint source="docs/procedures/release-coordination.md">The release coordinator runs the live steps; this session sends the request with the exact commands.</constraint>

@@ -68,7 +68,7 @@
     <step order="3">Ask uac-r2 for the review of the head commit.</step>
     <step order="4">Fix the findings and re-check the fixes.</step>
     <step order="5">Check the publish size of the whole step against a fresh master.</step>
-    <step order="6">Merge with /merge-to-master when the conditions hold.</step>
+    <step order="6">Compare the scripts, the table and both roles with the commit that task 004 applied on dev. If anything differs, run -Verify on dev again and tell uac-r2. Then merge with /merge-to-master when the conditions hold.</step>
     <step order="7">Tell the rules-engine session that step 1 is on master.</step>
     <step order="8">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
     <step order="9">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
