@@ -1,0 +1,24 @@
+# TEMPORARY, never merge: proves that a deploy identity can write only while the owner holds a window open.
+name: Prod window proof
+on:
+  push:
+    branches: [proof/prod-window]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: prod-window-proof
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: 7397b281-9ebe-45fc-84c9-c071d6bdca36
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: First write
+        run: >
+          az rest --method put
+          --url "https://management.azure.com/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-window-proof/providers/Microsoft.Resources/deployments/window-proof?api-version=2021-04-01"
+          --body '{"properties":{"mode":"Incremental","template":{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#","contentVersion":"1.0.0.0","resources":[]}}}'
