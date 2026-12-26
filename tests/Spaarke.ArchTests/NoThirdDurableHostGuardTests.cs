@@ -82,6 +82,10 @@ public sealed class NoThirdDurableHostGuardTests
             "ADR-052 sanctioned BFF durable host (intake's runner): records an engine step's result on the run, then enqueues the IntakeRun continuation (ContinueAsync)",
         ["Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineTimeoutJobHandler"] =
             "ADR-052 sanctioned BFF durable host (intake's runner): the engine-step timeout; a timed-out repair step continues the run through the completion handler's ContinueAsync",
+        ["Sprk.Bff.Api.Services.Jobs.Handlers.IncomingCommunicationJobHandler"] =
+            "ADR-052 sanctioned BFF durable host (intake's runner): the email door starts an intake run from the inbound email's own delivery (task 040); it continues none",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStarter"] =
+            "ADR-052 sanctioned BFF durable host (intake's runner): the one place a door creates and first sends a run; reached from a delivery by the email door (task 040)",
     };
 
     /// <summary>

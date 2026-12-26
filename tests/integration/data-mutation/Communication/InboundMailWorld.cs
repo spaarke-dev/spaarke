@@ -145,6 +145,11 @@ internal sealed class InboundMailWorld
     /// <summary>The message's own headers.</summary>
     public List<(string Name, string Value)> Headers { get; } = [];
 
+    public string ReceivedAt { get; set; } = "2026-12-20T09:00:00Z";
+
+    /// <summary>The mailbox accounts cannot be read.</summary>
+    public bool AccountsDown { get; set; }
+
     /// <summary>The thread the resolver puts the message on; null when threading fails.</summary>
     public Guid? GivenThread { get; set; } = Thread;
 
@@ -500,7 +505,9 @@ internal sealed class InboundMailWorld
                 return (await CreateAsync(row, ct), false);
             });
         dv.Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([Account(MailboxId, Mailbox), Account(OtherMailboxId, OtherMailbox)]);
+            .ReturnsAsync(() => AccountsDown
+                ? throw new TimeoutException("accounts unavailable")
+                : [Account(MailboxId, Mailbox), Account(OtherMailboxId, OtherMailbox)]);
         return dv;
 
         Entity? ByGraphId(string id) =>
@@ -860,7 +867,7 @@ internal sealed class InboundMailWorld
                 ["subject"] = Subject,
                 ["internetMessageHeaders"] = world.Headers.Select(h => new { name = h.Name, value = h.Value }).ToArray(),
                 ["body"] = new { contentType = "text", content = "Please see the exhibits." },
-                ["receivedDateTime"] = "2026-12-20T09:00:00Z",
+                ["receivedDateTime"] = world.ReceivedAt,
                 ["hasAttachments"] = world.SaysItHasAttachments ?? world.Attachments.Count > 0,
                 ["attachments"] = world.Attachments.Take(world.ListedWithTheMessage)
                     .Select(a => Attachment(a, withContent: !a.ListedWithoutContent)).ToArray(),

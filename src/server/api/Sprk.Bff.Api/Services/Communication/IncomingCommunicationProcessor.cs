@@ -188,12 +188,18 @@ public sealed class IncomingCommunicationProcessor
         // ── Step 1: Deduplication check ──────────────────────────────────────────
         // Query sprk_communication where sprk_graphmessageid == graphMessageId.
         // If a record already exists, log and skip to prevent duplicates, unless its run did not finish (#2625): then resume it.
+        var onlyTheDoor = false;
         if (await ExistsByGraphMessageIdAsync(graphMessageId, ct))
         {
             run.CommunicationId = await FindRowOfThisMessageAsync(graphMessageId, ct);
             if (!await IsResumableAsync(run, ct))
             {
-                return;
+                if (!await IntakeDoorMayBeOwedAsync(run, ct))
+                {
+                    return;
+                }
+
+                onlyTheDoor = true;
             }
         }
 
@@ -344,8 +350,14 @@ public sealed class IncomingCommunicationProcessor
         message.Id = graphMessageId;
 
         // #2625: the row is there and its run did not finish: do what is left, decide nothing again.
-        if (run.CommunicationId is not null)
+        if (run.CommunicationId is { } filed)
         {
+            if (onlyTheDoor)
+            {
+                await RunOwedIntakeDoorAsync(run, account, mailboxEmail, message, filed, ct);
+                return;
+            }
+
             await ResumeAsync(run, account, message, mailboxEmail, ct);
             return;
         }
@@ -369,6 +381,10 @@ public sealed class IncomingCommunicationProcessor
                     if (await IsResumableAsync(run, ct))
                     {
                         await ResumeAsync(run, account, message, mailboxEmail, ct);
+                    }
+                    else if (await IntakeDoorMayBeOwedAsync(run, ct))
+                    {
+                        await RunOwedIntakeDoorAsync(run, account, mailboxEmail, message, canonicalDuplicate.Id, ct);
                     }
 
                     return;
@@ -445,6 +461,10 @@ public sealed class IncomingCommunicationProcessor
             if (await IsResumableAsync(run, ct))
             {
                 await ResumeAsync(run, account, message, mailboxEmail, ct);
+            }
+            else if (await IntakeDoorMayBeOwedAsync(run, ct))
+            {
+                await RunOwedIntakeDoorAsync(run, account, mailboxEmail, message, communicationId, ct);
             }
 
             return;
@@ -654,7 +674,9 @@ public sealed class IncomingCommunicationProcessor
         ct.ThrowIfCancellationRequested();
         await run.RenewAsync(ct);
         await RunIntakeDoorAsync(
-            run, mail.Account, mailboxEmail, message, envelope, communicationId, () => Task.FromResult(mail.VerifiedServerSend), ct);
+            run, mail.Account, mailboxEmail, message, envelope, communicationId,
+            async () => mail.VerifiedServerSend ?? await IsVerifiedServerSendAsync(message, mailboxEmail, graphMessageId, ct),
+            files.IsComplete ? 0 : files.Missing.Count, ct);
 
         if (!files.IsComplete)
         {
@@ -2736,36 +2758,59 @@ public sealed class IncomingCommunicationProcessor
     /// Step 10: hands an email at a monitored mailbox to <see cref="Sprk.Bff.Api.Services.Intake.IntakeMailboxStep"/>, which decides whether the
     /// mailbox is an intake mailbox. Never for an email this server sent, or may have sent (task 022's return and the status emails).
     /// </summary>
-    /// <param name="serverSent">Whether this server sent the email; null when that is no longer known. Asked only while the door is on.</param>
+    /// <param name="serverSent">Whether this server sent the email. Asked only while the door is on.</param>
+    /// <param name="missingFiles">How many files of the email are not stored yet, for the alert of a door that cannot finish.</param>
     private async Task RunIntakeDoorAsync(
         InboundRun run, CommunicationAccount? account, string mailboxEmail, Message message, NormalizedMessage envelope, Guid communicationId,
-        Func<Task<bool?>> serverSent, CancellationToken ct)
+        Func<Task<bool>> serverSent, int missingFiles, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
-        if (account is null || scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is not { IsOn: true } door)
+        if (scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is not { IsOn: true } door)
         {
             return;
         }
 
         try
         {
-            if (await serverSent() != false)
+            if (account is null)
+            {
+                // The lookup at the start answers "none" on a fault too. Taken as it is, the request would be lost without a trace.
+                account = (await _accountService.QueryReceiveEnabledAccountsStrictAsync(ct)).FirstOrDefault(a =>
+                    string.Equals(a.EmailAddress, mailboxEmail, StringComparison.OrdinalIgnoreCase));
+                if (account is null)
+                {
+                    if (GuidPattern.IsMatch(mailboxEmail))
+                    {
+                        throw new InvalidOperationException("The email's mailbox is not known, so whether it is an intake mailbox is not known.");
+                    }
+
+                    return;
+                }
+            }
+
+            if (await serverSent())
             {
                 return;
             }
 
             var headers = (message.InternetMessageHeaders ?? []).Select(h => (h.Name ?? string.Empty, h.Value));
-            await door.RunAsync(
+            var outcome = await door.RunAsync(
                 new Sprk.Bff.Api.Services.Intake.IntakeMail(
                     account.Id, communicationId, message.From?.EmailAddress?.Address,
-                    IsReply: !string.IsNullOrWhiteSpace(envelope.InReplyTo) || envelope.References.Count > 0,
+                    message.ReceivedDateTime,
+                    AnsweredMessageIds: [.. new[] { envelope.InReplyTo }.Concat(envelope.References.Reverse()).OfType<string>()],
                     IsAutomatic: Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.IsAutomatic(headers),
                     token => ReadIntakeFilesAsync(scope, run, message, mailboxEmail, token)), ct);
+            if (outcome is Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.ContainerRefused
+                or Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.TooManyFiles)
+            {
+                await AlertAdministratorsAsync(InboundAlert.IntakeRefused, run.GraphMessageId, communicationId, missingFiles: 0, ct);
+            }
         }
         catch (Exception ex) when (!IsStopping(ex, ct))
         {
             // Names the filed email, so the next delivery goes on from it; the administrators' alert says what is missing.
-            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.IntakeIncomplete, communicationId, innerException: ex);
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.IntakeIncomplete, communicationId, missingFiles, ex);
         }
     }
 
@@ -2777,7 +2822,26 @@ public sealed class IncomingCommunicationProcessor
         InboundRun run, CommunicationAccount? account, string mailboxEmail, Message message, Guid communicationId, CancellationToken ct) =>
         RunIntakeDoorAsync(
             run, account, mailboxEmail, message, _messageNormalizer.Normalize(message, CommunicationDirection.Incoming), communicationId,
-            async () => await IsVerifiedServerSendAsync(message, mailboxEmail, run.GraphMessageId, ct), ct);
+            () => IsVerifiedServerSendAsync(message, mailboxEmail, run.GraphMessageId, ct), missingFiles: 0, ct);
+
+    /// <summary>
+    /// Whether the door may still owe this filed email its request: the door is on and nothing is known of the email's run any more. The rest
+    /// of such a run is not repeated (<see cref="IsResumableAsync"/>); the door can be, because it finds what it made by its ids.
+    /// </summary>
+    private async Task<bool> IntakeDoorMayBeOwedAsync(InboundRun run, CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        return scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is { IsOn: true }
+            && await run.ReadStateAsync(ct) is null;
+    }
+
+    /// <summary>The door alone, then the end marker, so the next delivery of the email asks nothing.</summary>
+    private async Task RunOwedIntakeDoorAsync(
+        InboundRun run, CommunicationAccount? account, string mailboxEmail, Message message, Guid communicationId, CancellationToken ct)
+    {
+        await RunIntakeDoorOnCopyAsync(run, account, mailboxEmail, message, communicationId, ct);
+        await run.MarkAsync(InboundRun.Finished);
+    }
 
     /// <summary>
     /// The email's own files for its intake request: the same filter as the filing (<see cref="IsFilteredAsync"/>), in the same order, whether or
@@ -2792,24 +2856,34 @@ public sealed class IncomingCommunicationProcessor
         }
 
         var filter = scope.ServiceProvider.GetRequiredService<IEmailAttachmentProcessor>();
-        var attachments = (message.Attachments ?? []).OfType<FileAttachment>().OrderBy(file => file.Id, StringComparer.Ordinal).ToList();
-        var files = new List<Sprk.Bff.Api.Services.Intake.IntakeMailFile>();
+        // Not by id: the same email has other attachment ids in another mailbox, and a file's place is part of its document's key.
+        var attachments = (message.Attachments ?? []).OfType<FileAttachment>()
+            .OrderBy(file => file.Name, StringComparer.Ordinal).ThenBy(file => file.Size).ThenBy(file => file.Id, StringComparer.Ordinal).ToList();
+        var kept = new List<(string Key, string Name, FileAttachment File)>();
         for (var index = 0; index < attachments.Count; index++)
         {
-            var attachment = attachments[index];
-            var name = OwnNameOf(attachment, index);
-            var filtered = await IsFilteredAsync(filter, attachment, name, mailboxEmail, run.GraphMessageId, ct)
+            var name = OwnNameOf(attachments[index], index);
+            var filtered = await IsFilteredAsync(filter, attachments[index], name, mailboxEmail, run.GraphMessageId, ct)
                 ?? throw new InvalidOperationException("An attachment of the email could not be read for its intake request.");
-            if (filtered)
+            if (!filtered && attachments[index].Size != 0) // an empty file has nothing to review
             {
-                continue;
+                kept.Add(($"{index}|{name}", name, attachments[index]));
             }
+        }
 
+        if (kept.Count > Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.MaxFiles)
+        {
+            throw new Sprk.Bff.Api.Services.Intake.IntakeMailTooManyFilesException(kept.Count);
+        }
+
+        var files = new List<Sprk.Bff.Api.Services.Intake.IntakeMailFile>();
+        foreach (var (key, name, attachment) in kept)
+        {
             await run.RenewAsync(ct);
             var content = attachment.ContentBytes is { Length: > 0 } listed
                 ? listed
                 : attachment.ContentBytes = await FetchAttachmentContentAsync(attachment, mailboxEmail, run.GraphMessageId, ct);
-            files.Add(new($"{index}|{name}", new(name, content, attachment.ContentType)));
+            files.Add(new(key, new(name, content, attachment.ContentType)));
         }
 
         return files;
@@ -2906,6 +2980,9 @@ public sealed class IncomingCommunicationProcessor
         /// <summary>The email is filed at an intake mailbox; its request or the request's run is not complete, to the last try.</summary>
         IntakeIncomplete,
 
+        /// <summary>The email is filed at an intake mailbox and the door may not take it: no request, and no retry would change that.</summary>
+        IntakeRefused,
+
         /// <summary>The email has a row; its message left the mailbox before its processing finished.</summary>
         MessageGone,
 
@@ -2937,6 +3014,8 @@ public sealed class IncomingCommunicationProcessor
         var marker = alert is InboundAlert.MayBeAbsent or InboundAlert.NotStarted or InboundAlert.NotCreated
                 or InboundAlert.MessageGoneUnprocessed
             ? InboundRun.AlertedAbsent
+            : alert is InboundAlert.IntakeRefused // a fact of its own: a later alert about missing files must still be told
+            ? $"{InboundRun.AlertedMarker(communicationId)}:intake"
             : InboundRun.AlertedMarker(communicationId);
         if (await run.HasAsync(marker, ct))
         {
@@ -2972,7 +3051,12 @@ public sealed class IncomingCommunicationProcessor
             InboundAlert.IntakeIncomplete => (
                 "Inbound email filed without its intake request",
                 "An inbound email at an intake mailbox is filed, but its intake request could not be completed, so its review may not have "
-                + "started. Resubmit its message from the ingestion queue's dead-letter to finish it."),
+                + (missingFiles > 0 ? $"started, and up to {missingFiles} file(s) of it are not stored. " : "started. ")
+                + "Resubmit its message from the ingestion queue's dead-letter to finish it."),
+            InboundAlert.IntakeRefused => (
+                "Inbound email needs an intake request by hand",
+                "An inbound email at an intake mailbox is filed, but it starts no review by itself: it is filed under a record whose files may "
+                + "not be copied, or it has too many files. Create its request by hand if it needs one. Resubmitting it does not help."),
             InboundAlert.MessageGone => (
                 "Inbound email not finished",
                 "An inbound email is in Spaarke, but its processing did not finish: its message left the mailbox before that. Its files, "

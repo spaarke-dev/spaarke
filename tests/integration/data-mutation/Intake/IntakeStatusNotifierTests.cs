@@ -281,6 +281,19 @@ public class IntakeStatusNotifierTests
     }
 
     [Fact]
+    public async Task WhenTheEmailTheRequestCameInByIsDeleted_TheStatusEmailIsStillSent()
+    {
+        var bed = OptedIn();
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request["sprk_regardingcommunication"] = new EntityReference("sprk_communication", Guid.Parse("04000000-0000-4000-8000-0000000000ca"));
+        bed.Dataverse.Seed(request);
+
+        await RunAsync(bed);
+
+        Sent(bed)[0].Communication.InReplyToMessageId.Should().BeNull();
+    }
+
+    [Fact]
     public async Task WithNoOriginatingMessage_TheFirstEmailStartsAThread_AndTheNextRepliesToIt()
     {
         var bed = OptedIn();

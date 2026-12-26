@@ -216,7 +216,12 @@ public class IntakeRunStarter
             return IntakeRunStartResult.AlreadySubmitted(runId);
         }
 
-        await MakeCurrentAsync(pass, requestId, runId, ct).ConfigureAwait(false);
+        // A run that ended was current when it had to be; a late repeat of it must not replace a newer run that ended too.
+        if (!IntakeRunStore.IsTerminalStatus(existing.Status))
+        {
+            await MakeCurrentAsync(pass, requestId, runId, ct).ConfigureAwait(false);
+        }
+
         if (!AwaitsItsFirstSend(pass, existing, requestId))
         {
             _logger.LogInformation("{Door} submit: request {RequestId} run {RunId} was already submitted; nothing new is sent", pass.Label, requestId, runId);

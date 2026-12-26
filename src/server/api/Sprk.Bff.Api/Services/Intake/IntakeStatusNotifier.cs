@@ -344,7 +344,10 @@ public class IntakeStatusNotifier
         {
             // Task 040: an email that started its request is not filed on it; the request names it. The same rules decide whether it may
             // be the parent. Asked first: it is the oldest message of the conversation.
-            candidates.Insert(0, await _entities.RetrieveAsync(CommunicationEntity, email, columns, ct).ConfigureAwait(false));
+            // Read by query: an email deleted since is no candidate, not a fault that stops the status email.
+            var origin = new QueryExpression(CommunicationEntity) { ColumnSet = new ColumnSet(columns), TopCount = 1 };
+            origin.Criteria.AddCondition("sprk_communicationid", ConditionOperator.Equal, email);
+            candidates.InsertRange(0, (await _entities.RetrieveMultipleAsync(origin, ct).ConfigureAwait(false)).Entities);
         }
 
         foreach (var row in candidates)

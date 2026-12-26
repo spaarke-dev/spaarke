@@ -725,7 +725,7 @@ public class SpeWriteSinkContainerProvenanceGuardTests
         // session file id). Accepted only for ContainerDecisionOutcome.ResolvedFallback with a non-empty container: a secure
         // request (ResolvedSecure), FailClosed, Unresolved, any 4xx refusal of the resolver or an empty container is refused
         // (422 INTAKE_CONTAINER_REFUSED) BEFORE the upload. Task 040: the email door's SubmitMailAsync reaches the same upload with the
-        // same decision (MailContainerAsync over the request), and also asks it of a reply's own filing before a file is copied.
+        // same decision (RequestContainerAsync over the request), and also asks it of a reply's own filing before a file is copied.
         new SinkSite("Services/Intake/IntakeRequestSubmitService.cs", "UploadSmallAsync", 1,
             Provenance.ServerDerivedRecord, "",
             "decision.ContainerId <- RecordContainerResolver.ResolveForRecordAsync(\"sprk_servicerequest\", the request this submit created)",

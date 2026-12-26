@@ -310,6 +310,8 @@ public class IntakeRequestSubmitService
     /// <summary>The request id of an email: the same email always names the same request.</summary>
     public static Guid MailRequestIdFor(Guid communicationId) => IntakeRunStore.NameGuid($"intake-request|email|{communicationId:N}");
 
+    private const string RequestRequestedBy = "sprk_requestedby";
+
     /// <summary>The request, or null.</summary>
     public virtual Task<IntakeRequestSnapshot?> FindRequestAsync(Guid requestId, CancellationToken ct) => _store.ReadRequestAsync(requestId, ct);
 
@@ -351,7 +353,7 @@ public class IntakeRequestSubmitService
             var more = new Dictionary<string, object> { [RequestCommunication] = new EntityReference(CommunicationEntity, mail.CommunicationId) };
             if (mail.RequesterContactId is { } contact)
             {
-                more[IntakeStatusNotifier.RequestRequestedBy] = new EntityReference("contact", contact);
+                more[RequestRequestedBy] = new EntityReference("contact", contact);
             }
 
             var name = mail.Files.Count > 0 ? RequestNameOf(mail.Files[0].File.FileName) : "Email request";
