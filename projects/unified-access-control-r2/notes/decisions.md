@@ -3459,3 +3459,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 rules 408b-2: version 2 of the shape agreed; the list of rule kinds that take the save button away gets five more entries, new count to come and to go to the owner.
 - 2026-12-26 rules 500b (store of suggested Actions): design AGREED with required points, sent by message. The payload column is field-secured before the first real candidate (live step on DEV: merged SHA, dry run, owner's go here). Two Opus passes and my read on the code.
 - 2026-12-26 PR 4709: AGREE moves to 29274d29f668cab458f951b2f7dac20ee44650b8 (only the asked change).
+- 2026-12-26 order on DEV around the first IP build: the IP column step before the build; start of sealing right after it (owner asked at the gate, SHA known); field security of the IP columns only after the coordinator's END notice.
