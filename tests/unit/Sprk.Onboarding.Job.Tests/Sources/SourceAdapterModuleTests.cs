@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Onboarding.Job.Mapping.CodeLists;
+using Sprk.Onboarding.Job.Mapping.LoadOrder;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Sources;
 using Sprk.Onboarding.Job.Sources.Canonical;
@@ -30,6 +32,15 @@ public class SourceAdapterModuleTests
             .BuildServiceProvider();
 
         services.GetRequiredService<SourceAdapterRegistry>().Names.Should().Equal("canonical", "csv", "excel", "json", "sql");
+    }
+
+    [Fact]
+    public void AddOnboardingJob_RegistersTheCodeListsAndTheLoadOrder()
+    {
+        var services = new ServiceCollection().AddOnboardingJob(new ConfigurationBuilder().Build());
+
+        services.Select(service => service.ImplementationType)
+            .Should().Contain([typeof(CodeListFunction), typeof(UnmappedCodeValuesCheck), typeof(LoadOrderPlanner)]);
     }
 
     [Theory]
