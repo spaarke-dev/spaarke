@@ -1,0 +1,14 @@
+{
+  "synthetic": "Invented for tests: not copied from a live response. Two items miss a required field.",
+  "count": 1,
+  "patentFileWrapperDataBag": [
+    {
+      "applicationNumberText": "99000001",
+      "eventDataBag": [
+        { "eventDescriptionText": "An item with no code", "eventDate": "2026-09-30" },
+        { "eventCode": "MCTFR", "eventDescriptionText": "An item with an unreadable date", "eventDate": "30/09/2026" },
+        { "eventCode": "MCTNF", "eventDescriptionText": "Mail Non-Final Rejection", "eventDate": "2026-09-30" }
+      ]
+    }
+  ]
+}

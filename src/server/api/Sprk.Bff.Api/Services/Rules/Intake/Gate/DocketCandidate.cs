@@ -53,7 +53,7 @@ internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnl
 /// <param name="At">When.</param>
 /// <param name="ActionTypeCode">The corrected Action type code, or null when unchanged.</param>
 /// <param name="OfficeDate">The corrected office date, or null when unchanged.</param>
-/// <param name="Facts">The corrected facts (the whole list), or null when unchanged.</param>
+/// <param name="Facts">The facts corrections have set (the whole list), or null when none named facts.</param>
 internal sealed record CandidateCorrection(Guid CorrectedBy, DateTimeOffset At, string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts);
 
 /// <summary>

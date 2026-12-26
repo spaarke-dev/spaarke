@@ -82,7 +82,8 @@ public static class SourceKey
 }
 
 /// <summary>
-/// The columns the bulk writer owns on every row it sends (FR-13, FR-14, FR-17). A caller value for any of them is replaced.
+/// The columns the bulk writer owns on every row it sends (FR-13, FR-14, FR-17). A caller value for any of them is replaced; a row
+/// that names <see cref="Source"/> is refused.
 /// </summary>
 public static class LandingColumns
 {
@@ -104,13 +105,15 @@ public static class LandingColumns
     /// <summary>The table <see cref="ImportBatch"/> points at.</summary>
     public const string ImportBatchTable = "sprk_importbatch";
 
-    /// <summary>The record-source choice; stamped only where the table's metadata shows it (FR-17).</summary>
+    /// <summary>The record-source (origin) choice; stamped on a create only, and only where the table's metadata shows it
+    /// (FR-17). An update compares the stored value and never writes it.</summary>
     public const string Source = "sprk_source";
 
     /// <summary><c>sprk_source</c>'s Migration value (task 012: 0 User, 1 System, 2 Workflow, 3 External, 4 Migration).</summary>
     public const int SourceMigrationValue = 4;
 
-    /// <summary>Every column the writer sets itself. Caller values for these never reach Dataverse.</summary>
+    /// <summary>Every column the writer sets itself. Caller values for these never reach Dataverse (a row that names
+    /// <see cref="Source"/> is refused whole).</summary>
     public static IReadOnlySet<string> WriterOwned { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         SourceSystem, SourceId, SourceEtag, SourceAsOf, ImportBatch, Source,

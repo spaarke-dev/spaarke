@@ -308,30 +308,30 @@ public static partial class OnboardingBatchRequests
     /// <summary>Parses the create body; null input on refusal.</summary>
     public static (OnboardingBatchCreateInput? Input, Refusal? Refusal) ParseCreate(JsonElement root)
     {
-        if (ReadObject(root, CreateProperties) is not { } properties)
+        if (TriggerPolicyRequest.ReadObject(root, CreateProperties) is not { } properties)
         {
             return (null, new Refusal(InvalidRequestCode, "body"));
         }
 
-        var name = Text(properties, "name");
+        var name = TriggerPolicyRequest.ReadText(properties, "name");
         if (name is null || name.Length > ImportBatchStore.MaxNameLength || name != name.Trim() || !NamePattern().IsMatch(name))
         {
             return (null, new Refusal(InvalidRequestCode, "name"));
         }
 
-        var customerId = Text(properties, "customerId");
+        var customerId = TriggerPolicyRequest.ReadText(properties, "customerId");
         if (customerId is null || !CustomerIdPattern().IsMatch(customerId))
         {
             return (null, new Refusal(InvalidRequestCode, "customerId"));
         }
 
-        var sourceSystem = Text(properties, "sourceSystem");
+        var sourceSystem = TriggerPolicyRequest.ReadText(properties, "sourceSystem");
         if (SourceKey.ValidateSourceSystem(sourceSystem) is not null)
         {
             return (null, new Refusal(InvalidRequestCode, "sourceSystem"));
         }
 
-        ImportBatchKind? kind = Text(properties, "kind") switch
+        ImportBatchKind? kind = TriggerPolicyRequest.ReadText(properties, "kind") switch
         {
             "Pre-load" => ImportBatchKind.PreLoad,
             "Main" => ImportBatchKind.Main,
@@ -374,52 +374,7 @@ public static partial class OnboardingBatchRequests
             : (null, new Refusal(InvalidRequestCode, parsed.InvalidField ?? "request"));
     }
 
-    /// <summary>The object's properties, or null when it is not an object, holds a duplicate, or holds a property not in <paramref name="allowed"/>.</summary>
-    private static Dictionary<string, JsonElement>? ReadObject(JsonElement element, string[] allowed)
-    {
-        if (element.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        var properties = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        try
-        {
-            foreach (var property in element.EnumerateObject())
-            {
-                if (!allowed.Contains(property.Name, StringComparer.Ordinal) || !properties.TryAdd(property.Name, property.Value))
-                {
-                    return null;
-                }
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // A property name that is not valid UTF-16 (a lone surrogate escape).
-            return null;
-        }
-
-        return properties;
-    }
-
-    private static string? Text(Dictionary<string, JsonElement> properties, string name)
-    {
-        if (!properties.TryGetValue(name, out var value) || value.ValueKind != JsonValueKind.String)
-        {
-            return null;
-        }
-
-        try
-        {
-            return value.GetString() is { Length: > 0 } text ? text : null;
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-    }
-
     /// <summary>An absolute <c>yyyy-MM-dd</c> date a Dataverse date column holds (<see cref="TriggerPolicyRequest.TryParseDate"/>).</summary>
     private static bool TryDate(Dictionary<string, JsonElement> properties, string name, out DateOnly date) =>
-        TriggerPolicyRequest.TryParseDate(Text(properties, name), out date);
+        TriggerPolicyRequest.TryParseDate(TriggerPolicyRequest.ReadText(properties, name), out date);
 }
