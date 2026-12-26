@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-25 20:30Z (unfiled Message test passed; dev deploy waits for the owner's NDA test)
+> **Last Updated**: 2026-12-26 (build 102 and the client parts are live on dev; load check passed, sends not tested)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | **All code is merged**: #4675 (3cb72be653, #4644) and #4643 (0a6d9c3009: #3930, #3931, #4422, #4503, #4522). Dev deploy of BFF, Console and `sprk_communicationconversationpage` requested from the release coordinator. Dev runs BFF build 101 (421a7378f5), without #4675 |
-| **Next action** | (a) The coordinator deploys after the owner's NDA test: BFF build 102, then Console and conversation page, then it imports the five PCFs itself (MessageActions 1.0.15, Timeline 1.0.15, ConversationPanel 1.18.21, CommunicationActions 1.3.36, SemanticSearch 1.1.103; the owner imports nothing). Check each part on dev when it reports it live. (b) Test Message 17fcefc9-a000-f211-b017-00224829aef9: deleted 2026-12-25 with the owner's yes; uac-r2 told. (c) Ask the owner about #4687 (D28), ACME (#3902) and #4678. (d) The leftover folder `C:/wtm7` is for the owner to delete |
+| **Current step** | **All code is merged and live on dev**: BFF build 102 (e25dd1a715, with #4675), conversation page, Console and the five PCFs of #4643. Load check 2026-12-26 passed and reported to the coordinator; not checked: sends, #4318/#4505 wording, CommunicationActions (no form hosts it) |
+| **Next action** | (a) Waiting for the owner's yes to two marked test Messages on dev: a reply with a small test file in Direct Conversation d226439d-9fc1-f111-a05c-0022482913fc (read 2026-12-26: only the owner and Test User 1 in its 9 messages), and a new conversation with Test User 1 and "# UAC Child BU Test User" (needs a thread or record; both users active). They check #4675, #3930, #3931, #4422. (b) Owner choice on #4687 (D28): send a Message (recommended) or hide the box. (c) Review field-mapping-r1's PR for #2625 when it comes. (d) Ask about ACME (#3902) and #4678. (e) The leftover folder `C:/wtm7` is for the owner to delete |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
@@ -17,7 +17,7 @@
 - PCF package locks are out of step with package.json (filed by others): after `npm install`, restore the lock files.
 
 ## Then
-1. Deploy request sent 2026-12-25; check on dev once it is live.
+1. Deployed to dev 2026-12-26; load check passed.
 2. #4504 part 2 (#4653), #4641 (#4649) and #4654 (#4655) merged; #4652 (#4656) merged.
 3. uac-r2 #4646 reviewed (no objection) and merged: 8d62006b57.
 4. #4641 merged; the new-conversation screen offers only readable records, no follow-up.
