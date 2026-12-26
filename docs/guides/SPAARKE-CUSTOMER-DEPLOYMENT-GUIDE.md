@@ -2094,8 +2094,8 @@ nothing until both of these exist, so the BFF may be deployed before them:
    holds, directly or through a team, or through the System Administrator role. Without a proven Read, a Staged or Loading batch whose
    column comes back empty answers the same 503, and the BFF log says `[FLS-READ]` with the column.
 2. **Then the app role.** Define the application role `Onboarding.OwnerAnswers` (allowed member types: Applications) on the BFF's app
-   registration and assign it to the migration identity **only**. The role opens no other route, but its token still authenticates on
-   routes that ask only for a signed-in caller. This route accepts no person's token.
+   registration and assign it to the migration identity **only**. The role opens this route and the person-answers route below and no
+   other, but its token still authenticates on routes that ask only for a signed-in caller. Neither route accepts a person's token.
    The migration identity must also be exactly one enabled application user in the environment. Until then every call answers 403.
 
 No new setting. The rows' mapped creators are accepted only when they are enabled people whose business unit has the same top business
@@ -2103,6 +2103,13 @@ unit (the unit directly below the root) as the one set in `ExternalAccess__Custo
 GUID, or names the root, a missing unit or one the BFF cannot read, every row such a creator would decide is undecided
 (`onboarding.owner_answers.unavailable`), and the BFF logs one error per call naming the setting and why; correct it and ask again. A
 creator who is refused, or cannot be judged, holds back only a row whose owner he would decide.
+
+`POST /api/onboarding/batches/{batchId}/person-answers` (task 035) tells the same job who the people of its users map are, behind the same
+role and the same batch check, and answers 503 for the same reasons. It adds no setting and no role. The BFF's application user needs
+**Read** on three more field-secured columns, granted as above: `systemuser.sprk_primarycontact`, `contact.sprk_externalobjectid` and
+`contact.sprk_identityplane`. Without a proven Read the people it depends on are undecided and the import stops
+(`ONBOARDING_USERS_UNDECIDED`); the BFF log says `[FLS-READ]` with the column. A missing or wrong
+`ExternalAccess__CustomerBusinessUnitId` leaves every user undecided in the same way.
 
 **Release order for the control plane's own API and Worker.** The new API is in production before, or together with, the new
 Worker, and no run is in flight: both write the same run documents, and an API from before this rule drops the fields a newer

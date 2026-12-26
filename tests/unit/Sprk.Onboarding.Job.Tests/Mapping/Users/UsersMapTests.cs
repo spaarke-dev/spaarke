@@ -1,4 +1,6 @@
+using System.Net;
 using FluentAssertions;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Mapping.Users;
@@ -15,24 +17,22 @@ public sealed class UsersMapTests : IDisposable
     private static readonly Guid Batch = Guid.Parse("03500000-0000-4000-8000-000000000001");
 
     private readonly MappingFixture _fixture = new();
-    private readonly UsersDirectory _directory = new();
+    private readonly PersonAnswersRoute _route = new();
     private readonly UsersMapResolver _users;
     private readonly UserMapCounts _counts = new();
 
-    public UsersMapTests() => _users = Resolver(_directory);
+    public UsersMapTests() => _users = new(_route.Client(_fixture.Logs), _fixture.Logs.For<UsersMapResolver>());
 
-    public void Dispose()
-    {
-        _directory.Dataverse.Writes.Should().BeEmpty("the users map only reads (FR-01)");
-        _fixture.Dispose();
-    }
-
-    private UsersMapResolver Resolver(ICustomerUnitRule units) =>
-        new(_directory.Dataverse, _fixture.Get<TableDescriptorRegistry>(), units, _fixture.Logs.For<UsersMapResolver>());
+    public void Dispose() => _fixture.Dispose();
 
     private MappingDefinition Definition(IEnumerable<string> map, string policy = "{ kind: contact }")
     {
-        var yaml = $$"""
+        var result = _fixture.Loader.Load(Yaml(map, policy));
+        result.Errors.Should().BeEmpty();
+        return result.Definition!;
+    }
+
+    private static string Yaml(IEnumerable<string> map, string policy) => $$"""
             mapping:
               name: Sample users
               source: { system: legacy-ipms, format: csv }
@@ -48,17 +48,17 @@ public sealed class UsersMapTests : IDisposable
                 map:
             {{string.Join("\n", map.Select(entry => "      " + entry))}}
             """;
-        var result = _fixture.Loader.Load(yaml);
-        result.Errors.Should().BeEmpty();
-        return result.Definition!;
-    }
 
     private static string User(string name, string? upn = null) => $"{name}: {{ kind: systemuser, upn: {upn ?? Upn(name)} }}";
 
     private static string Upn(string name) => name.ToLowerInvariant() + "@example.test";
 
-    private Task<IReadOnlyDictionary<string, UserOutcome>> PrepareAsync(MappingDefinition definition) =>
-        _users.PrepareAsync(definition, CancellationToken.None);
+    private Task<IReadOnlyDictionary<string, UserOutcome>> PrepareAsync(
+        MappingDefinition definition, OwnerAnswerUse use = OwnerAnswerUse.Write) =>
+        _users.PrepareAsync(definition, Batch, use, CancellationToken.None);
+
+    private List<(string? Upn, string? SourceKey)> Asked =>
+        [.. _route.Calls.SelectMany(call => call.Request.Entries).Select(entry => (entry.Upn, entry.SourceKey))];
 
     private TransformResult Apply(object? value) => new UserRefFunction(_users, _counts).Apply([value]);
 
@@ -67,56 +67,45 @@ public sealed class UsersMapTests : IDisposable
     [Fact]
     public async Task PrepareAsync_UserWithALinkedContact_GivesThatContactAndTheUserAsCreator()
     {
-        var contact = _directory.Contact();
-        var user = _directory.User("A.Able@Example.Test", contact);
+        var (contact, user) = (Guid.NewGuid(), Guid.NewGuid());
+        _route.Resolved("a.able@example.test", contact, user);
 
         var outcomes = await PrepareAsync(Definition([User("ABLE", "a.able@example.test")]));
 
-        outcomes["able"].Should().Be(new UserOutcome(contact, null, user.Id, null));
+        outcomes["able"].Should().Be(new UserOutcome(contact, null, user, null));
         Apply(" Able ").Value.Should().Be(contact);
-        _users.CreatorOf("ABLE").Should().Be(new CreatorAnswer(user.Id, null));
-        _directory.UnitQuestions.Should().ContainSingle().Which.Should().Equal(UsersDirectory.CustomerUnit);
+        _users.CreatorOf("ABLE").Should().Be(new CreatorAnswer(user, null));
+        _route.Calls.Should().ContainSingle().Which.Address.Should().EndWith($"/batches/{Batch:D}/person-answers");
     }
 
     [Fact]
-    public async Task PrepareAsync_UserThatCannotBeTaken_HasItsOwnCode()
+    public async Task PrepareAsync_UserThatCannotBeTaken_HasItsCode()
     {
-        _directory.User(Upn("Two"), _directory.Contact());
-        _directory.User(Upn("Two"), _directory.Contact());
-        var off = _directory.Contact();
-        _directory.User(Upn("Off"), off, disabled: true);
-        _directory.User(Upn("App"), _directory.Contact(), application: true);
-        _directory.User(Upn("Out"), _directory.Contact(), unit: UsersDirectory.OtherUnit);
-        var none = _directory.User(Upn("None"));
-        var old = _directory.User(Upn("Old"), _directory.Contact(state: 1));
-        var sharedContact = _directory.Contact();
-        var shared = _directory.User(Upn("Shared"), sharedContact);
-        _directory.User("other@example.test", sharedContact, disabled: true);
+        var acting = new[] { "None", "Shared", "Old", "Differs" }.ToDictionary(name => name, _ => Guid.NewGuid());
+        _route.Refused(Upn("Off"), "user-disabled");
+        _route.Refused(Upn("None"), "user-without-contact", acting["None"]);
+        _route.Refused(Upn("Shared"), "user-contact-shared", acting["Shared"]);
+        _route.Refused(Upn("Old"), "user-contact-inactive", acting["Old"]);
+        _route.Refused(Upn("Differs"), "user-contact-differs", acting["Differs"]);
 
         var outcomes = await PrepareAsync(Definition(
-            new[] { "Gone", "Two", "Off", "App", "Out", "None", "Old", "Shared" }.Select(name => User(name))));
+            new[] { "Gone", "Off", "None", "Shared", "Old", "Differs" }.Select(name => User(name))));
 
         outcomes.ToDictionary(outcome => outcome.Key, outcome => outcome.Value.Code).Should().Equal(new Dictionary<string, string?>
         {
-            ["Gone"] = "user-not-found",
-            ["Two"] = "user-ambiguous",
+            ["Gone"] = "user-not-usable",
             ["Off"] = "user-disabled",
-            ["App"] = "user-application",
-            ["Out"] = "user-outside-units",
             ["None"] = "user-without-contact",
-            ["Old"] = "user-contact-inactive",
             ["Shared"] = "user-contact-shared",
+            ["Old"] = "user-contact-inactive",
+            ["Differs"] = "user-contact-differs",
         });
         outcomes.Values.Should().OnlyContain(outcome => outcome.Value == null);
-        foreach (var name in new[] { "Gone", "Two", "Off", "App", "Out" })
-        {
-            _users.CreatorOf(name).Should().Be(new CreatorAnswer(null, outcomes[name].Code));
-        }
+        _users.CreatorOf("Gone").Should().Be(new CreatorAnswer(null, "user-not-usable"));
+        _users.CreatorOf("Off").Should().Be(new CreatorAnswer(null, "user-disabled"));
 
         // A contact's problem leaves the question who created a record.
-        _users.CreatorOf("None").Should().Be(new CreatorAnswer(none.Id, null));
-        _users.CreatorOf("Old").Should().Be(new CreatorAnswer(old.Id, null));
-        _users.CreatorOf("Shared").Should().Be(new CreatorAnswer(shared.Id, null));
+        acting.Should().OnlyContain(user => _users.CreatorOf(user.Key) == new CreatorAnswer(user.Value, null));
         var failed = Apply("None");
         (failed.ErrorCode, failed.Value, failed.Reason).Should().Be(("user-without-contact", null, "The user is linked to no contact."));
     }
@@ -124,8 +113,8 @@ public sealed class UsersMapTests : IDisposable
     [Fact]
     public async Task PrepareAsync_ContactAndDepartedEntries_GiveTheKeyThatSourceKeyGives()
     {
-        _directory.Contact(sourceId: "P-100");
-        var hashed = SourceKeyOf("ep", "P-200");
+        _route.Resolved("P-100", Guid.NewGuid());
+        var hashed = SourceKeyOf("ep", "P-200"); // the route does not find it yet
         hashed.Should().NotContain("P-200", "several values are hashed");
 
         var outcomes = await PrepareAsync(Definition(
@@ -135,52 +124,53 @@ public sealed class UsersMapTests : IDisposable
         ]));
 
         outcomes["AOLD"].Should().Be(new UserOutcome("P-100", null, null, "creator-contact"));
-        outcomes["BGONE"].Should().Be(new UserOutcome(hashed, null, null, "creator-departed"));
+        outcomes["BGONE"].Should().Be(new UserOutcome(hashed, null, null, "creator-departed"), "a contact that is not there yet is no error of the map");
         Apply("bgone").Value.Should().Be(hashed);
+        Asked.Should().Equal((null, "P-100"), (null, hashed));
     }
 
     [Fact]
-    public async Task PrepareAsync_EntryThatNamesTheContactOfAnEnabledUser_IsRefused()
+    public async Task PrepareAsync_ContactThatCannotStandForThePerson_IsRefused()
     {
-        _directory.User("someone@example.test", _directory.Contact(sourceId: "P-1"));
-        _directory.User("left@example.test", _directory.Contact(sourceId: "P-2"), disabled: true);
-        _directory.User("elsewhere@example.test", _directory.Contact(sourceId: "P-3", system: "another-system"));
-        _directory.User("leaver@example.test", _directory.Contact(sourceId: SourceKeyOf("ep", "P-4")));
+        _route.Refused("P-1", "contact-linked");
+        _route.Refused("P-2", "contact-inactive");
 
         var outcomes = await PrepareAsync(Definition(
         [
             "LINKED: { kind: contact, sourceKey: P-1 }",
-            "DISABLED: { kind: contact, sourceKey: P-2 }",
-            "OTHERSYSTEM: { kind: contact, sourceKey: P-3 }",
-            "GONE: { kind: departed, sourceKey: [ep, P-4] }",
+            "OLD: { kind: contact, sourceKey: P-2 }",
+            "GONE: { kind: departed, sourceKey: P-1 }",
         ]));
 
-        outcomes.ToDictionary(outcome => outcome.Key, outcome => outcome.Value.Code).Should().Equal(new Dictionary<string, string?>
-        {
-            ["LINKED"] = "user-contact-linked",
-            ["DISABLED"] = null,
-            ["OTHERSYSTEM"] = null,
-            ["GONE"] = "user-contact-linked",
-        });
-        Apply("LINKED").ErrorCode.Should().Be("user-contact-linked");
+        outcomes["LINKED"].Should().Be(new UserOutcome(null, "contact-linked", null, "creator-contact"));
+        outcomes["OLD"].Should().Be(new UserOutcome(null, "contact-inactive", null, "creator-contact"));
+        outcomes["GONE"].Should().Be(new UserOutcome(null, "contact-linked", null, "creator-departed"));
+        Apply("LINKED").Reason.Should().Be("The entry names the contact of an enabled user.");
     }
 
     [Fact]
     public async Task PrepareAsync_PlaceholderPolicy_GivesDepartedPeopleTheStandInAndNoCreator()
     {
-        var contact = _directory.Contact();
-        _directory.User("departed@example.test", contact);
-        const string policy = "{ kind: placeholder, upn: departed@example.test }";
+        var contact = Guid.NewGuid();
+        _route.Resolved("departed@example.test", contact, Guid.NewGuid());
+        _route.Refused("P-1", "contact-linked");
+        _route.Refused("P-2", "contact-inactive");
 
         var outcomes = await PrepareAsync(Definition(
         [
-            "BGONE: { kind: departed, sourceKey: P-200 }",
-            "CGONE: { kind: departed }",
+            "LINKED: { kind: departed, sourceKey: P-1 }",
+            "OLD: { kind: departed, sourceKey: P-2 }",
+            "GONE: { kind: departed, sourceKey: P-200 }",
+            "NOKEY: { kind: departed }",
             User("STANDIN", "Departed@Example.Test"),
-        ], policy));
+        ], "{ kind: placeholder, upn: departed@example.test }"));
 
-        outcomes["BGONE"].Should().Be(new UserOutcome(contact, null, null, "creator-departed"));
-        outcomes["CGONE"].Should().Be(new UserOutcome(contact, null, null, "creator-departed"));
+        outcomes["LINKED"].Should().Be(new UserOutcome(null, "contact-linked", null, "creator-departed"), "the person still has an enabled user");
+        foreach (var name in new[] { "OLD", "GONE", "NOKEY" })
+        {
+            outcomes[name].Should().Be(new UserOutcome(contact, null, null, "creator-departed"));
+        }
+
         outcomes["STANDIN"].Should().Be(new UserOutcome(contact, null, null, "creator-placeholder"));
         _users.CreatorOf("standin").UserId.Should().BeNull("an owner is never guessed from the placeholder");
     }
@@ -188,7 +178,7 @@ public sealed class UsersMapTests : IDisposable
     [Fact]
     public async Task PrepareAsync_PlaceholderThatCannotBeTaken_FailsDepartedRows()
     {
-        _directory.User("departed@example.test", _directory.Contact(), disabled: true);
+        _route.Refused("departed@example.test", "user-disabled");
 
         var outcomes = await PrepareAsync(Definition(["CGONE: { kind: departed }"], "{ kind: placeholder, upn: departed@example.test }"));
 
@@ -206,53 +196,59 @@ public sealed class UsersMapTests : IDisposable
     }
 
     [Theory]
-    [InlineData]
-    [InlineData("another_table")]
-    public async Task PrepareAsync_LinkColumnNotProvenReadable_StopsTheRun(params string[] grantedTables)
+    [InlineData("able@example.test")]
+    [InlineData("P-1")]
+    [InlineData("departed@example.test")]
+    public async Task PrepareAsync_OneEntryUndecided_StopsTheStageAndKeepsNoOutcome(string undecided)
     {
-        _directory.User(Upn("ABLE"), _directory.Contact());
-        _directory.Grants([.. grantedTables.Select(table => (table, false))]);
+        _route.Resolved("able@example.test", Guid.NewGuid(), Guid.NewGuid());
+        _route.Resolved("departed@example.test", Guid.NewGuid(), Guid.NewGuid());
+        var definition = Definition(
+            [User("ABLE"), "AOLD: { kind: contact, sourceKey: P-1 }", "GONE: { kind: departed }"],
+            "{ kind: placeholder, upn: departed@example.test }");
+        await PrepareAsync(definition);
+        Apply("ABLE").ErrorCode.Should().BeNull();
+        _route.Undecided(undecided);
 
-        var refused = await FluentActions.Awaiting(() => PrepareAsync(Definition([User("ABLE")])))
-            .Should().ThrowAsync<StageRefusedException>();
+        var refused = await FluentActions.Awaiting(() => PrepareAsync(definition)).Should().ThrowAsync<StageRefusedException>();
 
-        refused.Which.Code.Should().Be("ONBOARDING_USER_LINK_UNREADABLE");
-        _directory.Queries.Should().BeEmpty("no user is read, so none reads as without a contact");
-        FluentActions.Invoking(() => Apply("ABLE")).Should().Throw<InvalidOperationException>();
+        refused.Which.Code.Should().Be("ONBOARDING_USERS_UNDECIDED");
+        FluentActions.Invoking(() => Apply("ABLE")).Should().Throw<InvalidOperationException>("an outcome of an earlier run is not kept");
         FluentActions.Invoking(() => _users.CreatorOf("ABLE")).Should().Throw<InvalidOperationException>();
     }
 
     [Fact]
-    public async Task PrepareAsync_LinkColumnGrantedThroughATeam_IsProven()
+    public async Task PrepareAsync_CallRefused_StopsTheStage()
     {
-        _directory.Grants(("systemuser", true));
-        _directory.User(Upn("ABLE"), _directory.Contact());
+        _route.Resolved(Upn("ABLE"), Guid.NewGuid(), Guid.NewGuid());
+        _route.Failures.Enqueue(HttpStatusCode.NotFound);
 
-        var outcomes = await PrepareAsync(Definition([User("ABLE")]));
-
-        outcomes["ABLE"].Code.Should().BeNull();
-        _directory.ProofReads.Should().Equal("own user", "own profiles", "team profiles");
+        (await FluentActions.Awaiting(() => PrepareAsync(Definition([User("ABLE")]))).Should().ThrowAsync<StageRefusedException>())
+            .Which.Code.Should().Be("ONBOARDING_USERS_UNDECIDED");
     }
 
     [Fact]
-    public async Task PrepareAsync_WithoutAUnitRule_StopsTheRun()
+    public async Task PrepareAsync_BatchNotLoading_CountsForThePreviewOnly()
     {
-        _directory.User(Upn("ABLE"), _directory.Contact());
+        _route.BatchStatus = OwnerAnswersContract.StagedStatus;
+        _route.Resolved(Upn("ABLE"), Guid.NewGuid(), Guid.NewGuid());
+        var definition = Definition([User("ABLE")]);
 
-        var missing = Resolver(new MissingCustomerUnitRule());
-        (await FluentActions.Awaiting(() => missing.PrepareAsync(Definition([User("ABLE")]), CancellationToken.None))
-            .Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be("ONBOARDING_USER_UNIT_RULE_MISSING");
+        (await PrepareAsync(definition, OwnerAnswerUse.Preview))["ABLE"].Code.Should().BeNull();
+        await FluentActions.Awaiting(() => PrepareAsync(definition)).Should().ThrowAsync<StageRefusedException>();
+
+        FluentActions.Invoking(() => Apply("ABLE")).Should().Throw<InvalidOperationException>("a preview's outcome does not serve a load");
     }
 
     [Fact]
     public async Task PrepareAsync_RunAgain_ReplacesEveryOutcome()
     {
-        var user = _directory.User(Upn("ABLE"), _directory.Contact());
+        _route.Resolved(Upn("ABLE"), Guid.NewGuid(), Guid.NewGuid());
         var definition = Definition([User("ABLE")]);
         await PrepareAsync(definition);
         Apply("ABLE").ErrorCode.Should().BeNull();
 
-        user["isdisabled"] = true;
+        _route.Refused(Upn("ABLE"), "user-disabled");
         await PrepareAsync(definition);
 
         Apply("ABLE").ErrorCode.Should().Be("user-disabled");
@@ -260,48 +256,43 @@ public sealed class UsersMapTests : IDisposable
     }
 
     [Fact]
-    public async Task PrepareAsync_DataverseFault_PropagatesAndKeepsNoOutcome()
+    public async Task PrepareAsync_ManyUsers_AsksInCallsOfTheRoutesSize()
     {
-        _directory.User(Upn("ABLE"), _directory.Contact());
-        var definition = Definition([User("ABLE")]);
-        await PrepareAsync(definition);
-        _directory.Fault = new TimeoutException("no answer");
-
-        await FluentActions.Awaiting(() => PrepareAsync(definition)).Should().ThrowAsync<TimeoutException>();
-
-        FluentActions.Invoking(() => Apply("ABLE")).Should().Throw<InvalidOperationException>("an outcome of before the fault is not kept");
-    }
-
-    [Fact]
-    public async Task PrepareAsync_ManyUsers_ReadsThemInSets()
-    {
-        var names = Enumerable.Range(0, 1201).Select(n => $"U{n:0000}").ToList();
-        foreach (var name in names)
-        {
-            _directory.User(Upn(name), _directory.Contact());
-        }
-
-        _directory.RowsPerPage = 400;
+        var names = Enumerable.Range(0, 450).Select(n => $"U{n:000}").ToList();
+        names.ForEach(name => _route.Resolved(Upn(name), Guid.NewGuid(), Guid.NewGuid()));
 
         var outcomes = await PrepareAsync(Definition(names.Select(name => User(name))));
 
-        outcomes.Values.Should().HaveCount(1201).And.OnlyContain(outcome => outcome.Code == null);
-        _directory.Queries.Where(query => query.Page == 1).Select(query => (query.Table, query.Column, query.Values.Length)).Should().Equal(
-            ("systemuser", "domainname", 500), ("systemuser", "domainname", 500), ("systemuser", "domainname", 201),
-            ("systemuser", "sprk_primarycontact", 500), ("systemuser", "sprk_primarycontact", 500), ("systemuser", "sprk_primarycontact", 201),
-            ("contact", "contactid", 500), ("contact", "contactid", 500), ("contact", "contactid", 201));
-        _directory.Queries.Count(query => query.Page == 2).Should().Be(6, "a long answer is read to its end");
+        outcomes.Values.Should().HaveCount(450).And.OnlyContain(outcome => outcome.Code == null);
+        _route.Calls.Select(call => call.Request.Entries.Count).Should().Equal(200, 200, 50);
+    }
+
+    [Theory]
+    [InlineData("\"a\\u0007@example.test\"")]
+    [InlineData("long")]
+    public void Load_NameTheRouteWouldRefuse_IsAnErrorOfTheFile(string upn)
+    {
+        var name = upn == "long" ? new string('a', 257) : upn;
+
+        foreach (var (entry, policy, line) in new[]
+        {
+            ($"ABLE: {{ kind: systemuser, upn: {name} }}", "{ kind: contact }", 14),
+            ("GONE: { kind: departed }", $"{{ kind: placeholder, upn: {name} }}", 12),
+        })
+        {
+            _fixture.Loader.Load(Yaml([entry], policy)).Errors.Should().ContainSingle(error => error.Line == line)
+                .Which.Reason.Should().StartWith("This is no user principal name");
+        }
     }
 
     [Fact]
-    public async Task PrepareAsync_DefinitionWithoutUsers_ReadsNothing()
+    public async Task PrepareAsync_DefinitionWithoutUsers_AsksNothing()
     {
         var definition = Definition([User("ABLE")]) with { Users = null };
 
         (await PrepareAsync(definition)).Should().BeEmpty();
 
-        _directory.ProofReads.Should().BeEmpty();
-        _directory.Queries.Should().BeEmpty();
+        _route.Calls.Should().BeEmpty();
     }
 
     [Fact]
@@ -323,7 +314,7 @@ public sealed class UsersMapTests : IDisposable
     [Fact]
     public async Task Check_UsersTheRunCouldNotTake_AreCountedByCodeAndBlock()
     {
-        _directory.User(Upn("None"));
+        _route.Refused(Upn("None"), "user-without-contact", Guid.NewGuid());
         await PrepareAsync(Definition([User("None")]));
         Apply("None");
         Apply("none ");
@@ -359,20 +350,22 @@ public sealed class UsersMapTests : IDisposable
     [Fact]
     public async Task Logs_HoldCodesAndCounts_NeverAPerson()
     {
-        var contact = _directory.Contact();
-        _directory.User(Upn("Quill"), contact);
-        _directory.User(Upn("None"));
+        var (contact, user) = (Guid.NewGuid(), Guid.NewGuid());
+        _route.Resolved(Upn("Quill"), contact, user);
+        _route.Refused(Upn("None"), "user-without-contact", user);
 
         await PrepareAsync(Definition([User("Quill"), User("None"), "AOLD: { kind: contact, sourceKey: P-100 }"]));
         Apply("None");
-        _directory.Grants();
+        _route.Undecided(Upn("Quill"));
         await FluentActions.Awaiting(() => PrepareAsync(Definition([User("Quill")]))).Should().ThrowAsync<StageRefusedException>();
 
         _fixture.Logs.Lines.Should().NotBeEmpty().And.OnlyContain(line =>
             !line.Contains("example.test", StringComparison.OrdinalIgnoreCase) && !line.Contains("Quill", StringComparison.Ordinal)
             && !line.Contains("AOLD", StringComparison.Ordinal) && !line.Contains("P-100", StringComparison.Ordinal)
-            && !line.Contains(contact.ToString(), StringComparison.OrdinalIgnoreCase));
-        _fixture.Logs.Lines.Should().Contain("Users resolved: 3 source user(s); not usable: user-without-contact=1.");
+            && !line.Contains(contact.ToString(), StringComparison.OrdinalIgnoreCase)
+            && !line.Contains(user.ToString(), StringComparison.OrdinalIgnoreCase));
+        _fixture.Logs.Lines.Should().Contain("Users resolved: 3 source user(s); not usable: user-without-contact=1.")
+            .And.Contain("Users not resolved: 1 of 1 undecided (ONBOARDING_USERS_UNDECIDED).");
     }
 
     private Task<ValidationCheckResult> CheckAsync() => _fixture.Get<ValidationCheckRegistry>().Find("unresolvedUsers")!

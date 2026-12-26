@@ -53,7 +53,8 @@ public sealed record ImportBatchTransitionResult(ImportBatchTransitionOutcome Ou
     public DateTime? StatusChangedOn { get; init; }
 }
 
-/// <summary>A batch and the identity that loads it, from one read (<see cref="ImportBatchStore.ReadWithLoaderAsync"/>).</summary>
+/// <summary>A batch and the identity that loads it, from one read
+/// (<see cref="ImportBatchStore.ReadWithLoaderAsync(Guid, IReadOnlyCollection{string}, CancellationToken)"/>).</summary>
 /// <param name="Batch">The batch.</param>
 /// <param name="LoaderId">The <c>systemuser</c> that claimed the batch; null when the column came back empty, or when the value is not
 /// readable. Empty is "nobody claimed it" only for a caller that has proven its read of the secured column.</param>
@@ -325,7 +326,8 @@ public class ImportBatchStore
     public const string RolledBackByColumn = "sprk_rolledbackby";
 
     /// <summary><c>sprk_loadedby</c> (task 049): the identity that claimed the batch for loading. Read only by
-    /// <see cref="ReadWithLoaderAsync"/>, never by <see cref="ReadAsync"/>: an environment without the column still serves every other read.</summary>
+    /// <see cref="ReadWithLoaderAsync(Guid, IReadOnlyCollection{string}, CancellationToken)"/>, never by
+    /// <see cref="ReadAsync"/>: an environment without the column still serves every other read.</summary>
     public const string LoadedByColumn = "sprk_loadedby";
 
     /// <summary>The table a person column points at.</summary>
@@ -442,16 +444,23 @@ public class ImportBatchStore
     /// <remarks>Component justification (CLAUDE.md §11): Existing — <see cref="ReadAsync"/>. Extension — its extra columns come back as
     /// bare ids, so the table a lookup names cannot be told; this shares its row read and its snapshot. Cost of doing nothing — a value
     /// that is no user reference would be compared as if it were one.</remarks>
-    public virtual async Task<ImportBatchLoaderRead?> ReadWithLoaderAsync(Guid batchId, CancellationToken ct)
+    public virtual Task<ImportBatchLoaderRead?> ReadWithLoaderAsync(Guid batchId, CancellationToken ct) =>
+        ReadWithLoaderAsync(batchId, [], ct);
+
+    /// <summary><see cref="ReadWithLoaderAsync(Guid, CancellationToken)"/> with <paramref name="extraColumns"/> from the same read, on
+    /// <see cref="ImportBatchSnapshot.Extra"/>.</summary>
+    public virtual async Task<ImportBatchLoaderRead?> ReadWithLoaderAsync(
+        Guid batchId, IReadOnlyCollection<string> extraColumns, CancellationToken ct)
     {
-        if (await ReadRowAsync(batchId, [.. CoreColumns, LoadedByColumn], ct).ConfigureAwait(false) is not { } row)
+        ArgumentNullException.ThrowIfNull(extraColumns);
+        if (await ReadRowAsync(batchId, [.. CoreColumns, LoadedByColumn, .. extraColumns], ct).ConfigureAwait(false) is not { } row)
         {
             return null;
         }
 
         var held = row.Contains(LoadedByColumn) ? row[LoadedByColumn] : null;
         var loader = PersonIn(row, LoadedByColumn);
-        return new ImportBatchLoaderRead(SnapshotOf(batchId, row, []), loader, LoaderIsReadable: held is null || loader is not null);
+        return new ImportBatchLoaderRead(SnapshotOf(batchId, row, extraColumns), loader, LoaderIsReadable: held is null || loader is not null);
     }
 
     /// <summary>The <c>systemuser</c> that <paramref name="column"/> of <paramref name="row"/> names; null when the row does not hold the

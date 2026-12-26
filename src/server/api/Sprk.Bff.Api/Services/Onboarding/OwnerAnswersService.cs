@@ -57,14 +57,13 @@ internal sealed partial class OwnerAnswersService
 
     private readonly RecordCreationService _creation;
     private readonly IGenericEntityService _dataverse;
-    private readonly IConfiguration _configuration;
+    private readonly CustomerUnits _customerUnits;
     private readonly ILogger<OwnerAnswersService> _logger;
 
     // For this call only (the service is scoped and answers one call).
     private readonly RecordOwnerLookupCache _ownerLookups = new();
     private readonly Dictionary<Guid, string?> _recordTypes = [];
     private readonly Dictionary<Guid, bool> _actingUsers = [];
-    private readonly Dictionary<Guid, Guid> _topUnits = [];
     private readonly Dictionary<OwnerQuestion, Decided> _decided = [];
     private bool _configurationFaultLogged;
 
@@ -73,7 +72,7 @@ internal sealed partial class OwnerAnswersService
     {
         _creation = creation ?? throw new ArgumentNullException(nameof(creation));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
-        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+        _customerUnits = new CustomerUnits(dataverse, configuration ?? throw new ArgumentNullException(nameof(configuration)));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -282,7 +281,7 @@ internal sealed partial class OwnerAnswersService
     }
 
     /// <summary>Whether the acting user is an enabled person in the customer's business-unit subtree: the same top business unit as the
-    /// configured customer unit's, as <see cref="ConfiguredOwnerTeam"/> tells it for a team. Null when that cannot be told.</summary>
+    /// configured customer unit's (<see cref="CustomerUnits"/>). Null when that cannot be told.</summary>
     private async Task<bool?> MayActAsync(Guid systemUserId, CancellationToken ct)
     {
         if (_actingUsers.TryGetValue(systemUserId, out var known))
@@ -307,61 +306,31 @@ internal sealed partial class OwnerAnswersService
         return mayAct;
     }
 
-    /// <summary>Whether a person's unit is in the customer's subtree. Null, with an error logged, when the configured customer unit has no
-    /// top business unit (not set, the root, missing, unreadable), or the person's own chain cannot be read. A person who sits in the root
-    /// unit is in no customer unit.</summary>
+    /// <summary>Whether a person's unit is in the customer's subtree (<see cref="CustomerUnits"/>). Null, with an error logged, when it cannot
+    /// be told.</summary>
     private async Task<bool?> IsInCustomerUnitAsync(Guid? businessUnitId, CancellationToken ct)
     {
-        if (!Guid.TryParse(_configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey], out var customerUnit) || customerUnit == Guid.Empty)
-            return ConfigurationFault("NotSet");
+        var (inside, fault, isConfiguration) = await _customerUnits.HoldAsync(businessUnitId, ct).ConfigureAwait(false);
+        if (inside is null && isConfiguration)
+        {
+            LogConfigurationFault(fault!);
+        }
+        else if (inside is null)
+        {
+            _logger.LogError("Owner answers: the top business unit of an acting user cannot be told ({Status}), so a row he would decide is undecided", fault);
+        }
 
-        var customer = await TopUnitAsync(customerUnit, ct).ConfigureAwait(false);
-        if (customer.Top is not { } customerTop)
-            return ConfigurationFault(customer.Status);
-
-        var person = businessUnitId is { } unit ? await TopUnitAsync(unit, ct).ConfigureAwait(false) : (Top: null, Status: "NoBusinessUnit");
-        if (person.Top is { } top)
-            return top == customerTop;
-
-        if (person.Status == nameof(RestrictedContentOwnerTeamStatus.AnswerIsRootBusinessUnit))
-            return false;
-
-        _logger.LogError("Owner answers: the top business unit of an acting user cannot be told ({Status}), so a row he would decide is undecided", person.Status);
-        return null;
+        return inside;
     }
 
-    /// <summary>Logs, once per call, that the configured customer unit cannot be used; the answer is always "cannot be told".</summary>
-    private bool? ConfigurationFault(string status)
+    /// <summary>Logs, once per call, that the configured customer unit cannot be used.</summary>
+    private void LogConfigurationFault(string status)
     {
         if (!_configurationFaultLogged)
         {
             _logger.LogError("Owner answers: {Setting} names no usable customer business unit ({Status}), so every row an acting user would decide is undecided",
                 ExternalAccessOptionsValidator.CustomerBusinessUnitKey, status);
             _configurationFaultLogged = true;
-        }
-
-        return null;
-    }
-
-    /// <summary>The top business unit above <paramref name="businessUnitId"/>, or null and why there is none: the status of
-    /// <see cref="RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync"/>, or the fault that ended the walk. Only a top unit is kept for
-    /// the call.</summary>
-    private async Task<(Guid? Top, string Status)> TopUnitAsync(Guid businessUnitId, CancellationToken ct)
-    {
-        const string resolved = nameof(RestrictedContentOwnerTeamStatus.Resolved);
-        if (_topUnits.TryGetValue(businessUnitId, out var known))
-            return (known, resolved);
-
-        try
-        {
-            var (top, status) = await RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync(_dataverse, businessUnitId, ct).ConfigureAwait(false);
-            if (top is { } found)
-                _topUnits[businessUnitId] = found;
-            return (top, status.ToString());
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            return (null, ex.GetType().Name);
         }
     }
 

@@ -46,7 +46,7 @@ public class SourceAdapterModuleTests
     }
 
     [Fact]
-    public void AddOnboardingJob_RegistersTheUsersMapAndTheOwnerAnswersClient()
+    public void AddOnboardingJob_RegistersTheUsersMapAndTheAnswerClients()
     {
         var services = new ServiceCollection().AddOnboardingJob(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -55,8 +55,8 @@ public class SourceAdapterModuleTests
         }).Build());
 
         services.Select(service => service.ImplementationType).Should().Contain(
-            [typeof(UserRefFunction), typeof(UnresolvedUsersCheck), typeof(UsersMapResolver), typeof(UserMapCounts), typeof(OwnerAnswersClient)]);
-        services.Single(service => service.ServiceType == typeof(ICustomerUnitRule)).ImplementationType!.Name.Should().Be("MissingCustomerUnitRule");
+            [typeof(UserRefFunction), typeof(UnresolvedUsersCheck), typeof(UsersMapResolver), typeof(UserMapCounts), typeof(OwnerAnswersClient),
+                typeof(PersonAnswersClient)]);
         using var provider = services.BuildServiceProvider();
         var settings = provider.GetRequiredService<IOptions<OnboardingBffOptions>>().Value;
         (settings.BaseUrl, settings.Scope).Should().Be(("https://bff.example.test", "api://sample/.default"));

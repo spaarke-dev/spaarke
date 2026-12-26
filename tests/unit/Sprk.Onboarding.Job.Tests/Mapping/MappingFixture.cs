@@ -1,3 +1,4 @@
+using Azure.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -10,6 +11,7 @@ using Sprk.Onboarding.Job.Mapping.Versioning;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Staging;
 using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
+using Sprk.Onboarding.Job.Tests.Sources;
 using Sprk.Onboarding.Job.Tests.Staging;
 
 namespace Sprk.Onboarding.Job.Tests.Mapping;
@@ -30,6 +32,7 @@ internal sealed class MappingFixture : IDisposable
             .AddOnboardingCodeListsAndLoadOrder()
             .AddOnboardingUsers(new ConfigurationBuilder().Build())
             .AddSingleton<IGenericEntityService>(Dataverse)
+            .AddSingleton<TokenCredential>(new FakeCredential())
             .AddSingleton<IQualityRule, SampleRequiredRule>()
             .AddSingleton<IStagingStore>(Staging)
             .AddLogging(logging => logging.AddProvider(Logs))

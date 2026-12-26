@@ -185,6 +185,7 @@ replaces, which is what a version needs, and it makes two saves at once safe: th
   model's `MappedUser.Key` is the stored `sprk_sourceid`, hashed or not.
 - User names are compared without regard to case. An empty name, white space around a name and two names that differ in case only are
   refused.
+- A `upn` has at most 256 characters and no control character; the error gives its line.
 - `user_ref(column)` stands under `fields`, on a lookup to the table that holds people (`contact`), and needs a `users` section.
 - `users.creators` names entities of the definition. `users.defaultPersonField` is gone.
 - Server-owned columns need no rule of their own: no descriptor holds one, and a test pins it.

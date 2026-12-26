@@ -1,4 +1,5 @@
 using Spaarke.Dataverse.Bulk;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Mapping.Users;
@@ -390,6 +391,9 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
         {
             var departed = node.Get("departedPolicy");
             var placeholder = departed.Get("upn").Text;
+            CheckUpn(departed.Get("upn"));
+            // The enum's name is the policy's kind as the file writes it.
+            var departedToContact = string.Equals(departed.Get("kind").Text, nameof(MappedUserKind.Contact), StringComparison.OrdinalIgnoreCase);
             var map = new Dictionary<string, MappedUser>(StringComparer.OrdinalIgnoreCase);
             var lines = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, user) in node.Get("map").MembersOrNone)
@@ -409,7 +413,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 }
                 else
                 {
-                    map.Add(name, User(user, departedToContact: departed.Get("kind").Text == "contact"));
+                    map.Add(name, User(user, departedToContact));
                 }
             }
 
@@ -423,6 +427,15 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             return new(map, new DepartedPolicy(placeholder), creators);
         }
 
+        /// <summary>A name the person-answers route would refuse, and the whole map with it. White space around it is dropped.</summary>
+        private void CheckUpn(MarkedNode upn)
+        {
+            if (upn.Text is { Length: > 0 } text && !PersonAnswersContract.IsUpn(text.Trim()))
+            {
+                Error(upn, $"This is no user principal name: it is blank, has a control character or more than {PersonAnswersContract.MaxUpnLength} characters.");
+            }
+        }
+
         /// <summary>One entry of the map. The schema ties the members to the kind.</summary>
         private MappedUser User(MarkedNode node, bool departedToContact)
         {
@@ -430,6 +443,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             var kind = Enum.TryParse<MappedUserKind>(node.Get("kind").Text, ignoreCase: true, out var stated) ? stated : MappedUserKind.SystemUser;
             if (kind == MappedUserKind.SystemUser)
             {
+                CheckUpn(node.Get("upn"));
                 return new(kind, Text(node.Get("upn")));
             }
 

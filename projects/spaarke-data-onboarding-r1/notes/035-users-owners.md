@@ -1,6 +1,6 @@
 # Task 035: users and owners (design; wins over the POML)
 
-> Status: written 2026-12-26. Part A (the job only) is built; Part B is not. Part B changes who owns a row, so uac-r2 agrees first.
+> Status: written 2026-12-26. Part A and the route of section 8 are built; Part B is not. Part B changes who owns a row, so uac-r2 agrees first.
 
 ## 1. What is settled elsewhere
 
@@ -29,19 +29,12 @@
 - A user becomes the contact in `systemuser.sprk_primarycontact`, the link the BFF reads. Never a match by name or email.
 - Result: blank gives null; a user gives the contact's id (`Guid`); a contact gives its stored source key (text). In a lookup column a text is a
   parent key: 034 checks it as it checks any parent (in the batch or in Dataverse), 037 binds it by key.
-- `UsersMapResolver.PrepareAsync(definition, ct)` reads all users of the map in sets before the first row. Each user gets an outcome; a row that uses a
-  bad one fails with its code: `user-unmapped`, `user-not-found`, `user-ambiguous`, `user-disabled` (the author marks the person departed),
-  `user-without-contact`.
+- `UsersMapResolver.PrepareAsync` (section 8) learns who all users of the map are before the first row. Each user gets an outcome; a row that uses a
+  bad one fails with its code: `user-unmapped`, or the code of section 8's table. `user-disabled` means the author marks the person departed.
 - Counts per source user and code, written as the code lists' counts are (`CodeListCounts`), in a report section that blocks. Logs hold counts and codes only.
-- With section 7, also: `user-application`, `user-outside-units`, `user-contact-inactive`, `user-contact-shared`, `user-contact-linked`. The run
-  stops with `ONBOARDING_USER_LINK_UNREADABLE` when the read of the link is not proven.
 
 **Open after the build**
 
-- **The unit rule.** The route's rule (`OwnerAnswersService.IsInCustomerUnitAsync`, `RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync`, the
-  setting `ExternalAccess:CustomerBusinessUnitId`) is in the BFF. `ICustomerUnitRule` is the job's seam; its registered default stops the run with
-  `ONBOARDING_USER_UNIT_RULE_MISSING`. The rule moves to the shared library and the job gets the customer's unit as a setting before a map that names a
-  user can run.
 - **For 034:** a staged row holds no `Guid` (`StagingRowCodec` takes text, numbers and booleans), and `user_ref` gives a user's contact as a `Guid`
   and another contact's key as text. 034 keeps the two apart when it stages mapped rows. `UsersMapResolver.PrepareAsync` comes before the first row,
   and `UserMapCounts.WriteAsync` after the last. The report's counts per access-giving column (section 7) are 034's: the client reads answers only,
@@ -126,6 +119,21 @@ BFF). At most 200 entries a call. A malformed call is refused whole.
 **The job.** `UsersMapResolver.PrepareAsync(definition, batchId, use, ct)` asks for the whole map. `undecided` for any entry: no outcome is kept and the
 stage stops with a code, to be run again. `user_ref` and `CreatorOf` work as in sections 3 and 4. `ICustomerUnitRule`, the job's column read proof and its
 user reads go.
+
+**As built**
+- One reading order per entry, so a code tells no more than the table. By name: found once, a person, inside the units, enabled, then the contact: none,
+  another user's, inactive, different. By key: found, an enabled user's, active.
+- "Another user has the contact" also holds when the contact is bound to that user's object id. A link to a contact that is bound to an object id of
+  nobody, or a second contact bound to the user's object id, is `user-contact-differs`.
+- The read of the contact's binding (`sprk_externalobjectid`, `sprk_identityplane`) is proven per call as the link is: an empty binding would else
+  read as "bound to nobody". What needs neither (not usable, disabled, not found) is still told.
+- Undecided too: two contacts with one key, a batch without a usable source system, a state or unit the row does not give, a user's unit that cannot
+  be told, and the customer's unit not configured.
+- A name is at most 256 characters, without control characters or white space around it. The loader drops the white space and refuses the others with
+  their line, because the route refuses the whole call for one of them.
+- The job stops with `ONBOARDING_USERS_UNDECIDED`. A departed person under policy `placeholder` gets the placeholder unless the entry's own contact is
+  `contact-linked`. A `contact` entry gives the key, resolved or not found, so the row binds it as any parent.
+- The 503 is the gate's and has the owner route's code (`ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`).
 
 **At the load (037):** asked again while Loading. An answer that differs from the approved one stops the load. Asked once more after the contact step and before any
 table that names people, for every `sourceKey` entry, contacts created by the batch included; a hit stops the load there with its reason.
