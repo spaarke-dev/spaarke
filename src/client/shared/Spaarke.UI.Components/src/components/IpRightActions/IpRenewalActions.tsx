@@ -37,6 +37,7 @@ import {
   IP_RENEWAL_OUTCOME_LABELS,
   IP_RENEWAL_REASON_MAX,
   IP_RENEWAL_REFERENCE_MAX,
+  canSendAgain,
   describeRenewal,
   longDate,
   periodName,
@@ -113,6 +114,7 @@ const DONE_TITLES: Record<IpRenewalAction, string> = {
 /** What is left to say after a change that is recorded. */
 const FOLLOW_UP_TEXTS: Record<IpRenewalFollowUp, string> = {
   never_planned: 'The rules engine never planned this period, so there was no Task to close.',
+  ended_not_paid: "This renewal period ended without payment, so its Task can't be closed as paid.",
   not_taken: 'The Tasks of this period were not updated yet. Send it again to try once more.',
   not_confirmed:
     'Whether the Tasks of this period were updated could not be confirmed. Send it again to try once more.',
@@ -437,7 +439,7 @@ const RenewalAction: React.FC<IIpRenewalActionsProps> = props => {
                 <div>Sending it again did not work. What is recorded stays recorded. Try again in a few minutes.</div>
               )}
             </MessageBarBody>
-            {done.followUp && done.followUp !== 'never_planned' && (
+            {canSendAgain(done.followUp) && (
               <MessageBarActions>
                 <Button onClick={() => void renewal.sendAgain()} disabled={busy}>
                   Send again

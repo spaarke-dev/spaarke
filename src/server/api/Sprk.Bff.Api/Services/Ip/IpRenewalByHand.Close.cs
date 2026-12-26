@@ -143,7 +143,9 @@ internal sealed partial class IpRenewalByHand
         }
 
         var raised = await IpPeriodCloseRaise.AfterCloseAsync(() => _gateway, facts, _time.GetUtcNow(), _logger).ConfigureAwait(false);
-        return Closed(IpPeriodCloseRaise.IsPeriodNeverRaised(raised) ? FollowUps.NeverPlanned : FollowUpOf(raised));
+        return Closed(IpPeriodCloseRaise.IsPeriodNeverRaised(raised) ? FollowUps.NeverPlanned
+            : IpPeriodCloseRaise.IsPeriodEndedNotPaid(raised) ? FollowUps.EndedNotPaid
+            : FollowUpOf(raised));
     }
 
     /// <summary>What no version of the row changes: a design item's renewal, and one without a due date.</summary>

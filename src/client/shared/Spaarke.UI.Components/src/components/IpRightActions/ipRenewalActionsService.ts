@@ -538,15 +538,23 @@ export function buildRenewalRequest(
 // ---------------------------------------------------------------------------
 
 /**
- * What the server says of the Tasks after a change that is recorded. `never_planned`: there was none, and sending it again changes nothing.
+ * What the server says of the Tasks after a change that is recorded. `never_planned`: there was none. `ended_not_paid`: the period
+ * ended without payment, so they are not closed as paid. After these two, sending it again changes nothing.
  * `not_taken`: they were not updated yet. `not_confirmed`: it could not be told. After the last two the same request can be sent again.
  */
-export type IpRenewalFollowUp = 'never_planned' | 'not_taken' | 'not_confirmed';
+export type IpRenewalFollowUp = 'never_planned' | 'ended_not_paid' | 'not_taken' | 'not_confirmed';
+
+const FOLLOW_UPS: readonly unknown[] = ['never_planned', 'ended_not_paid', 'not_taken', 'not_confirmed'];
+
+/** Whether sending the same request again can still change what is left. */
+export function canSendAgain(followUp: IpRenewalFollowUp | null): boolean {
+  return followUp === 'not_taken' || followUp === 'not_confirmed';
+}
 
 /** `null`: nothing is left to say. A flag without a word that is known here says only that something is left. */
 function followUpOf(body: { followUp?: unknown; followsWithDailyCheck?: unknown } | null): IpRenewalFollowUp | null {
   const given = body?.followUp;
-  if (given === 'never_planned' || given === 'not_taken' || given === 'not_confirmed') return given;
+  if (FOLLOW_UPS.includes(given)) return given as IpRenewalFollowUp;
   return body?.followsWithDailyCheck === true ? 'not_confirmed' : null;
 }
 

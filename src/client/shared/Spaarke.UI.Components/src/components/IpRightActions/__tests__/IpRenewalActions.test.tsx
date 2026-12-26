@@ -200,17 +200,18 @@ describe('Close period', () => {
     expect(posts).toHaveLength(0);
   });
 
-  it('a period that was never planned: says that there was no Task, and nothing of a next period or another try', async () => {
+  it.each([
+    ['never_planned', 'The rules engine never planned this period, so there was no Task to close.'],
+    ['ended_not_paid', "This renewal period ended without payment, so its Task can't be closed as paid."],
+  ])('a final answer about the Tasks (%s) is said, and nothing of a next period or another try', async (followUp, text) => {
     const { posts, onClose } = renderPage({
       action: 'close',
       previews: [response(200, closeBody())],
-      changes: [response(200, { followsWithDailyCheck: true, followUp: 'never_planned' })],
+      changes: [response(200, { followsWithDailyCheck: true, followUp })],
     });
     await confirmClose();
     await press('Close period');
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'The period is closedThe rules engine never planned this period, so there was no Task to close.'
-    );
+    expect((await screen.findByRole('alert')).textContent).toBe(`The period is closed${text}`);
     expect(button('Send again')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     await press('Close');

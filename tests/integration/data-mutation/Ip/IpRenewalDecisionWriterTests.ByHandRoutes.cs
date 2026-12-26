@@ -704,13 +704,15 @@ public sealed partial class IpRenewalDecisionWriterTests
         _recordStore.QueryFault = (_, ct) => ct.CanBeCanceled ? new OperationCanceledException(ct) : null;
     }
 
-    [Fact]
-    public async Task APeriodTheEngineNeverRaised_IsClosed_AndNoRaiseIsCalledLost()
+    [Theory]
+    [InlineData("rules.ip_completion.period_never_raised", "never_planned")]
+    [InlineData("rules.ip_completion.period_ended_not_paid", "ended_not_paid")]
+    public async Task AFinalRefusalOfTheEngine_IsSaid_AndNoRaiseIsCalledLost(string code, string followUp)
     {
-        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Refused, IpPeriodCloseRaise.PeriodNeverRaisedCode);
+        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Refused, code);
 
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose()).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: IpRenewalByHand.FollowUps.NeverPlanned));
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: followUp));
         _handLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
 
         // Of a statement or a true outcome it is a refusal as any other: they ask for more than closing a Task.

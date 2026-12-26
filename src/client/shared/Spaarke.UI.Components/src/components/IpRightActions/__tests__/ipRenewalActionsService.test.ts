@@ -418,6 +418,7 @@ describe('sending', () => {
   it.each<[unknown, string | null]>([
     [{ followsWithDailyCheck: false, followUp: null }, null],
     [{ followsWithDailyCheck: true, followUp: 'never_planned' }, 'never_planned'],
+    [{ followsWithDailyCheck: true, followUp: 'ended_not_paid' }, 'ended_not_paid'],
     [{ followsWithDailyCheck: true, followUp: 'not_confirmed' }, 'not_confirmed'],
     [{ followsWithDailyCheck: true, followUp: 'something_new' }, 'not_confirmed'],
     [{ followsWithDailyCheck: true }, 'not_confirmed'],
@@ -429,8 +430,8 @@ describe('sending', () => {
   });
 
   it("knows every word of the server's for it", () => {
-    const words = [...byHand.matchAll(/internal const string (?:NeverPlanned|NotTaken|NotConfirmed) = "(\w+)"/g)];
-    expect(words.map(m => m[1])).toEqual(['never_planned', 'not_taken', 'not_confirmed']);
+    const words = [...byHand.matchAll(/internal const string (?:NeverPlanned|EndedNotPaid|NotTaken|NotConfirmed) = "(\w+)"/g)];
+    expect(words.map(m => m[1])).toEqual(['never_planned', 'ended_not_paid', 'not_taken', 'not_confirmed']);
   });
 
   const apiError = (status: number, errorCode?: string) =>

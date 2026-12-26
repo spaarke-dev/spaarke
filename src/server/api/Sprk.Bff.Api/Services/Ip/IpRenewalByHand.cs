@@ -227,6 +227,9 @@ internal sealed partial class IpRenewalByHand
         /// <summary>A close of a period that the engine never planned: there was no Task to close, and a repeat changes nothing.</summary>
         internal const string NeverPlanned = "never_planned";
 
+        /// <summary>A close of a period that the engine reads as ended without payment: it closes no Task, and a repeat changes nothing.</summary>
+        internal const string EndedNotPaid = "ended_not_paid";
+
         /// <summary>The engine did not take the change, so the Tasks were not updated yet. The same request again raises again.</summary>
         internal const string NotTaken = "not_taken";
 

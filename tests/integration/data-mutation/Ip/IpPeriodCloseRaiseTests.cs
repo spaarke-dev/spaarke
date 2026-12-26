@@ -98,6 +98,7 @@ public sealed class IpPeriodCloseRaiseTests
         { "NoEngine", IpRaiseOutcome.NoEngineCode, IpRaiseOutcome.NoEngineCode, false, false },
         { "NoEngine", RulesEngineIpGateway.PeriodCompletedNotTakenCode, RulesEngineIpGateway.PeriodCompletedNotTakenCode, false, false },
         { "Refused", "rules.ip_completion.period_never_raised", "rules.ip_completion.period_never_raised", false, true },
+        { "Refused", "rules.ip_completion.period_ended_not_paid", "rules.ip_completion.period_ended_not_paid", false, true },
         { "Refused", "rules.ip_completion.no_period_claim", "rules.ip_completion.no_period_claim", true, true },
         { "Refused", "rules.ip_completion.renewal_untrusted", "rules.ip_completion.renewal_untrusted", true, true },
         { "Unavailable", "rules.ip_completion.period_never_raised", "rules.ip_completion.period_never_raised", true, true },

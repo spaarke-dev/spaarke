@@ -8,9 +8,9 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 /// </summary>
 /// <remarks>
 /// <para><b>What is lost.</b> A raise the engine did not take is an Error (<see cref="FailedCode"/>): the period's Tasks, or the statement's Task, wait until the
-/// request is sent again, which raises under the same key. Two answers are not lost: <see cref="IpRaiseOutcomeKind.NoEngine"/>
-/// (no engine, or one that does not take this raise yet) and, for a close only, the refusal <see cref="PeriodNeverRaisedCode"/>, which is final. Every other
-/// refusal counts as lost, whatever its code.</para>
+/// request is sent again, which raises under the same key. Not lost are <see cref="IpRaiseOutcomeKind.NoEngine"/>
+/// (no engine, or one that does not take this raise yet) and, for a close only, the two final refusals <see cref="PeriodNeverRaisedCode"/> and
+/// <see cref="PeriodEndedNotPaidCode"/>. Every other refusal counts as lost, whatever its code.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpReopenRaise"/>, <see cref="IpReinstatementRaise"/> and
 /// <see cref="IpCreatingActionRaiser"/>. Extension: each is about the right and names no period; the gateway they share is the one extended. Cost of doing
 /// nothing: the next period never starts after a person's close.</para>
@@ -23,9 +23,13 @@ internal static class IpPeriodCloseRaise
     internal const string NotWiredCode = "ip_engine.period_close_no_gateway";
     internal const string FaultCode = "ip_engine.period_close_fault";
 
-    /// <summary>The engine's one final refusal of a close: it never raised this period, so it has nothing to complete and a repeat changes nothing. A statement
+    /// <summary>A final refusal of a close: the engine never raised this period, so it has nothing to complete and a repeat changes nothing. A statement
     /// or a true outcome asks for more than a completion, so for them it is a refusal as any other.</summary>
     internal const string PeriodNeverRaisedCode = "rules.ip_completion.period_never_raised";
+
+    /// <summary>The other final refusal of a close: the row the engine read says that the period ended as not paid, so no Task is closed and a repeat changes
+    /// nothing. For a statement or a true outcome it is a refusal as any other, too.</summary>
+    internal const string PeriodEndedNotPaidCode = "rules.ip_completion.period_ended_not_paid";
 
     /// <summary>Raises the close that <paramref name="facts"/> record: Paid by another channel completes the period, Not payable has a raise of its own.</summary>
     internal static Task<IpRaiseOutcome> AfterCloseAsync(
@@ -69,17 +73,20 @@ internal static class IpPeriodCloseRaise
             facts.RecordedBy, logger);
     }
 
-    /// <summary>Whether the engine still has to be told: anything but taken, no engine, or the one final refusal of a close.</summary>
+    /// <summary>Whether the engine still has to be told: anything but taken, no engine, or a final refusal of a close.</summary>
     /// <param name="kind">The raise's kind (<see cref="IpPeriodClosedRaise.Kind"/>, <see cref="IpClosedByMistakeRaise.Kind"/>).</param>
     internal static bool IsLost(string kind, IpRaiseOutcome outcome) => outcome.Kind switch
     {
         IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued or IpRaiseOutcomeKind.NoEngine => false,
-        IpRaiseOutcomeKind.Refused => !IsPeriodNeverRaised(outcome) || kind is not (IpPeriodClosedRaise.CompletedKind or IpPeriodClosedRaise.NotPayableKind),
+        IpRaiseOutcomeKind.Refused => !(IsPeriodNeverRaised(outcome) || IsPeriodEndedNotPaid(outcome)) || kind is not (IpPeriodClosedRaise.CompletedKind or IpPeriodClosedRaise.NotPayableKind),
         _ => true,
     };
 
     /// <summary>Whether the engine answered a close with <see cref="PeriodNeverRaisedCode"/>.</summary>
     internal static bool IsPeriodNeverRaised(IpRaiseOutcome outcome) => outcome is { Kind: IpRaiseOutcomeKind.Refused, Code: PeriodNeverRaisedCode };
+
+    /// <summary>Whether the engine answered a close with <see cref="PeriodEndedNotPaidCode"/>.</summary>
+    internal static bool IsPeriodEndedNotPaid(IpRaiseOutcome outcome) => outcome is { Kind: IpRaiseOutcomeKind.Refused, Code: PeriodEndedNotPaidCode };
 
     private static Task<IpRaiseOutcome> RaiseMistakeAsync(
         Func<IIpRulesEngineGateway?>? resolveGateway, IpClosedByMistakeRaise raise, Guid actingUserId, ILogger logger) =>
