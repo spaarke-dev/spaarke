@@ -2,14 +2,22 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-26 — Dev BFF build 102: `e25dd1a715` (master): LIVE, watch running
+## 2026-12-26 — Console, conversation page and Push Updates script: LIVE
+
+- **Why now:** #4643 (messaging) needed the server first; #4693's script (field-mapping) goes in the same round. `@spaarke/auth` changed (public config store, #4643); code-reuse told before.
+- **Script `sprk_fieldmapping_push`** (live name without `.js`): 03:35:15Z, 15,798 bytes, sha256 `022e1e5f…9b65ff`, read back identical. The version before was exactly the previous source.
+- **Conversation page:** clean build from `e25dd1a715`, 03:35:37Z, 1,563,818 bytes, sha256 `f23f5785…e04117`, read back identical. The page has no tests of its own.
+- **Console:** run 51891057658 at master `6dfc10772c` (no client difference from `e25dd1a715`), 03:36:43Z, 6,699,458 bytes, sha256 `8fc146f1…8aed02`, identical to the run's build.
+- **Rollback:** `sprk_fieldmapping_push-20261207T025301Z.js`, `sprk_communicationconversationpage-20261224T185516Z.html`, `sprk_spaarkeai-20261225T161629Z.html`.
+
+## 2026-12-26 — Dev BFF build 102: `e25dd1a715` (master): LIVE, watch PASSED
 
 - **Contents since 101:** messaging #4675 (a Message notifies everyone in its conversation), field-mapping #4674, #4684, #4689, #4692, #4693, #4698, word-add-in #4680 (HTML email text; the welcome email's stored copy no longer holds the password), rules-engine #4690, #4696 (docket interpreter, off). No IP module, no setting, schema or role step.
 - **Decision:** the coordinator's. intake agreed that it goes before the owner's NDA test; the hold had been the coordinator's own precaution. The owner decided that the IP module merges after 102 (reported by IP).
 - **Checks before:** `master-full-unit-tests` success on this commit (run 51882882845, started by hand); 48 job logs read: 19 test assemblies, 87,408 passed, 0 failed, no retry; uac-r2 AGREE at the exact SHA; messaging, word-add-in and intake OK; both schema verifies exit 0; 245 settings; five switches absent (now also `Rules:Interpreter`); three parked intake runs, no engine job, queues empty.
 - **Build:** ahead in `C:\wtbffe-e25dd1a715`, 185 files, all 7 widgets embedded. Deployed with `-SkipBuild` 02:54:30Z to 02:56:41Z.
 - **Read-back 02:56:52Z:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings, switches absent, both DirectMessage settings present. Application started 02:55:55Z.
-- **Watch:** to 03:25:55Z.
+- **Watch:** PASS, 02:55:55Z to 03:25:55Z. 47 requests, no 5xx, no 403, no exception; the no-access job ran 6 times, all ok; census errors 48, the same as on 101. Very light traffic: Messages, HTML email, filing and field-mapping pushes are not proven. Open: uac-r2's two looks (a Message to several test users, a task from an HTML email waits for approval).
 - **Rollback target:** build 101, `deploy/rollback/wwwroot-20261226T022915Z`; let the `CommunicationPostSend` queue run empty first. The newer add-ins may stay.
 
 ## 2026-12-26 — Office add-ins at master `e25dd1a715`: LIVE
