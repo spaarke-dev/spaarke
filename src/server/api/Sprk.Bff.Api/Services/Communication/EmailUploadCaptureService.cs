@@ -274,7 +274,7 @@ public sealed class EmailUploadCaptureService
             //    row, its association and its thread. No archived document id: the .eml + attachments are RAG-indexed / AI-analyzed
             //    by the Office finalization job (OfficeJobQueue.QueueUploadFinalizationAsync), so EnrichAsync's RAG/analysis steps
             //    intentionally no-op, identical to the inbound path. ──
-            await QueueEnrichmentAsync(communicationId);
+            await QueueEnrichmentAsync(communicationId, userId);
 
             _logger.LogInformation(
                 "Captured user-saved email as communication {CommunicationId} (association ran, enrichment handed off) | " +
@@ -300,10 +300,10 @@ public sealed class EmailUploadCaptureService
     /// under the job's own lock and markers, so a submit that still lands late does nothing. It takes no caller token (the row exists;
     /// a caller that stops waiting must not lose the enrichment) and never throws.
     /// </summary>
-    private async Task QueueEnrichmentAsync(Guid communicationId)
+    private async Task QueueEnrichmentAsync(Guid communicationId, string? savedByObjectId)
     {
         var payload = new CommunicationPostSendPayload(
-            communicationId, RequestedByObjectId: null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true);
+            communicationId, RequestedByObjectId: Guid.TryParse(savedByObjectId, out var savedBy) ? savedBy : null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true);
         var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? communicationId.ToString("N");
         var job = CommunicationPostSendJobHandler.CreateJob(payload, correlationId);
 

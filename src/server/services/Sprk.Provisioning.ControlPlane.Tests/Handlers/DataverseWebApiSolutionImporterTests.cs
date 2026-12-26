@@ -8,8 +8,8 @@
 // hand-rolled fake HttpMessageHandler (NOT Mock&lt;HttpMessageHandler&gt;,
 // banned per testing.md) for the Dataverse Web API surface, PLUS the shared
 // ArmSdkTestFakes.NewBlobContainerClient fake-transport helper for the
-// artifact-manifest / package-ZIP blob surface. Polling-loop timing tests use
-// TimeProvider.System with tiny real TimeSpans.
+// artifact-manifest / package-ZIP blob surface. The clock is virtual
+// (VirtualTimeProvider): only the importer's own waits move it.
 //
 // COVERAGE:
 //   Fresh install (managed / unmanaged blob picked by the request), upgrade
@@ -588,12 +588,15 @@ public sealed class DataverseWebApiSolutionImporterTests
 
     // ---------- T186 audit: first-use propagation (Entra FIC / Dataverse application user) ----------
 
+    private static readonly TimeSpan PropagationRetryInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AmplePropagationBudget = TimeSpan.FromMinutes(10);
+
     private static WorkerCredentialSelectionOptions Propagation(TimeSpan budget) => new()
     {
         EntraPropagationTimeout = budget,
-        EntraPropagationRetryInterval = TimeSpan.FromMilliseconds(5),
+        EntraPropagationRetryInterval = PropagationRetryInterval,
         DataverseAppUserPropagationTimeout = budget,
-        DataverseAppUserPropagationRetryInterval = TimeSpan.FromMilliseconds(5),
+        DataverseAppUserPropagationRetryInterval = PropagationRetryInterval,
     };
 
     private static FakeDataverseHandler FreshInstallDataverse(Func<HttpRequestMessage, HttpResponseMessage>? solutionsGet = null) => new()
@@ -609,45 +612,51 @@ public sealed class DataverseWebApiSolutionImporterTests
     [InlineData("AADSTS700016")]
     public async Task ImportAsync_FirstTokenExchangeHitsEntraPropagation_IsWaitedOut_ThenImports(string code)
     {
+        var clock = new VirtualTimeProvider();
         var credential = new FlakyCredential(failures: 2, $"{code}: not replicated yet.");
         var dv = FreshInstallDataverse();
 
         var outcome = await BuildImporter(dv, new FakeBlobs(ManifestJson("1.2.0.0")),
-                credential: credential, credentials: Propagation(TimeSpan.FromSeconds(10)))
+                credential: credential, credentials: Propagation(AmplePropagationBudget), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         outcome.Should().BeOfType<SolutionImportOutcome.Success>();
         credential.Calls.Should().BeGreaterThanOrEqualTo(3);
+        clock.Elapsed.Should().Be(2 * PropagationRetryInterval, "one interval after each failure");
     }
 
     [Fact]
     public async Task ImportAsync_UnrelatedAadstsCode_IsNotRetried_StaysAuthFailure()
     {
+        var clock = new VirtualTimeProvider();
         var credential = new FlakyCredential(failures: int.MaxValue, "AADSTS7000215: Invalid client secret provided.");
 
         var outcome = await BuildImporter(FreshInstallDataverse(), new FakeBlobs(ManifestJson("1.2.0.0")),
-                credential: credential, credentials: Propagation(TimeSpan.FromSeconds(10)))
+                credential: credential, credentials: Propagation(AmplePropagationBudget), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         var failure = outcome.Should().BeOfType<SolutionImportOutcome.Failure>().Which;
         failure.FailureKind.Should().Be(SolutionImportFailureKind.AuthFailure);
         failure.Diagnostic.Should().StartWith("Token acquisition failed").And.Contain("AADSTS7000215");
         credential.Calls.Should().Be(1);
+        clock.Elapsed.Should().Be(TimeSpan.Zero);
     }
 
     [Fact]
     public async Task ImportAsync_EntraPropagationNeverClears_FailsAsAuthFailureAfterTheBudget()
     {
+        var clock = new VirtualTimeProvider();
         var credential = new FlakyCredential(failures: int.MaxValue, "AADSTS70025: no federated identity credentials.");
 
         var outcome = await BuildImporter(FreshInstallDataverse(), new FakeBlobs(ManifestJson("1.2.0.0")),
-                credential: credential, credentials: Propagation(TimeSpan.FromMilliseconds(80)))
+                credential: credential, credentials: Propagation(3 * PropagationRetryInterval), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         var failure = outcome.Should().BeOfType<SolutionImportOutcome.Failure>().Which;
         failure.FailureKind.Should().Be(SolutionImportFailureKind.AuthFailure);
         failure.Diagnostic.Should().StartWith("Token acquisition failed").And.Contain("AADSTS70025");
-        credential.Calls.Should().BeGreaterThan(1);
+        credential.Calls.Should().Be(4, "at once, then after each of the three intervals the budget holds");
+        clock.Elapsed.Should().Be(3 * PropagationRetryInterval, "it stopped at the budget");
     }
 
     [Theory]
@@ -655,45 +664,51 @@ public sealed class DataverseWebApiSolutionImporterTests
     [InlineData(HttpStatusCode.Unauthorized)]
     public async Task ImportAsync_FirstDataverseReadRefusedWhileTheAppUserPropagates_IsWaitedOut_ThenImports(HttpStatusCode refused)
     {
+        var clock = new VirtualTimeProvider();
         var reads = 0;
         var dv = FreshInstallDataverse(_ => ++reads <= 2
             ? new HttpResponseMessage(refused) { Content = new StringContent("principal not found") }
             : JsonResponse(HttpStatusCode.OK, InstalledJson()));
 
         var outcome = await BuildImporter(dv, new FakeBlobs(ManifestJson("1.2.0.0")),
-                credentials: Propagation(TimeSpan.FromSeconds(10)))
+                credentials: Propagation(AmplePropagationBudget), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         outcome.Should().BeOfType<SolutionImportOutcome.Success>();
         reads.Should().Be(3);
+        clock.Elapsed.Should().Be(2 * PropagationRetryInterval, "one interval after each refusal");
     }
 
     [Fact]
     public async Task ImportAsync_FirstDataverseReadForbiddenAfterTheBudget_KeepsTheAuthFailureMapping_NoImport()
     {
+        var clock = new VirtualTimeProvider();
         var dv = FreshInstallDataverse(_ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("nope") });
 
         var outcome = await BuildImporter(dv, new FakeBlobs(ManifestJson("1.2.0.0")),
-                credentials: Propagation(TimeSpan.FromMilliseconds(80)))
+                credentials: Propagation(3 * PropagationRetryInterval), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         outcome.Should().BeOfType<SolutionImportOutcome.Failure>().Which.FailureKind.Should().Be(SolutionImportFailureKind.AuthFailure);
-        dv.Requests.Count(r => r.Uri.AbsolutePath.EndsWith("/solutions", StringComparison.Ordinal)).Should().BeGreaterThan(1);
+        dv.Requests.Count(r => r.Uri.AbsolutePath.EndsWith("/solutions", StringComparison.Ordinal)).Should().Be(4, "at once, then after each of the three intervals the budget holds");
+        clock.Elapsed.Should().Be(3 * PropagationRetryInterval, "it stopped at the budget");
         dv.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
     }
 
     [Fact]
     public async Task ImportAsync_ServerErrorOnFirstRead_IsNotRetried()
     {
+        var clock = new VirtualTimeProvider();
         var dv = FreshInstallDataverse(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("boom") });
 
         var outcome = await BuildImporter(dv, new FakeBlobs(ManifestJson("1.2.0.0")),
-                credentials: Propagation(TimeSpan.FromSeconds(10)))
+                credentials: Propagation(AmplePropagationBudget), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         outcome.Should().BeOfType<SolutionImportOutcome.Failure>()
             .Which.FailureKind.Should().Be(SolutionImportFailureKind.UnknownInvocationFailure);
         dv.Requests.Count(r => r.Uri.AbsolutePath.EndsWith("/solutions", StringComparison.Ordinal)).Should().Be(1);
+        clock.Elapsed.Should().Be(TimeSpan.Zero);
     }
 
     // ---------- ISS-032: the import decides, not the async operation; wait on an import in flight ----------
@@ -719,6 +734,9 @@ public sealed class DataverseWebApiSolutionImporterTests
             $$"""{"msdyn_name":"SpaarkeMaster","msdyn_solutionversion":{{(version is null ? "null" : $"\"{version}\"")}},"msdyn_operation":0,"msdyn_suboperation":5,"msdyn_status":{{e.Status}},"msdyn_result":{{(e.Result is null ? "null" : e.Result.Value ? "true" : "false")}},"msdyn_starttime":"{{NowIso(e.StartedAgo)}}","msdyn_endtime":{{(e.Status == 1 ? $"\"{NowIso()}\"" : "null")}},"msdyn_exceptionmessage":null}""");
         return $$"""{"value":[{{string.Join(",", items)}}]}""";
     }
+
+    private static int AsyncOperationPolls(FakeDataverseHandler dv)
+        => dv.Requests.Count(r => r.Uri.AbsolutePath.Contains("/asyncoperations(", StringComparison.Ordinal));
 
     private static Guid PostedImportJobId(FakeDataverseHandler dv)
     {
@@ -802,6 +820,7 @@ public sealed class DataverseWebApiSolutionImporterTests
     {
         // A readable, not-completed import job is the import running: the grace must not end the wait. Only the
         // overall ImportTimeout bounds a genuinely dead job, and a timeout is never promoted to PartialImport.
+        var clock = new VirtualTimeProvider();
         var dv = new FakeDataverseHandler
         {
             OnSolutionsGet = _ => JsonResponse(HttpStatusCode.OK, InstalledJson(("1.1.0.0", true))),
@@ -811,17 +830,20 @@ public sealed class DataverseWebApiSolutionImporterTests
         };
 
         var outcome = await BuildImporter(dv, new FakeBlobs(ManifestJson("1.2.0.0")),
-                importTimeout: TimeSpan.FromMilliseconds(400), pollInterval: TimeSpan.FromMilliseconds(5), failureGrace: TimeSpan.FromMilliseconds(40))
+                importTimeout: TimeSpan.FromMinutes(30), pollInterval: TimeSpan.FromMinutes(1), failureGrace: TimeSpan.FromMinutes(5), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         outcome.Should().BeOfType<SolutionImportOutcome.Failure>()
             .Which.FailureKind.Should().Be(SolutionImportFailureKind.Timeout,
                 "the running job outlived the grace; only the overall timeout ends it, and a timeout is resumable");
+        AsyncOperationPolls(dv).Should().Be(31, "at once, then every minute until the timeout — 26 of them at or after the grace");
+        clock.Elapsed.Should().Be(TimeSpan.FromMinutes(30));
     }
 
     [Fact]
     public async Task ImportAsync_AsyncOperationFailed_ImportJobUnreadable_HistoryReadableNothingOpen_FailsOnceTheGracePasses()
     {
+        var clock = new VirtualTimeProvider();
         var dv = new FakeDataverseHandler
         {
             OnSolutionsGet = _ => JsonResponse(HttpStatusCode.OK, InstalledJson(("1.1.0.0", true))),
@@ -831,12 +853,14 @@ public sealed class DataverseWebApiSolutionImporterTests
         };
 
         var outcome = await BuildImporter(dv, new FakeBlobs(ManifestJson("1.2.0.0")),
-                importTimeout: TimeSpan.FromSeconds(5), pollInterval: TimeSpan.FromMilliseconds(5), failureGrace: TimeSpan.FromMilliseconds(40))
+                importTimeout: TimeSpan.FromMinutes(30), pollInterval: TimeSpan.FromMinutes(1), failureGrace: TimeSpan.FromMinutes(5), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         var failure = outcome.Should().BeOfType<SolutionImportOutcome.Failure>().Subject;
         failure.FailureKind.Should().Be(SolutionImportFailureKind.PartialImport,
             "a reported failure of a managed upgrade stands once the grace passes with no readable sign of the import running");
+        AsyncOperationPolls(dv).Should().Be(6, "at once, then every minute until the grace has passed");
+        clock.Elapsed.Should().Be(TimeSpan.FromMinutes(5), "it ended at the grace, not before");
     }
 
     [Fact]
@@ -874,7 +898,8 @@ public sealed class DataverseWebApiSolutionImporterTests
     {
         // The real ACME timeline: the async retry failed, the first attempt's job completed 10m44s later; a 429 on the
         // history read after the grace used to read as "nothing open" and ended the wait with PartialImport.
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var clock = new VirtualTimeProvider();
+        var throttledReads = 0;
         var started = false;
         var dv = new FakeDataverseHandler
         {
@@ -882,26 +907,32 @@ public sealed class DataverseWebApiSolutionImporterTests
             OnImportPost = _ =>
             {
                 started = true;
-                sw.Restart();
                 return JsonResponse(HttpStatusCode.OK, StartedJson());
             },
             OnAsyncOperationPoll = _ => JsonResponse(HttpStatusCode.OK, AsyncOpJson(AsyncCompleted, AsyncFailed)),
-            OnImportJobGet = _ => sw.ElapsedMilliseconds < 400
+            OnImportJobGet = _ => clock.Elapsed < TimeSpan.FromMinutes(12)
                 ? JsonResponse(HttpStatusCode.OK, ImportJobJson(completed: false))
                 : JsonResponse(HttpStatusCode.OK, ImportJobJson(completed: true, CleanJobData)),
             OnHistoryGet = _ => !started
                 ? JsonResponse(HttpStatusCode.OK, """{"value":[]}""")
-                : sw.ElapsedMilliseconds is > 150 and < 170
-                    ? new HttpResponseMessage((HttpStatusCode)429)
+                : clock.Elapsed >= TimeSpan.FromMinutes(7) && clock.Elapsed <= TimeSpan.FromMinutes(9)
+                    ? Throttled()
                     : JsonResponse(HttpStatusCode.OK, HistoryJson((0, null, TimeSpan.FromSeconds(10)))),
         };
+        HttpResponseMessage Throttled()
+        {
+            throttledReads++;
+            return new HttpResponseMessage((HttpStatusCode)429);
+        }
 
         var outcome = await BuildImporter(dv, new FakeBlobs(ManifestJson("1.2.0.0")),
-                importTimeout: TimeSpan.FromSeconds(5), pollInterval: TimeSpan.FromMilliseconds(5), failureGrace: TimeSpan.FromMilliseconds(100))
+                importTimeout: TimeSpan.FromMinutes(30), pollInterval: TimeSpan.FromMinutes(1), failureGrace: TimeSpan.FromMinutes(5), clock: clock)
             .ImportAsync(BuildRequest(managed: true), CancellationToken.None);
 
         outcome.Should().BeOfType<SolutionImportOutcome.Success>(
             (outcome as SolutionImportOutcome.Failure)?.FailureKind + " :: " + (outcome as SolutionImportOutcome.Failure)?.Diagnostic);
+        throttledReads.Should().Be(3, "minutes 7, 8 and 9 — all after the grace");
+        clock.Elapsed.Should().Be(TimeSpan.FromMinutes(12), "it waited until the job completed");
     }
 
     [Fact]
@@ -1491,7 +1522,8 @@ public sealed class DataverseWebApiSolutionImporterTests
         TimeSpan? pollInterval = null,
         TimeSpan? failureGrace = null,
         TokenCredential? credential = null,
-        WorkerCredentialSelectionOptions? credentials = null)
+        WorkerCredentialSelectionOptions? credentials = null,
+        TimeProvider? clock = null)
     {
         TokenCredential Factory(string tenantId, string clientId, string clientSecret)
             => credential ?? (throwingCredential ? new ThrowingCredential() : new FakeCredential());
@@ -1503,8 +1535,8 @@ public sealed class DataverseWebApiSolutionImporterTests
             {
                 ProvisioningArtifactsContainerUri = "https://faketest.blob.core.windows.net/provisioning-artifacts",
                 SolutionArtifactManifestBlobName = "dataverse-solutions-latest.json",
-                ImportTimeout = importTimeout ?? TimeSpan.FromSeconds(5),
-                ImportJobPollInterval = pollInterval ?? TimeSpan.FromMilliseconds(5),
+                ImportTimeout = importTimeout ?? TimeSpan.FromMinutes(5),
+                ImportJobPollInterval = pollInterval ?? TimeSpan.FromSeconds(1),
                 AsyncOperationFailureGrace = failureGrace ?? TimeSpan.FromMinutes(10),
                 // T186 audit: the propagation waits are OFF unless a test opts in, so the existing 401/403 and
                 // token-failure cases keep their immediate outcomes.
@@ -1515,7 +1547,7 @@ public sealed class DataverseWebApiSolutionImporterTests
                 },
             }),
             NullLogger<DataverseWebApiSolutionImporter>.Instance,
-            TimeProvider.System,
+            clock ?? new VirtualTimeProvider(),
             Factory);
     }
 

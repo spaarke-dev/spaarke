@@ -614,8 +614,9 @@ public class SecureFlagFieldSecurityScriptAgreementTests
         lockScript.Column.Should().Be(SecurableEntityRegistry.SecureFlagAttribute, "the column the BFF reads and refuses on");
         lockScript.Reader.Should().Be(profileScript.Reader, "task 150 REUSES task 133's reader profile — never a second one");
         lockScript.Writer.Should().Be(profileScript.Writer, "task 150 REUSES task 133's writer profile — never a second one");
-        lockScript.Tables.Should().BeEquivalentTo(profileScript.Tables.Append("sprk_invoice"),
-            "both lock the three roots; the invoice carries only sprk_issecure, locked too (owner round 10 item 11)");
+        lockScript.Tables.Should().BeEquivalentTo(profileScript.Tables.Concat(new[] { "sprk_invoice", "sprk_ipfamily", "sprk_ipright" }),
+            "both lock the three roots; the invoice carries only sprk_issecure, locked too (owner round 10 item 11); the IP family "
+            + "and right carry no creator person, and their flag is locked for #4398");
     }
 
     /// <summary>
@@ -628,8 +629,10 @@ public class SecureFlagFieldSecurityScriptAgreementTests
     public void TheInvoiceIsLocked_ExactlyBecauseItsFlagIsNotASecurityInput()
     {
         SecureFlagFieldSecurityAssertion.Tables.Should().Contain("sprk_invoice");
+        // #4398: the IP family and right are locked as security inputs (securable carriers), like the three roots.
         SecurableEntityRegistry.FlagIsNotASecurityInput.Should().BeEquivalentTo(
-            SecureFlagFieldSecurityAssertion.Tables.Except(new[] { "sprk_project", "sprk_matter", "sprk_workassignment" }),
+            SecureFlagFieldSecurityAssertion.Tables.Except(
+                new[] { "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_ipfamily", "sprk_ipright" }),
             "every locked table that is not a secure root is one whose flag the registry ignores, and vice versa");
     }
 
@@ -709,7 +712,7 @@ public class SecureFlagFieldSecurityScriptAgreementTests
 
     private const string Seed = """
         $Column = 'sprk_issecure'
-        $Tables = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_invoice')
+        $Tables = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_invoice', 'sprk_ipfamily', 'sprk_ipright')
         $ReaderProfileName = 'Spaarke BFF-Managed Field Readers'
         $WriterProfileName = 'Spaarke BFF-Managed Field Writers'
         $Secured = $true
@@ -719,6 +722,8 @@ public class SecureFlagFieldSecurityScriptAgreementTests
     [InlineData("$Secured = $true", "$Secured = $false")]
     [InlineData("'sprk_matter', ", "")]
     [InlineData(", 'sprk_invoice'", "")]
+    [InlineData(", 'sprk_ipfamily'", "")] // #4398
+    [InlineData(", 'sprk_ipright'", "")] // #4398
     [InlineData("$Column = 'sprk_issecure'", "$Column = 'sprk_accesspermission'")]
     [InlineData("Field Readers'", "Field Readers 2'")]
     [InlineData("Field Writers'", "Flag Writers'")]

@@ -1,0 +1,500 @@
+[
+  {
+    "schemaVersion": "1.0",
+    "domain": "Docketing",
+    "ruleKey": "US-PAT-MAINT-FEE",
+    "version": 1,
+    "title": "Renewal planner fixture: US-PAT-MAINT-FEE",
+    "description": "Fixed input of RenewalPlannerPairTests. Not content: see the README beside this file.",
+    "ruleType": "CycleSchedule",
+    "assurance": "authored-draft",
+    "effective": {
+      "from": "1980-12-12"
+    },
+    "governingDate": {
+      "kind": "cycleDate"
+    },
+    "scope": {
+      "offices": [
+        "US"
+      ],
+      "ipTypes": [
+        "PATENT"
+      ]
+    },
+    "match": {
+      "trigger": "US.PAT.GRANTED",
+      "tests": [
+        {
+          "attr": "asset.filingType.code",
+          "test": "in",
+          "values": [
+            "US-PAT-UTIL",
+            "US-PAT-CON",
+            "US-PAT-CIP",
+            "US-PAT-DIV",
+            "US-PAT-NS",
+            "US-PAT-BYP"
+          ]
+        },
+        {
+          "attr": "asset.entitySize",
+          "test": "notIn",
+          "values": [
+            "SMALL",
+            "MICRO"
+          ],
+          "matchesNull": true
+        }
+      ]
+    },
+    "hitPolicy": "Unique",
+    "slot": "US-PAT-MAINT-FEE",
+    "cycle": {
+      "periodKind": "MAINTENANCE",
+      "granularity": "right",
+      "base": {
+        "kind": "assetDate",
+        "fact": "asset.dates.grant"
+      },
+      "firstTermNumber": 1,
+      "firstPeriod": "P3Y6M",
+      "instalments": [
+        {
+          "term": 2,
+          "offset": "P7Y6M"
+        },
+        {
+          "term": 3,
+          "offset": "P11Y6M"
+        }
+      ],
+      "until": {
+        "kind": "count",
+        "count": 3
+      },
+      "grace": {
+        "period": "P6M",
+        "asTier": false
+      },
+      "windowOpenBefore": "P6M",
+      "endOfMonth": false,
+      "roll": {
+        "mode": "forward",
+        "calendar": "USPTO"
+      },
+      "startStageCodes": [
+        "ALLOWED",
+        "GRANT_FEE_DUE",
+        "GRANTED",
+        "IN_GRACE_PERIOD",
+        "UNDER_OPPOSITION_OR_REVIEW"
+      ],
+      "feeDependsOn": [
+        "entitySize"
+      ],
+      "dueTaskType": "PAT.MAINT.FEE",
+      "class": "Mandatory",
+      "gate": "Auto",
+      "closeMode": "confirm"
+    },
+    "sources": [
+      {
+        "authorityCode": "35USC41",
+        "part": "offset",
+        "locator": "35 U.S.C. 41(b)(1)"
+      }
+    ]
+  },
+  {
+    "schemaVersion": "1.0",
+    "domain": "Docketing",
+    "ruleKey": "US-PAT-MAINT-FEE-NEXT",
+    "version": 1,
+    "title": "Renewal planner fixture: US-PAT-MAINT-FEE",
+    "description": "Fixed input of RenewalPlannerPairTests. Not content: see the README beside this file.",
+    "ruleType": "CycleSchedule",
+    "assurance": "authored-draft",
+    "effective": {
+      "from": "1980-12-12"
+    },
+    "governingDate": {
+      "kind": "cycleDate"
+    },
+    "scope": {
+      "offices": [
+        "US"
+      ],
+      "ipTypes": [
+        "PATENT"
+      ]
+    },
+    "match": {
+      "trigger": "US.PAT.MAINT.FEE.PAID",
+      "tests": [
+        {
+          "attr": "asset.filingType.code",
+          "test": "in",
+          "values": [
+            "US-PAT-UTIL",
+            "US-PAT-CON",
+            "US-PAT-CIP",
+            "US-PAT-DIV",
+            "US-PAT-NS",
+            "US-PAT-BYP"
+          ]
+        },
+        {
+          "attr": "asset.entitySize",
+          "test": "notIn",
+          "values": [
+            "SMALL",
+            "MICRO"
+          ],
+          "matchesNull": true
+        }
+      ]
+    },
+    "hitPolicy": "Unique",
+    "slot": "US-PAT-MAINT-FEE",
+    "cycle": {
+      "periodKind": "MAINTENANCE",
+      "granularity": "right",
+      "base": {
+        "kind": "assetDate",
+        "fact": "asset.dates.grant"
+      },
+      "firstTermNumber": 1,
+      "firstPeriod": "P3Y6M",
+      "instalments": [
+        {
+          "term": 2,
+          "offset": "P7Y6M"
+        },
+        {
+          "term": 3,
+          "offset": "P11Y6M"
+        }
+      ],
+      "until": {
+        "kind": "count",
+        "count": 3
+      },
+      "grace": {
+        "period": "P6M",
+        "asTier": false
+      },
+      "windowOpenBefore": "P6M",
+      "endOfMonth": false,
+      "roll": {
+        "mode": "forward",
+        "calendar": "USPTO"
+      },
+      "startStageCodes": [
+        "ALLOWED",
+        "GRANT_FEE_DUE",
+        "GRANTED",
+        "IN_GRACE_PERIOD",
+        "UNDER_OPPOSITION_OR_REVIEW"
+      ],
+      "feeDependsOn": [
+        "entitySize"
+      ],
+      "dueTaskType": "PAT.MAINT.FEE",
+      "class": "Mandatory",
+      "gate": "Auto",
+      "closeMode": "confirm"
+    },
+    "sources": [
+      {
+        "authorityCode": "35USC41",
+        "part": "offset",
+        "locator": "35 U.S.C. 41(b)(1)"
+      }
+    ]
+  },
+  {
+    "schemaVersion": "1.0",
+    "domain": "Docketing",
+    "ruleKey": "US-PAT-MAINT-FEE-REISSUE",
+    "version": 1,
+    "title": "Renewal planner fixture: US-PAT-MAINT-FEE-REISSUE",
+    "description": "Fixed input of RenewalPlannerPairTests. Not content: see the README beside this file.",
+    "ruleType": "CycleSchedule",
+    "assurance": "authored-draft",
+    "effective": {
+      "from": "1980-12-12"
+    },
+    "governingDate": {
+      "kind": "cycleDate"
+    },
+    "scope": {
+      "offices": [
+        "US"
+      ],
+      "ipTypes": [
+        "PATENT"
+      ]
+    },
+    "match": {
+      "trigger": "US.PAT.GRANTED",
+      "tests": [
+        {
+          "attr": "asset.filingType.code",
+          "test": "in",
+          "values": [
+            "US-PAT-RE"
+          ]
+        },
+        {
+          "attr": "asset.parent.filingTypeCode",
+          "test": "notIn",
+          "values": [
+            "US-PAT-PLANT"
+          ],
+          "matchesNull": true
+        },
+        {
+          "attr": "asset.entitySize",
+          "test": "notIn",
+          "values": [
+            "SMALL",
+            "MICRO"
+          ],
+          "matchesNull": true
+        }
+      ]
+    },
+    "hitPolicy": "Unique",
+    "slot": "US-PAT-MAINT-FEE-REISSUE",
+    "cycle": {
+      "periodKind": "MAINTENANCE",
+      "granularity": "right",
+      "base": {
+        "kind": "assetDate",
+        "fact": "asset.parent.dates.grant"
+      },
+      "firstTermNumber": 1,
+      "firstPeriod": "P3Y6M",
+      "instalments": [
+        {
+          "term": 2,
+          "offset": "P7Y6M"
+        },
+        {
+          "term": 3,
+          "offset": "P11Y6M"
+        }
+      ],
+      "until": {
+        "kind": "count",
+        "count": 3
+      },
+      "grace": {
+        "period": "P6M",
+        "asTier": false
+      },
+      "windowOpenBefore": "P6M",
+      "endOfMonth": false,
+      "roll": {
+        "mode": "forward",
+        "calendar": "USPTO"
+      },
+      "startStageCodes": [
+        "ALLOWED",
+        "GRANT_FEE_DUE",
+        "GRANTED",
+        "IN_GRACE_PERIOD",
+        "UNDER_OPPOSITION_OR_REVIEW"
+      ],
+      "feeDependsOn": [
+        "entitySize"
+      ],
+      "inheritPaidTermsFromParent": true,
+      "dueTaskType": "PAT.MAINT.FEE",
+      "class": "Mandatory",
+      "gate": "Auto",
+      "closeMode": "confirm"
+    },
+    "sources": [
+      {
+        "authorityCode": "35USC41",
+        "part": "offset",
+        "locator": "35 U.S.C. 41(b)(1)"
+      }
+    ]
+  },
+  {
+    "schemaVersion": "1.0",
+    "domain": "Docketing",
+    "ruleKey": "US-TM-RENEWAL",
+    "version": 1,
+    "title": "Renewal planner fixture: US-TM-RENEWAL",
+    "description": "Fixed input of RenewalPlannerPairTests. Not content: see the README beside this file.",
+    "ruleType": "CycleSchedule",
+    "stage": "MAINTENANCE",
+    "assurance": "authored-draft",
+    "effective": {
+      "from": "1999-10-30"
+    },
+    "governingDate": {
+      "kind": "cycleDate"
+    },
+    "scope": {
+      "offices": [
+        "US"
+      ],
+      "ipTypes": [
+        "TRADEMARK"
+      ]
+    },
+    "match": {
+      "trigger": "ASSET.REGISTRATION.RECORDED",
+      "tests": [
+        {
+          "attr": "asset.filingType.code",
+          "test": "in",
+          "values": [
+            "US-TM-APP",
+            "US-TM-DIV",
+            "XX-TM-TRANS"
+          ]
+        }
+      ]
+    },
+    "hitPolicy": "Unique",
+    "slot": "US-TM-RENEWAL",
+    "cycle": {
+      "periodKind": "RENEWAL_TERM",
+      "granularity": "right",
+      "base": {
+        "kind": "assetDate",
+        "fact": "asset.dates.registration"
+      },
+      "firstTermNumber": 1,
+      "firstPeriod": "P10Y",
+      "period": "P10Y",
+      "until": {
+        "kind": "count",
+        "count": 100
+      },
+      "grace": {
+        "period": "P6M",
+        "asTier": false
+      },
+      "graceAndWindowFrom": "due",
+      "windowOpenBefore": "P1Y",
+      "endOfMonth": false,
+      "roll": {
+        "mode": "forward",
+        "calendar": "USPTO"
+      },
+      "startStageCodes": [
+        "ACCEPTED_AWAITING_REGISTRATION",
+        "AWAITING_STATEMENT_OF_USE",
+        "REGISTERED",
+        "IN_GRACE_PERIOD",
+        "UNDER_CANCELLATION"
+      ],
+      "feeDependsOn": [
+        "classes"
+      ],
+      "dueTaskType": "TM.RENEWAL.S8S9",
+      "class": "Mandatory",
+      "gate": "Auto",
+      "closeMode": "confirm"
+    },
+    "sources": [
+      {
+        "authorityCode": "15USC1058",
+        "part": "offset",
+        "locator": "15 U.S.C. 1058(a)(2)"
+      }
+    ]
+  },
+  {
+    "schemaVersion": "1.0",
+    "domain": "Docketing",
+    "ruleKey": "US-TM-S71-TEN-YEAR",
+    "version": 1,
+    "title": "Renewal planner fixture: US-TM-S71-TEN-YEAR",
+    "description": "Fixed input of RenewalPlannerPairTests. Not content: see the README beside this file.",
+    "ruleType": "CycleSchedule",
+    "stage": "MAINTENANCE",
+    "assurance": "authored-draft",
+    "effective": {
+      "from": "2003-11-02"
+    },
+    "governingDate": {
+      "kind": "cycleDate"
+    },
+    "scope": {
+      "offices": [
+        "US"
+      ],
+      "ipTypes": [
+        "TRADEMARK"
+      ]
+    },
+    "match": {
+      "trigger": "ASSET.REGISTRATION.RECORDED",
+      "tests": [
+        {
+          "attr": "asset.filingType.code",
+          "test": "in",
+          "values": [
+            "XX-TM-MD"
+          ]
+        }
+      ]
+    },
+    "hitPolicy": "Unique",
+    "slot": "US-TM-S71-TEN-YEAR",
+    "cycle": {
+      "periodKind": "MAINTENANCE",
+      "granularity": "right",
+      "base": {
+        "kind": "assetDate",
+        "fact": "asset.dates.registration"
+      },
+      "firstTermNumber": 1,
+      "firstPeriod": "P10Y",
+      "period": "P10Y",
+      "until": {
+        "kind": "count",
+        "count": 100
+      },
+      "grace": {
+        "period": "P6M",
+        "asTier": false
+      },
+      "graceAndWindowFrom": "due",
+      "windowOpenBefore": "P1Y",
+      "endOfMonth": false,
+      "roll": {
+        "mode": "forward",
+        "calendar": "USPTO"
+      },
+      "startStageCodes": [
+        "ACCEPTED_AWAITING_REGISTRATION",
+        "REGISTERED",
+        "IN_GRACE_PERIOD",
+        "UNDER_CANCELLATION"
+      ],
+      "feeDependsOn": [
+        "classes"
+      ],
+      "dueTaskType": "TM.S71.TENTH_YEAR",
+      "class": "Mandatory",
+      "gate": "Auto",
+      "closeMode": "confirm"
+    },
+    "sources": [
+      {
+        "authorityCode": "15USC1141K",
+        "part": "offset",
+        "locator": "15 U.S.C. 1141k(a)(2)"
+      }
+    ]
+  }
+]

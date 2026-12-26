@@ -120,6 +120,13 @@
       "then": { "properties": { "ruleType": { "const": "CycleSchedule" } } }
     },
     {
+      "if": {
+        "properties": { "match": { "properties": { "trigger": { "type": "array" } }, "required": ["trigger"] } },
+        "required": ["match"]
+      },
+      "then": { "properties": { "ruleType": { "const": "CycleSchedule" } } }
+    },
+    {
       "if": { "properties": { "ruleType": { "const": "DeadlineFamily" } }, "required": ["ruleType"] },
       "then": {
         "required": ["members", "closureGroups"],
@@ -470,7 +477,18 @@
       "additionalProperties": false,
       "required": ["trigger", "tests"],
       "properties": {
-        "trigger": { "$ref": "#/$defs/actionTypeCode" },
+        "trigger": {
+          "oneOf": [
+            { "$ref": "#/$defs/actionTypeCode" },
+            {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/actionTypeCode" }
+            }
+          ],
+          "description": "One Action type code, or a list of two or more different ones. A list is for a CycleSchedule rule that plans the next fee, and names only the paid or filed Action and the notPayableAction of its dueTaskType; the validator checks its codes against the catalog (RV029)."
+        },
         "tests": {
           "type": "array",
           "maxItems": 20,
@@ -1258,7 +1276,10 @@
           }
         },
         "template": { "$ref": "#/$defs/hyphenCode" },
-        "recipientRole": { "anyOf": [{ "$ref": "#/$defs/assigneeRole" }, { "$ref": "#/$defs/teamRole" }], "description": "The notice recipient: a task assignee role code (the 421 set) or, for Notify only, a notice team role code (teamRole, task 407c); never a label. Notify reaches internal roles only; assignedToExternal is skipped by Notify in this release. An Email draft names an assignee role only. Validator RV074 refuses anything else." },
+        "recipientRole": {
+          "anyOf": [{ "$ref": "#/$defs/assigneeRole" }, { "$ref": "#/$defs/teamRole" }],
+          "description": "The notice recipient: a task assignee role code (the 421 set) or, for Notify only, a notice team role code (teamRole, task 407c); never a label. Notify reaches internal roles only; assignedToExternal is skipped by Notify in this release. An Email draft names an assignee role only. Validator RV074 refuses anything else."
+        },
         "channel": { "enum": ["inApp", "digest"] },
         "external": { "type": "boolean" }
       },

@@ -395,6 +395,19 @@ public sealed class SecureChildReconciler
     private const string IsSecureColumn = "sprk_issecure";
     private const string CommunicationTable = "sprk_communication";
 
+    /// <summary>spaarke-ip-module-r1 DEF-31 (#4398): the Error code for a root whose pass threw; the root is reported Failed.</summary>
+    internal const string PassFaultedCode = "secure_child.root_pass_faulted";
+
+    /// <summary>#4398 (uac-r2 pass 1): the Error code for an ordinary-parent-move root whose pass threw; reported Failed.</summary>
+    internal const string OrdinaryRootFaultedCode = "secure_child.ordinary_root_faulted";
+
+    /// <summary>
+    /// #4398 (uac-r2 pass 1, F1): the detail of a root whose pass threw. Neutral on purpose: provisioning and unsecure put a
+    /// report's detail in the Problem detail, so the exception type is in the server log only.
+    /// </summary>
+    internal const string PassFaultedDetail =
+        "the reconcile of one set of related records failed; rows it reached before the fault may already be written (see the server log)";
+
     /// <summary>
     /// UAC task 099b review round 2: the grant table. Its rows of the root, in EVERY state (review round 3, F1), are owned by
     /// the root's team (D-11), so they follow the root across the isolation boundary in this pass. Not a lineage child (no row
@@ -594,7 +607,21 @@ public sealed class SecureChildReconciler
                 "the record's related records could not be read");
         }
 
-        var report = await pass.RunAsync().ConfigureAwait(false);
+        // spaarke-ip-module-r1 DEF-31 (#4398): a pass that throws ends THIS root Failed, so a caller walking several roots (the
+        // sweep job) goes on to the next one. Cancellation still propagates. The exception goes to the log, as in the catches
+        // above (uac-r2 pass 1, F2); the report's detail stays neutral, because the endpoints put it in the Problem detail.
+        SecureChildReconcileReport report;
+        try
+        {
+            report = await pass.RunAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex,
+                "[SECURE-CHILD-RECONCILE] {Code} {Table} {RootId}: the pass threw {ExceptionType}; this record is reported " +
+                "Failed and left for the next pass.", PassFaultedCode, rootTable, rootId, ex.GetType().Name);
+            return SecureChildReconcileReport.Ended(SecureChildReconcileStatus.Failed, mode, rootTable, rootId, PassFaultedDetail);
+        }
 
         // Task 191c (L1): a Make Secure / Unsecure transition brings the External Collaborators team's shares on the root and its
         // family into line now (a record that became Secure loses them at once). The sweep is left to the two-minute pass, which
@@ -864,7 +891,22 @@ public sealed class SecureChildReconciler
                 "the record's related records could not be read");
         }
 
-        return await pass.RunAsync().ConfigureAwait(false);
+        // spaarke-ip-module-r1 DEF-31 (#4398, uac-r2 pass 1): as in ReconcileAsync, a pass that throws ends THIS root Failed,
+        // so the job's ordinary-move pass goes on to the next root and the job still saves the secure pass's cursors after it.
+        // Cancellation still propagates. The writes it attempted before the fault still count against the job's cap.
+        try
+        {
+            return await pass.RunAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex,
+                "[SECURE-CHILD-RECONCILE] {Code} ordinary move {Table} {RootId}: the pass threw {ExceptionType}; this record " +
+                "is reported Failed and left for the next pass.", OrdinaryRootFaultedCode, rootTable, rootId, ex.GetType().Name);
+            var faulted = SecureChildReconcileReport.Ended(
+                SecureChildReconcileStatus.Failed, mode, rootTable, rootId, PassFaultedDetail);
+            return faulted with { OrdinaryWritesAttempted = pass.OrdinaryWritesAttempted };
+        }
     }
 
     /// <summary>UAC task 194: the detail of a row the ordinary-parent-move pass did not move because its write cap was spent.</summary>
@@ -1971,6 +2013,9 @@ public sealed class SecureChildReconciler
         private readonly OrdinaryMove? _ordinary;
         private readonly Dictionary<Guid, (Guid? BusinessUnit, bool IsDefault)> _teamFacts = new();
         private int _ordinaryWritesAttempted;
+
+        /// <summary>#4398 (uac-r2 pass 1): the ordinary owner writes this pass attempted, read when its run faulted.</summary>
+        public int OrdinaryWritesAttempted => _ordinaryWritesAttempted;
 
         // UAC task 194b V-fix (verifier B): the Secure Record business unit and each business unit's default owner team, read
         // once for this pass and handed to every owner question it asks (RecordOwnershipContext.LookupCache). It lives exactly as
@@ -3120,15 +3165,20 @@ public sealed class SecureChildReconciler
                 // R4b-2c (F2): the restricted-content owner team replaces a default team only. A row this pass never moves —
                 // user-owned, or owned by a team that is not a default team — is left as it is whether or not that team can
                 // be used, so its refusal is reported on the row and does not leave the pass Incomplete on every run.
+                // IP task 038 (design §5a): the IP owner team's refusal is handled the same way — reported, not moved.
                 if (resolution.IsRefused
-                    && resolution.RefusalCode == RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved
+                    && resolution.RefusalCode is RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved
+                        or RecordOwnerRefusal.IpOwnerTeamUnresolved
                     && (current.Value.Kind != DataversePrincipalKind.Team || owningTeam is { IsDefault: false }))
                 {
+                    var whichTeam = resolution.RefusalCode == RecordOwnerRefusal.IpOwnerTeamUnresolved
+                        ? "IP owner team"
+                        : "restricted-content owner team";
                     return new(RowMove.Stay, SecureChildRowOutcome.Untouched, null, current.Value.Kind != DataversePrincipalKind.Team
-                        ? "owned by a user, and the restricted-content owner team its answer needs cannot be used " +
+                        ? $"owned by a user, and the {whichTeam} its answer needs cannot be used " +
                           $"({resolution.Reason}): reported, not moved (I-6 interim — a row created outside the product keeps " +
                           "its creator)"
-                        : "owned by a team that is not a business unit's default team, and the restricted-content owner team " +
+                        : $"owned by a team that is not a business unit's default team, and the {whichTeam} " +
                           $"its answer needs cannot be used ({resolution.Reason}): reported, not moved");
                 }
 
@@ -3184,6 +3234,17 @@ public sealed class SecureChildReconciler
             // R4b-4 (A-K1): a hard-deny row owned by a team that is neither a default team nor the restricted-content owner team
             // (the target, AlreadyCorrect above) is never moved — this pass moves default teams only — but its owner is not the
             // one its answer names, so it is reported whatever that team's business unit. Ids only, never names.
+            // IP task 038 (design §5a): an IP row's answer is the IP owner team of its record-first unit, which never sets
+            // InPlaceOfDefaultTeamId, so the IP rule keys on the table: a row owned by any other team ("Spaarke IP Users"
+            // included) or by a user is reported whatever its business unit — never moved by this pass.
+            if (RecordOwnershipResolver.IsIpOwnerTable(table))
+            {
+                return new(RowMove.Stay, SecureChildRowOutcome.Untouched, resolution, current.Value.Kind == DataversePrincipalKind.Team
+                    ? $"an IP row owned by team {current.Value.Id:D}, which is not the IP owner team ({target:D}) and not a " +
+                      "business unit's default team: reported, not moved"
+                    : $"an IP row owned by a user, not the IP owner team ({target:D}): reported, not moved (Repair re-owns it)");
+            }
+
             if (current.Value.Kind == DataversePrincipalKind.Team && resolution.InPlaceOfDefaultTeamId is not null)
             {
                 return new(RowMove.Stay, SecureChildRowOutcome.Untouched, resolution,

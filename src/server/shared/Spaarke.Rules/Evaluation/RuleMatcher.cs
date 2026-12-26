@@ -32,6 +32,9 @@ internal sealed class RuleDecision
     /// <summary>Why the rule is undecided; empty otherwise.</summary>
     internal IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; } = [];
 
+    /// <summary>Why the rule does not apply (NotHit); null otherwise.</summary>
+    internal string? NotHitReason { get; init; }
+
     internal string RuleKey => Rule.Document.RuleKey;
 
     internal string Slot => Rule.Document.Slot;
@@ -64,9 +67,9 @@ internal static class RuleMatcher
         return decisions;
     }
 
-    /// <summary>True when the rule's trigger is the Action type code (FR-06: codes only).</summary>
+    /// <summary>True when the Action type code is the rule's trigger, or one of them (FR-06: codes only).</summary>
     internal static bool Triggers(RuleDocument rule, string actionTypeCode) =>
-        rule.Match.Trigger is ActionTypeTrigger trigger && string.Equals(trigger.Code, actionTypeCode, StringComparison.Ordinal);
+        rule.Match.Trigger is ActionTypeTrigger trigger && trigger.Answers(actionTypeCode);
 
     private static RuleDecision DecideKey(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions)
     {
@@ -82,7 +85,7 @@ internal static class RuleMatcher
         }
 
         LocalDate date;
-        IReadOnlyDictionary<CompiledRule, LocalDate>? cycleDates = null;
+        CycleGoverning? cycles = null;
         switch (governing[0].Kind)
         {
             case RuleGoverningDateKind.ActionBaseDate:
@@ -93,10 +96,11 @@ internal static class RuleMatcher
             case RuleGoverningDateKind.CycleDate:
                 // The version in force on the date of the cycle it plans (task 109). When a version's cycle cannot be computed here
                 // (a missing fact, a defect) or none plans a period, the Action's base date selects the version and the evaluator
-                // reports what it finds, after scope and tests have decided whether the rule applies at all.
+                // reports what it finds, after scope and tests have decided whether the rule applies at all. A version selected that way
+                // is used only for a cycle in its own window (below).
                 facts.TryRead(FactReader.ActionBaseDate, out _);
                 date = ctx.Action.BaseDate;
-                cycleDates = CycleGoverning.Dates(ctx, versions);
+                cycles = CycleGoverning.Of(ctx, versions);
                 break;
 
             case RuleGoverningDateKind.AssetDate when governing[0].Fact is { } fact:
@@ -117,6 +121,7 @@ internal static class RuleMatcher
                 return Undecided(latest, Diagnostics.Defect("The governing date names no fact it can read.", key, null));
         }
 
+        var cycleDates = cycles is { Decides: true } ? cycles.Dates : null;
         var inForce = cycleDates is null
             ? versions.Where(rule => InForce(rule.Document.Effective, date)).ToList()
             : versions.Where(rule => cycleDates.TryGetValue(rule, out var cycleDate) && InForce(rule.Document.Effective, cycleDate)).ToList();
@@ -135,7 +140,7 @@ internal static class RuleMatcher
 
         if (inForce.Count == 0)
         {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
+            return NotHit(latest, "no version is in force on " + Diagnostics.Iso(date));
         }
 
         if (inForce.Count > 1)
@@ -148,9 +153,16 @@ internal static class RuleMatcher
         }
 
         var chosen = inForce[0];
+        if (cycles is { Decides: false } && cycles.Dates.TryGetValue(chosen, out var planned) && !InForce(chosen.Document.Effective, planned))
+        {
+            // Another version cannot be dated, and the one on the Action's date is not in force on the date of the cycle it plans, so the
+            // undated version may govern that cycle. An older version is never used in its place.
+            return UndatedVersion(ctx, versions, cycles, chosen, planned, facts);
+        }
+
         if (!Triggers(chosen.Document, ctx.Action.TypeCode))
         {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = chosen };
+            return NotHit(chosen, "the version in force on " + Diagnostics.Iso(date) + " has another trigger");
         }
 
         var run = new RuleRun(ctx, chosen, date, facts);
@@ -163,7 +175,7 @@ internal static class RuleMatcher
 
         if (check.False)
         {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = chosen, Run = run };
+            return NotHit(chosen, check.FalseReason!, run);
         }
 
         var diagnostics = check.Defects.Select(message => Diagnostics.Defect(message, key, null)).ToList();
@@ -180,23 +192,9 @@ internal static class RuleMatcher
     private static RuleDecision NoVersionOnItsCycleDate(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, IReadOnlyDictionary<CompiledRule, LocalDate> cycleDates, FactReader facts)
     {
         var latest = versions[^1];
-        var applies = false;
-        foreach (var version in versions.Where(v => Triggers(v.Document, ctx.Action.TypeCode)))
+        if (!AnyApplies(ctx, versions, facts, out var reason))
         {
-            var check = new Check();
-            var run = new RuleRun(ctx, version, ctx.Action.BaseDate, facts.Fork());
-            Scope(run, check);
-            foreach (var test in version.Document.Match.Tests)
-            {
-                Test(run, test, check);
-            }
-
-            applies |= !check.False;
-        }
-
-        if (!applies)
-        {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
+            return NotHit(latest, reason);
         }
 
         var dates = versions.Select(v =>
@@ -210,11 +208,103 @@ internal static class RuleMatcher
             null));
     }
 
+    /// <summary>
+    /// The decision when a version's cycle cannot be computed and the version in force on the Action's date (<paramref name="chosen"/>) plans a
+    /// cycle outside its own window: undecided, with what keeps each such version from being dated. When no version's scope and tests match the
+    /// right, the rule does not match, with the reason, and nothing is said about the versions' dates.
+    /// </summary>
+    private static RuleDecision UndatedVersion(
+        EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, CycleGoverning cycles, CompiledRule chosen, LocalDate planned, FactReader facts)
+    {
+        var latest = versions[^1];
+        if (!AnyApplies(ctx, versions, facts, out var reason))
+        {
+            return NotHit(latest, reason);
+        }
+
+        var key = latest.Document.RuleKey;
+        var diagnostics = cycles.Undated.Where(u => u.Plan.Kind != CyclePlanKind.Missing)
+            .Select(u => Diagnostics.Defect(
+                "Version " + Diagnostics.Number(u.Version.Document.Version) + " of " + key + " cannot date the cycle it plans ("
+                + (u.Plan.Defect ?? "a date is outside the calendar's coverage") + "), and version " + Diagnostics.Number(chosen.Document.Version)
+                + " is not in force on the date of the cycle it plans (" + Diagnostics.Iso(planned) + "), so no version can be chosen and no period is planned.",
+                key,
+                null))
+            .ToList();
+        var missing = cycles.Undated.SelectMany(u => u.Plan.Missing).Distinct(StringComparer.Ordinal).ToList();
+        if (missing.Count > 0)
+        {
+            diagnostics.Add(Diagnostics.Missing(missing, key, null));
+        }
+
+        return new RuleDecision { Kind = DecisionKind.Undecided, Rule = latest, Diagnostics = diagnostics };
+    }
+
+    /// <summary>
+    /// True when the scope and tests of some version with the Action's trigger match the right, or cannot be decided. When none does,
+    /// <paramref name="reason"/> says why the last of them does not.
+    /// </summary>
+    private static bool AnyApplies(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, FactReader facts, out string reason)
+    {
+        reason = "no version with this trigger covers it";
+        foreach (var version in versions.Where(v => Triggers(v.Document, ctx.Action.TypeCode)))
+        {
+            var check = new Check();
+            var run = new RuleRun(ctx, version, ctx.Action.BaseDate, facts.Fork());
+            Scope(run, check);
+            foreach (var test in version.Document.Match.Tests)
+            {
+                Test(run, test, check);
+            }
+
+            if (!check.False)
+            {
+                return true;
+            }
+
+            reason = check.FalseReason ?? reason;
+        }
+
+        return false;
+    }
+
     private static bool InForce(RuleEffective effective, LocalDate date) =>
         effective.From <= date && (effective.To is not { } to || date <= to);
 
     private static RuleDecision Undecided(CompiledRule rule, PlanDiagnostic diagnostic) =>
         new() { Kind = DecisionKind.Undecided, Rule = rule, Diagnostics = [diagnostic] };
+
+    private static RuleDecision NotHit(CompiledRule rule, string reason, RuleRun? run = null) =>
+        new() { Kind = DecisionKind.NotHit, Rule = rule, Run = run, NotHitReason = reason };
+
+    /// <summary>
+    /// True when neither the scope nor a test of <paramref name="rule"/> rules the right out, whatever its effective window says (a missing fact
+    /// rules nothing out). For a caller that must know why a rule in no window plans nothing (<see cref="Cycles.ExpectedRenewal"/>).
+    /// </summary>
+    internal static bool MayApply(EvaluationContext ctx, CompiledRule rule)
+    {
+        var check = new Check();
+        var run = new RuleRun(ctx, rule, ctx.Action.BaseDate, new FactReader(ctx));
+        Scope(run, check);
+        foreach (var test in rule.Document.Match.Tests)
+        {
+            Test(run, test, check);
+        }
+
+        return !check.False;
+    }
+
+    /// <summary>
+    /// Whether the scope of <paramref name="rule"/> covers the right's office and IP type: false when it does not, true when it does or when
+    /// <paramref name="missing"/> names the facts that would tell. Its tests are not read.
+    /// </summary>
+    internal static bool ScopeCovers(EvaluationContext ctx, CompiledRule rule, out IReadOnlyList<string> missing)
+    {
+        var check = new Check();
+        Scope(new RuleRun(ctx, rule, ctx.Action.BaseDate, new FactReader(ctx)), check);
+        missing = check.False ? [] : check.Missing;
+        return !check.False;
+    }
 
     private static void Scope(RuleRun run, Check check)
     {
@@ -231,7 +321,7 @@ internal static class RuleMatcher
             }
             else if (!scope.Offices.Contains(code, StringComparer.Ordinal))
             {
-                check.False = true;
+                check.Fail("its scope does not cover the right's office");
             }
         }
 
@@ -245,7 +335,7 @@ internal static class RuleMatcher
         }
         else if (!ContentEnumNames.TryParse<ContentIpType>(text, out var parsed) || !scope.IpTypes.Contains(parsed))
         {
-            check.False = true;
+            check.Fail("its scope does not cover the right's IP type");
         }
     }
 
@@ -264,7 +354,7 @@ internal static class RuleMatcher
         }
         else if (!result.Value)
         {
-            check.False = true;
+            check.Fail("its test on " + test.Attr + " is not met");
         }
     }
 
@@ -358,7 +448,12 @@ internal static class RuleMatcher
 
     private sealed class Check
     {
-        internal bool False { get; set; }
+        internal bool False => FalseReason is not null;
+
+        /// <summary>The first condition that ruled the right out; null while none did.</summary>
+        internal string? FalseReason { get; private set; }
+
+        internal void Fail(string reason) => FalseReason ??= reason;
 
         internal List<string> Missing { get; } = [];
 

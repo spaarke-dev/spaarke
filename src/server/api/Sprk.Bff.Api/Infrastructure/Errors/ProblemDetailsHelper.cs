@@ -255,9 +255,15 @@ public static partial class ProblemDetailsHelper
                 // rules-engine task 408b: the engine-event lock's read fault is retryable too.
                 || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable,
                     StringComparison.Ordinal)
+                // rules-engine task 405b: and the renewal-task check's.
+                || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode,
+                    StringComparison.Ordinal)
                 ? StatusCodes.Status503ServiceUnavailable
                 : StatusCodes.Status409Conflict,
-            detail: $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
+            // rules-engine task 405ag: an Action with deadlines is answered in the lock's own words, whole sentences for the person who reads them.
+            detail: string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.HasDeadlinesReasonCode, StringComparison.Ordinal)
+                ? $"{reason}."
+                : $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
             extensions: extensions);
     }
 
@@ -273,6 +279,13 @@ public static partial class ProblemDetailsHelper
         // rules-engine task 408b: the engine-event lock is not about an owner either.
         Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode => "Event right and type are fixed",
         Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable => "Event lock check unavailable",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReasonCode => "Event base date is fixed",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.HasDeadlinesReasonCode => "Action right and type are fixed",
+        // rules-engine task 405b: nor is the renewal-task check.
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableTitle,
         _ => "Record owner unresolved",
     };
 

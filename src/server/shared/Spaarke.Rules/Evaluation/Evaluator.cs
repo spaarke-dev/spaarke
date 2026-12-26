@@ -94,6 +94,7 @@ public static class Evaluator
             // A conflicting field is written by no one: the executor must not apply either value (review R3b-5).
             Intents = [.. derivations.Intents.Where(i => i is not UpdateFieldIntent write || !conflicted.Contains(write.Field)), .. watches.Intents, .. main.Intents],
             Diagnostics = [.. diagnostics, .. derivations.Diagnostics, .. watches.Diagnostics, .. main.Diagnostics],
+            PassedOver = main.PassedOver,
         };
 
         // A plan that breaks its own invariants is an engine defect: fail loudly rather than hand it to the executor.
@@ -130,6 +131,7 @@ public static class Evaluator
             CalendarVersions = plan.CalendarVersions,
             Intents = plan.Intents.ToList(),
             Diagnostics = plan.Diagnostics.ToList(),
+            PassedOver = plan.PassedOver.ToList(),
         };
 
         result.Validate();

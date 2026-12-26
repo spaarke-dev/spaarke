@@ -668,7 +668,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     // once auth (SRFR-053) started allowing requests through.
 
     /// <summary>
-    /// Two-step helper: resolves entity logical names to sprk_recordtype_ref GUIDs.
+    /// Two-step helper: resolves entity logical names to sprk_recordtype_ref GUIDs. A name listed more than once resolves to its
+    /// first active row by id (an inactive row counts only when there is no active one), and the log names the others (#4682).
     /// </summary>
     /// <param name="logicalNames">Distinct entity logical names to look up (e.g. "sprk_matter").</param>
     /// <returns>Dictionary from logical name to record-type-ref GUID. Names not found are omitted.</returns>
@@ -693,7 +694,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         var url =
             $"sprk_recordtype_refs?" +
             $"$select=sprk_recordtype_refid,sprk_recordlogicalname&" +
-            $"$filter={orClauses}";
+            $"$filter={orClauses}&" +
+            "$orderby=statecode asc,sprk_recordtype_refid asc";
 
         var response = await SendGetAsync(url, ct);
         response.EnsureSuccessStatusCode();
@@ -714,7 +716,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             if (name is null || idStr is null || !Guid.TryParse(idStr, out var id))
                 continue;
 
-            map[name] = id;
+            if (!map.TryAdd(name, id))
+            {
+                _logger.LogWarning(
+                    "The table {Table} is listed more than once in sprk_recordtype_ref. Used for field mapping: {UsedId}. Not used: {OtherId}; a profile on that row does not apply",
+                    name, map[name], id);
+            }
         }
 
         return map;
@@ -788,11 +795,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 return null;
             }
 
-            // Step 2: query the profile filtered by resolved lookup GUIDs.
+            // Step 2: query the profile filtered by resolved lookup GUIDs. Task 034: the pair's BLANK-purpose profile only.
             var url =
                 $"sprk_fieldmappingprofiles?" +
-                $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0&" +
-                $"$select={FieldMappingColumns.ProfileSelect}";
+                $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
+                $" and {FieldMappingColumns.PurposeKey} eq null&" +
+                $"$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}";
 
             var response = await SendGetAsync(url, ct);
             response.EnsureSuccessStatusCode();
@@ -809,6 +817,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
 
             // Load rules for this profile (separate 1:N call).
             profile.Rules = (await GetFieldMappingRulesAsync(profile.Id, true, ct)).ToList();
@@ -820,6 +829,24 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             _logger.LogError(ex, "Error getting field mapping profile for {Source} -> {Target}", sourceEntity, targetEntity);
             throw;
         }
+    }
+
+    /// <summary>
+    /// These reads apply one profile: the first in <see cref="FieldMappingColumns.ProfileOrder"/>. When they find more, name
+    /// the others, whose rules do nothing here, for the administrator (#4672).
+    /// </summary>
+    private void WarnWhenMoreThanOneProfile(
+        IReadOnlyList<Dictionary<string, JsonElement>> rows, string sourceEntity, string targetEntity)
+    {
+        if (rows.Count < 2)
+            return;
+
+        var ids = rows
+            .Select(row => row.TryGetValue("sprk_fieldmappingprofileid", out var id) ? id.ToString() : "(no id)")
+            .ToArray();
+        _logger.LogWarning(
+            "{Count} active field mapping profiles for {Source} -> {Target}. Applied: {AppliedProfileId}. Not applied: {IgnoredProfileIds}",
+            ids.Length, sourceEntity, targetEntity, ids[0], string.Join(", ", ids.Skip(1)));
     }
 
     /// <summary>
@@ -2055,7 +2082,17 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             _logger.LogError(
                 "UpdateExistingRecordFieldsAsync PATCH failed: {StatusCode} for {Entity}({Id}). Fields: [{FieldNames}]. ErrorCode: {ErrorCode}",
                 response.StatusCode, entityLogicalName, recordId, string.Join(", ", fields.Keys), errorCode);
-            response.EnsureSuccessStatusCode(); // still throw for the caller
+            try
+            {
+                response.EnsureSuccessStatusCode(); // still throw for the caller
+            }
+            catch (HttpRequestException failure)
+            {
+                // The code only, never the message: DataverseWebApiClient.ErrorCodeOf reads it.
+                if (errorCode is not null)
+                    failure.Data[DataverseWebApiClient.ErrorCodeDataKey] = errorCode;
+                throw;
+            }
         }
 
         _logger.LogDebug("Existing record updated: {Entity}({Id})", entityLogicalName, recordId);
@@ -2204,15 +2241,13 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             // Step 2: query profile + expand rules in one round-trip filtered by resolved GUIDs.
             // sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile is the 1:N navigation property name.
-            var ruleSelect = $"$select={FieldMappingColumns.RuleSelect}";
-            var ruleFilter = activeRulesOnly ? ";$filter=sprk_isactive eq true" : "";
-            var ruleOrderBy = ";$orderby=sprk_executionorder asc";
-
+            // Task 034: the pair's BLANK-purpose profile only (a purpose-keyed profile is read by the purpose read).
             var url =
                 $"sprk_fieldmappingprofiles?" +
                 $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
-                $"&$select={FieldMappingColumns.ProfileSelect}" +
-                $"&$expand=sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile({ruleSelect}{ruleFilter}{ruleOrderBy})";
+                $" and {FieldMappingColumns.PurposeKey} eq null" +
+                $"&$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}" +
+                $"&$expand={ProfileRulesExpand(activeRulesOnly)}";
 
             var response = await SendGetAsync(url, ct);
             response.EnsureSuccessStatusCode();
@@ -2229,26 +2264,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
-
-            // Extract expanded rules from the response
-            if (data.Value[0].TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
-                && rulesElement.ValueKind == JsonValueKind.Array)
-            {
-                var rules = new List<FieldMappingRuleEntity>();
-                foreach (var ruleJson in rulesElement.EnumerateArray())
-                {
-                    var ruleDict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ruleJson.GetRawText());
-                    if (ruleDict != null)
-                    {
-                        rules.Add(MapToFieldMappingRuleEntity(ruleDict));
-                    }
-                }
-                profile.Rules = rules;
-            }
-            else
-            {
-                profile.Rules = new List<FieldMappingRuleEntity>();
-            }
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
+            profile.Rules = ExpandedRules(data.Value[0]);
 
             _logger.LogDebug(
                 "Retrieved profile {ProfileName} with {RuleCount} rules via $expand",
@@ -2264,6 +2281,82 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             return await GetFieldMappingProfileAsync(sourceEntity, targetEntity, ct);
         }
+    }
+
+    /// <summary>The purpose code shape the purpose read accepts (lower-case kebab), so a key never breaks the OData literal.</summary>
+    private static readonly System.Text.RegularExpressions.Regex PurposeKeyShape =
+        new(@"^[a-z0-9]+(-[a-z0-9]+)*\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <inheritdoc />
+    /// <remarks>spaarke-ip-module-r1 task 034. One round trip ($expand of the rules), like the pair read; no sequential fallback:
+    /// a failure propagates, and the BFF's create maps nothing with its "configuration could not be read" warning.</remarks>
+    public async Task<FieldMappingProfileEntity[]> GetFieldMappingProfilesForPurposeWithRulesAsync(
+        string sourceEntity,
+        string targetEntity,
+        string purposeKey,
+        bool activeRulesOnly = true,
+        CancellationToken ct = default)
+    {
+        if (purposeKey is null || !PurposeKeyShape.IsMatch(purposeKey))
+            throw new ArgumentException("A purpose key is a lower-case code of letters, digits and hyphens.", nameof(purposeKey));
+
+        _logger.LogDebug("Getting field mapping profiles for purpose {Purpose}: {Source} -> {Target}", purposeKey, sourceEntity, targetEntity);
+
+        var idMap = await LookupRecordTypeIdsAsync(new[] { sourceEntity, targetEntity }, ct);
+        if (!idMap.TryGetValue(sourceEntity, out var sourceRefId) || !idMap.TryGetValue(targetEntity, out var targetRefId))
+            return [];
+
+        var url =
+            $"sprk_fieldmappingprofiles?" +
+            $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
+            $" and ({FieldMappingColumns.PurposeKey} eq '{purposeKey}' or {FieldMappingColumns.PurposeKey} eq null)" +
+            $"&$select={FieldMappingColumns.ProfileSelect},{FieldMappingColumns.PurposeKey}&$orderby={FieldMappingColumns.ProfileOrder}" +
+            $"&$expand={ProfileRulesExpand(activeRulesOnly)}";
+
+        var response = await SendGetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+
+        var data = await response.Content.ReadFromJsonAsync<ODataCollectionResponse>(cancellationToken: ct);
+        if (data == null || data.Value.Count == 0)
+            return [];
+
+        var idToName = new Dictionary<Guid, string> { [sourceRefId] = sourceEntity, [targetRefId] = targetEntity };
+        return data.Value
+            .Select(row =>
+            {
+                var profile = MapToFieldMappingProfileEntity(row, idToName);
+                profile.Rules = ExpandedRules(row);
+                return profile;
+            })
+            .ToArray();
+    }
+
+    /// <summary>The profile→rules <c>$expand</c> clause (the 1:N navigation property, the rule columns, active rules only when
+    /// asked, in execution order).</summary>
+    private static string ProfileRulesExpand(bool activeRulesOnly) =>
+        "sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile(" +
+        $"$select={FieldMappingColumns.RuleSelect}" +
+        (activeRulesOnly ? ";$filter=sprk_isactive eq true" : "") +
+        ";$orderby=sprk_executionorder asc)";
+
+    /// <summary>The rules expanded inline on one profile row (empty when the row carries none).</summary>
+    private List<FieldMappingRuleEntity> ExpandedRules(Dictionary<string, JsonElement> row)
+    {
+        var rules = new List<FieldMappingRuleEntity>();
+        if (row.TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
+            && rulesElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var ruleJson in rulesElement.EnumerateArray())
+            {
+                var ruleDict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ruleJson.GetRawText());
+                if (ruleDict != null)
+                {
+                    rules.Add(MapToFieldMappingRuleEntity(ruleDict));
+                }
+            }
+        }
+
+        return rules;
     }
 
     // ========================================
@@ -2423,7 +2516,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             SyncMode = 0,
             IsActive = isActive,
             Description = data.TryGetValue("sprk_description", out var desc) && desc.ValueKind != JsonValueKind.Null
-                ? desc.GetString() : null
+                ? desc.GetString() : null,
+            // Task 034: present only on the purpose read, which selects it.
+            PurposeKey = data.TryGetValue(FieldMappingColumns.PurposeKey, out var purpose) && purpose.ValueKind == JsonValueKind.String
+                ? purpose.GetString() : null,
         };
     }
 

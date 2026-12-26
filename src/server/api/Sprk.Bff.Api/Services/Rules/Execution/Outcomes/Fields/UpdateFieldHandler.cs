@@ -57,6 +57,32 @@ internal sealed record FieldWriteRequest(EngineRunRoute Route, Guid TargetId, st
     /// <summary>Task 413a-3 F1-3: <see cref="EngineEventUpdate.ExpectedRunId"/>, passed to the writer.</summary>
     public Guid? ExpectedRunId { get; init; }
 
+    /// <summary>Task 405n: <see cref="EngineEventUpdate.ExpectedRowVersion"/>, passed to the writer.</summary>
+    public string? ExpectedRowVersion { get; init; }
+
+    /// <summary>
+    /// Task 405n: a write that is held raises no held change and is refused with the hold's own code (a rollback's date of a renewal Task: it is left as it is
+    /// and shown in the rollback's result).
+    /// </summary>
+    public bool RaisesNoHeldChange { get; init; }
+
+    /// <summary>
+    /// Task 405n (slice 2c): a decision for the field settles the open held changes there are for it on the same row
+    /// (<see cref="EngineEventWriter.ReplaceHeldChangesAsync"/>): a recalculation's date of a renewal Task, under that right's lease. The held change of this
+    /// write replaces them; a date that is written, that stands (<see cref="DateStands"/>), or whose own held change is closed for good leaves none open. Any
+    /// other answer settles nothing.
+    /// </summary>
+    public bool ReplacesHeldChanges { get; init; }
+
+    /// <summary>
+    /// Task 405n: <see cref="Date"/> is the value the field holds already. Every check of the write is made and nothing is written to the row
+    /// (<see cref="EngineEventUpdate.LookOnly"/>); the answer is <see cref="FieldWriteOutcome.Stands"/>, or the refusal.
+    /// </summary>
+    public bool DateStands { get; init; }
+
+    /// <summary>Task 405n: a preview (<see cref="EngineEventUpdate.LookOnly"/>). Nothing is written and no held change is raised; the answer is the write's own.</summary>
+    public bool LookOnly { get; init; }
+
     /// <summary>The correlation id of the run.</summary>
     public string? CorrelationId { get; init; }
 }
@@ -78,6 +104,18 @@ internal enum FieldWriteOutcome
 
     /// <summary>The row changed under the write: nothing written; re-read and retry.</summary>
     Conflict,
+
+    /// <summary>Task 405n: it would be written, or already is the value; nothing was, because the request only looks (<see cref="FieldWriteRequest.LookOnly"/>).</summary>
+    WouldWrite,
+
+    /// <summary>Task 405n: the field holds the date already (<see cref="FieldWriteRequest.DateStands"/>).</summary>
+    Stands,
+
+    /// <summary>
+    /// Task 405n: not written, and not held: this proposal's held change (<see cref="FieldWriteResult.HeldChangeId"/>) is there already and is closed
+    /// (<see cref="FieldWriteResult.Code"/>: a <see cref="HeldChangeSettled"/> code). It stays closed and no other is raised.
+    /// </summary>
+    HeldChangeClosed,
 }
 
 /// <summary>
@@ -93,7 +131,27 @@ internal sealed record HeldSecureAnswer(string? Reason, IReadOnlyList<(string Ta
 }
 
 /// <summary>The result of a field write: the outcome, the diagnostic code, the field and the held change when one was raised.</summary>
-internal sealed record FieldWriteResult(FieldWriteOutcome Outcome, string? Code, string Field, Guid? HeldChangeId = null);
+internal sealed record FieldWriteResult(FieldWriteOutcome Outcome, string? Code, string Field, Guid? HeldChangeId = null)
+{
+    /// <summary>Task 405n: a code to show beside a write that went on although the comparison of a renewal item was not "equal" (the renewal switch is off).</summary>
+    public string? Note { get; init; }
+
+    /// <summary>Task 405n: the held change as it is now, for the refusals that show it (<see cref="AcceptHeldChangeService"/>). Null on every other result.</summary>
+    public HeldChangeNow? Now { get; init; }
+
+    /// <summary>Task 405n: the field's date now, beside a <see cref="HeldChangeSettled"/> text. Client data: shown to the caller, never logged (ADR-015).</summary>
+    public DateOnly? DateNow { get; init; }
+
+    /// <summary>Task 405n: the date the plan gives, beside a <see cref="HeldChangeSettled"/> text. Client data, as <see cref="DateNow"/>.</summary>
+    public DateOnly? DatePlanned { get; init; }
+}
+
+/// <summary>What a refused acceptance shows of the held change, which its caller can read (task 405n).</summary>
+/// <param name="Id">Its id.</param>
+/// <param name="Name">Its title.</param>
+/// <param name="Version">Its row version now; null when it was not read.</param>
+/// <param name="ProposedDate">The date it proposes.</param>
+internal sealed record HeldChangeNow(Guid Id, string? Name, string? Version, DateOnly ProposedDate);
 
 /// <summary>
 /// The <see cref="IntentKind.UpdateField"/> outcome handler and THE engine field-write path (spaarke-rules-engine-r1 task 404; FR-17, FR-18;
@@ -156,7 +214,8 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
 
     /// <summary>Every code of this handler, for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
     internal static readonly IReadOnlyList<string> Codes =
-        [NotAllowListedCode, TargetNotWritableCode, NoTargetCode, ValueKindCode, ProposalUnkeyableCode, NoSourceActionCode, HeldSecureWaitingCode, NoEngineRightCode];
+        [NotAllowListedCode, TargetNotWritableCode, NoTargetCode, ValueKindCode, ProposalUnkeyableCode, NoSourceActionCode, HeldSecureWaitingCode, NoEngineRightCode,
+            .. HeldChangeSettled.Codes];
 
     private const string OwningTeamColumn = "owningteam";
     private const string OwningUserColumn = "owninguser";
@@ -248,6 +307,8 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             RequireOpenWork = request.RequireOpenWork,
             ExpectedMatch = request.ExpectedMatch,
             ExpectedRunId = request.ExpectedRunId,
+            ExpectedRowVersion = request.ExpectedRowVersion,
+            LookOnly = request.LookOnly || request.DateStands,
         };
         update = allowed.Key switch
         {
@@ -257,11 +318,21 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             _ => throw new InvalidOperationException($"{NotAllowListedCode}: the engine-event field {allowed.Key} has no writer member."),
         };
 
+        // Task 405n: the run holds nothing for the field, so no held change of it stays open.
+        var nothingHeld = new EngineEventHeldReplacement(request.Stamp, request.SourceActionId, request.TargetId, allowed.Key);
         var written = await _writer.UpdateAsync(request.Route, update, ct).ConfigureAwait(false);
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
+                if (request.ReplacesHeldChanges)
+                    await ReplaceOlderAsync(request.Route, nothingHeld, ct).ConfigureAwait(false);
                 return new FieldWriteResult(FieldWriteOutcome.Written, null, request.Field);
+            case EngineEventWriteOutcome.WouldWrite when request.DateStands:
+                if (request.ReplacesHeldChanges)
+                    await ReplaceOlderAsync(request.Route, nothingHeld, ct).ConfigureAwait(false);
+                return new FieldWriteResult(FieldWriteOutcome.Stands, null, request.Field);
+            case EngineEventWriteOutcome.WouldWrite:
+                return new FieldWriteResult(FieldWriteOutcome.WouldWrite, null, request.Field);
             case EngineEventWriteOutcome.NotFound:
                 return new FieldWriteResult(FieldWriteOutcome.NotFound, null, request.Field);
             case EngineEventWriteOutcome.Conflict:
@@ -283,23 +354,108 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
         }
 
         var hold = written.Held.FirstOrDefault(h => h.Column == allowed.Key);
-        var raised = await _held.RaiseAsync(request.Route, new HeldFieldChangeRequest(
+        if (request.RaisesNoHeldChange)
+            return new FieldWriteResult(FieldWriteOutcome.Refused, hold?.ReasonCode, request.Field);
+        if (request.LookOnly)
+            return new FieldWriteResult(FieldWriteOutcome.Held, hold?.ReasonCode, request.Field);
+
+        var proposal = new HeldFieldChangeRequest(
             request.SourceActionId, request.EngineRightId, request.Stamp, request.TargetId, allowed.Key,
             written.HeldCurrentValues.TryGetValue(allowed.Key, out var current) ? current : null, date, hold?.ReasonCode)
         {
             Derivation = request.Derivation,
             CorrelationId = request.CorrelationId,
-        }, ct).ConfigureAwait(false);
+        };
+        var raised = await _held.RaiseAsync(request.Route, proposal, ct).ConfigureAwait(false);
+        if (raised is { Outcome: HeldFieldChangeOutcome.AlreadyRaised, HeldChangeId: { } there }
+            && await SettledCodeAsync(request, there, allowed.Key, ct).ConfigureAwait(false) is { } settled)
+        {
+            if (settled == ExecutorCodes.ClaimHolderUnverified)
+                return Shown(new FieldWriteResult(FieldWriteOutcome.Refused, settled, request.Field));
+            if (request.ReplacesHeldChanges)
+                await ReplaceOlderAsync(request.Route, nothingHeld, ct).ConfigureAwait(false);
+            return Shown(new FieldWriteResult(FieldWriteOutcome.HeldChangeClosed, settled, request.Field, there));
+        }
+
+        if (request.ReplacesHeldChanges && raised is { Outcome: HeldFieldChangeOutcome.Raised or HeldFieldChangeOutcome.AlreadyRaised, HeldChangeId: { } kept })
+        {
+            var description = (string)HeldFieldChange.Columns(proposal)[PlanExecutor.DescriptionColumn]!;
+            await ReplaceOlderAsync(request.Route, nothingHeld with { KeptId = kept, Description = description }, ct).ConfigureAwait(false);
+        }
 
         return raised.Outcome switch
         {
             HeldFieldChangeOutcome.Raised or HeldFieldChangeOutcome.AlreadyRaised =>
                 new FieldWriteResult(FieldWriteOutcome.Held, hold?.ReasonCode, request.Field, raised.HeldChangeId),
+            HeldFieldChangeOutcome.Refused when raised.Code == ExecutorCodes.ClaimHolderUnverified =>
+                Shown(new FieldWriteResult(FieldWriteOutcome.Refused, raised.Code, request.Field)),
             HeldFieldChangeOutcome.Refused => new FieldWriteResult(FieldWriteOutcome.Refused, raised.Code, request.Field),
 
             // A check of the create faulted: a fault, so the caller's run is retried (the value is still unwritten).
             _ => throw new InvalidOperationException("rules.field.held_change_unavailable: the held change could not be created; retry."),
         };
+
+        FieldWriteResult Shown(FieldWriteResult result) => result with { DateNow = DateOf(current), DatePlanned = date };
+    }
+
+    private static DateOnly? DateOf(object? value) => value switch
+    {
+        DateOnly date => date,
+        DateTime time => DateOnly.FromDateTime(time),
+        _ => null,
+    };
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-24): the code of the held change <paramref name="heldId"/>, which this proposal found there already, when it is not one a person
+    /// can still settle; null when it is open, or when a replacement closed it and <see cref="ReplaceOlderAsync"/> opens it again. Read app-only. Gone since it was
+    /// found: a fault, so the caller's run is retried.
+    /// </summary>
+    private async Task<string?> SettledCodeAsync(FieldWriteRequest request, Guid heldId, string column, CancellationToken ct)
+    {
+        var row = await ReadRowAsync(heldId, EngineRowSeal.With(
+                EngineEventColumns.FieldProvenance, EngineEventColumns.CompletionOutcome, EventStateColumns.StatusCode,
+                Evaluation.RunRecorder.ModifiedByColumn, Evaluation.RunRecorder.ModifiedOnBehalfByColumn), ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("rules.field.held_change_unavailable: the held change is gone since it was found; retry.");
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (EngineRowSeal.VerifyAndLog(row, app, _logger, "the held change of a proposal").Verified is null)
+            return ExecutorCodes.ClaimHolderUnverified;
+
+        var target = await ReadRowAsync(request.TargetId, [EngineEventColumns.FieldProvenance], ct).ConfigureAwait(false);
+        var standing = HeldFieldChange.StandingOf(row, app, target?.GetAttributeValue<string>(EngineEventColumns.FieldProvenance), column);
+        var code = standing switch
+        {
+            HeldChangeStanding.Open => null,
+            HeldChangeStanding.Replaced when request.ReplacesHeldChanges => null,
+            HeldChangeStanding.Accepted => HeldChangeSettled.Accepted,
+            HeldChangeStanding.Declined => HeldChangeSettled.Declined,
+            HeldChangeStanding.ClosedByPerson => HeldChangeSettled.Closed,
+            _ => HeldChangeSettled.Unclear,
+        };
+        if (code is not null)
+        {
+            _logger.LogInformation("[RULES-FIELD] The held change {HeldChangeId} for event {TargetId}, run {RunId}, is closed and stays so ({Code}).",
+                heldId, request.TargetId, request.Route.RunId, code);
+        }
+
+        return code;
+    }
+
+    private async Task<Entity?> ReadRowAsync(Guid id, string[] columns, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(columns), TopCount = 1, NoLock = false };
+        query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.Equal, id);
+        return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Task 405n: settles the open held changes of the field the run decided (<see cref="EngineEventWriter.ReplaceHeldChangesAsync"/>, whose one caller this is).
+    /// Not written: a fault, so the caller's run is retried and does it then.
+    /// </summary>
+    private async Task ReplaceOlderAsync(EngineRunRoute route, EngineEventHeldReplacement replacement, CancellationToken ct)
+    {
+        var replaced = await _writer.ReplaceHeldChangesAsync(route, replacement, ct).ConfigureAwait(false);
+        if (replaced.Outcome != EngineEventWriteOutcome.Written)
+            throw new InvalidOperationException($"rules.field.held_change_unavailable: the older held changes were not replaced ({replaced.Outcome}); retry.");
     }
 
     /// <summary>

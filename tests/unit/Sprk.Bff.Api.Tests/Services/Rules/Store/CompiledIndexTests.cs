@@ -17,12 +17,12 @@ public sealed class CompiledIndexTests
     public void RulesForAction_MatchesABruteForceScan()
     {
         var index = CompiledRuleIndex.Build(Key, Content);
-        var triggers = Content.Rules.Select(r => r.Document.Match.Trigger).OfType<ActionTypeTrigger>().Select(t => t.Code).Distinct().ToList();
+        var triggers = Content.Rules.Select(r => r.Document.Match.Trigger).OfType<ActionTypeTrigger>().SelectMany(t => t.Codes).Distinct().ToList();
         triggers.Should().NotBeEmpty();
 
         foreach (var trigger in triggers)
         {
-            var keys = Content.Rules.Where(r => r.Document.Match.Trigger is ActionTypeTrigger t && t.Code == trigger).Select(r => r.Document.RuleKey).ToHashSet();
+            var keys = Content.Rules.Where(r => r.Document.Match.Trigger is ActionTypeTrigger t && t.Answers(trigger)).Select(r => r.Document.RuleKey).ToHashSet();
             var expected = Content.Rules.Where(r => keys.Contains(r.Document.RuleKey)).ToList();
 
             index.RulesForAction(trigger, []).SequenceEqual(expected).Should().BeTrue("the rules of " + trigger + " are the scan's, in bundle order");

@@ -228,6 +228,15 @@ public class RecordTableRulesTests
                 "sprk_invoicesubmission", "sprk_invoiceapproval", "sprk_externalidentifier", "sprk_invoicecorrection",
                 // ebilling-r1 DEF-061: the Procedure Version's publish stamp, written only by ProcedureService.
                 "sprk_procedureversion",
+                // spaarke-ip-module-r1 task 021 (reference numbers, the derived identity) and 030 (the family stamp, the
+                // family's owner and access columns): the IP tables' own protected columns.
+                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns, the import writer's on every IP record table.
+                "sprk_ipinventor",
+                // task 051: the class rows and design items (the family stamp, and the same landing columns).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // task 063b: the renewal period (the family stamp, the landing columns, who decided).
+                "sprk_iprenewal",
                 // #4311: a communication's access record, as a document's.
                 "sprk_communication");
     }
@@ -284,7 +293,10 @@ public class RecordTableRulesTests
     public void Kind_TheThreeSecureRootsAreRoots_EveryOtherTableIsAChild()
     {
         RecordTableRules.All.Where(r => r.Kind == RecordTableKind.Root).Select(r => r.Table)
-            .Should().BeEquivalentTo(RecordCreatorPerson.StampedTables);
+            .Should().BeEquivalentTo(RecordCreatorPerson.StampedTables.Append("sprk_ipfamily"),
+                // spaarke-ip-module-r1 task 030: the IP family is a secure root (SecureChildLineage.NonGrantRoots) that carries
+                // no creator person column (docs/data-model/sprk_ipfamily.md); the three external-grant roots carry it.
+                "the roots are the creator-stamped roots and the IP family");
     }
 
     [Theory]
@@ -314,6 +326,8 @@ public class RecordTableRulesTests
     {
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob",
+                // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
+                "sprk_ipwizardrun",
                 "sprk_rulesimulation", "sprk_docketreminder", "sprk_notificationoutbox");
     }
 
@@ -393,11 +407,16 @@ public class RecordTableRulesTests
         // ebilling-r1 DEF-061: and a Procedure Version, which only ProcedureService creates (registered for its writer-only publish stamp).
         // Consolidation task 062 (uac-r2 review): and the playbook run row, which only PlaybookRunRecordStore writes (registered for its two
         // writer-only person columns). Task 418 (uac-r2 pass 1 item 2): and the policy and policy version (their rule columns).
+        // spaarke-ip-module-r1 task 063b: and the renewal period, created only by its app-only writers (W3, the import).
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
-            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
+            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
-                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
+                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
+                // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
+                "sprk_ipwizardrun",
+                // task 063b: the renewal period.
+                "sprk_iprenewal");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");
@@ -435,7 +454,9 @@ public class RecordTableRulesTests
     public void MappingApplies_EveryOtherTable_IsTrue()
     {
         RecordTableRules.All.Where(r => !r.MappingApplies).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account",
+                // spaarke-ip-module-r1 task 037b (b1): IpWizardRunIsNotMapped.
+                "sprk_ipwizardrun");
     }
 
     [Fact]
@@ -863,5 +884,15 @@ public class RecordTableRulesTests
     [Fact]
     public void FixedAfterCreateColumns_NoOtherTable_DeclaresAny() =>
         RecordTableRules.All.Where(r => r.FixedAfterCreateColumns.Count > 0).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_event"); // sprk_event: its origin (spaarke-rules-engine-r1 task 305)
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord",
+                // sprk_event: its origin (spaarke-rules-engine-r1 task 305).
+                "sprk_event",
+                // spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1: the key fields; FR-04: the reference tables) and 030 (the
+                // family stamp, and the family lookup of a row that sits on the family).
+                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+                // task 051: the class rows and design items fix the right, the number and (a class row) the filing basis.
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // task 063b: the renewal period fixes its right (and the family stamp).
+                "sprk_iprenewal",
+                "sprk_ipfilingtype_ref", "sprk_iplinktype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref");
 }

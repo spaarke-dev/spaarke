@@ -27,7 +27,10 @@ public static class InviteOrganizationTestKit
     public static InviteOrganizationResolver PortalOnly()
         => Resolver(new DiscoveryHandler(), new RecordingTenantCache(), Array.Empty<Guid>());
 
-    /// <summary>A resolver over <paramref name="handler"/> and <paramref name="cache"/> for <paramref name="customerTenants"/>.</summary>
+    /// <summary>
+    /// A resolver over <paramref name="handler"/> and <paramref name="cache"/> for <paramref name="customerTenants"/>. Without a
+    /// <paramref name="timeout"/> the lookup has minutes, so a scripted answer is never cut short on a slow machine (#4699).
+    /// </summary>
     public static InviteOrganizationResolver Resolver(
         DiscoveryHandler handler, RecordingTenantCache cache, IEnumerable<Guid> customerTenants,
         TimeSpan? timeout = null, ILogger<InviteOrganizationResolver>? logger = null)
@@ -36,7 +39,7 @@ public static class InviteOrganizationTestKit
                 .AddInMemoryCollection(new Dictionary<string, string?> { ["Ciam:TenantId"] = CiamTenant.ToString("D") })
                 .Build(),
             logger ?? NullLogger<InviteOrganizationResolver>.Instance,
-            timeout ?? InviteOrganizationResolver.DefaultLookupTimeout);
+            timeout ?? TimeSpan.FromMinutes(5));
 
     /// <summary>The discovery body Entra answers for a known domain.</summary>
     public static string DiscoveryBody(Guid tenant)

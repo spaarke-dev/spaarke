@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405c" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>The planner follows renewal scope and do-not-renew; the closed do-not-pay record Task</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>Branch from work/spaarke-ip-module-r1 at or after 2b74fa1f7b (405a merged). Lands on IP's branch after uac-r2 AGREE (owner 2026-12-22)</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api; changes what the engine plans for every renewal; uac-r2 two Opus passes.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Planner semantics with golden cases; a wrong branch drops legal dates.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>405a</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>8-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Teach the pure cycle planner two things it ignores today: the right's renewal scope (asset.renewalScope.code, contract 1.5.0) and a do-not-renew standing instruction, whose period carries one closed record Task and its ordinary open Tasks as two alternatives, of which one execution creates one at most. Prove with tests that the planner already follows a period's latest decision through the renewal facts (Abandon stops the series; a reversed Abandon resumes it), and fix it where it does not.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 and pure rule evaluation.</role>
+  <goal>OFF plans nothing and says so; MONITOR_ONLY plans the period row and the due and grace Tasks without an instruction Task; DO_NOT_RENEW plans the period row and two marked alternatives, one Task created already closed or the ordinary open due and grace Tasks; every other plan is byte-identical to today's.</goal>
+
+  <context>
+    <background>FR-04. Read first: notes/ip-064-answers.md R5, R6 and "Owner decisions (2026-12-19)" items 2 and 3; notes/renewal-decision-changes-design.md D2; notes/task-405-split.md "IP agreements". Owner's words on do not renew: "Only show the task that the renewal was set to do not pay; future renewals and their tasks are deleted; this gives a record of the do not pay instruction." IP already supplies renewalScope (IpFactReadModel.RenewalScope); no engine code reads it. IP must not merge to master before this task, or a MONITOR_ONLY right gets an instruction Task.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/Cycles/CyclePlanner.cs (PlanCore; StandingDecisions; the abandon stop) and CyclePlan / CyclePlanKind</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/CycleScheduleEvaluator.cs</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Plans/PlanIntent.cs (CreateTaskIntent: one optional field for a Task created already closed, with PrintMembers), OutcomePlan.Validate, the plan's stored form, IntentText</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Timeline/ProjectionRun.cs (only if the projection would otherwise disagree with the plan)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs and Outcomes/Events/CreateTaskHandler (create the Task closed)</file>
+      <file role="modify">content/docketing/golden/facts/*.json with renewal facts; new golden cases beside the existing ones</file>
+      <file role="canonical-reference">Diagnostics.NotStarted (an informational, said-not-silent diagnostic); EngineEventWriter.ClosureStatusFor (status and outcome of a closed Task)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="scope (R6)">Read asset.renewalScope.code first, for every CycleSchedule plan. OFF: a new CyclePlanKind.ScopeOff, no intent, one informational diagnostic. MONITOR_ONLY: RaiseRenewal, /due and /grace; no /instruction; the standing instruction is ignored (the provider decides), so DO_NOT_RENEW under MONITOR_ONLY creates no record Task. ENGINE_MANAGED: as today. A missing fact is CyclePlanKind.Missing (fail closed). An unknown code plans nothing (treated as OFF, with its own diagnostic text).</constraint>
+    <constraint source="do not renew (owner 2026-12-19, item 2)">When DO_NOT_RENEW decides the period (the planner's existing fromPeriod test): plan RaiseRenewal, then the two marked alternatives of the "alternatives" constraint below, and no /instruction: the closed record Task, and the ordinary open /due and /grace. (Changed by uac-r2 on 2026-12-22; first written as the record Task alone.) The record Task has its own member key period:N/do-not-pay, the cycle's due Task type and the period's due date, and is created closed with outcome Abandoned, cause Action, the system as closer, no reminders and no notice. It never counts as open work, so the miss sweep, the open-block count and reminders never see it. PAY_AUTO keeps its due Task; PAID_OTHER_CHANNEL behaves as today.</constraint>
+    <constraint source="created closed">It must never be observable as open: create it closed in one Dataverse write, or create and close in one transaction. Verify against the write path whether sprk_event accepts a closed status on create; do not guess. If neither is possible, stop and report. A retry finds the claim and changes nothing. The stored plan must round-trip the new field, and a plan stored before this change must still load.</constraint>
+    <constraint source="405a cascade">A refused RaiseRenewal refuses every period:N/ intent, so the record Task too (prove it with a test; keep the "/" in the member key).</constraint>
+    <constraint source="latest decision (D2)">The planner reads decisions only through IP's trusted facts (lastRecordedPeriod, lastPaidPeriod, openPeriodNumber), never a decision column. Tests: period 3 abandoned plans nothing; reversed (3 open again) plans 3 again; then paid plans 4; on hold plans 3.</constraint>
+    <constraint source="projection">The timeline projection agrees with the plan: nothing projected for OFF; no instruction item for MONITOR_ONLY; nothing after a do-not-renew period.</constraint>
+    <constraint source="purity">Spaarke.Rules stays pure (RulesPurityTests): no clock, no I/O, culture-invariant text.</constraint>
+    <constraint source="golden files">Add renewalScope ENGINE_MANAGED to existing facts files that evaluate a cycle; their expected plans must not otherwise change. Any other golden diff is a defect: stop and explain it.</constraint>
+    <constraint source="trust (K3, ruling 2b)">Engine Task rows count only when EngineTaskOrigin / EngineTaskRow.IsAppCreated and the intent-key binding pass. A period comes from the member key the intent key binds, never from the sprk_memberkey column alone. Never trust a payload or a person-writable column to decide anything. Fail closed.</constraint>
+    <constraint source="user text">User-facing text never says "Missed"; use "Date passed". Logs carry ids and codes only (ADR-015).</constraint>
+    <constraint source="bff-extensions">Placement: BFF (Dataverse write path, job infrastructure). Record the publish-size delta (measured by the coordinator) and `dotnet list package --vulnerable`. No new package. ADR-010: register only in RulesModule.IpIntegration.cs.</constraint>
+    <constraint source="verification">One heavy suite at a time (shared machine): -warnaserror builds; unit tests filtered to Services.Rules and Services.Ip; tests/unit/Spaarke.Rules.Tests; Rules seam and auth tests; full ArchTests; dotnet format whitespace --folder on the changed files. One seeded check per must-fire criterion group. Record results in the task notes.</constraint>
+    <constraint source="parallel work">Task 405b runs at the same time on another branch and owns ClosureService.cs, CompletionActionEnqueuer.cs, EngineTaskOrigin.cs, EngineEventWriter.cs, RaiseRenewalHandler.cs and EngineEventWriterCallerGuardTests.cs. Do not edit those files; if you must, stop and report.</constraint>
+    <constraint source="out of scope">Cancelling or creating Tasks when a decision changes, and the user-Abandon record Task (405e reuses this task's created-closed field); belowFromPeriod and the standing-decision cross-check (IP supplies no such fact yet: record as a follow-up); recalculation when scope changes (known limit).</constraint>
+    <constraint source="do-not-pay record needs confirmation (uac-r2 2026-12-22, review F1)">The closed record is created only when IP confirms the period STANDS Abandoned now, read at this delivery; not "this run wrote it". W3 asks W5 on Written, Updated and AlreadyWritten. Confirmed means W5's own record is intact and the period still stands Abandoned under it; a reversed abandonment is not confirmed. It comes from W5's verified record and the period's state, never from the instruction. Three answers stay apart: confirmed, not confirmed, unavailable (retries as today, creates neither side). A period W3 refuses still refuses all its Tasks (405a).</constraint>
+    <constraint source="alternatives (uac-r2)">A DO_NOT_RENEW plan carries two alternatives for the period, marked as such with distinct intent keys: the closed record, and the period's ordinary open due and grace Tasks. The open side wins across deliveries. Nothing created yet: confirmed gives the record, not confirmed (or the RaiseRenewal intent held because the switch is off) gives the open Tasks. Any open-side Task exists: finish the open side, never the record. Only the record exists: confirmed adds nothing; not confirmed creates the open Tasks and the record stays as history. "Exists" means a claim or row verified as the engine's own (405a rules). An open Task left after a confirmed abandonment is 405g's to close.</constraint>
+    <constraint source="conditions (uac-r2)">(1) The executor refuses a plan whose do-not-pay record has no open alternative. (2) The new field on IpRenewalWriteResult is required, with no default at the call site; IP's side is its own commit. (3) Preview and commit show both possibilities. (4) The outcome is logged and counted by reason: not confirmed, or held by the switch; ids and codes only. (5) Switch off then on: when the held intent is later released and W5 confirms, the open Tasks stay and no record is added.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">Read the background documents, CyclePlanner, CycleScheduleEvaluator, ProjectionRun, EngineEventCreator and CreateTaskHandler.</step>
+    <step order="2">Planner and evaluator changes with unit tests and golden cases; commit.</step>
+    <step order="3">The created-closed Task through the executor with tests; commit.</step>
+    <step order="4">Verification; notes/task-405c-planner-scope.md with results, golden diffs and known limits.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Negative: an OFF right gets no intent, so no W3 call and no Task, and one informational diagnostic.</criterion>
+    <criterion testable="true">MONITOR_ONLY gives RaiseRenewal, /due and /grace and no /instruction, whatever the standing instruction says.</criterion>
+    <criterion testable="true">A missing renewalScope plans nothing and reports the missing fact.</criterion>
+    <criterion testable="true">DO_NOT_RENEW for the period gives RaiseRenewal, exactly one closed record Task marked DoNotPayRecord, and the ordinary /due and /grace marked OpenTasks, with no /instruction; one execution creates one side at most; a period below fromPeriod is planned as today.</criterion>
+    <criterion testable="true">The record Task is stored closed, Abandoned, closed by the system; a second delivery creates nothing; the miss sweep and open-work queries do not return it.</criterion>
+    <criterion testable="true">A period the IP record refuses (W3, for example ip_renewal.after_abandon) creates neither side, and the run records the refusal. A period it takes without confirming the abandonment gets the open Tasks.</criterion>
+    <criterion testable="true">Abandon, reversal, payment and hold plan as the latest-decision constraint says.</criterion>
+    <criterion testable="true">The projection matches the plan for OFF, MONITOR_ONLY and DO_NOT_RENEW.</criterion>
+    <criterion testable="true">Every existing golden plan is unchanged; a plan stored without the new field still loads and executes.</criterion>
+    <criterion testable="true">Build 0/0 with -warnaserror; all listed suites green; CVE scan recorded.</criterion>
+    <criterion testable="true">Must-fire, each failing without the fix: the instruction changes before a retry of the stored plan (A); W5 refuses for good (B); the switch is off (C); every cell of the alternatives table; a crash between the due and grace Tasks followed by a confirmed redelivery; W5 unavailable creates neither side; AlreadyWritten with a reversed abandonment; a stored plan with a record and no alternative is refused.</criterion>
+    <criterion testable="true">The preview shows both alternatives, and the not-confirmed and held-by-switch outcomes are logged and counted by reason.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>sprk_event cannot be created closed or closed in the same transaction; or an existing golden plan changes: stop and report with the options.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CyclePlanner owns renewal planning; EngineEventCreator owns engine Task creation.</existing>
+    <extension>Yes: one planner branch, one plan kind, one optional intent field. No new service, interface or column.</extension>
+    <cost-of-doing-nothing>Provider-managed rights get instruction Tasks nobody should act on, and a do-not-renew period gets an open due Task that goes past its date against the client's instruction.</cost-of-doing-nothing>
+  </justification>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

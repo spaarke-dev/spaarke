@@ -379,7 +379,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
         InvariantRow row, Filed filed, MappingSourceRecord source, MappingPlan plan, IReferenceSnapshot refs, out MappingParent read)
     {
         read = MappingParent.Undetermined;
-        var copyable = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns);
+        var copyable = FilingParentMapping.PlanSource(source.Table, plan.Rules, plan.SourceColumns);
         if (copyable.Copyable is not { } columns)
         {
             return Undecided(null, $"whether the column '{copyable.UnknownColumn}' of {source.Table} is field-secured is not known", source);
@@ -480,6 +480,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             {
                 Table = _table,
                 Row = filed.Row,
+                SourceTable = source.Table,
                 Source = read.Row,
                 Rules = plan.Rules,
                 SourceColumns = plan.SourceColumns,
@@ -504,7 +505,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
         return result.FaultedTargets.Count > 0
             ? Undecided(result.FaultedTargets.Order(StringComparer.Ordinal).First(), "a field-mapping rule failed", source)
-            : WithoutWhatChangesTheRow(row, filed, source, result, target => NotTold(target, plan, read, operation, result.Misfits));
+            : WithoutWhatChangesTheRow(row, filed, source, result, target => NotTold(target, source.Table, plan, read, operation, result.Misfits));
     }
 
     /// <summary>The rule targets a load leaves alone on this row, each with its reason. What the source supplies is first, read from the
@@ -572,6 +573,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
     /// left out whatever the missing part says was told.</summary>
     private string? NotTold(
         MappedTargetOutcome target,
+        string sourceTable,
         MappingPlan plan,
         MappingParent read,
         MappedValueOperation operation,
@@ -592,7 +594,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             FieldMappingReason.ValueTooLong or FieldMappingReason.ValueOutOfRange or FieldMappingReason.OptionNotAccepted => true,
             _ => false,
         };
-        return dependsOnTheText && ColumnWithoutItsText(target.Column, plan, read) is { } unnamed
+        return dependsOnTheText && ColumnWithoutItsText(target.Column, sourceTable, plan, read) is { } unnamed
             ? $"the label or name of the column '{unnamed}', which a rule writes as text, was not loaded"
             : null;
     }
@@ -633,12 +635,13 @@ internal sealed class FieldMappingFromFilingParentJudgment
     }
 
     /// <summary>The source column that a rule onto <paramref name="target"/> writes as text and whose text was not read: a choice without
-    /// its label, or a lookup without its name. Null when there is none. Any rule onto the target counts, also one a later rule
+    /// its label, or a lookup without its name. Null when there is none. Any applied rule onto the target counts, also one a later rule
     /// overwrites.</summary>
-    private static string? ColumnWithoutItsText(string target, MappingPlan plan, MappingParent read)
+    private static string? ColumnWithoutItsText(string target, string sourceTable, MappingPlan plan, MappingParent read)
     {
-        var copied = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns).Copyable ?? [];
-        return plan.Rules
+        var planned = FilingParentMapping.PlanSource(sourceTable, plan.Rules, plan.SourceColumns);
+        var copied = planned.Copyable ?? [];
+        return planned.AppliedRules
             .Where(rule => string.Equals(rule.TargetField, target, StringComparison.OrdinalIgnoreCase) && WritesText(rule))
             .SelectMany(rule => CreateTimeFieldMapping.CollectSourceColumns([rule]))
             .Where(column => copied.Contains(column, StringComparer.OrdinalIgnoreCase))

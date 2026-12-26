@@ -30,6 +30,9 @@
       "@spaarke/ui-components/utils/result": ["../Spaarke.UI.Components/src/utils/result.ts"],
       "@spaarke/compose-components": ["./test/__mocks__/spaarke-compose-components.tsx"],
       "@spaarke/ai-widgets": ["./test/__mocks__/spaarke-ai-widgets.tsx"],
+      // ip-module task 041: `ip.registration.ts` (like `matters.registration.ts`) imports the entity-view widget by its deep path.
+      // Narrow subpath onto the same ai-widgets stand-in (no wildcard).
+      "@spaarke/ai-widgets/widgets/workspace/DataverseEntityViewWidget": ["./test/__mocks__/spaarke-ai-widgets.tsx"],
       // Task 081 round 6 (R5-3): the Daily Briefing Code Page's handler
       // (solutions/DailyBriefing/src/browsePlaybooks.ts) imports this package by
       // name. In a package-only install (CI) nothing links it, so resolve the

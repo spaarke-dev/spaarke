@@ -157,6 +157,10 @@
     "fromPeriod": 5,
     "serviceStartDate": "2025-01-01"
   },
+  "renewalScope": {
+    "code": "ENGINE_MANAGED",
+    "source": "DEFAULT"
+  },
   "renewal": {
     "lastRecordedPeriod": 6,
     "lastPaidPeriod": 6,

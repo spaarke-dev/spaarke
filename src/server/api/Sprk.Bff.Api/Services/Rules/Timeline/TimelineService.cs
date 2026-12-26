@@ -162,7 +162,7 @@ public sealed class TimelineService
 
     /// <summary>
     /// Step one: each right's facts, as the caller. A right that is not found (absent, or not readable by the caller) is left out with no count and no
-    /// log of which; a source that cannot be read by this build refuses the whole call.
+    /// log of which; a source that cannot be read by this build, and a family that cannot be read now, refuse the whole call.
     /// </summary>
     private async Task<(IReadOnlyList<ResolvedRight>? Value, TimelineRefusal? Refusal)> ResolveAsync(
         IReadOnlyList<Guid> rights, Guid? familyId, ClaimsPrincipal user, Instant now, CancellationToken ct)
@@ -184,6 +184,11 @@ public sealed class TimelineService
             catch (FactContractVersionException)
             {
                 return (null, new TimelineRefusal(StatusCodes.Status503ServiceUnavailable, TimelineCodes.FactsContractVersion, "The fact source cannot be read by this build."));
+            }
+            catch (IpFamilyUnreadException)
+            {
+                // Only for a caller who may read the right and its family; for anyone else the right is not found, and left out.
+                return (null, new TimelineRefusal(StatusCodes.Status503ServiceUnavailable, TimelineCodes.FamilyUnreadable, "A right's family cannot be read now. Try again."));
             }
 
             if (facts.Snapshot is { } snapshot)

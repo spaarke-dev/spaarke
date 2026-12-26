@@ -110,6 +110,12 @@ export * from './InvoiceSubmission';
 // CreateReportCardWizard - Create New Report Card wizard (IDataService abstraction, task 040)
 export * from './CreateReportCardWizard';
 
+// CreateIpRightWizard - Create IP Right wizard (BFF lookups + BFF create; spaarke-ip-module-r1 task 042)
+export * from './CreateIpRightWizard';
+
+// IpRightActions - the "Right actions" dialog of an IP right (stage, base dates, key fields through their typed BFF routes)
+export * from './IpRightActions';
+
 // CreateTodoWizard - Extracted todo creation wizard (IDataService, todoflag=true)
 export * from './CreateTodoWizard';
 

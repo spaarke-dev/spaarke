@@ -414,6 +414,12 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
     internal Sprk.Bff.Api.Tests.TestInfrastructure.TeamPrivilegeCheckerDouble OwnerPrivileges { get; set; } = new();
 
     /// <summary>
+    /// #4398 (uac-r2 pass 1): the child pass's logger, when a test supplies one (a capturing logger whose intercept throws stands
+    /// in for a fault inside the pass). Read when the request scope builds the reconciler; reset per test.
+    /// </summary>
+    internal Microsoft.Extensions.Logging.ILogger<SecureChildReconciler>? ReconcilerLogger { get; set; }
+
+    /// <summary>
     /// One recorded POA operation. <c>AccessRightsCsv</c> is null for a revoke. <c>Sequence</c> shares
     /// <see cref="RecordedUpdate"/>'s counter, so a test can order a share against an owner PATCH (task 133).
     /// </summary>
@@ -948,6 +954,7 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
         Logs.Clear();
         ChildWorld = SecureChildShareWorld.WithoutSecureBusinessUnit();
         OwnerPrivileges = new();
+        ReconcilerLogger = null;
         _childWorldMirrorsRoots = false;
     }
 
@@ -999,7 +1006,8 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
                 // Batch-4 integration, 148 × 132: the child owner-change eviction, through the host's hook as in production.
                 accessCacheInvalidator: sp.GetService<Sprk.Bff.Api.Services.Ai.Membership.IMembershipCacheInvalidator>(),
                 // UAC task 099b review round 2: read when the request scope builds the reconciler, after the test set it.
-                ownerPrivileges: OwnerPrivileges));
+                ownerPrivileges: OwnerPrivileges,
+                logger: ReconcilerLogger));
 
             // Round 26 item 3 (batch-4 integration): the Make Secure file relocator — the test's, when it supplies one.
             services.RemoveAll<Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator>();

@@ -513,6 +513,22 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
         explain.StructuredContent!.Value.GetProperty("sources").GetArrayLength().Should().Be(ExplainDeadlineTool.MaxSources);
     }
 
+    [Fact(DisplayName = "405c: each side of a do-not-renew period says on its own line that it is one of two possibilities; no other item does")]
+    public void Compute_EachAlternative_SaysItIsOneOfTwo()
+    {
+        InteractiveIntentView View(string member, string? alternative) =>
+            new("intent-" + member, "CreateTask", "Auto", "US-PAT-MAINT-FEE", 1, "PAT.MAINT.FEE", member, "text", "2026-12-14", null, alternative);
+        var preview = PreviewWith() with { Intents = [View("period:1/do-not-pay", "DoNotPayRecord"), View("period:1/due", "OpenTasks"), View("period:2/due", null)] };
+
+        var result = ComputeDeadlinesTool.ResultOf(ActionId, _rightId, preview);
+
+        var lines = result.Content.OfType<TextContentBlock>().Single().Text.Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
+        lines.Should().HaveCount(3);
+        lines[0].Should().EndWith(", one of two possibilities for this period (one execution creates at most one; a later one may create the other)");
+        lines[1].Should().EndWith(", one of two possibilities for this period (one execution creates at most one; a later one may create the other)");
+        lines[2].Should().Be("- CreateTask, PAT.MAINT.FEE, due 2026-12-14, rule US-PAT-MAINT-FEE v1, gate Auto");
+    }
+
     private static InteractivePreviewResponse PreviewWith(params InteractiveDiagnosticView[] reasons) =>
         new("sha256:" + new string('b', 64), AsOf, "release-1", "1.0.0", [], [InteractiveDiagnosticView.CallerScopedFacts, .. reasons]);
 

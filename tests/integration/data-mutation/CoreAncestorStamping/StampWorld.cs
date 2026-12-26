@@ -105,6 +105,8 @@ internal sealed class StampWorld
             "sprk_regardingrecordtype",
             "sprk_matter", "sprk_project", "sprk_workassignment",
         ],
+        // spaarke-ip-module-r1: an IP right, stamped with the family it belongs to (solution source sprk_IPRight).
+        ["sprk_ipright"] = ["sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"],
     };
 
     /// <summary>This world's columns per table: <see cref="Columns"/>, less any <see cref="WithoutColumn"/> dropped.</summary>

@@ -887,6 +887,7 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
             "sprk_relatedproject", "sprk_relatedmatter", "sprk_relatedworkassignment",
             "sprk_canonicaldocument", "sprk_invoice", "sprk_parentdocument", "sprk_relatedagreement",
             "sprk_relatedcommunication", "sprk_relatedevent", "sprk_relatedinvoice", "sprk_relatedtodo",
+            "sprk_relatedipfamily", "sprk_relatedipright", // task 030 (uac-r2 C1): live parents; a family withholds the row
         });
     }
 

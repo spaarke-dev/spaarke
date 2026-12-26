@@ -2071,9 +2071,15 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
     /// </summary>
     public Moq.Mock<Spaarke.Dataverse.IEventDataverseService> Events { get; } = new();
 
+    /// <summary>rules-engine task 405b: the event PATCH's renewal-task check. Every event is a person's own unless a test names it.</summary>
+    public Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads RenewalStamps { get; } = new();
+
+    private readonly Moq.Mock<Spaarke.Dataverse.IGenericEntityService> _entities = new();
+
     /// <summary>Clears per-test state. The fixture is class-scoped, so tests must not leak into each other.</summary>
     public void Reset()
     {
+        RenewalStamps.Reset();
         Events.Invocations.Clear();
         Data.Reset();
         ContactAccess.Reset();
@@ -2105,6 +2111,11 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             // #3933: the completion's event log (the External event PATCH's side effect on a move to Completed).
             services.RemoveAll<Spaarke.Dataverse.IEventDataverseService>();
             services.AddSingleton(_ => Events.Object);
+            // rules-engine task 405b: the completion's renewal-task check reads the event's stamps app-only.
+            RenewalStamps.On(_entities);
+            services.AddSingleton(RenewalStamps.Renewals);
+            services.RemoveAll<Spaarke.Dataverse.IGenericEntityService>();
+            services.AddSingleton(_ => _entities.Object);
         });
     }
 

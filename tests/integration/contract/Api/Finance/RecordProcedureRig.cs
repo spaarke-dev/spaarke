@@ -497,6 +497,9 @@ internal sealed class RecordProcedureRig
         private readonly List<(string Privilege, bool HasToken)> _privilegeCalls = new();
         private int _inFlight;
         private int _maxInFlight;
+        private int _held;
+        private int _holdUntil;
+        private TaskCompletionSource? _release;
 
         /// <summary>Task 084g: every privilege asked, in the order the questions started, with whether the caller's token came with it.</summary>
         public IReadOnlyList<(string Privilege, bool HasToken)> PrivilegeCalls
@@ -510,8 +513,16 @@ internal sealed class RecordProcedureRig
             }
         }
 
-        /// <summary>084g fix round 1: when set, each privilege answer takes this long, so overlapping questions can be seen.</summary>
-        public TimeSpan? PrivilegeDelay { get; set; }
+        /// <summary>
+        /// 084g fix round 1 (#4647): holds every privilege answer until <paramref name="questions"/> questions are in flight together, then
+        /// answers them all. Questions asked one after another never meet: the first is let go by the hang guard, and
+        /// <see cref="MaxPrivilegeQuestionsInFlight"/> stays below <paramref name="questions"/>.
+        /// </summary>
+        public void HoldPrivilegeAnswersUntil(int questions)
+        {
+            _holdUntil = questions;
+            _release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         /// <summary>084g fix round 1: the most privilege questions that were in flight at the same moment.</summary>
         public int MaxPrivilegeQuestionsInFlight => Volatile.Read(ref _maxInFlight);
@@ -531,9 +542,21 @@ internal sealed class RecordProcedureRig
 
             try
             {
-                if (PrivilegeDelay is { } delay)
+                if (_release is { } release)
                 {
-                    await Task.Delay(delay, ct);
+                    if (Interlocked.Increment(ref _held) >= _holdUntil)
+                    {
+                        release.TrySetResult();
+                    }
+
+                    try
+                    {
+                        await release.Task.WaitAsync(TimeSpan.FromMinutes(2), ct); // hang guard only
+                    }
+                    catch (TimeoutException)
+                    {
+                        release.TrySetResult(); // the questions never met: let the rest through, so the count (not a hang) reports it
+                    }
                 }
 
                 if (PrivilegeThrows is not null)

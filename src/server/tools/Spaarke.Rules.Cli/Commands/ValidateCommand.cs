@@ -1,3 +1,4 @@
+using Spaarke.Rules.Model;
 using Spaarke.Rules.Validation;
 
 namespace Spaarke.Rules.Cli.Commands;
@@ -5,8 +6,8 @@ namespace Spaarke.Rules.Cli.Commands;
 /// <summary>
 /// <c>validate [content-folder] [--stage load|publish] [--updatable-field path]...</c>: loads the whole content tree and runs the
 /// validator over it as one release (task 105 hand-off): the typed loaders for catalogs, parameter sets, signal maps and calendars,
-/// the rule validator over every rule file against that reference data, and the cross-file checks
-/// (<see cref="ContentReleaseValidator.CheckCatalog"/> and <see cref="ContentReleaseValidator.CheckSignalMaps"/>, once per release).
+/// then <see cref="ContentReleaseValidator.CheckRelease"/>: the rule validator over every rule file against that reference data, and the
+/// cross-file checks once per release. The release import asks the same method (task 405t).
 /// The default stage is <c>publish</c>: a rule whose reference data was not supplied is an error, so the gate cannot pass by
 /// forgetting the catalog. The core has no JSON Schema engine (owner question Q-105-1, ADR-029), so the schemas are checked by
 /// Ajv in CI (task 202; README "Validating"), not here. Exit 0 clean (warnings allowed), 1 errors, 2 usage.
@@ -55,27 +56,15 @@ internal static class ValidateCommand
     /// <param name="updatableFields">The allow-list of fields an UpdateField outcome may write (open item U-05); empty means none supplied.</param>
     public static List<CliFinding> Check(ContentTree tree, RuleValidationStage stage, IReadOnlyList<string> updatableFields)
     {
-        var findings = new List<CliFinding>();
-        foreach (var rule in tree.Rules)
+        var context = new RuleValidationContext
         {
-            var context = new RuleValidationContext
-            {
-                Stage = stage,
-                Catalog = tree.Catalog,
-                Parameters = tree.Parameters,
-                Calendars = tree.Calendars,
-                UpdatableFields = updatableFields.Count == 0 ? null : updatableFields,
-                Source = rule.Source,
-            };
-            findings.AddRange(RuleValidator.Validate(rule.Json, context).Diagnostics.Select(CliFinding.From));
-        }
-
-        if (tree.Catalog is not null)
-        {
-            findings.AddRange(ContentReleaseValidator.CheckCatalog(tree.Catalog, "catalog").Diagnostics.Select(CliFinding.From));
-            findings.AddRange(ContentReleaseValidator.CheckSignalMaps(tree.Catalog, tree.SignalMaps).Diagnostics.Select(CliFinding.From));
-        }
-
-        return findings;
+            Stage = stage,
+            Catalog = tree.Catalog,
+            Parameters = tree.Parameters,
+            Calendars = tree.Calendars,
+            UpdatableFields = updatableFields.Count == 0 ? null : updatableFields,
+        };
+        return ContentReleaseValidator.CheckRelease(tree.Rules.Select(rule => new CatalogSource(rule.Source, rule.Json)), context, tree.SignalMaps)
+            .Diagnostics.Select(CliFinding.From).ToList();
     }
 }

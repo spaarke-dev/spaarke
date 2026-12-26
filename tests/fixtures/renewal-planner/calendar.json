@@ -1,0 +1,357 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "USPTO",
+  "office": "US",
+  "kind": "office",
+  "timeZone": "America/New_York",
+  "calendarVersion": "2026.1",
+  "description": "Fixed input of RenewalPlannerPairTests. Not the production calendar: see the README beside this file.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2026-01-01",
+    "to": "2030-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "sources": [
+    {
+      "id": "USC5-6103",
+      "title": "5 U.S.C. 6103 - Holidays",
+      "url": "https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section6103&num=0&edition=prelim"
+    }
+  ],
+  "closedDays": [
+    {
+      "date": "2026-01-01",
+      "label": "New Year's Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-01-19",
+      "label": "Birthday of Martin Luther King, Jr. [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-02-16",
+      "label": "Washington's Birthday [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-05-25",
+      "label": "Memorial Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-06-19",
+      "label": "Juneteenth National Independence Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-07-03",
+      "label": "Independence Day observed (2026-07-04 is a Saturday) [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-09-07",
+      "label": "Labor Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-10-12",
+      "label": "Columbus Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-11-11",
+      "label": "Veterans Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-11-26",
+      "label": "Thanksgiving Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-12-25",
+      "label": "Christmas Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-01-01",
+      "label": "New Year's Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-01-18",
+      "label": "Birthday of Martin Luther King, Jr. [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-02-15",
+      "label": "Washington's Birthday [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-05-31",
+      "label": "Memorial Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-06-18",
+      "label": "Juneteenth National Independence Day observed (2027-06-19 is a Saturday) [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-07-05",
+      "label": "Independence Day observed (2027-07-04 is a Sunday) [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-09-06",
+      "label": "Labor Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-10-11",
+      "label": "Columbus Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-11-11",
+      "label": "Veterans Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-11-25",
+      "label": "Thanksgiving Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-12-24",
+      "label": "Christmas Day observed (2027-12-25 is a Saturday) [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-12-31",
+      "label": "New Year's Day observed (2028-01-01 is a Saturday) [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-01-17",
+      "label": "Birthday of Martin Luther King, Jr. [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-02-21",
+      "label": "Washington's Birthday [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-05-29",
+      "label": "Memorial Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-06-19",
+      "label": "Juneteenth National Independence Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-07-04",
+      "label": "Independence Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-09-04",
+      "label": "Labor Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-10-09",
+      "label": "Columbus Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-11-10",
+      "label": "Veterans Day observed (2028-11-11 is a Saturday) [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-11-23",
+      "label": "Thanksgiving Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2028-12-25",
+      "label": "Christmas Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-01-01",
+      "label": "New Year's Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-01-15",
+      "label": "Birthday of Martin Luther King, Jr. [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-02-19",
+      "label": "Washington's Birthday [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-05-28",
+      "label": "Memorial Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-06-19",
+      "label": "Juneteenth National Independence Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-07-04",
+      "label": "Independence Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-09-03",
+      "label": "Labor Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-10-08",
+      "label": "Columbus Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-11-12",
+      "label": "Veterans Day observed (2029-11-11 is a Sunday) [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-11-22",
+      "label": "Thanksgiving Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2029-12-25",
+      "label": "Christmas Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-01-01",
+      "label": "New Year's Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-01-21",
+      "label": "Birthday of Martin Luther King, Jr. [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-02-18",
+      "label": "Washington's Birthday [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-05-27",
+      "label": "Memorial Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-06-19",
+      "label": "Juneteenth National Independence Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-07-04",
+      "label": "Independence Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-09-02",
+      "label": "Labor Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-10-14",
+      "label": "Columbus Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-11-11",
+      "label": "Veterans Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-11-28",
+      "label": "Thanksgiving Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2030-12-25",
+      "label": "Christmas Day [K]",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    }
+  ]
+}

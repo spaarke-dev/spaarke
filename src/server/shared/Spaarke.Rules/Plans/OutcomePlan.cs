@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using NodaTime;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Model;
@@ -19,7 +20,7 @@ public sealed record PlanSource
 /// <remarks>
 /// <see cref="MissingFact"/>, <see cref="HitPolicyConflict"/>, <see cref="OutsideCalendarCoverage"/>, <see cref="ContentDefect"/>,
 /// <see cref="ReinstatementNotTrusted"/> and <see cref="ReinstatementDesignItems"/> mean "could
-/// not plan, review this": a host shows them for review. Every other kind means "decided, nothing is planned" and is informational: a host
+/// not plan, review this": a host shows them for review. One <see cref="ContentDefect"/> stands beside a planned period: see there. Every other kind means "decided, nothing is planned" and is informational: a host
 /// must not treat it as a review item or as blocking (review R4c-7, tasks 405c and 405k).
 /// </remarks>
 public enum PlanDiagnosticKind
@@ -39,7 +40,9 @@ public enum PlanDiagnosticKind
     /// <summary>
     /// The rule content cannot be evaluated as written (an unknown calendar or parameter, a fiction with no entry for the date, an
     /// operator or anchor not evaluated in R1, two versions in force on one date). A content defect, reported, never a crash (task 104
-    /// hand-off); no intent.
+    /// hand-off); no intent. Also a fact that is not what the rule reads. One case is planned all the same (task 405f): the standing instruction of
+    /// a renewal period holds a code the engine does not know. The period is planned as for ASK, and the diagnostic, with the member key of the
+    /// period's <c>RaiseRenewal</c> intent, asks for the code to be corrected. So read "nothing was planned" from the intents, never from this kind.
     /// </summary>
     ContentDefect,
 
@@ -79,7 +82,7 @@ public enum PlanDiagnosticKind
     /// <summary>
     /// Informational, not for review and not blocking: the Action triggers a CycleSchedule rule that does not apply to the right (its scope, a
     /// test, or no version in force), and no other CycleSchedule rule it triggers applies either (task 405k). Carries the rule. Not reported
-    /// while another one applies: that rule's result is the answer.
+    /// while another one applies: that rule's result is the answer. <see cref="Evaluation.Cycles.ExpectedRenewal"/> answers per slot.
     /// </summary>
     RuleNotMatched,
 
@@ -131,6 +134,38 @@ public sealed record PlanDiagnostic
 }
 
 /// <summary>
+/// A renewal period of a reinstated right that a rule passed over, because its last payable day was before the day the plan judges by, or that lies before
+/// the open period and nobody can say so (<see cref="LastPayableDay"/> is null) (task 405d). A class: no culture-sensitive PrintMembers.
+/// </summary>
+/// <remarks><b>The day the plan judges by</b> is the day of the reinstatement; with no open period and nothing of the right recorded above the limit it is the
+/// plan's as-of date when that is later. So a period passed over could not be paid any more on that day, which need not mean that it had passed when the right was
+/// reinstated. Two rules of one slot can each name the same period: the caller counts a period of a slot once.</remarks>
+public sealed class RenewalPeriodPassedOver
+{
+    /// <summary>The rule that passed it over.</summary>
+    public required string RuleKey { get; init; }
+
+    /// <summary>The period's first term.</summary>
+    public required int Period { get; init; }
+
+    /// <summary>The last term it covers; the first one for a period of one term.</summary>
+    public required int ThroughPeriod { get; init; }
+
+    /// <summary>
+    /// The last day it could be paid: its grace end, or its due date without grace, rolled unless <see cref="NotRolled"/>. Before the day the plan judges by.
+    /// Null when it cannot be worked out, only beside an open period that is planned again: a reader must then not say that the period had passed, nor that it
+    /// could still be paid; a person has to look.
+    /// </summary>
+    public required LocalDate? LastPayableDay { get; init; }
+
+    /// <summary>
+    /// True when the calendar does not cover <see cref="LastPayableDay"/>, so that it is the computed day and closed days may have moved the real one. It was
+    /// before the day the plan judges by all the same. A sentence for a person must not give this day as the exact last day the fee could be paid.
+    /// </summary>
+    public bool NotRolled { get; init; }
+}
+
+/// <summary>
 /// The evaluator's output (FR-03): the intents a rule run decided, in declared order, with the derivation of each, and the reasons
 /// it decided nothing where it could not. A pure value: identical inputs give a byte-identical canonical JSON (<see cref="PlanJson"/>).
 /// </summary>
@@ -171,6 +206,13 @@ public sealed record OutcomePlan
     /// inputs give the same list.
     /// </summary>
     public required IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; }
+
+    /// <summary>
+    /// The renewal periods of a reinstated right that its rules passed over, in evaluation order (task 405d); empty in every other plan. An answer of the
+    /// evaluation beside the plan, for its caller only: it is not in the plan's JSON, so a plan that was stored and read again has none.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<RenewalPeriodPassedOver> PassedOver { get; init; } = [];
 
     /// <summary>
     /// Checks the invariants a plan must keep, so a plan that is written or read is one the executor can claim: every intent id is

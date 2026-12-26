@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
@@ -337,9 +338,253 @@ public sealed record RecordProcedureDecisionRecordRequest(
     Guid? DeciderContactId = null,
     DateTimeOffset? DecidedOn = null);
 
+/// <summary>
+/// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
+/// and the row version the close was decided on (read by the server in the same request, never a client value). Its prefix
+/// (<c>ip-close-dr-</c>) differs from every other key's. The record's primary id is <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.
+/// </summary>
+public static class IpCloseDecisionKey
+{
+    /// <summary>The key as the log carries it: <c>ip-close-dr-sprk_ipright-{rightId}-{rowVersion}</c>.</summary>
+    public static string Of(Guid rightId, string rowVersion) =>
+        $"ip-close-dr-sprk_ipright-{rightId.ToString("D", CultureInfo.InvariantCulture)}-{rowVersion}";
+
+    /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid rightId, string rowVersion) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(rightId, rowVersion))).AsSpan(0, 16));
+}
+
+/// <summary>
+/// spaarke-ip-module-r1 task 023 criterion 4: ONE non-routine close of an IP right, for
+/// <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/>. Codes and ids only (ADR-015).
+/// </summary>
+/// <param name="RightId">The IP right closed: the record's subject.</param>
+/// <param name="RowVersion">The right's row version the server read for this change; with the right, the key (<see cref="IpCloseDecisionKey"/>).</param>
+/// <param name="ClosedReasonId">The closed reason row.</param>
+/// <param name="ClosedReasonCode">Its code; only a non-routine code the catalog maps has an action.</param>
+/// <param name="StageId">The closing stage row.</param>
+/// <param name="StageCode">Its code.</param>
+/// <param name="ConfirmedByUserId">The acting person, resolved server-side from the caller (<c>systemuserid</c>); never from the body.</param>
+/// <param name="DeciderContactId">The person's linked internal contact (D-129), written to <c>sprk_assignedtointernal</c>.</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+public sealed record IpCloseDecisionRecordRequest(
+    Guid RightId,
+    string RowVersion,
+    Guid ClosedReasonId,
+    string ClosedReasonCode,
+    Guid StageId,
+    string StageCode,
+    Guid ConfirmedByUserId,
+    Guid? DeciderContactId = null,
+    DateTimeOffset? DecidedOn = null);
+
+/// <summary>A non-routine IP close's Decision Record as built (not created): its derived id, the create's entity, its class, and the
+/// Secure Record Owners team when the owner answer is secure (read back after the commit).</summary>
+/// <remarks>uac-r2 review item 1 (task 023 criterion 4): a class with a PRIVATE constructor, not a positional record, so nothing but
+/// <see cref="Of"/> (called only by <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/>, pinned by <c>IpCloseWriterCallSiteGuardTests</c>)
+/// makes one, and no <c>with</c> expression copies one with another entity. <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> still checks
+/// the create's table and id (the entity itself is mutable).</remarks>
+public sealed class IpCloseDecisionRecord
+{
+    private IpCloseDecisionRecord(Guid recordId, Entity create, RecordedDecisionClass recordClass, Guid? secureOwnerTeamId)
+    {
+        RecordId = recordId;
+        Create = create;
+        RecordClass = recordClass;
+        SecureOwnerTeamId = secureOwnerTeamId;
+    }
+
+    /// <summary>The record's derived primary id (<see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of <see cref="IpCloseDecisionKey"/>).</summary>
+    public Guid RecordId { get; }
+
+    /// <summary>The create's entity (<c>sprk_decisionrecord</c>, <see cref="RecordId"/>).</summary>
+    public Entity Create { get; }
+
+    /// <summary>The record's class.</summary>
+    public RecordedDecisionClass RecordClass { get; }
+
+    /// <summary>The Secure Record Owners team when the owner answer is secure; null otherwise.</summary>
+    public Guid? SecureOwnerTeamId { get; }
+
+    /// <summary>The one factory: called only by <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/> (IL-pinned).</summary>
+    internal static IpCloseDecisionRecord Of(Guid recordId, Entity create, RecordedDecisionClass recordClass, Guid? secureOwnerTeamId) =>
+        new(recordId, create, recordClass, secureOwnerTeamId);
+}
+
+/// <summary>
+/// spaarke-ip-module-r1 task 064 slice R1a: the ONE key of a reinstatement's Decision Record, deterministic from the right and the row version the
+/// caller saw. That version is the right's own when the first request runs (a different one is refused before anything is written), so a repeat of
+/// the same request finds the record from the version it sends, although the first request moved the right's version. A later reinstatement of the
+/// same right reads another version, so it has a record of its own. The prefix (<c>ip-reinstate-dr-</c>) differs from every other key's.
+/// </summary>
+internal static class IpReinstateDecisionKey
+{
+    /// <summary>The key as text: <c>ip-reinstate-dr-sprk_ipright-{rightId}-{rowVersion}</c>.</summary>
+    public static string Of(Guid rightId, string rowVersion) =>
+        $"ip-reinstate-dr-sprk_ipright-{rightId.ToString("D", CultureInfo.InvariantCulture)}-{rowVersion}";
+
+    /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid rightId, string rowVersion) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(rightId, rowVersion))).AsSpan(0, 16));
+
+    /// <summary>The Decision Record's primary id: THE one derivation, for the write, the repeat and the trust check.</summary>
+    public static Guid RecordIdOf(Guid rightId, string rowVersion) => DecisionRecordWriter.DecisionRecordIdOf(IdOf(rightId, rowVersion));
+}
+
+/// <summary>A reinstatement's Decision Record as built (not created). As <see cref="IpCloseDecisionRecord"/>: a private constructor and one factory,
+/// called only by <see cref="DecisionRecordWriter.BuildIpReinstateDecisionAsync"/> (IL-pinned). A type of its own, so a close's record can never be
+/// committed as a reinstatement, nor the reverse.</summary>
+internal sealed class IpReinstateDecisionRecord
+{
+    private IpReinstateDecisionRecord(Guid recordId, Entity create, Guid? secureOwnerTeamId) =>
+        (RecordId, Create, SecureOwnerTeamId) = (recordId, create, secureOwnerTeamId);
+
+    /// <summary>The record's derived primary id (<see cref="IpReinstateDecisionKey.RecordIdOf"/>).</summary>
+    internal Guid RecordId { get; }
+
+    /// <summary>The create's entity (<c>sprk_decisionrecord</c>, <see cref="RecordId"/>).</summary>
+    internal Entity Create { get; }
+
+    /// <summary>The Secure Record Owners team when the owner answer is secure; null otherwise.</summary>
+    internal Guid? SecureOwnerTeamId { get; }
+
+    /// <summary>The one factory: called only by <see cref="DecisionRecordWriter.BuildIpReinstateDecisionAsync"/> (IL-pinned).</summary>
+    internal static IpReinstateDecisionRecord Of(Guid recordId, Entity create, Guid? secureOwnerTeamId) => new(recordId, create, secureOwnerTeamId);
+}
+
+/// <summary>
+/// spaarke-ip-module-r1 task 037a (owner 2026-12-11), changed in task 037b slice b3b (uac-r2): the ONE idempotency key of a family wizard run's
+/// Decision Record, deterministic from the run id AND the run's final status (Completed or Failed). Records are append-only, so a run that is
+/// written Failed and later re-driven to Completed holds two records, one under each status's key; a retry of either finds its own record.
+/// Its prefix (<c>ip-family-wizard-dr-</c>) differs from every other key's. The record's primary id is
+/// <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.
+/// </summary>
+internal static class IpFamilyWizardDecisionKey
+{
+    /// <summary>The key as text: <c>ip-family-wizard-dr-{runId}-{completed|failed}</c>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="finalStatus"/> is not Completed or Failed: no other status has a record.</exception>
+    public static string Of(Guid runId, Ip.IpWizardRunStatus finalStatus) =>
+        $"ip-family-wizard-dr-{runId.ToString("D", CultureInfo.InvariantCulture)}-{StatusText(finalStatus)}";
+
+    /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="finalStatus"/> is not Completed or Failed.</exception>
+    public static Guid IdOf(Guid runId, Ip.IpWizardRunStatus finalStatus) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(runId, finalStatus))).AsSpan(0, 16));
+
+    /// <summary>The final status as the key, the hash and the record's facts spell it: <c>completed</c> or <c>failed</c>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="finalStatus"/> is not Completed or Failed.</exception>
+    public static string StatusText(Ip.IpWizardRunStatus finalStatus) => finalStatus switch
+    {
+        Ip.IpWizardRunStatus.Completed => "completed",
+        Ip.IpWizardRunStatus.Failed => "failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(finalStatus), finalStatus, "Only a Completed or Failed run has a Decision Record."),
+    };
+}
+
+/// <summary>Task 037a: one member of a family wizard run that was refused, by its position in the run, its member key when it has one (parent,
+/// purpose and office: <c>IpFamilyWizardService</c>), and the refusal code. Codes and ids only (ADR-015).</summary>
+/// <param name="Index">The member's position in the run's request (0-based).</param>
+/// <param name="MemberKey">The wizard member key; null for a member refused before it had one (an unknown office, say).</param>
+/// <param name="Code">The refusal code (<c>IpRefusalCodes</c>).</param>
+public sealed record IpFamilyWizardRefusedMember(int Index, string? MemberKey, string Code);
+
+/// <summary>
+/// spaarke-ip-module-r1 task 037a (owner 2026-12-11, decision 1), changed in task 037b slice b3b (uac-r2): ONE family wizard run that reached a
+/// final status, for <see cref="DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync"/>. Its one builder is the shared recorder
+/// (<c>IpWizardDecisionRecorder</c>, for the run-completion job and the commit's Failed record), from a run row read as the application. It has NO Signal, NO policy version
+/// and NO privilege flag: the record's parents are exactly the family. Codes, counts and ids only (ADR-015): never a title, a name or a number.
+/// Internal, like the writer entry, because it carries the run's internal status type.
+/// </summary>
+/// <param name="RunId">The wizard run id; with <paramref name="FinalStatus"/>, the record's idempotency key (<see cref="IpFamilyWizardDecisionKey"/>).</param>
+/// <param name="FamilyId">The family the run created members of: the record's subject and core.</param>
+/// <param name="BasisRightId">The basis right the members were derived from.</param>
+/// <param name="WizardAction">The wizard action code (<c>IpWizardActionMap</c>: <c>paris-filing</c>, <c>pct-national-phase</c>, ...).</param>
+/// <param name="ConfirmedByUserId">The decider: the person who started the run (the run row's requester, A), resolved by the server; never from a
+/// body, never the completer. Written to <c>sprk_confirmedby</c> and, as the requester, to <c>sprk_createdbyperson</c>.</param>
+/// <param name="CreatedRightIds">The rights the run created (the step's written rows), from the run row's members.</param>
+/// <param name="RefusedMembers">The members the run refused, from the run row's members.</param>
+/// <param name="FinalStatus">The run's final status: Completed or Failed only; any other status is refused.</param>
+/// <param name="CompletedByUserId">The person who completed the run when that is not the decider (the Completed run row's completer, B);
+/// <c>null</c> when the starter completed it. Recorded apart from the decider, in the facts, as the person who "completed the run". A Failed
+/// record names none (refused).</param>
+/// <param name="LinkDropCount">How many coded drops the run's completion recorded (members not adopted or not linked, links not written):
+/// a count, never an id.</param>
+/// <param name="DeciderContactId">The decider's linked internal contact (D-129), written to <c>sprk_assignedtointernal</c>.</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+internal sealed record IpFamilyWizardDecisionRecordRequest(
+    Guid RunId,
+    Guid FamilyId,
+    Guid BasisRightId,
+    string WizardAction,
+    Guid ConfirmedByUserId,
+    IReadOnlyList<Guid> CreatedRightIds,
+    IReadOnlyList<IpFamilyWizardRefusedMember> RefusedMembers,
+    Ip.IpWizardRunStatus FinalStatus,
+    Guid? CompletedByUserId = null,
+    int LinkDropCount = 0,
+    Guid? DeciderContactId = null,
+    DateTimeOffset? DecidedOn = null);
+
+/// <summary>
+/// spaarke-ip-module-r1 task 064a (uac-r2 ruling on the 064a stop point, option (b)): ONE standing renewal instruction applied to one renewal
+/// period, for <see cref="DecisionRecordWriter.WriteIpRenewalDecisionAsync"/>. Its one builder is W5's standing path
+/// (<c>IpRenewalDecisionWriter</c>), from the trusted renewal row and the right's stored data read as the application under the right's lease;
+/// nothing comes from a message or a request body. No person (uac-r2 U3: nobody asked). Codes, dates and ids only (ADR-015).
+/// </summary>
+/// <param name="RenewalId">The renewal row (its W3 id); with the prior decision and decided-on and <paramref name="StandingDecision"/>, the
+/// record's key (<c>IpRenewalDecisionKey.StandingKeyOf</c>).</param>
+/// <param name="RightId">The renewal's right: the record's subject (secure-if-any, uac-r2 U7).</param>
+/// <param name="PeriodNumber">The period the row's W3 id encodes.</param>
+/// <param name="StandingDecision">PAY_AUTO or DO_NOT_RENEW.</param>
+/// <param name="InstructionSource">Where the instruction was resolved: RIGHT, PARENT or FAMILY.</param>
+/// <param name="DueDate">The period's due date, as decided (the 064f sweep's lapse date comes from the record, not the row).</param>
+/// <param name="GraceEnd">The period's grace end, as decided; null when there is no grace.</param>
+/// <param name="DecidedOn">When W5 applied the instruction (its clock).</param>
+internal sealed record IpRenewalDecisionRecordRequest(
+    Guid RenewalId,
+    Guid RightId,
+    int PeriodNumber,
+    string StandingDecision,
+    string InstructionSource,
+    DateOnly DueDate,
+    DateOnly? GraceEnd,
+    DateTimeOffset DecidedOn)
+{
+    /// <summary>The row's decision before this one, as W5 read it (uac-r2 review 2, F1): part of the record's key, and stored in its facts so
+    /// a reader can recompute the key from the record alone (064f).</summary>
+    public long? PriorDecision { get; init; }
+
+    /// <summary>The row's decided-on before this one, as W5 read it: part of the key with <see cref="PriorDecision"/>.</summary>
+    public DateTime? PriorDecidedOn { get; init; }
+}
+
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
 {
+    /// <summary>spaarke-ip-module-r1 task 064a: whether a standing renewal decision's record already exists could not be checked (the lookup,
+    /// or the read of the taken derived id, faulted). Nothing was written.</summary>
+    public const string IpRenewalDecisionLookupFailed = "decision_ip_renewal_lookup_failed";
+
+    /// <summary>spaarke-ip-module-r1, close a renewal period by hand: whether this record, or an earlier one of the period, already exists could not be
+    /// read or checked. Nothing was written, and the same request can be sent again.</summary>
+    public const string IpPeriodCloseLookupFailed = "decision_ip_period_close_lookup_failed";
+
+    /// <summary>spaarke-ip-module-r1 task 023 criterion 4: the IP close's derived record id is taken (this change is already recorded), so the
+    /// transaction (the right's close with it) wrote nothing.</summary>
+    public const string IpCloseAlreadyRecorded = "decision_ip_close_already_recorded";
+
+    /// <summary>spaarke-ip-module-r1 task 023 criterion 4: the IP right's row version moved between the read and the transaction, so the
+    /// transaction (the record with it) wrote nothing.</summary>
+    public const string IpCloseRightChanged = "decision_ip_close_right_changed";
+
+    /// <summary>spaarke-ip-module-r1 task 064 slice R1a: the reinstatement's derived record id is taken, so the transaction (the right's update
+    /// with it) wrote nothing.</summary>
+    public const string IpReinstateAlreadyRecorded = "decision_ip_reinstate_already_recorded";
+
+    /// <summary>spaarke-ip-module-r1 task 064 slice R1a: the IP right's row version moved between the read and the reinstatement's transaction, so
+    /// the transaction (the record with it) wrote nothing.</summary>
+    public const string IpReinstateRightChanged = "decision_ip_reinstate_right_changed";
+
     /// <summary>Task 042: the consumer's gate-decision write failed for a reason the writer did not classify (an unexpected exception
     /// out of <see cref="DecisionRecordWriter.WriteGateDecisionAsync"/>). The writer's own refusals keep their reasons.</summary>
     public const string GateRecordFailed = "decision_gate_record_failed";
@@ -405,6 +650,11 @@ public static class DecisionRecordRefusalReason
     /// could not be checked (the lookup, or the writer identity it is narrowed by, faulted), so nothing was written: guessing "none" would
     /// risk a second record. A retry may succeed.</summary>
     public const string RecordProcedureLookupFailed = "decision_record_procedure_lookup_failed";
+
+    /// <summary>spaarke-ip-module-r1 task 037a: whether a family wizard run's Decision Record already exists could not be checked (the lookup, or
+    /// the writer identity it is narrowed by, faulted), or the run's derived record id is taken by a row that is not this writer's wizard record,
+    /// so nothing was written. A retry may succeed.</summary>
+    public const string IpFamilyWizardLookupFailed = "decision_ip_family_wizard_lookup_failed";
 
     /// <summary>Task 042b (D-169): a read or a grant of an unfiled communication's gate record participant share failed. Not a refusal: the
     /// record is written and owner-visible; nothing is shared beyond the communication's sharees (<see cref="GateDecisionRecordSharing"/>).</summary>
@@ -1322,6 +1572,8 @@ public sealed class DecisionRecordWriter
         if (g.Reason.Length > ReasonMaxLength) throw Invalid("Reason is too long for sprk_reason.");
         if (string.IsNullOrWhiteSpace(g.ProposedActionCode)) throw Invalid("ProposedActionCode is required.");
         if (g.ProposedActionCode.Length > ActionCodeMaxLength) throw Invalid("ProposedActionCode is too long for sprk_actioncode.");
+        // Free text here, and stored in the column the reinstatement's readers ask: that code belongs to the reinstatement's own entry (task 064).
+        if (DecisionActionCatalog.TryGetIpReinstate(g.ProposedActionCode.Trim(), out _)) throw Invalid("ProposedActionCode is a code of another entry.");
         if (string.IsNullOrWhiteSpace(g.ProposedActionLabel)) throw Invalid("ProposedActionLabel is required.");
 
         var definition = new DecisionActionDefinition(
@@ -2301,6 +2553,1302 @@ public sealed class DecisionRecordWriter
             DecisionRecordRefusalReason.RecordProcedureLookupFailed,
             "Whether the Procedure change's Decision Record already exists could not be checked, so nothing was written.",
             ct);
+
+    // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──────────
+
+    /// <summary>The IP right table: the subject of a non-routine close's record.</summary>
+    internal const string IpRightTable = "sprk_ipright";
+
+    /// <summary>The IP family table: the one core record a right is filed under.</summary>
+    internal const string IpFamilyTable = "sprk_ipfamily";
+
+    /// <summary>
+    /// Builds, WITHOUT creating it, the ONE Decision Record of a non-routine close of an IP right (abandoned, withdrawn, surrendered, stop
+    /// prosecution), so the caller can create it in the same transaction as the right's close (<see cref="CommitIpCloseAsync"/>): neither
+    /// lands without the other (owner option a). Below the request it is the SAME code as every other entry: <see cref="Content"/>,
+    /// <see cref="FiledAndOwnedAsync"/> (filed under the right through the shared regarding builder, stamped with the right's family by
+    /// <see cref="CoreAncestorResolver"/>, owned by uac-r2's answer over every parent, so a secure family makes the record secure) and the
+    /// derived primary id (<see cref="DecisionRecordIdOf"/> of <see cref="IpCloseDecisionKey"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>No review validation.</b> A close has no Signal, no policy version and no plan; <see cref="ValidateIpClose"/> checks what it
+    /// has: an IP close code (<see cref="DecisionActionCatalog.TryGetIpClose"/>, reached only from a closed reason flagged non-routine), the
+    /// right, the version read, the deciding person. Codes and ids only (ADR-015): never the right's title or number.</para>
+    /// <para><b>Attribution.</b> <see cref="IpCloseDecisionRecordRequest.ConfirmedByUserId"/> is the caller the server resolved, written to
+    /// <c>sprk_confirmedby</c> and, as the requester, to <c>sprk_createdbyperson</c> (<see cref="OwnershipContextOf"/>). It is outside the key.</para>
+    /// <para><b>Idempotency.</b> The key is the right and the row version read for the change, so two attempts of ONE change derive one
+    /// record id (Dataverse refuses the second create, and the transaction with it); a later change of the same right reads another version.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the reason has no
+    /// IP close code, the right cannot be filed under exactly one family, or the owner was refused. Nothing was read for a write, nothing written.</exception>
+    internal async Task<IpCloseDecisionRecord> BuildIpCloseDecisionAsync(IpCloseDecisionRecordRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var reviewId = request.RightId;
+        try
+        {
+            var plan = ValidateIpClose(request);
+            var key = IpCloseDecisionKey.IdOf(request.RightId, request.RowVersion);
+            reviewId = key;
+            var subject = new DecisionRecordRef(IpRightTable, request.RightId);
+
+            // The right's one core record (its family): the decision context (sprk_corerecordtype / sprk_corerecordid).
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The IP right is not filed under exactly one family, so its close cannot be recorded; nothing was written.");
+            }
+
+            var review = IpCloseReview(request, plan, key, core);
+            var content = Content(review, plan);
+            var (entity, owner) = await FiledAndOwnedAsync(review, handed: null, ct, derived).ConfigureAwait(false);
+            foreach (var (column, value) in content)
+            {
+                entity[column] = value;
+            }
+
+            var recordId = DecisionRecordIdOf(key);
+            entity.Id = recordId;
+            return IpCloseDecisionRecord.Of(recordId, entity, plan.Class, owner.Resolution.IsSecureOwner ? owner.Resolution.OwningTeamId : null);
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(reviewId, ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates <paramref name="record"/> and applies <paramref name="rightUpdate"/> (the right's close, version-conditional) in ONE
+    /// <c>ExecuteTransaction</c> on the writer identity's connection: both land or neither does. After it commits, a Secure-team record's owner
+    /// is read back (<see cref="VerifySecureOwnerAsync"/>, never throws). Which identity runs the transaction, and the caller's access check
+    /// before it, are the IP stage change's to decide (slice B); this method is only the Decision Record's side of the one write.
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException">Nothing was written: <see cref="DecisionRecordRefusalReason.IpCloseAlreadyRecorded"/>
+    /// (the derived id is taken: this change is already recorded), <see cref="DecisionRecordRefusalReason.IpCloseRightChanged"/> (the right's
+    /// version moved), <see cref="DecisionRecordRefusalReason.DataverseAccessDenied"/>, or <see cref="DecisionRecordRefusalReason.CreateFailed"/>
+    /// (after a timeout the transaction may have committed).</exception>
+    internal async Task CommitIpCloseAsync(IpCloseDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(rightUpdate);
+        // RequestName is settable on OrganizationRequest: the request must still be an Update (not a Delete/Assign renamed into this type).
+        if (!string.Equals(rightUpdate.RequestName, "Update", StringComparison.Ordinal)
+            || rightUpdate.Target is not { LogicalName: IpRightTable } || rightUpdate.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches
+            || string.IsNullOrWhiteSpace(rightUpdate.Target.RowVersion))
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "An IP close is written only with a version-conditional update of the IP right; nothing was written.");
+        }
+
+        // uac-r2 review item 3 (K1): the writer holds a Global grant on sprk_ipright, so the update may carry the close's columns only (never
+        // sprk_familyid, an owner or a secure column): IpStageChange.NonRoutineCloseColumns, plus the right's own primary key naming this right.
+        var stray = IpCloseStrayAttributes(rightUpdate.Target);
+        if (rightUpdate.Target.Id == Guid.Empty || stray.Count > 0)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                $"An IP close sets only the close's columns ({string.Join(", ", stray)} is not one); nothing was written.");
+        }
+
+        // Task 064 slice R1a: a close closes. An update that leaves the right in another lifecycle, or names no closed reason, belongs to another entry.
+        if (!Ip.IpStageChange.Closes(rightUpdate.Target))
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "An IP close sets the Closed lifecycle and a closed reason; nothing was written.");
+        }
+
+        // uac-r2 review item 1 (F4): the transaction's create is THE Decision Record of THIS change: the Decision Record table, at the id derived
+        // from the right and the version the update is conditional on (so it cannot be another table's row or another change's record).
+        var expectedId = DecisionRecordIdOf(IpCloseDecisionKey.IdOf(rightUpdate.Target.Id, rightUpdate.Target.RowVersion));
+        if (record.Create is not { LogicalName: Table } || record.Create.Id != expectedId || record.RecordId != expectedId)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "An IP close creates only its own Decision Record (the Decision Record table, at the id derived from the right and its version); nothing was written.");
+        }
+
+        // uac-r2 round 3 (F4): nothing else rides on either request. Related records on an entity are written by Dataverse as their own rows,
+        // under the writer's grant; a key addresses another row than the Id checked above; an extra request parameter changes what the message does.
+        var carried = IpCloseCarriedExtras(rightUpdate, record.Create);
+        if (carried.Count > 0)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                $"An IP close carries only the right's close columns and its own Decision Record ({string.Join(", ", carried)} is not allowed); nothing was written.");
+        }
+
+        try
+        {
+            await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var refusal = IsDuplicateRecord(ex)
+                ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpCloseAlreadyRecorded,
+                    "This close is already recorded (its Decision Record id is taken); nothing was written.", innerException: ex)
+                : DataverseConcurrencyFault.IsVersionMismatch(ex)
+                    ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpCloseRightChanged,
+                        "The IP right changed after it was read; nothing was written.", innerException: ex)
+                    : IsDataverseAccessDenied(ex)
+                        ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.DataverseAccessDenied,
+                            "Dataverse refused the IP close for lack of a privilege; nothing was written.", innerException: ex)
+                        : new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed,
+                            "The IP close transaction failed; the right and its record may not have been written.", innerException: ex);
+            LogRefusal(record.RecordId, refusal);
+            throw refusal;
+        }
+
+        if (record.SecureOwnerTeamId is { } expectedTeam)
+        {
+            await VerifySecureOwnerAsync(record.RecordId, expectedTeam, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation("Decision Record {RecordId} written with the close of IP right {RightId}.", record.RecordId, rightUpdate.Target.Id);
+    }
+
+    /// <summary>The request parameters an IP close's update may carry: its target and the version condition (what the stage route builds).</summary>
+    private static readonly string[] IpCloseUpdateParameters = ["Target", "ConcurrencyBehavior"];
+
+    /// <summary>uac-r2 round 3 (F4): what <paramref name="rightUpdate"/> or the record's <paramref name="create"/> carries beyond the close: related
+    /// records or alternate keys on either entity (the right is addressed by its Id, the record by its derived Id), and any request parameter other
+    /// than <see cref="IpCloseUpdateParameters"/>. The create REQUEST is built inside <see cref="CommitIpCloseAsync"/> (one <c>newobj</c>, IL-pinned)
+    /// with only its target, so its parameters are not the caller's to set. Names only, never values (ADR-015). Empty when nothing extra rides along.</summary>
+    internal static IReadOnlyList<string> IpCloseCarriedExtras(UpdateRequest rightUpdate, Entity create)
+    {
+        var extras = new List<string>();
+        if (rightUpdate.Target.RelatedEntities.Count > 0)
+            extras.Add("related records on the right");
+        if (create.RelatedEntities.Count > 0)
+            extras.Add("related records on the Decision Record");
+        if (rightUpdate.Target.KeyAttributes.Count > 0)
+            extras.Add("a key on the right");
+        if (create.KeyAttributes.Count > 0)
+            extras.Add("a key on the Decision Record");
+        extras.AddRange(rightUpdate.Parameters.Keys.Where(k => !IpCloseUpdateParameters.Contains(k, StringComparer.Ordinal)).Select(k => $"the parameter {k}"));
+        return extras;
+    }
+
+    /// <summary>The right's primary key column: allowed on the close's update only when it names the update's own right.</summary>
+    private const string IpRightPrimaryKey = "sprk_iprightid";
+
+    /// <summary>uac-r2 review item 3: the attributes of <paramref name="right"/> outside <see cref="Ip.IpStageChange.NonRoutineCloseColumns"/>
+    /// (the primary key is allowed only when it equals the target's id). Empty when the update is the close's own column set.</summary>
+    internal static IReadOnlyList<string> IpCloseStrayAttributes(Entity right)
+    {
+        var stray = new List<string>();
+        foreach (var (column, value) in right.Attributes)
+        {
+            if (Ip.IpStageChange.NonRoutineCloseColumns.Contains(column, StringComparer.Ordinal))
+                continue;
+            if (string.Equals(column, IpRightPrimaryKey, StringComparison.Ordinal) && value is Guid id && id == right.Id)
+                continue;
+            stray.Add(column);
+        }
+
+        return stray;
+    }
+
+    /// <summary>The non-routine close's checks, with no I/O, and the plan its record is built from (one taken step, Judgement, Authorized).</summary>
+    private static Plan ValidateIpClose(IpCloseDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (r.RightId == Guid.Empty) throw Invalid("RightId is required.");
+        if (string.IsNullOrWhiteSpace(r.RowVersion)) throw Invalid("RowVersion is required: the record's key is the version the close was decided on.");
+        if (r.ClosedReasonId == Guid.Empty || r.StageId == Guid.Empty) throw Invalid("The closed reason and the stage are required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: a close is always a person's decision.");
+        if (string.IsNullOrWhiteSpace(r.StageCode)) throw Invalid("StageCode is required.");
+
+        // Only a closed reason the catalog maps (a non-routine one) has a code; any other, a firm-added non-routine reason included, is refused.
+        if (r.ClosedReasonCode is null
+            || !DecisionActionCatalog.IpCloseActionCodeByClosedReason.TryGetValue(r.ClosedReasonCode, out var code)
+            || !DecisionActionCatalog.TryGetIpClose(code, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The closed reason has no IP close action in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["closedReason"] = r.ClosedReasonId,
+            ["stage"] = r.StageId,
+        };
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, "Closed", [new DecisionRecordRef(IpRightTable, r.RightId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps);
+    }
+
+    /// <summary>The review shape the shared builders read: no policy version, no Signal, filed under the right, the family as the core.</summary>
+    private static DecisionRecordRequest IpCloseReview(IpCloseDecisionRecordRequest r, Plan plan, Guid key, DecisionRecordCore core) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpRightTable, r.RightId),
+        ConfirmedByUserId: r.ConfirmedByUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["rightId"] = r.RightId.ToString("D", CultureInfo.InvariantCulture),
+            ["closedReason"] = r.ClosedReasonCode,
+            ["stage"] = r.StageCode,
+        },
+        DeciderRole: "ip-right-editor",
+        Because: null,
+        Reason: r.ClosedReasonCode,
+        DeciderContactId: r.DeciderContactId);
+
+    // ── spaarke-ip-module-r1 task 064 slice R1a: the reinstatement of a lapsed IP right ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Builds, WITHOUT creating it, the ONE Decision Record of a reinstatement, so <see cref="CommitIpReinstateAsync"/> can create it in the same
+    /// transaction as the right's update: neither lands without the other. Below the request it is the SAME code as the close
+    /// (<see cref="BuildIpCloseDecisionAsync"/>): <see cref="Content"/>, <see cref="FiledAndOwnedAsync"/> and the derived primary id
+    /// (<see cref="IpReinstateDecisionKey.RecordIdOf"/>). What was decided is <paramref name="facts"/>, kept in <c>sprk_factsnapshot</c>.
+    /// </summary>
+    /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="BuildIpCloseDecisionAsync"/> and
+    /// <see cref="CommitIpCloseAsync"/>. Extension: the close's pair is pinned to closing (its code comes from the closed reason, its update must
+    /// close), and one pair that both closes and opens could be handed either update; the shared parts are shared. Cost of doing nothing: a right
+    /// is reinstated with no record of the office's decision or of the fee.</remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the right cannot be
+    /// filed under exactly one family, or the owner was refused. Nothing was written.</exception>
+    internal async Task<IpReinstateDecisionRecord> BuildIpReinstateDecisionAsync(
+        Ip.IpReinstatementFacts facts, Guid confirmedByUserId, DateTimeOffset decidedOn, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var reviewId = facts.RightId;
+        try
+        {
+            var plan = ValidateIpReinstate(facts, confirmedByUserId);
+            var key = IpReinstateDecisionKey.IdOf(facts.RightId, facts.RowVersion);
+            reviewId = key;
+            var subject = new DecisionRecordRef(IpRightTable, facts.RightId);
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The IP right is not filed under exactly one family, so its reinstatement cannot be recorded; nothing was written.");
+            }
+
+            var review = new DecisionRecordRequest(
+                ReviewId: key,
+                PolicyVersionId: Guid.Empty,
+                Core: core,
+                ItemSubject: subject,
+                ConfirmedByUserId: confirmedByUserId,
+                DecidedOn: decidedOn,
+                Steps: plan.Steps.Select(s => s.Step).ToList(),
+                FollowOns: [],
+                GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+                ResolvedSignalIds: [],
+                FactValues: facts.ToFactValues(),
+                DeciderRole: "ip-right-editor",
+                Because: null,
+                Reason: null);
+            var content = Content(review, plan);
+            var (entity, owner) = await FiledAndOwnedAsync(review, handed: null, ct, derived).ConfigureAwait(false);
+            foreach (var (column, value) in content)
+            {
+                entity[column] = value;
+            }
+
+            var recordId = DecisionRecordIdOf(key);
+            entity.Id = recordId;
+            return IpReinstateDecisionRecord.Of(recordId, entity, owner.Resolution.IsSecureOwner ? owner.Resolution.OwningTeamId : null);
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(reviewId, ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates <paramref name="record"/> and applies <paramref name="rightUpdate"/> (the right's move to an active stage, version-conditional) in ONE
+    /// <c>ExecuteTransaction</c> on the writer identity's connection: both land or neither does. As strict as <see cref="CommitIpCloseAsync"/>
+    /// (the same column set, version condition, derived id, and nothing else on either request), and it only OPENS: an active lifecycle and the closed
+    /// reason cleared (<see cref="Ip.IpStageChange.Opens"/>).
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException">Nothing was written: <see cref="DecisionRecordRefusalReason.IpReinstateAlreadyRecorded"/>,
+    /// <see cref="DecisionRecordRefusalReason.IpReinstateRightChanged"/>, <see cref="DecisionRecordRefusalReason.DataverseAccessDenied"/>,
+    /// <see cref="DecisionRecordRefusalReason.ReviewInvalid"/>, or <see cref="DecisionRecordRefusalReason.CreateFailed"/> (after a timeout the
+    /// transaction may have committed).</exception>
+    internal async Task CommitIpReinstateAsync(IpReinstateDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(rightUpdate);
+        if (IpReinstateProblem(record, rightUpdate) is { } problem)
+        {
+            throw new DecisionRecordRefusedException(DecisionRecordRefusalReason.ReviewInvalid, $"{problem}; nothing was written.");
+        }
+
+        try
+        {
+            await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var refusal = IsDuplicateRecord(ex)
+                ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpReinstateAlreadyRecorded,
+                    "This reinstatement's Decision Record id is taken; nothing was written.", innerException: ex)
+                : DataverseConcurrencyFault.IsVersionMismatch(ex)
+                    ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpReinstateRightChanged,
+                        "The IP right changed after it was read; nothing was written.", innerException: ex)
+                    : IsDataverseAccessDenied(ex)
+                        ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.DataverseAccessDenied,
+                            "Dataverse refused the reinstatement for lack of a privilege; nothing was written.", innerException: ex)
+                        : new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed,
+                            "The reinstatement transaction failed; the right and its record may not have been written.", innerException: ex);
+            LogRefusal(record.RecordId, refusal);
+            throw refusal;
+        }
+
+        if (record.SecureOwnerTeamId is { } expectedTeam)
+        {
+            await VerifySecureOwnerAsync(record.RecordId, expectedTeam, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation("Decision Record {RecordId} written with the reinstatement of IP right {RightId}.", record.RecordId, rightUpdate.Target.Id);
+    }
+
+    /// <summary>What stops <paramref name="rightUpdate"/> and <paramref name="record"/> from being one reinstatement, or null. Names only, never values.</summary>
+    private static string? IpReinstateProblem(IpReinstateDecisionRecord record, UpdateRequest rightUpdate)
+    {
+        // RequestName is settable on OrganizationRequest: the request must still be an Update.
+        if (!string.Equals(rightUpdate.RequestName, "Update", StringComparison.Ordinal)
+            || rightUpdate.Target is not { LogicalName: IpRightTable } right || right.Id == Guid.Empty
+            || rightUpdate.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches || string.IsNullOrWhiteSpace(right.RowVersion))
+        {
+            return "A reinstatement is written only with a version-conditional update of the IP right";
+        }
+
+        if (IpCloseStrayAttributes(right) is { Count: > 0 } stray)
+            return $"A reinstatement sets only the right's status columns ({string.Join(", ", stray)} is not one)";
+        if (!Ip.IpStageChange.Opens(right))
+            return "A reinstatement sets an active lifecycle and clears the closed reason";
+
+        var expectedId = IpReinstateDecisionKey.RecordIdOf(right.Id, right.RowVersion);
+        if (record.Create is not { LogicalName: Table } || record.Create.Id != expectedId || record.RecordId != expectedId)
+            return "A reinstatement creates only its own Decision Record, at the id derived from the right and its version";
+
+        return IpCloseCarriedExtras(rightUpdate, record.Create) is { Count: > 0 } carried
+            ? $"A reinstatement carries only the right's status columns and its own Decision Record ({string.Join(", ", carried)} is not allowed)"
+            : null;
+    }
+
+    /// <summary>The reinstatement's checks, with no I/O, and the plan its record is built from (one taken step, Judgement, Authorized).</summary>
+    private static Plan ValidateIpReinstate(Ip.IpReinstatementFacts facts, Guid confirmedByUserId)
+    {
+        if (confirmedByUserId == Guid.Empty || !facts.IsComplete())
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "A reinstatement needs the person, the right, its version, the stage and complete answers; nothing was written.");
+        }
+
+        if (!DecisionActionCatalog.TryGetIpReinstate(DecisionActionCatalog.IpReinstateCode, out var definition))
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The reinstatement has no action in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["stage"] = facts.Answers.StageId,
+            ["reinstatedOn"] = Ip.IpReinstatementFacts.Text(facts.Answers.ReinstatedOn),
+            ["fee"] = facts.Answers.Fee,
+        };
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, "Reinstated", [new DecisionRecordRef(IpRightTable, facts.RightId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        return new Plan(RecordedDecisionClass.Judgement, AuthorizedOutcome, steps, steps);
+    }
+
+    // ── spaarke-ip-module-r1 task 037a (FR-19; owner 2026-12-11, decision 1): the commit of a family wizard run ────────────────────────
+
+    /// <summary>The family wizard code, as the "already recorded" lookup's <c>sprk_actioncode In</c> values (ordinal order).</summary>
+    private static readonly object[] IpFamilyWizardLookupCodes =
+        [.. DecisionActionCatalog.IpFamilyWizardActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    /// <summary>The decider role a wizard commit's fact snapshot records.</summary>
+    internal const string IpFamilyWizardDeciderRole = "ip-wizard-user";
+
+    /// <summary>The <c>Values</c> key of the refused members (undeclared, as the Procedure entry's extra ids are).</summary>
+    internal const string IpFamilyWizardRefusedKey = "refusedMembers";
+
+    /// <summary>Task 037b b3b: the fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) holding the run's final status, <c>completed</c> or
+    /// <c>failed</c>.</summary>
+    internal const string IpFamilyWizardFinalStatusFact = "finalStatus";
+
+    /// <summary>Task 037b b3b (uac-r2 run-binding item 5): the fact holding the person who COMPLETED THE RUN, when that is not the decider (the
+    /// Completed run row's completer, B, as a <c>systemuserid</c>); <c>null</c> when the starter completed it, and always on a Failed record. It is
+    /// attribution of the completion only: the decider stays <c>sprk_confirmedby</c> (A). No column holds it (no new schema).</summary>
+    internal const string IpFamilyWizardCompletedTheRunFact = "completedTheRunBy";
+
+    /// <summary>Task 037b b3b: the fact holding how many coded drops the run's completion recorded (a count, never an id).</summary>
+    internal const string IpFamilyWizardLinkDropsFact = "linkDrops";
+
+    /// <summary>A wizard member key (<c>IpFamilyWizardService</c>: parent <c>N</c>-format id or <c>-</c>, purpose, office code, ordinal above 1;
+    /// task 053 adds class and design parts): three to six <c>|</c>-separated identifier segments, never free text (ADR-015). The shape is checked,
+    /// not the segment meanings, so a new key part does not make a run unrecordable.</summary>
+    private static readonly System.Text.RegularExpressions.Regex IpWizardMemberKeyShape = new(
+        @"^[A-Za-z0-9_-]{1,40}(\|[A-Za-z0-9_-]{1,40}){2,5}$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// The member refusal codes a wizard record may store: a closed list (uac-r2 condition on 037a, 2026-12-11). The record is readable by
+    /// every family reader, so it must not tell them more than the caller saw. A duplicate whose existing row was found as the application, or
+    /// behind a wall, is stored under the SAME code as one the caller can see (<see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.MemberDuplicateOpen"/>,
+    /// <see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.MemberPossibleDuplicate"/>, <see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityDuplicate"/>);
+    /// a missing row is the uniform <see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.RecordNotFound"/>. No walled-, hidden- or access-specific code is
+    /// on the list, and <see cref="IpFamilyWizardRefusedMember"/> has no field for the other row's id. Adding a code needs uac-r2 review (a test pins
+    /// the list).
+    /// </summary>
+    internal static readonly FrozenSet<string> IpFamilyWizardStorableRefusalCodes = new[]
+    {
+        Spaarke.Dataverse.Ip.IpRefusalCodes.MemberDuplicateOpen,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.MemberPossibleDuplicate,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityDuplicate,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.MemberFilingTypeAmbiguous,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.FilingTypeInvalidAtOffice,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.FilingTypeGenericShadowed,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IpTypeMismatch,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.ParentMissing,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.ParentNotAllowed,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SecondParent,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.RequiredLinkMissing,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.RequiredFactMissing,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.LinkTypeNotApplicable,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.LinkTargetIncomplete,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SelfLink,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SingleClassExceeded,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SingleDesignExceeded,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberCollision,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberInvalid,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberSettingUnusable,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberUnavailable,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityInvalid,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.ClassificationUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.LinkUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.OutsideNumberInvalid,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.CheckFailed,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.RecordNotFound,
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    internal const string IpFamilyWizardOtherContentRefusal =
+        "This wizard run is already recorded on its family with other content (another basis, action, person, completer or final status); nothing was written.";
+
+    internal const string IpFamilyWizardContentUnreadableRefusal =
+        "This wizard run is already recorded on its family, but the recorded content cannot be read; nothing was written.";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a family wizard run in one final status (owner 2026-12-11, decision 1: a wizard kind with no Signal, as
+    /// the non-routine IP close; task 037b b3b: keyed on the run AND its final status), filed under the FAMILY, exactly once per run and status: a
+    /// second call for the same run and status with the same basis, action, decider and completer (<see cref="IpFamilyWizardDecisionHash"/>)
+    /// returns the first record (AlreadyRecorded); the same run and status with other content is refused
+    /// (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>). Records are append-only: a run written Failed and later re-driven to Completed
+    /// holds two records, the Failed one and the Completed one. Below the request it is the SAME code as every other entry:
+    /// <see cref="Content"/>, <see cref="FiledAndOwnedAsync"/> (the family filed through the shared regarding builder on
+    /// <c>sprk_regardingipfamily</c>, owned by uac-r2's answer, so a secure family makes the record secure) and the one shared
+    /// <see cref="CreateAsync"/> with the primary id derived from the run and its final status (<see cref="DecisionRecordIdOf"/> of
+    /// <see cref="IpFamilyWizardDecisionKey"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order</b> (the Procedure entry's, <see cref="WriteRecordProcedureDecisionAsync(RecordProcedureDecisionRecordRequest, Func{CancellationToken, Task{Guid?}}?, CancellationToken)"/>):
+    /// (1) <see cref="ValidateIpFamilyWizard"/>, no I/O; (2) the "already recorded" lookup under the family (<see cref="FindKeyedRecordsAsync"/>,
+    /// the wizard code only, writer-created rows only): a record is returned, nothing written; a fault writes nothing; (3) the family's core pair
+    /// (<see cref="ResolveBillingCoreAsync"/>: the family is a core record, its own core); (4) the shared create.</para>
+    /// <para><b>Why no build/commit split (a deviation from task 023's close).</b> A close's record must land in the same transaction as the
+    /// right's update. A wizard run's record is written ALONE, after the run's rights exist (task 037b's background job), so it is one ordinary
+    /// create through <see cref="CreateAsync"/>; the writer's one <c>CreateRequest</c> stays in <see cref="CommitIpCloseAsync"/>.</para>
+    /// <para><b>Why the derived id is unconditional.</b> As the close's, and unlike the Signals-era keyed entries, it is not behind
+    /// <see cref="DerivedRecordIdEntries"/>: the run id is the record's identity from the start, so there is no earlier random-id behaviour to keep.
+    /// A retry that names another family for the same run cannot write a second record: its create meets the taken id, its lookup under the other
+    /// family finds nothing, and the id's holder is read: this writer's wizard record is refused as permanent
+    /// (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>), any other holder as <see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>.</para>
+    /// <para><b>The run id is the caller's to vouch for.</b> The one caller, the shared recorder (<c>IpWizardDecisionRecorder</c>),
+    /// passes only a server-recorded run (the run row, bound to its family and run key, re-read as the application with its inputs hash checked)
+    /// that is Completed or Failed, and builds every value from that row; nothing comes from a message or a request body.</para>
+    /// <para><b>Attribution.</b> <see cref="IpFamilyWizardDecisionRecordRequest.ConfirmedByUserId"/> is <c>sprk_confirmedby</c> (the decider: the
+    /// run's requester, A) and, through <see cref="OwnershipContextOf"/>, the requester <c>sprk_createdbyperson</c>. The completer (B, a person other
+    /// than A, from a Completed run only) is recorded apart from the decider, as the fact <see cref="IpFamilyWizardCompletedTheRunFact"/> in
+    /// <c>sprk_factsnapshot</c>: the person who completed the run, never the decider and never the requester column. No new column (uac-r2
+    /// run-binding item 5).</para>
+    /// <para><b>Not listed with Signal decisions.</b> The record resolves no Signal (<c>resolvedSignalIds: []</c>), is filed under no communication
+    /// and its code is in no <c>SignalReadService.SignalLessKinds</c> read (pinned by <c>SignalReadRouteTests.IpFamilyWizard</c>).</para>
+    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpFamilyWizardDecisionCallSiteGuardTests</c>): the shared recorder
+    /// <c>IpWizardDecisionRecorder.RecordAsync</c>, signed off by uac-r2 (task 037b b3b; its two callers, the job and the commit's Failed record,
+    /// per pass-1 pre-review ruling 2, 2026-12-15).</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup faulted
+    /// (<see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>), the family cannot be filed, the owner was refused, or the create
+    /// failed. Nothing was written (after a create timeout the row may exist; a retry then answers AlreadyRecorded).</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<DecisionRecordWriteResult> WriteIpFamilyWizardDecisionAsync(IpFamilyWizardDecisionRecordRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            var plan = ValidateIpFamilyWizard(request);
+            var key = IpFamilyWizardDecisionKey.IdOf(request.RunId, request.FinalStatus);
+            var subject = new DecisionRecordRef(IpFamilyTable, request.FamilyId);
+            var recorded = await FindIpFamilyWizardRecordsAsync(subject, key, ct).ConfigureAwait(false);
+            // One code only, so "another code under this key" cannot arise from this entry's own rows; the rule is kept as the Procedure entry's.
+            const string otherCodeRefusal = "This wizard run is already recorded on its family under another action; nothing was written.";
+            var (existing, hash) = AlreadyRecordedOrRefuse(
+                recorded,
+                DecisionActionCatalog.IpFamilyWizardCommitCode,
+                () => IpFamilyWizardDecisionHash(request),
+                otherCodeRefusal,
+                IpFamilyWizardOtherContentRefusal,
+                IpFamilyWizardContentUnreadableRefusal);
+
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing, plan);
+            }
+
+            // The family's one core record: itself (the CORE branch of the core-ancestor resolver), the decision context.
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase) || core.RecordId != request.FamilyId)
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The family is not its own core record, so the wizard run cannot be recorded; nothing was written.");
+            }
+
+            DecisionRecordWriteResult written;
+            try
+            {
+                written = await CreateAsync(
+                        IpFamilyWizardReview(request, plan, key, core) with { ReviewHash = hash },
+                        plan with { AlreadyDerived = derived, RecordId = DecisionRecordIdOf(key) },
+                        resolvedOwner: null,
+                        ct)
+                    .ConfigureAwait(false);
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                // A concurrent attempt of this run created the record first. The same lookup and EXACTLY the same rules as above.
+                var stored = await FindIpFamilyWizardRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                var (found, _) = AlreadyRecordedOrRefuse(
+                    stored, DecisionActionCatalog.IpFamilyWizardCommitCode, () => hash, otherCodeRefusal,
+                    IpFamilyWizardOtherContentRefusal, IpFamilyWizardContentUnreadableRefusal);
+                if (found.Id != Guid.Empty)
+                {
+                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    return AlreadyRecorded(found, plan);
+                }
+
+                // Review finding 3: the run's id is held, but not under this family. When the holder is this writer's own wizard record (the run
+                // is recorded on ANOTHER family), a retry can never succeed: refused as permanent, not as a lookup fault.
+                if (await WizardRecordHoldsIdAsync(taken.DerivedId, ct).ConfigureAwait(false))
+                {
+                    throw new DecisionRecordRefusedException(
+                        DecisionRecordRefusalReason.ReviewInvalid,
+                        "This wizard run is already recorded on another family; nothing was written.",
+                        innerException: taken.InnerException);
+                }
+
+                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpFamilyWizardLookupFailed, taken);
+            }
+
+            _logger.LogInformation(
+                "Decision Record {RecordId} written for family wizard run {RunId} on family {FamilyId}: {Created} created, {Refused} refused.",
+                written.RecordId, request.RunId, request.FamilyId, request.CreatedRightIds.Count, request.RefusedMembers.Count);
+            return written with { ConfirmedByUserId = request.ConfirmedByUserId };
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.RunId, ex);
+            throw;
+        }
+
+        DecisionRecordWriteResult AlreadyRecorded((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) existing, Plan plan)
+        {
+            _logger.LogInformation(
+                "Family wizard run {RunId} already recorded as Decision Record {RecordId}; nothing written.", request.RunId, existing.Id);
+            return new DecisionRecordWriteResult(existing.Id, plan.Class, [])
+            {
+                AlreadyRecorded = true,
+                ConfirmedByUserId = existing.ConfirmedBy,
+            };
+        }
+    }
+
+    /// <summary>
+    /// A stable hash of what the wizard run's decision IS, stored in <c>sprk_steps</c> beside the key (the Procedure hash's shape). Covered: the
+    /// code, the family, the run, the basis right, the action, the decider, the final status and the completer (task 037b b3b). Not covered,
+    /// because a retry of the same run may differ in them: the created and refused lists and the drop count (the first record stands), the
+    /// decision time and the deciding contact.
+    /// </summary>
+    internal static string IpFamilyWizardDecisionHash(IpFamilyWizardDecisionRecordRequest r)
+    {
+        ArgumentNullException.ThrowIfNull(r);
+        var canonical = new
+        {
+            code = DecisionActionCatalog.IpFamilyWizardCommitCode,
+            familyId = r.FamilyId,
+            runId = r.RunId,
+            basisRightId = r.BasisRightId,
+            action = r.WizardAction,
+            confirmedBy = NoneIfEmpty(r.ConfirmedByUserId),
+            finalStatus = r.FinalStatus.ToString(),
+            completedBy = r.CompletedByUserId,
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
+    }
+
+    /// <summary>
+    /// Task 037b b3b (uac-r2 b3b pass 2, K8): whether wizard run <paramref name="runId"/>'s Decision Record for <paramref name="finalStatus"/>
+    /// exists as THIS writer's own family wizard record: the row at its derived id, created by the writer identity (the writer filter, never a
+    /// row a person created there) with a wizard action code. The run-completion job asks it on a final-delivery fault of a Completed run.
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>: the read faulted.</exception>
+    internal Task<bool> IpFamilyWizardRecordExistsAsync(Guid runId, Ip.IpWizardRunStatus finalStatus, CancellationToken ct) =>
+        WizardRecordHoldsIdAsync(DecisionRecordIdOf(IpFamilyWizardDecisionKey.IdOf(runId, finalStatus)), ct);
+
+    /// <summary>Whether the record holding <paramref name="recordId"/> is this writer's own family wizard record (created by the writer identity,
+    /// the wizard code), on whatever family. A row a person created at the id is not (it stays a lookup failure, the derivable-id known limit).</summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>: the read faulted.</exception>
+    private async Task<bool> WizardRecordHoldsIdAsync(Guid recordId, CancellationToken ct)
+    {
+        try
+        {
+            var query = new QueryExpression(Table) { ColumnSet = new ColumnSet("sprk_actioncode"), TopCount = 1, NoLock = true };
+            query.Criteria.AddCondition("sprk_decisionrecordid", ConditionOperator.Equal, recordId);
+            await AddWriterFilterAsync(query, IpFamilyWizardLookupCodes, ct).ConfigureAwait(false);
+            var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            return (rows?.Entities ?? Enumerable.Empty<Entity>()).Any(row => row.Id == recordId
+                && DecisionActionCatalog.TryGetIpFamilyWizard(row.GetAttributeValue<string>("sprk_actioncode"), out _));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.IpFamilyWizardLookupFailed,
+                "Whether the wizard run's Decision Record already exists could not be checked, so nothing was written.",
+                innerException: ex);
+        }
+    }
+
+    /// <summary>The wizard run records already written under this key on the family (the Procedure lookup's query, narrowed to the wizard code;
+    /// the code check is repeated on each row read).</summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>: the lookup (or the
+    /// writer identity it is narrowed by) faulted. Nothing is written.</exception>
+    private Task<IReadOnlyList<(Guid Id, Guid? ConfirmedBy, string Code, string? Hash)>> FindIpFamilyWizardRecordsAsync(
+        DecisionRecordRef subject, Guid key, CancellationToken ct) =>
+        FindKeyedRecordsAsync(
+            subject,
+            key,
+            IpFamilyWizardLookupCodes,
+            static code => DecisionActionCatalog.TryGetIpFamilyWizard(code, out _),
+            DecisionRecordRefusalReason.IpFamilyWizardLookupFailed,
+            "Whether the wizard run's Decision Record already exists could not be checked, so nothing was written.",
+            ct);
+
+    /// <summary>The wizard run's checks, with no I/O, and the plan its record is built from (one taken step, Judgement, Authorized): the basis and
+    /// action as values, the refused members as an undeclared value, the created rights as the step's written rows.</summary>
+    private static Plan ValidateIpFamilyWizard(IpFamilyWizardDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (r.RunId == Guid.Empty) throw Invalid("RunId is required: the record's key is the wizard run.");
+        if (r.FamilyId == Guid.Empty) throw Invalid("FamilyId is required.");
+        if (r.BasisRightId == Guid.Empty) throw Invalid("BasisRightId is required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: a wizard commit is always a person's decision.");
+        // Task 037b b3b: a record is written only for a final run, and a completer is a person other than the decider, of a Completed run only.
+        if (r.FinalStatus is not (Ip.IpWizardRunStatus.Completed or Ip.IpWizardRunStatus.Failed))
+            throw Invalid("FinalStatus is Completed or Failed: only a final run is recorded.");
+        if (r.CompletedByUserId is { } completer)
+        {
+            if (r.FinalStatus != Ip.IpWizardRunStatus.Completed) throw Invalid("A Failed run names no completer.");
+            if (completer == Guid.Empty) throw Invalid("A completer is a person (a non-empty systemuserid).");
+            if (completer == r.ConfirmedByUserId) throw Invalid("The completer is a person other than the decider; a starter's own run names none.");
+        }
+
+        if (r.LinkDropCount < 0) throw Invalid("The drop count is not negative.");
+        if (r.WizardAction is null || !Ip.IpWizardActionMap.Actions.ContainsKey(r.WizardAction)) throw Invalid("WizardAction is not a wizard action.");
+        if (r.CreatedRightIds is null || r.RefusedMembers is null) throw Invalid("The created rights and the refused members are required (empty when none).");
+
+        var members = r.CreatedRightIds.Count + r.RefusedMembers.Count;
+        // Task 037b b3b (uac-r2 b3b pass 1 ruling on K7): every final run is recorded. A Completed run whose every member the job dropped records
+        // no member and its drop count; an empty record with no drops is still refused. Dropped members are never listed as refused.
+        if (members == 0 && !(r.FinalStatus == Ip.IpWizardRunStatus.Completed && r.LinkDropCount > 0))
+            throw Invalid("A wizard run records at least one created or refused member, or, when Completed, its dropped members' count.");
+        if (members > Ip.IpFamilyWizardService.MaxMembers) throw Invalid($"A wizard run has at most {Ip.IpFamilyWizardService.MaxMembers} members.");
+        if (r.CreatedRightIds.Any(id => id == Guid.Empty) || r.CreatedRightIds.Distinct().Count() != r.CreatedRightIds.Count)
+        {
+            throw Invalid("The created rights must be distinct, non-empty ids.");
+        }
+
+        if (r.CreatedRightIds.Contains(r.BasisRightId)) throw Invalid("The basis right is not a member the run created.");
+
+        foreach (var refused in r.RefusedMembers)
+        {
+            if (refused is null || refused.Index < 0 || refused.Index >= Ip.IpFamilyWizardService.MaxMembers)
+                throw Invalid("A refused member names its position in the run.");
+            if (refused.MemberKey is not null && !IpWizardMemberKeyShape.IsMatch(refused.MemberKey))
+                throw Invalid("A refused member's key is not a wizard member key.");
+            if (refused.Code is null || !IpFamilyWizardStorableRefusalCodes.Contains(refused.Code))
+                throw Invalid("A refused member's code is not one a wizard record may store.");
+        }
+
+        if (r.RefusedMembers.Select(m => m.Index).Distinct().Count() != r.RefusedMembers.Count) throw Invalid("A refused member is listed twice.");
+
+        if (!DecisionActionCatalog.TryGetIpFamilyWizard(DecisionActionCatalog.IpFamilyWizardCommitCode, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The family wizard commit is not in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["basisRight"] = r.BasisRightId,
+            ["action"] = r.WizardAction,
+            [IpFamilyWizardRefusedKey] = r.RefusedMembers.Select(m => new { index = m.Index, memberKey = m.MemberKey, code = m.Code }).ToList(),
+        };
+        var written = r.CreatedRightIds.Select(id => new DecisionRecordRef(IpRightTable, id)).ToList();
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, "Committed", written);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps);
+    }
+
+    /// <summary>The review shape the shared builders read: no policy version, no Signal, filed under the family, which is also the core.</summary>
+    private static DecisionRecordRequest IpFamilyWizardReview(IpFamilyWizardDecisionRecordRequest r, Plan plan, Guid key, DecisionRecordCore core) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpFamilyTable, r.FamilyId),
+        ConfirmedByUserId: r.ConfirmedByUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["runId"] = r.RunId.ToString("D", CultureInfo.InvariantCulture),
+            ["familyId"] = r.FamilyId.ToString("D", CultureInfo.InvariantCulture),
+            ["basisRightId"] = r.BasisRightId.ToString("D", CultureInfo.InvariantCulture),
+            ["action"] = r.WizardAction,
+            ["created"] = r.CreatedRightIds.Count,
+            ["refused"] = r.RefusedMembers.Count,
+            [IpFamilyWizardFinalStatusFact] = IpFamilyWizardDecisionKey.StatusText(r.FinalStatus),
+            [IpFamilyWizardCompletedTheRunFact] = r.CompletedByUserId?.ToString("D", CultureInfo.InvariantCulture),
+            [IpFamilyWizardLinkDropsFact] = r.LinkDropCount,
+        },
+        DeciderRole: IpFamilyWizardDeciderRole,
+        Because: null,
+        Reason: null,
+        DeciderContactId: r.DeciderContactId);
+
+    // ── spaarke-ip-module-r1 task 064a (uac-r2 ruling on the 064a stop point, option (b)): a standing renewal instruction's record ──────
+
+    /// <summary>The standing renewal codes, as the "already recorded" lookup's <c>sprk_actioncode In</c> values (ordinal order).</summary>
+    private static readonly object[] IpRenewalDecisionLookupCodes =
+        [.. DecisionActionCatalog.IpRenewalActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    /// <summary>The decider role a standing renewal record's fact snapshot records: a system decision, no person.</summary>
+    internal const string IpRenewalStandingDeciderRole = "automated: standing renewal instruction";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a standing renewal instruction (PAY_AUTO or DO_NOT_RENEW) applied to one renewal period, filed under the
+    /// RIGHT (uac-r2 U7: secure-if-any through <see cref="FiledAndOwnedAsync"/>, the family as its core), with NO person (uac-r2 U3: nobody
+    /// asked; no <c>sprk_confirmedby</c>, no requester, an <c>automated:</c> decider), at the primary id derived from the renewal and the decision
+    /// (<c>IpRenewalDecisionKey.StandingRecordIdOf</c>; the key's guid is the review id). Exactly once per (renewal, decision): a second call
+    /// with the same content returns the first record (AlreadyRecorded), whatever its dates.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order</b> (the family wizard entry's): (1) <see cref="ValidateIpRenewalDecision"/>, no I/O; (2) the "already recorded" lookup
+    /// under the right (writer-created rows with a standing renewal code); (3) the right's core (its family); (4) the shared create.</para>
+    /// <para><b>Why no build/commit split.</b> uac-r2 ruled option (b) on the 064a stop point: the record is written FIRST and ALONE, as the
+    /// Decision Record writer; W5 then verifies it exactly as it verifies any record and writes the renewal row as the application. The writer's
+    /// identity keeps its six IP close privileges and nothing more, so this entry creates through <see cref="CreateAsync"/>; the writer's one
+    /// <c>CreateRequest</c> stays in <see cref="CommitIpCloseAsync"/>.</para>
+    /// <para><b>The hash</b> (<see cref="IpRenewalDecisionHash"/>) covers the code, the renewal, the right, the period and the decision, all of which
+    /// the id already binds. The dates and the decision time are not in it: a resume after W3 moved the due date finds the first record, which
+    /// stands as decided (064f cross-checks the row's grace end against it).</para>
+    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpRenewalDecisionWriterCallerGuardTests</c>): the W5 factory in <c>IpModule</c>, whose
+    /// delegate only W5's standing path invokes.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup faulted
+    /// (<see cref="DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed"/>), the right cannot be filed under one family, the owner was refused,
+    /// or the create failed (after a timeout the row may exist; W5 reads it back either way).</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<DecisionRecordWriteResult> WriteIpRenewalDecisionAsync(IpRenewalDecisionRecordRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var reviewId = request.RenewalId;
+        try
+        {
+            var plan = ValidateIpRenewalDecision(request);
+            var key = Ip.Renewals.IpRenewalDecisionKey.KeyIdOf(Ip.Renewals.IpRenewalDecisionKey.StandingKeyOf(
+                request.RenewalId, request.PriorDecision, request.PriorDecidedOn, request.StandingDecision));
+            reviewId = key;
+            var code = plan.Steps[0].Def.Code;
+            var subject = new DecisionRecordRef(IpRightTable, request.RightId);
+            const string otherCodeRefusal = "This renewal decision is already recorded on its right under another action; nothing was written.";
+            const string otherContentRefusal = "This renewal decision is already recorded on its right with other content; nothing was written.";
+            const string unreadableRefusal = "This renewal decision is already recorded on its right, but the recorded content cannot be read; nothing was written.";
+
+            var recorded = await FindIpRenewalDecisionRecordsAsync(subject, key, ct).ConfigureAwait(false);
+            var (existing, hash) = AlreadyRecordedOrRefuse(
+                recorded, code, () => IpRenewalDecisionHash(request, code), otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing.Id, plan);
+            }
+
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The IP right is not filed under exactly one family, so its renewal decision cannot be recorded; nothing was written.");
+            }
+
+            try
+            {
+                var written = await CreateAsync(
+                        IpRenewalDecisionReview(request, plan, key, core) with { ReviewHash = hash },
+                        plan with { AlreadyDerived = derived, RecordId = DecisionRecordIdOf(key) },
+                        resolvedOwner: null,
+                        ct)
+                    .ConfigureAwait(false);
+                _logger.LogInformation("Decision Record {RecordId} written for standing renewal decision on renewal {RenewalId} of right {RightId}.",
+                    written.RecordId, request.RenewalId, request.RightId);
+                return written;
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above.
+                var stored = await FindIpRenewalDecisionRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+                if (found.Id != Guid.Empty)
+                {
+                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    return AlreadyRecorded(found.Id, plan);
+                }
+
+                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed, taken);
+            }
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(reviewId, ex);
+            throw;
+        }
+
+        DecisionRecordWriteResult AlreadyRecorded(Guid id, Plan plan)
+        {
+            _logger.LogInformation("Standing renewal decision on renewal {RenewalId} already recorded as Decision Record {RecordId}; nothing written.",
+                request.RenewalId, id);
+            return new DecisionRecordWriteResult(id, plan.Class, []) { AlreadyRecorded = true };
+        }
+    }
+
+    /// <summary>The standing renewal decision's stable hash (stored in <c>sprk_steps</c> beside the key): code, renewal, right, period, decision.</summary>
+    internal static string IpRenewalDecisionHash(IpRenewalDecisionRecordRequest r, string code)
+    {
+        ArgumentNullException.ThrowIfNull(r);
+        var canonical = new
+        {
+            code,
+            renewalId = r.RenewalId,
+            rightId = r.RightId,
+            period = r.PeriodNumber,
+            decision = r.StandingDecision,
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
+    }
+
+    private Task<IReadOnlyList<(Guid Id, Guid? ConfirmedBy, string Code, string? Hash)>> FindIpRenewalDecisionRecordsAsync(
+        DecisionRecordRef subject, Guid key, CancellationToken ct) =>
+        FindKeyedRecordsAsync(
+            subject,
+            key,
+            IpRenewalDecisionLookupCodes,
+            static code => DecisionActionCatalog.TryGetIpRenewal(code, out _),
+            DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed,
+            "Whether the renewal decision's Decision Record already exists could not be checked, so nothing was written.",
+            ct);
+
+    /// <summary>The standing renewal decision's checks, with no I/O, and its plan: one taken step under the decision's standing code, Routine,
+    /// Authorized, no requester (nobody asked).</summary>
+    private static Plan ValidateIpRenewalDecision(IpRenewalDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (r.RenewalId == Guid.Empty) throw Invalid("RenewalId is required: the record's key is the renewal row.");
+        if (r.RightId == Guid.Empty) throw Invalid("RightId is required.");
+        if (r.PeriodNumber < 1) throw Invalid("PeriodNumber is a period (1 or more).");
+        if (r.InstructionSource is not ("RIGHT" or "PARENT" or "FAMILY")) throw Invalid("InstructionSource is RIGHT, PARENT or FAMILY.");
+        if (r.StandingDecision is null || !Ip.Renewals.IpRenewalDecisionKey.StandingDecisions.Contains(r.StandingDecision, StringComparer.Ordinal))
+            throw Invalid("StandingDecision is PAY_AUTO or DO_NOT_RENEW.");
+        if (r.GraceEnd is { } grace && grace < r.DueDate) throw Invalid("The grace end is not before the due date.");
+
+        if (!DecisionActionCatalog.TryGetIpRenewal(Ip.Renewals.IpRenewalDecisionKey.StandingActionCodeOf(r.StandingDecision), out var definition)
+            || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The standing renewal decision is not in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["renewal"] = r.RenewalId,
+            ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+        var outcome = r.StandingDecision == Ip.Renewals.IpRenewalDecisionKey.PayAuto ? "Instructed to pay" : "Abandoned";
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, outcome, [new DecisionRecordRef(IpRightTable, r.RightId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps, NoRequester: true);
+    }
+
+    /// <summary>The review shape the shared builders read: no confirmer, no policy version, no Signal, filed under the right, the family as core.
+    /// The facts carry the renewal, the period, the decision, where it was resolved, and the due date and grace end as decided (064f).</summary>
+    private static DecisionRecordRequest IpRenewalDecisionReview(IpRenewalDecisionRecordRequest r, Plan plan, Guid key, DecisionRecordCore core) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpRightTable, r.RightId),
+        ConfirmedByUserId: Guid.Empty,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["renewalId"] = r.RenewalId.ToString("D", CultureInfo.InvariantCulture),
+            ["rightId"] = r.RightId.ToString("D", CultureInfo.InvariantCulture),
+            ["periodNumber"] = r.PeriodNumber,
+            ["standingDecision"] = r.StandingDecision,
+            ["instructionSource"] = r.InstructionSource,
+            ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["priorDecision"] = Ip.Renewals.IpRenewalDecisionKey.PriorText(r.PriorDecision),
+            ["priorDecidedOn"] = Ip.Renewals.IpRenewalDecisionKey.PriorDecidedOnFact(r.PriorDecidedOn),
+        },
+        DeciderRole: IpRenewalStandingDeciderRole,
+        Because: null,
+        Reason: null);
+
+    // ── spaarke-ip-module-r1, close a renewal period by hand (slice S1): a person's close, the statement of a mistake, the true outcome ──
+
+    private const string IpPeriodReadFailedMessage =
+        "The Decision Records of the renewal period could not be read or checked, so nothing was written; the same request can be sent again.";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a person's close of an open renewal period, filed under the right (its family the core), with the person in
+    /// <c>sprk_confirmedby</c> and the reason in <c>sprk_reason</c>. It writes no renewal row: the row's writer does that from this record. The same facts
+    /// and reason again return the first record (AlreadyRecorded).
+    /// </summary>
+    /// <param name="facts">What was closed and by whom, without <see cref="Ip.Renewals.IpPeriodRecordFacts.DecidedOnToWrite"/>: this entry sets it, later
+    /// than the row's decided-on and than every earlier trusted close of the same renewal. A close whose row write did not follow therefore never states the
+    /// value a later close writes.</param>
+    /// <param name="reason">Why, in the person's words; stored without the space around it, never logged.</param>
+    /// <param name="identities">The identities the earlier records are checked with.</param>
+    /// <remarks>
+    /// <para><b>Order</b>, as <see cref="WriteIpRenewalDecisionAsync"/>: (1) the checks, no I/O; (2) the "already recorded" lookup; (3) the right's family;
+    /// (4) the earlier records of the period; (5) the shared create. When (4) cannot be read or checked, nothing is written.</para>
+    /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: the standing entry and the reinstatement's pair. Extension: the standing entry
+    /// is an automated decision with no person, and the reinstatement's record is created in one transaction with the right's update; the lookup, the
+    /// comparison, the filing, the owner and the create are the shared ones. Cost of doing nothing: a period is closed with no record of who did it and
+    /// why.</para>
+    /// <para><b>Callers.</b> Internal and pinned: <c>IpPeriodCloseCallerGuardTests</c>.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type besides cancellation: the request is invalid, or the same close is recorded
+    /// with other content; <see cref="DecisionRecordRefusalReason.IpPeriodCloseLookupFailed"/>; the right cannot be filed under one family; the owner was
+    /// refused; or the create failed.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal Task<DecisionRecordWriteResult> WriteIpPeriodCloseAsync(
+        Ip.Renewals.IpPeriodCloseFacts facts, string reason, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return WriteIpPeriodRecordAsync(facts, facts.ClosedBy, reason, reference: null, facts.PriorDecidedOn, identities, ct);
+    }
+
+    /// <summary>
+    /// Writes the ONE Decision Record of the statement that a period was closed by mistake, or of its true outcome, as
+    /// <see cref="WriteIpPeriodCloseAsync"/> writes a close. There is one statement for what a row holds: a second person's is refused as other content. A
+    /// true outcome states a decided-on later than the row's and than every trusted answer to the same statement.
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException">As <see cref="WriteIpPeriodCloseAsync"/>.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal Task<DecisionRecordWriteResult> WriteIpPeriodCorrectionAsync(
+        Ip.Renewals.IpPeriodCorrection correction, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(correction);
+        return WriteIpPeriodRecordAsync(
+            correction.Facts, correction.Person, correction.Reason, correction.Reference, correction.RowDecidedOn, identities, ct);
+    }
+
+    private async Task<DecisionRecordWriteResult> WriteIpPeriodRecordAsync(
+        Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string reason, string? reference, DateTime? rowDecidedOn, ApplicationRecordIdentities identities,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(identities);
+        var reviewId = facts.RenewalId;
+        try
+        {
+            var plan = ValidateIpPeriodRecord(facts, person, reason, reference);
+            var key = facts.KeyId;
+            reviewId = key;
+            var code = plan.Steps[0].Def.Code;
+            var subject = new DecisionRecordRef(IpRightTable, facts.RightId);
+            const string otherCodeRefusal = "This entry for the renewal period is already recorded on its right under another action; nothing was written.";
+            const string otherContentRefusal = "This entry for the renewal period is already recorded on its right with other content; nothing was written.";
+            const string unreadableRefusal =
+                "This entry for the renewal period is already recorded on its right, but the recorded content cannot be read; nothing was written.";
+
+            var recorded = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
+            var (existing, hash) = AlreadyRecordedOrRefuse(
+                recorded, code, () => IpPeriodRecordHash(facts, code, person, reason), otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing.Id, plan);
+            }
+
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The IP right is not filed under exactly one family, so the entry for its renewal period cannot be recorded; nothing was written.");
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            var toRecord = facts;
+            if (facts.Kind != Ip.Renewals.IpPeriodRecordKind.Mistake)
+            {
+                var latest = await LatestDecidedOnToWriteAsync(facts, identities, ct).ConfigureAwait(false);
+                var after = latest is { } l && (rowDecidedOn is not { } row || l > row) ? l : rowDecidedOn;
+                var toWrite = Ip.Renewals.IpRenewalDecisionKey.NextDecidedOn(now.UtcDateTime, after);
+                toRecord = facts with { DecidedOnToWrite = toWrite };
+                now = new DateTimeOffset(toWrite, TimeSpan.Zero);
+            }
+
+            try
+            {
+                var written = await CreateAsync(
+                        IpPeriodRecordReview(toRecord, plan, key, core, person, reason, now) with { ReviewHash = hash },
+                        plan with { AlreadyDerived = derived, RecordId = DecisionRecordIdOf(key) },
+                        resolvedOwner: null,
+                        ct)
+                    .ConfigureAwait(false);
+                _logger.LogInformation("Decision Record {RecordId} ({ActionCode}) written for renewal {RenewalId} of right {RightId}.",
+                    written.RecordId, code, facts.RenewalId, facts.RightId);
+                return written;
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above.
+                var stored = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+                if (found.Id != Guid.Empty)
+                {
+                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    return AlreadyRecorded(found.Id, plan);
+                }
+
+                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpPeriodCloseLookupFailed, taken);
+            }
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(reviewId, ex);
+            throw;
+        }
+
+        DecisionRecordWriteResult AlreadyRecorded(Guid id, Plan plan)
+        {
+            _logger.LogInformation("The entry for renewal {RenewalId} is already recorded as Decision Record {RecordId}; nothing written.",
+                facts.RenewalId, id);
+            return new DecisionRecordWriteResult(id, plan.Class, []) { AlreadyRecorded = true };
+        }
+    }
+
+    /// <summary>The latest decided-on that a trusted record <paramref name="facts"/> comes after states for the row; null when there is none. A record that is
+    /// not trusted says nothing. A read that failed or was cut short, or a check that could not be made, refuses the write.</summary>
+    private async Task<DateTime?> LatestDecidedOnToWriteAsync(
+        Ip.Renewals.IpPeriodRecordFacts facts, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        static DecisionRecordRefusedException NotRead(Exception? inner = null) =>
+            new(DecisionRecordRefusalReason.IpPeriodCloseLookupFailed, IpPeriodReadFailedMessage, innerException: inner);
+
+        if (await identities.OntologyWriterAsync(ct).ConfigureAwait(false) is not { } writer)
+        {
+            throw NotRead();
+        }
+
+        EntityCollection? page;
+        try
+        {
+            page = await _entities.RetrieveMultipleAsync(Ip.Renewals.IpPeriodCloseRecords.QueryOf([facts.RightId], writer), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw NotRead(ex);
+        }
+
+        if (page is null || page.MoreRecords)
+        {
+            throw NotRead();
+        }
+
+        DateTime? latest = null;
+        foreach (var row in page.Entities)
+        {
+            // What the record says of itself decides whether it matters here; only then is it checked.
+            if (Ip.Renewals.IpPeriodCloseRecords.StatedFactsOf(row) is not { DecidedOnToWrite: { } on } stated || !facts.ComesAfter(stated))
+            {
+                continue;
+            }
+
+            switch (await Ip.Renewals.IpPeriodCloseRecords.CheckAsync(row, facts.RightId, identities, ct).ConfigureAwait(false))
+            {
+                case Ip.Renewals.IpPeriodRecordTrust.Unavailable { LogCode: var logCode }:
+                    if (logCode is not null)
+                    {
+                        _logger.LogError("Decision Record {RecordId} could not be checked ({Code}); nothing written.", row.Id, logCode);
+                    }
+
+                    throw NotRead();
+                case Ip.Renewals.IpPeriodRecordTrust.Trusted when latest is not { } known || on > known:
+                    latest = on;
+                    break;
+            }
+        }
+
+        return latest;
+    }
+
+    /// <summary>The stable hash of such an entry (stored in <c>sprk_steps</c> beside the key): its code, the facts as handed in (without the decided-on
+    /// this writer sets), the person and the reason's hash.</summary>
+    internal static string IpPeriodRecordHash(Ip.Renewals.IpPeriodRecordFacts facts, string code, Guid person, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var canonical = new
+        {
+            code,
+            facts = facts.ToFactValues(),
+            person,
+            reasonHash = Ip.Renewals.IpPeriodCloseRecords.HashOf(reason),
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
+    }
+
+    /// <summary>The codes of these records, as the "already recorded" lookup's <c>sprk_actioncode In</c> values (ordinal order).</summary>
+    private static readonly object[] IpPeriodCloseLookupCodes =
+        [.. DecisionActionCatalog.IpPeriodCloseActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    private Task<IReadOnlyList<(Guid Id, Guid? ConfirmedBy, string Code, string? Hash)>> FindIpPeriodRecordsAsync(
+        DecisionRecordRef subject, Guid key, CancellationToken ct) =>
+        FindKeyedRecordsAsync(
+            subject,
+            key,
+            IpPeriodCloseLookupCodes,
+            static code => DecisionActionCatalog.TryGetIpPeriodClose(code, out _),
+            DecisionRecordRefusalReason.IpPeriodCloseLookupFailed,
+            IpPeriodReadFailedMessage,
+            ct);
+
+    /// <summary>The checks of such an entry, with no I/O, and its plan: one taken step under the facts' code, Judgement, Authorized, asked by the person who
+    /// confirmed it. No refusal repeats the reason or the reference.</summary>
+    private static Plan ValidateIpPeriodRecord(Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string reason, string? reference)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (!facts.IsComplete()) throw Invalid("The entry's facts are not complete, or do not fit the renewal period.");
+        if (facts.DecidedOnToWrite is not null) throw Invalid("The decided-on for the row is set here, never handed in.");
+        if (person == Guid.Empty || (facts.Person is { } named && named != person)) throw Invalid("The entry names the person who made it.");
+        if (string.IsNullOrWhiteSpace(reason)) throw Invalid("A reason is required.");
+        if (reason.Trim().Length > ReasonMaxLength) throw Invalid("The reason is too long for sprk_reason.");
+        var (reasonHash, referenceHash) = facts switch
+        {
+            Ip.Renewals.IpPeriodCloseFacts close => (close.ReasonHash, null),
+            Ip.Renewals.IpTrueOutcomeFacts answer => (answer.ReasonHash, answer.ReferenceHash),
+            _ => ((string?)null, (string?)null),
+        };
+        if (reasonHash is not null && reasonHash != Ip.Renewals.IpPeriodCloseRecords.HashOf(reason)) throw Invalid("The facts name another reason.");
+        if ((referenceHash is null) != string.IsNullOrWhiteSpace(reference)
+            || (referenceHash is not null && referenceHash != Ip.Renewals.IpPeriodCloseRecords.HashOf(reference!)))
+        {
+            throw Invalid("A reference stands with a paid fee, and is the one the facts name.");
+        }
+
+        if (reference?.Trim().Length > Ip.Renewals.IpPeriodCloseRecords.ReferenceMaxLength) throw Invalid("The reference is too long.");
+
+        if (!DecisionActionCatalog.TryGetIpPeriodClose(facts.ActionCode, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The entry's action is not in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal) { ["renewal"] = facts.RenewalId };
+        var outcome = "Stated";
+        switch (facts)
+        {
+            case Ip.Renewals.IpPeriodCloseFacts close:
+                values["dueDate"] = Day(close.DueDate);
+                values["lastPayableDate"] = Day(close.LastPayableDate);
+                outcome = "Closed";
+                break;
+            case Ip.Renewals.IpTrueOutcomeFacts answer:
+                values["statement"] = answer.StatementId;
+                values["outcome"] = answer.TrueOutcome;
+                values["paidOn"] = answer.PaidOn is { } paid ? Day(paid) : null;
+                values["reference"] = reference?.Trim();
+                outcome = "Recorded";
+                break;
+        }
+
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, outcome, [new DecisionRecordRef(IpRightTable, facts.RightId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps);
+    }
+
+    /// <summary>The review shape the shared builders read: the person as confirmer, no policy version, no Signal, filed under the right, the family as the
+    /// core.</summary>
+    private static DecisionRecordRequest IpPeriodRecordReview(
+        Ip.Renewals.IpPeriodRecordFacts facts, Plan plan, Guid key, DecisionRecordCore core, Guid person, string reason, DateTimeOffset decidedOn) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpRightTable, facts.RightId),
+        ConfirmedByUserId: person,
+        DecidedOn: decidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: facts.ToFactValues(),
+        DeciderRole: "ip-right-editor",
+        Because: null,
+        Reason: reason.Trim());
 
     /// <summary>
     /// The fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) under which a human billing decision stores the D-122 set it read before its

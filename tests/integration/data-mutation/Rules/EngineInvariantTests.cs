@@ -45,6 +45,7 @@ public class EngineInvariantTests
 
     private static readonly Guid Row = Guid.Parse("e3050000-0000-0000-0000-0000000e0e01");
     private static readonly Guid Caller = Guid.Parse("e3050000-0000-0000-0000-0000000e0eca");
+    private static readonly Guid App = Guid.Parse("e3050000-0000-0000-0000-0000000e0ea9");
     private static readonly Guid RunId = Guid.Parse("e3050000-0000-0000-0000-0000000e0e7a");
 
     private const string Hash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -63,6 +64,8 @@ public class EngineInvariantTests
         "sprk_RuleKey",
         $"{EngineEventColumns.RuleKey}@odata.bind",
         $"_{EngineEventColumns.RuleKey}_value",
+        EngineEventColumns.EngineSeal, // task 405h
+        "sprk_EngineSeal",
     };
 
     /// <summary>Every writer-only column.</summary>
@@ -83,7 +86,7 @@ public class EngineInvariantTests
 
         rule.WriterOnlyColumns.Should().BeEquivalentTo(EngineEventColumns.WriterOnly);
         rule.WriterOnlyColumns.Should().Contain(["sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_runid",
-            "sprk_blockid", "sprk_intentkey", "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_officetimezone"]);
+            "sprk_blockid", "sprk_intentkey", "sprk_engineseal", "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_officetimezone"]);
         rule.WriterOnlyColumns.Should().NotContain(["sprk_source", "sprk_finalduedate", "sprk_duedate", "sprk_description"],
             "a person still names the origin at create (User), and these are ordinary columns");
         rule.MappingProtectedColumns.Should().Contain("sprk_eventnumber").And.Contain("sprk_source").And.Contain(EngineEventColumns.WriterOnly);
@@ -206,13 +209,13 @@ public class EngineInvariantTests
     {
         await Core().UpdateAsync(
             new UpdateRecordActionInput(Event, Row, FieldMappings: null,
-                LegacyFields: new Dictionary<string, string?> { ["sprk_description"] = "client called", ["sprk_basedate"] = "2027-01-04" },
+                LegacyFields: new Dictionary<string, string?> { ["sprk_description"] = "client called", ["sprk_eventname"] = "Respond" },
                 Lookups: null, ImpersonateSystemUserId: Caller, PayloadSource: UpdateRecordPayloadSource.ConfirmedProposal),
             CancellationToken.None);
 
         _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
             Event, Row,
-            It.Is<Dictionary<string, object?>>(f => f.Count == 2 && f.ContainsKey("sprk_description") && f.ContainsKey("sprk_basedate")
+            It.Is<Dictionary<string, object?>>(f => f.Count == 2 && f.ContainsKey("sprk_description") && f.ContainsKey("sprk_eventname")
                                                      && !f.Keys.Intersect(EngineEventColumns.WriterOnly).Any()),
             Caller, It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -265,6 +268,17 @@ public class EngineInvariantTests
         _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
             Event, Row, It.Is<Dictionary<string, object?>>(f => f.Count == 1 && f.ContainsKey("sprk_description")),
             Caller, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "405h: a field-mapping push rule aimed at the seal is skipped; the rest is written")]
+    public async Task TheFieldMappingPush_SkipsASealRule()
+    {
+        var (updated, _, _, _, results) = await Push(Rule("sprk_name", "sprk_description"), Rule("sprk_name", "sprk_engineseal"));
+
+        updated.Should().Be(1);
+        results.Should().ContainSingle(r => r.Status == FieldMappingStatus.Skipped).Which.ErrorMessage.Should().Contain("sprk_engineseal");
+        _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
+            Event, Row, It.Is<Dictionary<string, object?>>(f => f.Count == 1 && f.ContainsKey("sprk_description")), Caller, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName = "Record number: a field-mapping push rule aimed at the event's number is skipped; the rest is written")]
@@ -772,10 +786,11 @@ public class EngineInvariantTests
             [EngineEventColumns.ReleaseId] = Stamp.ReleaseId,
             [EngineEventColumns.ContentHash] = Stamp.ContentHash,
             [EngineEventColumns.IntentKey] = "intent-1",
+            ["createdby"] = new EntityReference("systemuser", App),
             ["versionnumber"] = 42L,
         };
         row.RowVersion = "42";
-        return row;
+        return row.Sealed();
     }
 
     /// <summary>The app-only Dataverse the engine writer reads and writes: one stored row (or none), the conditional updates captured.</summary>
@@ -785,6 +800,7 @@ public class EngineInvariantTests
 
         public EngineWorld(Entity? row)
         {
+            _dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
             _dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .Callback(() => Reads++)
                 .ReturnsAsync(() => row is null ? new EntityCollection() : new EntityCollection([row]));

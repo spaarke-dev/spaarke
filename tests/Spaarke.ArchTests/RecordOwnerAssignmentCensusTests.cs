@@ -63,6 +63,18 @@ public class RecordOwnerAssignmentCensusTests
         // ebilling-r1 task 086 (procedure model 5.2): an invoice's Stored File is its invoice's child (a leaf; SecureChildLineage). The
         // table also holds Procedure-source and export files, which name no invoice; every create of the table is censused.
         "sprk_storedfile",
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family's children with a write path (task 021), each
+        // created through RecordCreationService (Routed below). The family itself is a root (SecureChildLineage.NonGrantRoots).
+        "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+        // spaarke-ip-module-r1 task 050: the right's class rows and design item rows. No server create exists yet; task 051's
+        // write path creates them through RecordCreationService, like the rows above.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
+        // spaarke-ip-module-r1 task 060: the right's renewal period rows. Task 063's W3 writer (IpRenewalPeriodWriter, Routed below)
+        // creates them as the application with a deterministic id, through the resolver.
+        "sprk_iprenewal",
+        // spaarke-ip-module-r1 task 037b (b1): the family's wizard run rows, created only by IpWizardRunWriter as the application,
+        // owned through the resolver as the family's child (Routed below).
+        "sprk_ipwizardrun",
     };
 
     private enum Disposition
@@ -218,6 +230,26 @@ public class RecordOwnerAssignmentCensusTests
             + "(filed like the message); a Direct message's keeps the ContentOf owner."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_communicationattachment", 1, Disposition.Routed,
             "Chat attachment link row — content of the message, same owner as its document."),
+        new CensusEntry("IpWizardRunWriter.cs", "sprk_ipwizardrun", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 037b (b1): a family wizard run row is the family's child (RecordOwnershipContext.ForChild: the basis "
+            + "right is a citation, the users are not parents); a refusal writes nothing (OwnerRefused)."),
+        new CensusEntry("IpWizardLinkWriter.cs", "sprk_iprightlink", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 037b (b3a; uac-r2 b3a ruling 1): the family wizard run job's fixed-body, app-only priority link "
+            + "writer, a named exception to FR-27 (its only caller is the run job, IpWizardRunJobWriterGuardTests). The link is a child of "
+            + "its rows (RecordOwnershipContext.ForChild, the same question as a caller-made link), so a Secure family's link is the Secure "
+            + "owners'; any answer that is not Owned throws RecordOwnerUnresolvedException and the delivery is retried."),
+        new CensusEntry("IpCreatingActionWriter.cs", "sprk_event", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 062 (uac-r2 rulings 2026-12-15 Q1-4, 2026-12-16 1d): the fixed-body, app-only writer of a right's "
+            + "creating Action (createdonbehalfby null; its only caller is IpCreatingActionRaiser, after the acting user's AppendTo check, "
+            + "IpCreatingActionWriterGuardTests). The Action is the right's child (RecordOwnershipContext.ForChild over sprk_regardingipright, "
+            + "secure-if-any), so a Secure family's Action is the Secure owners'; any answer that is not Owned throws RecordOwnerUnresolvedException "
+            + "and nothing is written. No requester is named, so no creator person is stamped."),
+        new CensusEntry("IpRenewalPeriodWriter.cs", "sprk_iprenewal", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, uac-r2 conditions 2026-12-17): THE app-only writer of the rules engine's "
+            + "renewal period row (createdonbehalfby null; no principal; its callers pinned empty until rules task 405, "
+            + "IpRenewalPeriodWriterCallerGuardTests). The row is the right's child (RecordOwnershipContext.ForChild over sprk_rightid and the family "
+            + "stamp, secure-if-any), resolved at write time; an answer that is not Owned is refused (ip_renewal.owner_unresolved) and nothing is "
+            + "written. No requester is named, so no creator person is stamped."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
@@ -461,6 +493,11 @@ public class RecordOwnerAssignmentCensusTests
             "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
         new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
             "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
+        new UnscannedWriter("IpKeyFieldChange.cs", "run-as-user version-conditional PATCH of an IP right's or family's key fields",
+            "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
+            + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "
+            + "caller's PATCH runs inside it, and refuses without writing. The other key fields (office, filing type, numbers, IP "
+            + "type) are lookups to reference rows and scalars: no ownership parent, so they file nothing."),
         // (RecordMatchEndpoints.cs — the associate-record re-file — left with its routes: task 164, owner round 10 item 1.)
         new UnscannedWriter("DataverseUpdateHandler.cs", "generic update re-file (EntityReference values)",
             "An EntityReference onto a parent of a child table is a reparent."),
@@ -3176,6 +3213,13 @@ public class RecordOwnerAssignmentCensusTests
                                           + "It only splits the body its caller built: a re-file's is OwnedChildWrite.RefileAsync's (an "
                                           + "UnscannedWriter, ReparentAsync re-derives the owner after it), and the ordinary updates of "
                                           + "ChildRecordEndpoints and RecordUpdateService (task 041) are PATCHes that file nothing.",
+        ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
+                                + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
+                                + "written, so the PATCHes file the row under nothing and decide no owner.",
+        ["IpPartyChange.cs"] = "spaarke-ip-module-r1 task 035 (DEF-6): the caller's own version-conditional PATCH of an inventor link's or ownership "
+                               + "row's order, share, period and owner (an organisation or a contact, a party, not an ownership parent) and its "
+                               + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "
+                               + "so the PATCH files the row under nothing and decides no owner; the owner lookups name who holds the right.",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "
                                            + "disposition and state, the reply's association status, the outcome To Do's state): no lookup "
@@ -3381,6 +3425,8 @@ public class RecordOwnerAssignmentCensusTests
         "RecordCreationService.RouteAuthorized.cs", "RecordCreationService.SecureFromCreation.cs",
         // spaarke-rules-engine-r1 task 402: the engine route (uac-r2 C2/C3) and the origin refusal (Q-305-1); it creates nothing itself.
         "RecordCreationService.EngineRoute.cs",
+        // spaarke-ip-module-r1 task 037b (uac-r2 b2b pass 1, F4 (b)): the wizard member's run-key channel (an argument rule and a column filter); it creates nothing itself.
+        "RecordCreationService.IpWizardRunKey.cs",
     };
 
     private static bool IsRecordCreationServiceFile(string path)
@@ -3559,11 +3605,17 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "Task 061 (FR-27): the table list the client guard parses from RecordTableRules.cs equals the registry")]
     public void RegistryTableListParsedFromSource_MatchesTheRegistry()
     {
-        var source = SourceScan.ReadText(Path.Combine(
-            SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation", "RecordTableRules.cs"));
+        // The registry and its partial declarations beside it (RecordTableRules.{Area}.cs: the IP tables live in
+        // RecordTableRules.Ip.cs, spaarke-ip-module-r1 task 021), read as the client guard reads them (REGISTRY_PARTIAL_PATTERN).
+        var folder = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation");
+        var partials = Directory.EnumerateFiles(folder, "RecordTableRules.*.cs")
+            .Where(p => Regex.IsMatch(Path.GetFileName(p), @"^RecordTableRules\.[A-Za-z0-9]+\.cs$"))
+            .OrderBy(p => p, StringComparer.Ordinal);
+        var source = string.Join("\n", new[] { Path.Combine(folder, "RecordTableRules.cs") }.Concat(partials).Select(SourceScan.ReadText));
 
         var parsed = RegistryTablesParsedFrom(source);
         var registry = RegistryRules().Select(r => r.Table.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
+        Assert.Contains("sprk_ipright", parsed); // declared only in RecordTableRules.Ip.cs: the partials are read
 
         // Set equality: the client reads a set of tables, so the declaration order of RecordTableRules.All does not matter.
         Assert.True(
@@ -3571,7 +3623,7 @@ public class RecordOwnerAssignmentCensusTests
             "The client guard (src/client/shared/Spaarke.UI.Components/src/__tests__/architecture/noClientRegistryCreate.test.ts) "
             + "reads the registry's tables from RecordTableRules.cs with the pattern Table = \"name\". That text no longer yields the live "
             + "registry's tables, so the client guard would scan the wrong list. Keep every registry entry in the form "
-            + "`Table = \"name\"`, or fix both parsers.\n  parsed:   " + string.Join(", ", parsed) + "\n  registry: " + string.Join(", ", registry));
+            + "`Table = \"name\"` (in RecordTableRules.cs or a RecordTableRules.{Area}.cs partial beside it), or fix both parsers.\n  parsed:   " + string.Join(", ", parsed) + "\n  registry: " + string.Join(", ", registry));
     }
 
     [Fact(DisplayName = "Task 061 (FR-27): the service's file list is exactly the folder's partial declarations of RecordCreationService")]
@@ -4485,7 +4537,7 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("UpdateRecordActionCore.cs", "UpdateAsync", "the impersonated user, for F3 (owner round 13 item 8)"),
         new PersonBearingWriter("DataverseUpdateHandler.cs", "UpdateAsync", "the impersonated user, for F3 (#2257)"),
         new PersonBearingWriter("DecisionActionExecutors.cs", "PlanAsync", "the caller whose decision commit revises the budget (ontology task 147, #1777)"),
-        new PersonBearingWriter("DecisionRecordWriter.cs", "OwnershipContextOf", "the deciding user (ConfirmedByUserId) of the Decision Record (ontology task 142, #1783); none for a communications-gate decision (task 042: Guid.Empty, no person) or a condition-cleared closure (task 153: the nightly job asks for nobody)"),
+        new PersonBearingWriter("DecisionRecordWriter.cs", "OwnershipContextOf", "the deciding user (ConfirmedByUserId) of the Decision Record (ontology task 142, #1783); none for a communications-gate decision (task 042: Guid.Empty, no person), a condition-cleared closure (task 153: the nightly job asks for nobody), or a standing-instruction renewal decision (IP task 064a: nobody asked; W5's standing path, ConfirmedByUserId Guid.Empty, no requester)"),
         new PersonBearingWriter("SignalWriter.cs", "OwnershipContextOf", "the person who asked for the Signal (SignalWriteRequest.RequestedBy; null for every job-raised Signal) (ontology task 143, #1783)"),
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateDocumentAsync", "seam: writes CreatedByPersonId"),
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "BuildAnalysisForCreateAsync", "seam: writes CreatedByPersonId"),
@@ -4567,6 +4619,10 @@ public class RecordOwnerAssignmentCensusTests
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",
         ["DataverseObservationMirror.cs"] = "insight observation mirror: system work",
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
+        ["IpRenewalPeriodWriter.cs"] = "scheduled renewal periods: nobody asked (the rules engine's W3 output, app-only, no principal; "
+            + "spaarke-ip-module-r1 task 063, uac-r2 condition f)",
+        ["IpRenewalCompletionIntake.cs"] = "a renewal period IP recorded (rules engine task 405b): closes that period's engine Tasks and records its completion "
+            + "Action as the system; the payload's actor kind names nobody, so no person is recorded",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",
     };
@@ -4770,7 +4826,7 @@ public class RecordOwnerAssignmentCensusTests
     // =============================================================================================
 
     /// <summary>File name → comment-stripped code, for every server source file.</summary>
-    private static Dictionary<string, string> ServerFiles()
+    internal static Dictionary<string, string> ServerFiles()
     {
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var path in SourceScan.ServerSourceFiles())
@@ -4791,7 +4847,7 @@ public class RecordOwnerAssignmentCensusTests
     /// <summary>(file, table) → the 1-based lines of each create site.</summary>
     /// <remarks>Task 061 (field-mapping-server-write-path-r1, FR-27): <paramref name="tables"/> is the set of tables whose creates are
     /// counted; it defaults to <see cref="ChildTables"/>, so every existing caller is unchanged.</remarks>
-    private static Dictionary<(string File, string Table), List<int>> ScanSites(
+    internal static Dictionary<(string File, string Table), List<int>> ScanSites(
         IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null)
         => ScanSiteIndexes(files, tables).ToDictionary(
             kv => kv.Key,

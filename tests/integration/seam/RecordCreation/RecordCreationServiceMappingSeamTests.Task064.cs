@@ -129,6 +129,23 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         log.Messages.Should().NotContain(m => m.Contains("From the matter"), "a log line never carries the value");
     }
 
+    /// <summary>#4673: a value the row's column cannot take is not written, so the copy log does not name its rule.</summary>
+    [Fact]
+    public async Task CreateAsync_AMappedValueThatIsNotWritten_IsNotLoggedAsCopied()
+    {
+        MatterEventTypeToEventProfile(Rule("sprk_matterdescription", "sprk_nosuchcolumn", Memo));
+        var log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<RecordCreationService>();
+        _logger = log;
+
+        var outcome = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        outcome.MappingWarnings.Should().ContainSingle().Which.Column.Should().Be("sprk_nosuchcolumn");
+        var copies = log.Messages.Where(m => m.Contains("create: rule")).ToList();
+        copies.Should().Contain(m => m.Contains("into sprk_description"));
+        copies.Should().NotContain(m => m.Contains("sprk_nosuchcolumn"));
+    }
+
     /// <summary>Task 067 C2, must not fire: from a source that is not the filing parent, a column the caller cannot read (not
     /// field-secured in metadata) is still masked (#2188), with one caller column read.</summary>
     [Fact]

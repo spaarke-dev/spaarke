@@ -14,7 +14,7 @@ public enum ProjectionDiagnosticKind
     /// <summary>A date of a simulated step cannot be rolled because the calendar does not cover a day the roll judges: no due date is guessed. Reported even when the date lies beyond the horizon, because the roll is what finds out.</summary>
     OutsideCalendarCoverage,
 
-    /// <summary>Content (or a setting) cannot be evaluated as written.</summary>
+    /// <summary>Content (or a setting, or a fact's code) cannot be evaluated as written. A period whose instruction code is not known is projected all the same.</summary>
     ContentDefect,
 
     /// <summary>An expected Action is dated before the as-of date: it should have happened and is not recorded, so its estimate is stale. Nothing is projected from it.</summary>

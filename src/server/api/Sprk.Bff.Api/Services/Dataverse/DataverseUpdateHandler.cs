@@ -26,6 +26,9 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// <summary>Task 156c: the code of a link change on an email document this handler refuses (notes D4).</summary>
     internal const string EmailDocumentLinkRefusedCode = "document.filing_change_refused";
 
+    /// <summary>The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/> (rules-engine task 405b).</summary>
+    private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
+
     /// <param name="children">#2091: the ONE step after a re-file (<see cref="Sprk.Bff.Api.Services.Access.SecureChildReconciler.AfterRefileAsync"/>).
     /// REQUIRED: without it a re-file into a Secure record would silently leave the row business-unit readable. Scoped, like
     /// this handler (ExternalAccessModule registers it unconditionally). It also lets a re-filed communication's thread follow
@@ -50,6 +53,8 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// CommunicationModule) a plain write of a communication's filing runs its session through
     /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AroundPlainWriteAsync"/>). Optional: without it
     /// such a write is the write alone, as on every other plain writer.</param>
+    /// <param name="renewals">rules-engine task 405b: the renewals switch, for the renewal Task check
+    /// (<see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</param>
     public DataverseUpdateHandler(
         IFieldMappingDataverseService fieldMappingService,
         IGenericEntityService genericEntityService,
@@ -63,8 +68,10 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? lockedWriteProbe = null,
         Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror = null,
-        Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate? emailDocumentGate = null)
+        Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate? emailDocumentGate = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
+        _renewals = renewals;
         _emailDocumentGate = emailDocumentGate;
         _mirror = mirror;
         _directOwner = directOwner;
@@ -239,12 +246,36 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create,
         // asked on the columns this write sends, for both paths, before anything is written (app-only read; a fault refuses). uac-r2
         // pass 1 (F1-a): a row the lock's read did not find is answered as this handler's update-only write answers one (RecordMissing).
+        // Task 405ag: and an Action deadlines were made from keeps them too. On a person's write a row they cannot read gets no such answer: Dataverse
+        // answers the write. This handler writes on no row version, so it gives no way back.
+        var accepted = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
         if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                _genericEntityService, entityLogicalName, recordId, fields.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
+                _genericEntityService, entityLogicalName, recordId, fields,
+                Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                    _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId),
+                _logger, ct, accepted: accepted).ConfigureAwait(false) is { } lockRefusal)
         {
             throw lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound
                 ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, CarriesLookupBind(fields.Keys))
                 : Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(entityLogicalName, lockRefusal);
+        }
+
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. On a person's
+        // write a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                _genericEntityService, _renewals, entityLogicalName, recordId, fields,
+                Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                    _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId),
+                _logger, ct).ConfigureAwait(false) is { } renewalRefusal)
+        {
+            throw Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UpdateRefused(entityLogicalName, renewalRefusal);
+        }
+
+        // The one write of the plain update and of the re-file. Task 405ag: once it is done, the engine rows of an Action it changed are read once more.
+        async Task Write(CancellationToken token)
+        {
+            await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId).ConfigureAwait(false);
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(accepted, _logger);
         }
 
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
@@ -292,7 +323,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                     current: null,
                     async token =>
                     {
-                        await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId);
+                        await Write(token).ConfigureAwait(false);
                         return true;
                     },
                     ct).ConfigureAwait(false);
@@ -306,7 +337,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             }
             else
             {
-                await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, ct, impersonateSystemUserId);
+                await Write(ct).ConfigureAwait(false);
             }
         }
         else
@@ -339,7 +370,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
                         : null,
                 },
-                token => WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId),
+                Write,
                 ct);
             if (reparent.IsRefused)
             {
@@ -400,6 +431,11 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         CancellationToken ct,
         Guid? impersonateSystemUserId)
     {
+        // spaarke-ip-module-r1 DEF-60 (#4666): an edit of an inventor link or ownership row marks it LOCAL in the same write, as every
+        // other update path does. The mark is the server's column: UpdateAsync judged the caller's fields without it, and it joins only
+        // what is written here (the one write of the plain update and of the re-file, with and without concurrency control).
+        fields = OwnedChildWrite.WithServerMarks(entityLogicalName, fields);
+
         if (concurrencyMode == ConcurrencyMode.Optimistic)
         {
             await UpdateWithOptimisticConcurrencyAsync(

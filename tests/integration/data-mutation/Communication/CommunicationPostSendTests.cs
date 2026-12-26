@@ -1676,6 +1676,35 @@ public partial class CommunicationPostSendTests
         caches.Should().HaveCount(2, "each run builds its own and drops it at the end").And.NotContainNulls();
     }
 
+    /// <summary>#4448: enrichment reads BodyText only, so a sent HTML email reaches it as text, from the job and from the inline tail.</summary>
+    [Theory]
+    [InlineData(BodyFormat.HTML, true)]
+    [InlineData(BodyFormat.HTML, false)]
+    [InlineData(BodyFormat.PlainText, true)]
+    [InlineData(BodyFormat.PlainText, false)]
+    public async Task SentEmail_EnrichmentGetsTheBodyAsText(BodyFormat format, bool fromTheJob)
+    {
+        var h = fromTheJob
+            ? Build()
+            : Build(postSendSubmit: _ => throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem));
+        var isHtml = format == BodyFormat.HTML;
+        var body = isHtml ? "<p>Please&nbsp;<b>send</b> the report.</p>" : "Costs < 5 & rising <soon>.";
+
+        await h.Sut.SendAsync(AssignTaskShape(defer: true) with { Body = body, BodyFormat = format }, UserContext());
+        if (fromTheJob)
+            (await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        else
+            h.PostSendJobs.Should().BeEmpty("the precondition: the tail ran in the request");
+
+        var run = Enrichments(h).Should().ContainSingle().Subject;
+        run.Direction.Should().Be(CommunicationDirection.Outgoing);
+        run.Message.BodyText.Should().StartWith(isHtml ? "Please send the report." : body);
+        if (isHtml)
+            run.Message.BodyHtml.Should().StartWith(body);
+        else
+            run.Message.BodyHtml.Should().BeNull();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);

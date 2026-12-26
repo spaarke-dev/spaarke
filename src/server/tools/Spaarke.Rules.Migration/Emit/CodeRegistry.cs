@@ -121,7 +121,7 @@ public sealed class CodeRegistry
 
     /// <summary>
     /// Registers the codes of an already-assembled draft (the task 004 spike drafts), so they validate against the same catalog: its
-    /// trigger, the Actions of its activations and closings, its members' Task types and its cycle's due Task type.
+    /// trigger or triggers, the Actions of its activations and closings, its members' Task types and its cycle's due Task type.
     /// </summary>
     public void RegisterDraft(JsonNode document)
     {
@@ -129,7 +129,8 @@ public sealed class CodeRegistry
         var ipTypes = Strings(document["scope"]?["ipTypes"]);
         var from = (document["migratedFrom"] as JsonArray ?? []).Select(n => n!.GetValue<long>()).ToArray();
         var area = ipTypes.Count > 0 ? OfficeTaxonomy.Area(ipTypes[0]) : "PAT";
-        if (document["match"]?["trigger"]?.GetValue<string>() is { } trigger)
+        var written = document["match"]?["trigger"];
+        foreach (var trigger in written is null or JsonArray ? Strings(written) : [written.GetValue<string>()])
         {
             Action(trigger, trigger, "office", offices, ipTypes, from);
         }

@@ -74,14 +74,14 @@ internal sealed class CoreAncestorStampJudgment
             throw new ArgumentException($"'{table}' is not a table that carries a core ancestor stamp.", nameof(table));
         }
 
+        _unsupported = RecordColumnSets.R1UnsupportedRegardingLookups[_table].Order(StringComparer.Ordinal).ToArray();
         _stampColumns = stampColumns;
-        _sources = sources.Select(s => (s.Column, Target: s.Intermediate)).ToArray();
+        _sources = sources.Where(s => !_unsupported.Contains(s.Column)).Select(s => (s.Column, Target: s.Intermediate)).ToArray();
         _parties = CoreAncestorTaxonomy.PartyRegardingColumns.TryGetValue(_table, out var parties) ? parties : [];
         _coreColumns = CoreAncestorTaxonomy.CoreAncestorLookups
             .Select(l => l.LookupAttribute)
             .Where(stampColumns.Contains)
             .ToArray();
-        _unsupported = RecordColumnSets.R1UnsupportedRegardingLookups[_table].Order(StringComparer.Ordinal).ToArray();
         _typed =
         [
             .. _sources,
@@ -290,7 +290,7 @@ internal sealed class CoreAncestorStampJudgment
         InvariantRow row, Merged merged, string target, Dictionary<string, object?> derived)
     {
         var core = CoreAncestorTaxonomy.CoreAncestorLookups.FirstOrDefault(l => l.EntityType == target).LookupAttribute;
-        if (core is not null)
+        if (core is not null && !_unsupported.Contains(core))
         {
             if (!_stampColumns.Contains(core))
             {

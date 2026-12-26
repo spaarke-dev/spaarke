@@ -742,6 +742,24 @@ public class RecordFamilyReaderTests
         children.Children.Select(c => c.Id).Should().NotContain(ownedByDocument);
     }
 
+    /// <summary>spaarke-ip-module-r1: the push reaches the rights of an IP family; the family endpoint's tables are unchanged.</summary>
+    [Fact]
+    public async Task ReadChildrenAsync_AnIpFamily_ListsItsRights_AndOneTheCallerCannotReadIsNoSource()
+    {
+        var family = Record("sprk_ipfamily");
+        var right = Record("sprk_ipright", ("sprk_familyid", family), ("sprk_regardingipfamily", family));
+        Record("sprk_ipright", ("sprk_familyid", Record("sprk_ipfamily")));
+
+        var children = await ChildrenAsync(" SPRK_IpFamily ", family, "sprk_ipright");
+
+        children.Outcome.Should().Be(RecordFamilyReadOutcome.Read);
+        children.Children.Select(c => c.Id).Should().Equal(right);
+
+        _dv.Unreadable.Add(family);
+        (await ChildrenAsync("sprk_ipfamily", family, "sprk_ipright")).Outcome.Should().Be(RecordFamilyReadOutcome.AnchorNotFound);
+        RecordFamilyReader.TryGetFamilyEntitySet("sprk_ipfamily", FamilyKind.Filing, out _).Should().BeFalse();
+    }
+
     [Fact]
     public async Task ReadChildrenAsync_AProjectFiledByTheRegardingPair_IsAChildOfItsMatter()
     {
@@ -1051,6 +1069,7 @@ public class RecordFamilyReaderTests
             .Select(t => (Table: t, Set: SecureChildLineage.Children.TryGetValue(t, out var child) ? child.EntitySet : RegardingNameFields.EntitySetName(t)))
             .Where(t => t.Set is not null)
             .Append((Table: "sprk_recordtype_ref", Set: (string?)"sprk_recordtype_refs"))
+            .Append((Table: "sprk_ipfamily", Set: "sprk_ipfamilies"))
             .ToDictionary(t => t.Set!, t => t.Table, StringComparer.Ordinal);
 
         private static readonly Regex AfterTerm = new(@"^(\(.*\)) and (\w+)id gt ([0-9a-f-]{36})$", RegexOptions.IgnoreCase);

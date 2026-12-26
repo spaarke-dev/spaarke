@@ -607,6 +607,12 @@ public sealed class ScriptedCoreRecords
     /// <summary>Record id → the work assignment it belongs to.</summary>
     public Dictionary<Guid, Guid> WorkAssignmentOf { get; } = new();
 
+    /// <summary>Record id → the IP family it belongs to.</summary>
+    public Dictionary<Guid, Guid> IpFamilyOf { get; } = new();
+
+    /// <summary>Record id → the IP right it is filed under; its family is the right's (<see cref="IpFamilyOf"/>).</summary>
+    public Dictionary<Guid, Guid> IpRightOf { get; } = new();
+
     /// <summary>Thrown by every read when set.</summary>
     public Exception? Fault { get; set; }
 
@@ -616,6 +622,8 @@ public sealed class ScriptedCoreRecords
     {
         MatterOf.Clear();
         WorkAssignmentOf.Clear();
+        IpFamilyOf.Clear();
+        IpRightOf.Clear();
         Reads.Clear();
         Fault = null;
     }
@@ -629,7 +637,12 @@ public sealed class ScriptedCoreRecords
                 Reads.Add(id);
                 if (Fault is not null) throw Fault;
                 var row = new DataverseEntity(table, id);
-                foreach (var (root, rootOf) in new[] { ("sprk_matter", MatterOf), ("sprk_workassignment", WorkAssignmentOf) })
+                if (IpRightOf.TryGetValue(id, out var rightId))
+                    row["sprk_regardingipright"] = new EntityReference("sprk_ipright", rightId);
+                foreach (var (root, rootOf) in new[]
+                         {
+                             ("sprk_matter", MatterOf), ("sprk_workassignment", WorkAssignmentOf), ("sprk_ipfamily", IpFamilyOf),
+                         })
                 {
                     if (!rootOf.TryGetValue(id, out var rootId))
                         continue;

@@ -93,6 +93,13 @@ public sealed record NormalizedMessage
     /// attachments and no-ops (best-effort, NFR-04).
     /// </summary>
     public IReadOnlyList<AttachmentExtractedText> AttachmentTexts { get; init; } = Array.Empty<AttachmentExtractedText>();
+
+    /// <summary>
+    /// #4448: true when a person saved this email from Outlook and it may be one they sent themselves (their own address is its sender,
+    /// or that could not be read). It is stored as Incoming like every saved email, but a task found in it waits for approval, as in
+    /// any sent message.
+    /// </summary>
+    public bool MayBeSentBySaver { get; init; }
 }
 
 /// <summary>

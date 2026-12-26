@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Spaarke.Rules.Bundles;
@@ -103,8 +104,16 @@ internal static class OfficeNoticeTestSupport
         };
     }
 
-    internal static OfficeNoticeDetector Detector(OfficeSignalMapSource? maps = null, OfficeNoticeOptions? options = null, TimeProvider? time = null) =>
-        new(Microsoft.Extensions.Options.Options.Create(options ?? Options()), maps ?? new OfficeSignalMapSource(), time ?? TimeProvider.System);
+    /// <summary>The patterns without a time limit, so that no test depends on how busy the machine is.</summary>
+    internal static readonly OfficeNoticePatterns Patterns = OfficeNoticePatterns.Create(System.Text.RegularExpressions.Regex.InfiniteMatchTimeout);
+
+    internal static OfficeNoticeDetector Detector(
+        OfficeSignalMapSource? maps = null,
+        OfficeNoticeOptions? options = null,
+        TimeProvider? time = null,
+        OfficeNoticePatterns? patterns = null,
+        ILogger<OfficeNoticeDetector>? logger = null) =>
+        new(Wrap(options ?? Options()), maps ?? new OfficeSignalMapSource(), time ?? TimeProvider.System, logger ?? NullLogger<OfficeNoticeDetector>.Instance, patterns ?? Patterns);
 
     internal static IOptions<OfficeNoticeOptions> Wrap(OfficeNoticeOptions options) => Microsoft.Extensions.Options.Options.Create(options);
 

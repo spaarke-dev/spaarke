@@ -52,6 +52,8 @@
     <InternalsVisibleTo Include="Sprk.Bff.Api.IntegrationTests" />
     <!-- CacheModule.NetworkStepsForBootedHostTests: BootedBff's Production boot (task 167 f2-v2 x master T242). -->
     <InternalsVisibleTo Include="Spaarke.ArchTests" />
+    <!-- The interpreter eval runs the internal interpreter itself (tests/eval/docketing-interpreter; rules engine task 509). -->
+    <InternalsVisibleTo Include="Docketing.InterpreterEval" />
   </ItemGroup>
 
   <ItemGroup>

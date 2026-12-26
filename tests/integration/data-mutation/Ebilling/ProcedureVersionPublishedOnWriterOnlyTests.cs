@@ -145,7 +145,17 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
             .Should().Contain("Procedure versions are created and published only from the Procedure's versions page")
             .And.NotContain("signal").And.NotContain("decision");
         rule.TableServerOwnedColumns.Should().BeEmpty();
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().BeEquivalentTo(["sprk_event", "sprk_invoice", Version, "sprk_playbookrun", "sprk_communication", "sprk_policy", "sprk_policyversion"]); // sprk_event: spaarke-rules-engine-r1 task 305; the policy pair: task 418 (uac-r2 pass 1 item 2); sprk_communication: #4311
+        // sprk_event: spaarke-rules-engine-r1 task 305; the policy pair: task 418 (uac-r2 pass 1 item 2); sprk_communication: #4311.
+        // spaarke-ip-module-r1 tasks 021/030: + the IP family's and right's writer-only reference number and lifecycle.
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
+            .Should().BeEquivalentTo(["sprk_event", "sprk_invoice", Version, "sprk_playbookrun", "sprk_communication", "sprk_policy", "sprk_policyversion",
+                "sprk_ipfamily", "sprk_ipright",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
+                "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // spaarke-ip-module-r1 task 063b: the renewal period (landing columns; who decided, W5's).
+                "sprk_iprenewal"]);
         RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo([ApExportService.BatchLookup], "the AP claim is still the invoice's only");
     }
 

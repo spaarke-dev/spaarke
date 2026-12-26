@@ -479,7 +479,7 @@ public sealed class ChatMessageStreamingFixture : WebApplicationFactory<Program>
     public HttpClient CreateClientFor(string callerOid)
     {
         var client = CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        client.Timeout = TimeSpan.FromSeconds(60);
+        client.Timeout = TimeSpan.FromMinutes(5); // only ends a run that hangs (#4512)
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         client.DefaultRequestHeaders.Add(StreamingFakeAuthHandler.CallerHeader, callerOid);
         return client;

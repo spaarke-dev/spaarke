@@ -100,6 +100,17 @@ public sealed class CompletionActionsTests
         Assert.Contains("not applicable", decision.Reason, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "405ad: a renewal closed as not applicable records no Action, also when its Task type has a notPayableAction")]
+    public void NotApplicable_RecordsNothing_WithANotPayableAction()
+    {
+        var catalog = TestCatalogs.TmRenewalWithNotPayable();
+
+        Assert.Equal(TestCatalogs.NotPayable, catalog.FindTaskType("TM.RENEWAL")!.NotPayableActionCode);
+        Assert.Null(Engine.Decide(Renewal(ContentCompletionOutcome.NotApplicable), catalog).Action);
+        Assert.Null(catalog.FindTaskType("TM.RENEWAL")!.FindOutcome(ContentCompletionOutcome.NotApplicable)!.CompletionActionCode);
+        Assert.Equal(Filed, Engine.Decide(Renewal(ContentCompletionOutcome.Completed), catalog).Action!.TypeCode);
+    }
+
     [Fact(DisplayName = "FR-07 negative: abandoning the renewal records the lapse instruction, which starts neither the expiry write nor a next renewal")]
     public void Abandoned_RecordsTheLapseInstructionOnly()
     {
@@ -260,7 +271,7 @@ public sealed class CompletionActionsTests
         var plan = Evaluator.Evaluate(Context(Action("SYS.TASK.MISSED", Mailed, "action-0002", regarding: regarding), facts, [Compile(rule)], [block], catalog: TestCatalogs.TmRenewal()));
 
         Assert.Equal("XX.LOOP.WINDOW.LAPSED", plan.Intents.OfType<CreateTaskIntent>().Single().TypeCode);
-        Assert.Equal("XX.LOOP.WINDOW.LAPSED", ((ActionTypeTrigger)RuleJson.Parse(rule.ToJsonString()).Match.Trigger).Code);
+        Assert.Equal(["XX.LOOP.WINDOW.LAPSED"], ((ActionTypeTrigger)RuleJson.Parse(rule.ToJsonString()).Match.Trigger).Codes);
     }
 
     [Fact(DisplayName = "Chain fixture (111): the renewal cycle passes through a person's completion (TM.RENEWAL Completed records its own trigger)")]
@@ -269,6 +280,6 @@ public sealed class CompletionActionsTests
         var next = RuleJson.Parse(TestCatalogs.Rule("rule.us-tm-renewal-next.json").ToJsonString());
         var taskType = TestCatalogs.TmRenewal().FindTaskType(next.Members![0].TaskType)!;
 
-        Assert.Equal(((ActionTypeTrigger)next.Match.Trigger).Code, taskType.FindOutcome(ContentCompletionOutcome.Completed)!.CompletionActionCode);
+        Assert.Equal([taskType.FindOutcome(ContentCompletionOutcome.Completed)!.CompletionActionCode!], ((ActionTypeTrigger)next.Match.Trigger).Codes);
     }
 }

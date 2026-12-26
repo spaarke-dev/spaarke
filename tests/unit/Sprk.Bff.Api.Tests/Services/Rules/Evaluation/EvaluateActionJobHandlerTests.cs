@@ -9,7 +9,9 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 
@@ -64,6 +66,7 @@ public class EvaluateActionJobHandlerTests
 
         outcome.Status.Should().Be(JobStatus.Completed);
         var request = rig.Executor.Requests.Should().ContainSingle().Subject;
+        request.Caller!.Kind.Should().Be(FactCallerKind.BackgroundSystem);
         request.RunId.Should().Be(EvaluationRig.RunId(payload));
         request.Plan.Intents.Should().NotBeEmpty();
         var state = rig.StoredState(request.RunId);
@@ -262,6 +265,24 @@ public class EvaluateActionJobHandlerTests
         rig.Rows.Runs.Single().GetAttributeValue<OptionSetValue>(RunRecorder.StatusColumn).Value.Should().Be((int)ProcessingJobStatus.Failed);
     }
 
+    [Theory]
+    [MemberData(nameof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases.Kinds), MemberType = typeof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases))]
+    public async Task A_release_with_a_marker_runs_no_evaluation_and_the_run_names_the_code(string kind)
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        rig.Store.ReplaceStored(Store.RulesReleaseFiles.WithMarker(kind).Release);
+        rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.OA.NONFINAL.MAILED", BaseDate);
+        var payload = PayloadFor();
+
+        (await rig.RunAsync(payload, deliveryCount: JobContract.MaxDeliveryCount)).Status.Should().Be(JobStatus.Failed);
+
+        var state = rig.StoredState(EvaluationRig.RunId(payload));
+        state.Status.Should().Be(RulesRunStatus.Failed);
+        state.ErrorCode.Should().Be("rules.release.unknown_marker");
+        state.PlanStored.Should().BeFalse();
+        rig.Executor.Requests.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Failed_run_is_taken_up_again_on_the_same_row_and_completes()
     {
@@ -370,7 +391,7 @@ public class EvaluateActionJobHandlerTests
         var found = await rig.FindAsync(p => p.Intents.Count > 0);
         rig.Rows.AddAction(EvaluationRig.ActionId, found!.Value.Trigger, new DateTime(2026, 12, 9));
         var provider = new ServiceCollection()
-            .AddSingleton(rig.Rows.Service).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store).AddSingleton(rig.Facts)
+            .AddSingleton(rig.Rows.Service).AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(rig.Rows.Service)).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store).AddSingleton(rig.Facts)
             .AddSingleton<IPlanExecutor, NullPlanExecutor>().BuildServiceProvider();
         var payload = PayloadFor(found.Value.Fixture);
 
@@ -398,7 +419,7 @@ public class EvaluateActionJobHandlerTests
         var rig = await EvaluationRig.CreateAsync();
         rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate);
         var provider = new ServiceCollection()
-            .AddSingleton(rig.Rows.Service).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
+            .AddSingleton(rig.Rows.Service).AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(rig.Rows.Service)).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
             .AddSingleton<IFactResolver>(_ => throw new InvalidOperationException("not Development"))
             .BuildServiceProvider();
         var payload = PayloadFor();

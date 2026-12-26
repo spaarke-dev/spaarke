@@ -1008,6 +1008,9 @@ public class EventEndpointsAuthorizationContractTests
         public Mock<ICommunicationDataverseService> RecordTypes { get; } = new(MockBehavior.Strict);
         public Mock<IGenericEntityService> Entities { get; } =
             OwnerEventTestKit.Dataverse(new EntityReference("systemuser", OwnerEventTestKit.ApplicationUserId));
+
+        /// <summary>rules-engine task 405b: the completion's renewal-task check. Every event is a person's own unless a test names it.</summary>
+        public Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads RenewalStamps { get; } = new();
         public Mock<IIdentityNormalizationService> Identity { get; } = new(MockBehavior.Strict);
         public RecordingMembershipEventPublisher Publisher { get; } = new();
 
@@ -1055,6 +1058,7 @@ public class EventEndpointsAuthorizationContractTests
         public EventsAuthHost()
         {
             CallerClient = new CountingUserClient(FilingUser.Object);
+            RenewalStamps.On(Entities);
             AppOnly.Setup(a => a.UpdateRecordFieldsAsync(
                     It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>(), It.IsAny<Guid?>()))
                 .Callback<string, Guid, Dictionary<string, object?>, CancellationToken, Guid?>((table, id, fields, _, _) => AppOnlyCreates.Add((table, id, fields)))
@@ -1128,6 +1132,7 @@ public class EventEndpointsAuthorizationContractTests
             builder.Services.AddSingleton(Caller.Object);
             builder.Services.AddSingleton(RecordTypes.Object);
             builder.Services.AddSingleton(Entities.Object);
+            builder.Services.AddSingleton(RenewalStamps.Renewals);
             builder.Services.AddSingleton(Identity.Object);
             builder.Services.AddSingleton<IMembershipEventPublisher>(Publisher);
             builder.Services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(Ownership);
@@ -1168,6 +1173,12 @@ public class EventEndpointsAuthorizationContractTests
             await _app.StartAsync();
             _client = _app.GetTestClient();
         }
+
+        /// <summary>The status codes a named route declares (its OpenAPI answers).</summary>
+        public IEnumerable<int> DeclaredStatuses(string routeName) =>
+            _app!.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+                .Single(e => e.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName == routeName)
+                .Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>().Select(m => m.StatusCode);
 
         public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool authenticated = true, bool withToken = true)
         {

@@ -1310,6 +1310,24 @@ $bff = '5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458
 .\Set-InheritedAccessPermissionFormLock.ps1 -RestoreFrom .\accesspermission-lock-snapshot-<stamp>.json
 ```
 
+### `Register-EventBaseDateLockOnForms.ps1`
+**Purpose:** Registers the OnLoad handler `Spaarke.EventSidePaneForm.onLoadBaseDateLock` (library `sprk_event_sidepane_form.js`, pass execution context) on the four Event main forms that show `sprk_basedate`, so the Base Date of an Event written by the rules engine is read-only. Additive string insertions proven by a parsed comparison; snapshot before every write. `-UpdateSource` applies the same change to the solution source files.
+**Usage:** 🟡 Per environment, after the web resource is deployed; `-Verify` any time (fails on a main or quick create form of `sprk_event` that shows `sprk_basedate` without the handler, or a deployed library that differs from the repo apart from line ends).
+**Lifecycle:** ✅ Maintained (added by `spaarke-rules-engine-r1` task 405h slice 5a)
+**Dependencies:** PowerShell 7+; Azure CLI (`az login`) with customizer rights in the environment for every mode except `-SelfTest` and `-UpdateSource`
+**Owner:** `spaarke-rules-engine-r1`
+**Last Used:** 2026-12-24 — offline only: `-UpdateSource`, and `-SelfTest` PASS (236 checks). Not yet run against an environment.
+
+**Command:**
+```powershell
+.\Register-EventBaseDateLockOnForms.ps1 -SelfTest       # offline
+.\Register-EventBaseDateLockOnForms.ps1 -UpdateSource   # offline: the solution source files
+.\Register-EventBaseDateLockOnForms.ps1                 # dry run
+.\Register-EventBaseDateLockOnForms.ps1 -Apply          # operator only: snapshot, PATCH, publish, read back
+.\Register-EventBaseDateLockOnForms.ps1 -Verify         # read-only (exit 0 / 1)
+.\Register-EventBaseDateLockOnForms.ps1 -RestoreFrom .\logs\event-base-date-lock-snapshot-<stamp>.json
+```
+
 ### `Set-SecureRecordOwnerRolePrivileges.ps1`
 **Purpose:** Gives the `Secure Record Owner` role `Read` at User (Basic) depth on every table in [`config/secure-record-owner-role.json`](../config/secure-record-owner-role.json). Without it, Dataverse refuses the Secure Record team as the OWNER of a row ("Read Privilege Check For Owner failed … missing prvRead…"). Write-path invariant I-6 assigns a secure record's children (documents, To Dos, …) to that team, so the role must cover child tables as well as the three `sprk_issecure` roots. The JSON file is the ONE list, also read by the setup guide and by `unified-access-control-r2`'s NFR-05 census.
 **Usage:** 🟡 Per environment, at secure-record setup and whenever the JSON gains a table; `-Verify` any time.

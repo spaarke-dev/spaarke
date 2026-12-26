@@ -1,6 +1,7 @@
 using NodaTime;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
 using Spaarke.Rules.Timeline;
 using Xunit;
 using Fixtures = Spaarke.Rules.Tests.Evaluation.Fixtures.EvaluationFixtures;
@@ -22,6 +23,41 @@ namespace Spaarke.Rules.Tests.Timeline;
 /// </remarks>
 public sealed class TimelineProjectionTests
 {
+    [Fact(DisplayName = "405d: the timeline of a reinstated right shows the periods its plans have: the reinstatement stays in every later step")]
+    public void ReinstatedRight_ShowsWhatItsPlansHave()
+    {
+        // Annuities on 20 February. Period 7 (2025) is open; 8 (2026-02-20, no grace) could not be paid on the day of the reinstatement, so 9 follows 7.
+        var facts = InForce("2020-02-18", 6, 6, 7);
+        Assert.Equal(["period:8", "period:9"], Periods(facts));
+        foreach (var (name, value) in new[]
+        {
+            ("skippedThroughPeriod", FactValue.OfInteger(5)), ("reinstatedOn", FactValue.OfDate(Fixtures.Date("2026-10-01"))), ("hasDesignItemRows", FactValue.OfBoolean(false)),
+        })
+        {
+            facts = With(facts, "asset.renewal.reinstatement." + name, value);
+        }
+
+        Assert.Equal(["period:9", "period:10"], Periods(facts));
+
+        static List<string> Periods(FactSnapshot facts) =>
+            TimelineProjector.Project(Context(facts, [Annuity()], [RecordedGrant("2020-02-18")]), Settings("P2Y", 50)).Items
+                .Where(i => i.Kind == ProjectedItemKind.RenewalPeriod).OrderBy(i => i.Date).Select(i => i.MemberKey).Take(2).ToList();
+    }
+
+    [Fact(DisplayName = "405ad: the timeline does not show a period that is not payable: the fact stays in every later step, so the one after it follows")]
+    public void NotPayablePeriod_IsNotShown()
+    {
+        // Annuities on 20 February. Period 6 (2024) is paid and period 7 (2025) is open.
+        var facts = InForce("2020-02-18", 6, 6, 7);
+        Assert.Equal(["period:8", "period:9"], Periods(facts));
+        Assert.Equal(["period:9", "period:10"], Periods(With(facts, "asset.renewal.lastNotPayablePeriod", FactValue.OfInteger(8))));
+        Assert.Equal(["period:8", "period:9"], Periods(With(facts, "asset.renewal.lastNotPayablePeriod", FactValue.OfInteger(5))));
+
+        static List<string> Periods(FactSnapshot facts) =>
+            TimelineProjector.Project(Context(facts, [Annuity()], [RecordedGrant("2020-02-18")]), Settings("P2Y", 50)).Items
+                .Where(i => i.Kind == ProjectedItemKind.RenewalPeriod).OrderBy(i => i.Date).Select(i => i.MemberKey).Take(2).ToList();
+    }
+
     // ── AC-1: a filed US utility application ────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "AC-1: a filed US utility application projects its first office action window and later fee cycles up to the horizon")]
@@ -360,6 +396,122 @@ public sealed class TimelineProjectionTests
         Assert.Equal(ProjectedTriggerOrigin.PreviousPeriod, projection.Items[0].Trigger.Origin);
         Assert.Equal("US.PAT.MAINT_FEE.PAID", projection.Items[0].Trigger.ActionTypeCode);
         Assert.Equal(2, projection.Items[0].Trigger.PreviousPeriodNumber);
+    }
+
+    // ── task 405c: the projection agrees with the plan on scope and do not renew ─────────────────────────────────────
+
+    private static FactSnapshot Instructed(FactSnapshot facts, string scope, string instruction, long? from = null) =>
+        With(With(With(facts, "asset.renewalScope.code", FactValue.OfText(scope)), "asset.renewalInstruction.code", FactValue.OfText(instruction)),
+            "asset.renewalInstruction.fromPeriod", from is { } period ? FactValue.OfInteger(period) : FactValue.Null);
+
+    private static CompiledRule InstructedMaintenance() => Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", rule =>
+    {
+        var cycle = rule["cycle"]!.AsObject();
+        cycle["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+        cycle["instructionLead"] = "P1M";
+        cycle["instructionCloseMode"] = "quick";
+    }));
+
+    [Fact(DisplayName = "405c: scope Off projects nothing and reports no defect")]
+    public void ScopeOff_ProjectsNothing()
+    {
+        var projection = TimelineProjector.Project(
+            Context(Instructed(InForce("2020-02-18", 1, 1), "OFF", "ASK"), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Empty(projection.Items);
+        Assert.Empty(projection.Diagnostics);
+    }
+
+    [Fact(DisplayName = "405k: a complete series, an abandoned period, a period outside the rule's range and a rule that does not match project nothing and report no defect, as before")]
+    public void DecidedNothing_ProjectsNothing()
+    {
+        foreach (var (grant, recorded, paid, rule) in new[]
+        {
+            ("2016-02-16", 3, 3, Maintenance()),
+            ("2020-02-18", 2, 1, Maintenance()),
+            ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["cycle"]!["appliesWhenCycleDate"] = new System.Text.Json.Nodes.JsonObject { ["to"] = "2026-12-31" }))),
+            ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["scope"]!["offices"] = new System.Text.Json.Nodes.JsonArray("EP")))),
+        })
+        {
+            var projection = TimelineProjector.Project(Context(InForce(grant, recorded, paid), [rule], [RecordedGrant(grant)]), Settings("P10Y", 20));
+            Assert.Empty(projection.Items);
+            Assert.Empty(projection.Diagnostics);
+        }
+    }
+
+    [Fact(DisplayName = "405c: Monitor only projects every period with its due and grace Tasks and no instruction Task; Engine-managed projects them")]
+    public void MonitorOnly_ProjectsNoInstructionTask()
+    {
+        TimelineProjection Project(string scope) => TimelineProjector.Project(
+            Context(Instructed(InForce("2020-02-18", 1, 1), scope, "DO_NOT_RENEW", 9), [InstructedMaintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Equal(
+            [
+                "period:2", "period:2/due", "period:2/grace", "period:3", "period:3/due", "period:3/grace",
+            ],
+            Project("MONITOR_ONLY").Items.Select(i => i.MemberKey));
+        Assert.Contains(Project("ENGINE_MANAGED").Items, i => i.MemberKey == "period:2/instruction");
+    }
+
+    [Fact(DisplayName = "405f: an instruction code the engine does not know projects every period as for ASK, and is reported at each period it covers")]
+    public void AnUnknownInstructionCode_ProjectsAsAsk_AndIsReported()
+    {
+        TimelineProjection Project(string code) => TimelineProjector.Project(
+            Context(Instructed(InForce("2020-02-18", 1, 1), "ENGINE_MANAGED", code, 3), [InstructedMaintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        var projection = Project("PAY_ATUO");
+
+        Assert.Equal(Project("ASK").Items.Select(i => (i.MemberKey, i.Date)), projection.Items.Select(i => (i.MemberKey, i.Date)));
+        Assert.Empty(Project("ASK").Diagnostics);
+        var diagnostic = Assert.Single(projection.Diagnostics); // period 2 is below the from-period
+        Assert.Equal((ProjectionDiagnosticKind.ContentDefect, "period:3"), (diagnostic.Kind, diagnostic.MemberKey));
+    }
+
+    [Fact(DisplayName = "405c must-fire: a do-not-renew period is projected as both alternatives, the closed record and the open Tasks, and nothing after it")]
+    public void DoNotRenew_EndsTheProjection()
+    {
+        var start = InForce("2020-02-18", 1, 1);
+        var atOnce = TimelineProjector.Project(Context(Instructed(start, "ENGINE_MANAGED", "DO_NOT_RENEW"), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Equal(["period:2", "period:2/do-not-pay", "period:2/due", "period:2/grace"], atOnce.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
+        var record = Assert.Single(atOnce.Items, i => i.ClosedOutcome is not null);
+        Assert.Equal((ContentCompletionOutcome.Abandoned, PlanAlternative.DoNotPayRecord), (record.ClosedOutcome, record.Alternative));
+        Assert.All(atOnce.Items.Where(i => i.MemberKey is "period:2/due" or "period:2/grace"), i => Assert.Equal(PlanAlternative.OpenTasks, i.Alternative));
+        Assert.Null(atOnce.Items.Single(i => i.MemberKey == "period:2").Alternative);
+        Assert.Empty(atOnce.Diagnostics);
+
+        // From period 3: period 2 is projected as open work, period 3 as the record.
+        var later = TimelineProjector.Project(Context(Instructed(start, "ENGINE_MANAGED", "DO_NOT_RENEW", 3), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P20Y", 20));
+        Assert.Equal(
+            ["period:2", "period:2/due", "period:2/grace", "period:3", "period:3/do-not-pay", "period:3/due", "period:3/grace"],
+            later.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
+        Assert.All(later.Items.Where(i => i.MemberKey.StartsWith("period:2", StringComparison.Ordinal)), i => Assert.Null(i.Alternative));
+        Assert.All(later.Items.Where(i => !i.MemberKey.EndsWith("/do-not-pay", StringComparison.Ordinal)), i => Assert.Null(i.ClosedOutcome));
+    }
+
+    [Fact(DisplayName = "405c must-fire: a later period the client does not renew ends the projection, although the series has another period inside the horizon")]
+    public void DoNotRenew_FromALaterPeriod_EndsTheProjectionThere()
+    {
+        TimelineProjection Project(string instruction) => TimelineProjector.Project(
+            Context(Instructed(InForce("2025-02-18"), "ENGINE_MANAGED", instruction, 2), [Maintenance()], [RecordedGrant("2025-02-18")]), Settings("P20Y", 20));
+
+        Assert.Contains(Project("ASK").Items, i => i.MemberKey == "period:3"); // the premise: period 3 exists and is inside the horizon
+
+        var projection = Project("DO_NOT_RENEW");
+        Assert.Equal(
+            ["period:1", "period:1/due", "period:1/grace", "period:2", "period:2/do-not-pay", "period:2/due", "period:2/grace"],
+            projection.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
+        Assert.Empty(projection.Diagnostics);
+    }
+
+    [Fact(DisplayName = "405c: an open period the client does not renew is real, so nothing at all is projected (no later period)")]
+    public void DoNotRenew_OpenPeriod_ProjectsNothing()
+    {
+        var facts = Instructed(InForce("2020-02-18", 1, 1, open: 2), "ENGINE_MANAGED", "DO_NOT_RENEW");
+        var projection = TimelineProjector.Project(Context(facts, [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Empty(projection.Items);
+        Assert.Empty(projection.Diagnostics);
     }
 
     [Fact(DisplayName = "No next period after an abandon: the latest recorded period was not paid, so nothing is projected")]

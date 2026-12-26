@@ -89,8 +89,10 @@ jobs:
   # KEEP THE SHARD FILTERS IN SYNC with `full-unit-tests-shard` in
   # ci-tier2-advisory.yml and with `coverage-shard` below: `rest` is the complement
   # of the named shards, so a test in a new namespace always runs somewhere.
-  # One allowed difference (2026-12-23, ci-self-hosting-r1 task 012): the PR shards
-  # exclude the two seam namespaces, which Tier 1 runs; these nightly legs keep them.
+  # Two allowed differences: the PR run leaves out the two seam namespaces, which Tier 1
+  # runs (these nightly legs keep them), and it runs `api-office`, `api-insights-integration`,
+  # `office-version-save` and `api-seam` as the one shard `api-integration`. Do not merge
+  # them here: each runs three times, and the coverage shards are slower.
   # Enforced by TestShardFilterSyncGuardTests (ArchTests). 2026-11-30 (#3255): mirrored
   # the PR run's `office-version-save` split out of `api-insights-integration`.
   #
