@@ -78,11 +78,13 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter,
     private readonly ArmClient _armClient;
     private readonly BffDeployOptions _options;
     private readonly ILogger<ArmSlotStickyAppSettingWriter> _logger;
+    private readonly TimeProvider _timeProvider;
 
     public ArmSlotStickyAppSettingWriter(
         ArmClient armClient,
         IOptions<BffDeployOptions> options,
-        ILogger<ArmSlotStickyAppSettingWriter> logger)
+        ILogger<ArmSlotStickyAppSettingWriter> logger,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(armClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -90,6 +92,7 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter,
         _armClient = armClient;
         _options = options.Value;
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc/>
@@ -114,7 +117,7 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter,
         IReadOnlyList<string> mirroredNames = [];
         // ISS-033: while a swap is in flight on the site, ARM refuses every write to the slot with 409 "prepared for
         // swap". Wait for the swap (it completes on its own) rather than fail into a retry that hits the same 409.
-        var swapWait = System.Diagnostics.Stopwatch.StartNew();
+        var swapWaitStarted = _timeProvider.GetTimestamp();
         while (true)
         {
             try
@@ -158,21 +161,22 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter,
             }
             catch (RequestFailedException ex) when (IsSlotPreparedForSwap(ex))
             {
-                if (swapWait.Elapsed >= _options.SlotSwapTimeout)
+                var waited = _timeProvider.GetElapsedTime(swapWaitStarted);
+                if (waited >= _options.SlotSwapTimeout)
                 {
                     _logger.LogWarning(
                         "H9 slot-sticky app setting: a swap is still in flight after {Waited}: appService={AppService} slot={Slot}",
-                        swapWait.Elapsed, request.AppServiceName, request.SlotName);
+                        waited, request.AppServiceName, request.SlotName);
                     return new SlotStickyAppSettingResult.SlotSwapInProgress(
                         $"ARM still refuses slot '{request.SlotName}' of App Service '{request.AppServiceName}' after " +
-                        $"{swapWait.Elapsed:hh\\:mm\\:ss} because a swap is in flight (HTTP 409: configuration settings have been " +
+                        $"{waited:hh\\:mm\\:ss} because a swap is in flight (HTTP 409: configuration settings have been " +
                         "prepared for swap). Complete or cancel that swap (a swap with preview left half-way), then resume.");
                 }
 
                 _logger.LogInformation(
                     "H9 slot-sticky app setting: slot {Slot} of {AppService} is prepared for a swap in flight — waiting {Interval} (waited {Waited})",
-                    request.SlotName, request.AppServiceName, _options.SlotSwapInProgressPollInterval, swapWait.Elapsed);
-                await Task.Delay(_options.SlotSwapInProgressPollInterval, cancellationToken).ConfigureAwait(false);
+                    request.SlotName, request.AppServiceName, _options.SlotSwapInProgressPollInterval, waited);
+                await Task.Delay(_options.SlotSwapInProgressPollInterval, _timeProvider, cancellationToken).ConfigureAwait(false);
             }
             catch (RequestFailedException ex)
             {

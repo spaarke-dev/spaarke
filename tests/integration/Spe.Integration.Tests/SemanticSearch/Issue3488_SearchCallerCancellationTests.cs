@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
@@ -11,6 +10,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.SemanticSearch;
 using Xunit;
+using static Spe.Integration.Tests.SemanticSearch.Issue3488_SearchCallerCancellationTests;
 
 namespace Spe.Integration.Tests.SemanticSearch;
 
@@ -21,7 +21,6 @@ namespace Spe.Integration.Tests.SemanticSearch;
 public class Issue3488_SearchCallerCancellationTests : IClassFixture<Issue3488_SearchCallerCancellationTests.Fixture>
 {
     private const string TestTenantId = "test-tenant-123";
-    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly Fixture _fixture;
@@ -38,6 +37,7 @@ public class Issue3488_SearchCallerCancellationTests : IClassFixture<Issue3488_S
         service.Reset();
         _fixture.Logs.Clear();
         var client = _fixture.CreateAuthenticatedClient(TestTenantId);
+        client.Timeout = Timeout.InfiniteTimeSpan; // only the caller's token ends the request
         var request = new SemanticSearchRequest
         {
             Query = "test search query",
@@ -49,16 +49,40 @@ public class Issue3488_SearchCallerCancellationTests : IClassFixture<Issue3488_S
 
         // Act: the caller gives up while the search is running.
         var send = client.PostAsJsonAsync(route, request, JsonOptions, callerCts.Token);
-        await service.Entered.Task.WaitAsync(Guard);
+        await EnteredAsync(service.Entered.Task, send);
         callerCts.Cancel();
         await FluentActions.Awaiting(() => send).Should().ThrowAsync<OperationCanceledException>();
-        await service.Cancelled.Task.WaitAsync(Guard);
-        await _fixture.Logs.WaitForAsync(e => e.Category == "SemanticSearchEndpoints" && e.Message.Contains("cancelled by the caller"), Guard);
+        await service.Cancelled.Task.WaitAsync(HangGuard);
+        var outcome = await _fixture.Logs.WaitForAsync(IsRouteOutcome).WaitAsync(HangGuard);
 
         // Assert
+        outcome.Message.Should().Contain(CancelledByTheCaller);
         _fixture.Logs.Entries.Should().NotContain(
             e => e.Category == "SemanticSearchEndpoints" && e.Level >= LogLevel.Error,
             "a caller that went away is not a server error");
+    }
+
+    /// <summary>
+    /// Bounds a real hang only (#4647). Every wait here ends on an event the test or the server raises; none is expected within a time.
+    /// The first request of a cold host on a busy machine took more than 30 seconds to reach the search.
+    /// </summary>
+    internal static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
+
+    internal const string CancelledByTheCaller = "cancelled by the caller";
+
+    /// <summary>How the route ended: the cancelled-caller line, or an error.</summary>
+    internal static bool IsRouteOutcome(LogEntry entry) =>
+        entry.Category == "SemanticSearchEndpoints" && (entry.Level >= LogLevel.Error || entry.Message.Contains(CancelledByTheCaller));
+
+    /// <summary>Waits until the request is inside the call that hangs. A request that ended before it got there fails at once, with its answer.</summary>
+    internal static async Task EnteredAsync(Task entered, Task<HttpResponseMessage> send)
+    {
+        if (await Task.WhenAny(entered, send).WaitAsync(HangGuard) == send)
+        {
+            using var response = await send;
+            entered.IsCompleted.Should().BeTrue(
+                $"the request must be running when its caller gives up, but it ended with {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        }
     }
 
     public sealed class Fixture : SemanticSearchTestFixture
@@ -120,40 +144,74 @@ public class Issue3488_SearchCallerCancellationTests : IClassFixture<Issue3488_S
 
     public sealed class CapturingLoggerProvider : ILoggerProvider
     {
-        private readonly ConcurrentQueue<LogEntry> _entries = new();
+        private readonly object _gate = new();
+        private readonly List<LogEntry> _entries = [];
+        private readonly List<(Func<LogEntry, bool> Match, TaskCompletionSource<LogEntry> Written)> _waiters = [];
 
-        public IReadOnlyCollection<LogEntry> Entries => _entries.ToArray();
-
-        public void Clear() => _entries.Clear();
-
-        public async Task WaitForAsync(Func<LogEntry, bool> match, TimeSpan timeout)
+        public IReadOnlyCollection<LogEntry> Entries
         {
-            var deadline = DateTime.UtcNow + timeout;
-            while (!_entries.Any(match))
+            get
             {
-                if (DateTime.UtcNow > deadline)
+                lock (_gate)
                 {
-                    throw new TimeoutException("the expected log entry was not written");
+                    return _entries.ToArray();
                 }
-
-                await Task.Delay(20);
             }
         }
 
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, _entries);
+        public void Clear()
+        {
+            lock (_gate)
+            {
+                _entries.Clear();
+            }
+        }
+
+        /// <summary>The first matching entry: one already written, or the next one, signalled as it is written (no polling).</summary>
+        public Task<LogEntry> WaitForAsync(Func<LogEntry, bool> match)
+        {
+            lock (_gate)
+            {
+                if (_entries.FirstOrDefault(match) is { } written)
+                {
+                    return Task.FromResult(written);
+                }
+
+                var waiter = new TaskCompletionSource<LogEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((match, waiter));
+                return waiter.Task;
+            }
+        }
+
+        private void Add(LogEntry entry)
+        {
+            lock (_gate)
+            {
+                _entries.Add(entry);
+                foreach (var (match, written) in _waiters)
+                {
+                    if (match(entry))
+                    {
+                        written.TrySetResult(entry);
+                    }
+                }
+            }
+        }
+
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, Add);
 
         public void Dispose()
         {
         }
 
-        private sealed class CapturingLogger(string category, ConcurrentQueue<LogEntry> entries) : ILogger
+        private sealed class CapturingLogger(string category, Action<LogEntry> add) : ILogger
         {
             public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
             public bool IsEnabled(LogLevel logLevel) => true;
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-                entries.Enqueue(new LogEntry(category, logLevel, formatter(state, exception)));
+                add(new LogEntry(category, logLevel, formatter(state, exception)));
         }
     }
 }
@@ -165,7 +223,6 @@ public class Issue3488_SearchCallerCancellationTests : IClassFixture<Issue3488_S
 public class Issue3488_CrossRecordParentCheckCancellationTests : IClassFixture<Issue3488_CrossRecordParentCheckCancellationTests.Fixture>
 {
     private const string TestTenantId = "test-tenant-123";
-    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly Fixture _fixture;
@@ -190,18 +247,20 @@ public class Issue3488_CrossRecordParentCheckCancellationTests : IClassFixture<I
             },
         ];
         var client = _fixture.CreateAuthenticatedClient(TestTenantId, Guid.NewGuid().ToString());
+        client.Timeout = Timeout.InfiniteTimeSpan; // only the caller's token ends the request
         var request = new SemanticSearchRequest { Query = "test search query", Scope = "all" };
         using var callerCts = new CancellationTokenSource();
 
         // Act: the caller gives up while the parent check is running.
         var send = client.PostAsJsonAsync("/api/ai/search", request, JsonOptions, callerCts.Token);
-        await _fixture.Parents.Entered.Task.WaitAsync(Guard);
+        await EnteredAsync(_fixture.Parents.Entered.Task, send);
         callerCts.Cancel();
         await FluentActions.Awaiting(() => send).Should().ThrowAsync<OperationCanceledException>();
-        await _fixture.Parents.Cancelled.Task.WaitAsync(Guard);
-        await _fixture.Logs.WaitForAsync(e => e.Category == "SemanticSearchEndpoints" && e.Message.Contains("cancelled by the caller"), Guard);
+        await _fixture.Parents.Cancelled.Task.WaitAsync(HangGuard);
+        var outcome = await _fixture.Logs.WaitForAsync(IsRouteOutcome).WaitAsync(HangGuard);
 
         // Assert
+        outcome.Message.Should().Contain(CancelledByTheCaller);
         _fixture.Logs.Entries.Should().NotContain(
             e => e.Category == "SemanticSearchEndpoints" && e.Level >= LogLevel.Error,
             "a caller that went away during the parent check is not a server error");

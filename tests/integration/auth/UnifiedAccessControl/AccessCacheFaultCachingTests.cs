@@ -96,7 +96,7 @@ public sealed class AccessCacheFaultCachingTests
     [InlineData("timeout")]
     public async Task GrantSet_GrantQueryThrowsOrTimesOut_IsAFault_NotCached_NotPropagated(string fault)
     {
-        await using var world = await GrantWorld.StartAsync(timeout: fault == "timeout" ? TimeSpan.FromMilliseconds(400) : null);
+        await using var world = await GrantWorld.StartAsync(heldRequestsTimeOut: fault == "timeout");
         world.Dataverse.ContactGrants.Add(DirectProject);
         world.Dataverse.ContactGrantMalformed = fault == "malformed-body";
         world.Dataverse.ContactGrantHangs = fault == "timeout";
@@ -389,7 +389,7 @@ public sealed class AccessCacheFaultCachingTests
         string fault, AccessRights expectedRights)
     {
         await using var world = await SnapshotWorld.StartAsync(
-            timeout: fault.EndsWith("timeout", StringComparison.Ordinal) ? TimeSpan.FromMilliseconds(400) : null);
+            heldRequestsTimeOut: fault.EndsWith("timeout", StringComparison.Ordinal));
         world.Arrange(fault);
 
         var snapshot = await world.Cached.GetRecordAccessAsync(SnapshotWorld.Oid, SnapshotWorld.MatterSet, SnapshotWorld.RecordId, "user-token");
@@ -472,7 +472,7 @@ public sealed class AccessCacheFaultCachingTests
         string fault, AccessRights expectedRights)
     {
         await using var world = await SnapshotWorld.StartAsync(
-            timeout: fault.EndsWith("timeout", StringComparison.Ordinal) ? TimeSpan.FromMilliseconds(400) : null);
+            heldRequestsTimeOut: fault.EndsWith("timeout", StringComparison.Ordinal));
         world.Arrange(fault);
 
         var snapshot = await world.Cached.GetUserAccessAsync(SnapshotWorld.Oid, SnapshotWorld.DocumentId.ToString(), "user-token");
@@ -662,6 +662,44 @@ public sealed class AccessCacheFaultCachingTests
         return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
     }
 
+    /// <summary>The client timeout of every world: a hang guard only. No test's result depends on it.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// #2036: an HttpClient TIMEOUT that the fake server sets off, not a clock. The server calls <see cref="TimeOut"/> once it HOLDS a
+    /// request it will never answer; that request alone then ends as HttpClient's own timeout does: a TaskCanceledException around a
+    /// TimeoutException, with the caller's token not cancelled. A request the server answers is never cut short, however slow the machine is.
+    /// </summary>
+    private sealed class HeldRequestTimeout(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private const string RequestIdHeader = "x-test-request-id";
+        private readonly ConcurrentDictionary<string, CancellationTokenSource> _inFlight = new();
+
+        public void TimeOut(HttpContext held) => _inFlight[held.Request.Headers[RequestIdHeader].ToString()].Cancel();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var id = Guid.NewGuid().ToString("N");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _inFlight[id] = timeout;
+            request.Headers.Add(RequestIdHeader, id);
+            try
+            {
+                var response = await base.SendAsync(request, timeout.Token);
+                timeout.Token.ThrowIfCancellationRequested(); // the in-memory server can end a cancelled request with an empty response
+                return response;
+            }
+            catch (Exception ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout elapsing.", new TimeoutException(ex.Message, ex), timeout.Token);
+            }
+            finally
+            {
+                _inFlight.TryRemove(id, out _);
+            }
+        }
+    }
+
     private sealed class StaticTokenCredential : TokenCredential
     {
         private static AccessToken Token => new("test-token-not-a-credential", DateTimeOffset.UtcNow.AddHours(1));
@@ -691,12 +729,12 @@ public sealed class AccessCacheFaultCachingTests
 
         public int ContactGrantReads => Dataverse.Requests.Count(r => r == "contact-grants");
 
-        public static async Task<GrantWorld> StartAsync(TimeSpan? timeout = null)
+        public static async Task<GrantWorld> StartAsync(bool heldRequestsTimeOut = false)
         {
             var dataverse = await GrantDataverse.StartAsync();
             var cache = MemoryTenantCache();
             var service = new ExternalParticipationService(
-                dataverse.CreateClient(timeout ?? TimeSpan.FromSeconds(30)),
+                dataverse.CreateClient(heldRequestsTimeOut),
                 cache,
                 ServiceUrlConfig(),
                 new StaticTokenCredential(),
@@ -720,6 +758,7 @@ public sealed class AccessCacheFaultCachingTests
     private sealed class GrantDataverse : IAsyncDisposable
     {
         private readonly WebApplication _app;
+        private HeldRequestTimeout? _heldRequests;
 
         private GrantDataverse(WebApplication app) => _app = app;
 
@@ -749,11 +788,13 @@ public sealed class AccessCacheFaultCachingTests
             return fake;
         }
 
-        public HttpClient CreateClient(TimeSpan timeout)
+        /// <param name="heldRequestsTimeOut">A request this server holds times out at the client; false: only its caller can end it.</param>
+        public HttpClient CreateClient(bool heldRequestsTimeOut)
         {
-            var client = _app.GetTestClient();
-            client.Timeout = timeout;
-            return client;
+            var server = _app.GetTestServer();
+            var transport = server.CreateHandler();
+            _heldRequests = heldRequestsTimeOut ? new HeldRequestTimeout(transport) : null;
+            return new HttpClient(_heldRequests ?? transport) { BaseAddress = server.BaseAddress, Timeout = HangGuard };
         }
 
         public async ValueTask DisposeAsync()
@@ -797,7 +838,8 @@ public sealed class AccessCacheFaultCachingTests
             ContactGrantRequestSeen.TrySetResult();
             if (ContactGrantHangs)
             {
-                try { await Task.Delay(TimeSpan.FromSeconds(30), context.RequestAborted); }
+                _heldRequests?.TimeOut(context);
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted); }
                 catch (OperationCanceledException) { }
                 return;
             }
@@ -1116,10 +1158,10 @@ public sealed class AccessCacheFaultCachingTests
 
         public CachedAccessDataSource Cached { get; }
 
-        public static async Task<SnapshotWorld> StartAsync(TimeSpan? timeout = null)
+        public static async Task<SnapshotWorld> StartAsync(bool heldRequestsTimeOut = false)
         {
             var dataverse = await AccessDataverse.StartAsync();
-            var source = new SeamAccessDataSource(dataverse.CreateClient(timeout ?? TimeSpan.FromSeconds(30)));
+            var source = new SeamAccessDataSource(dataverse.CreateClient(heldRequestsTimeOut));
             return new SnapshotWorld(dataverse, source, MemoryTenantCache());
         }
 
@@ -1240,6 +1282,7 @@ public sealed class AccessCacheFaultCachingTests
         private const string SystemUserId = "13200000-0000-0000-0000-0000000000f9";
         private readonly WebApplication _app;
         private int _requests;
+        private HeldRequestTimeout? _heldRequests;
 
         private AccessDataverse(WebApplication app) => _app = app;
 
@@ -1263,13 +1306,13 @@ public sealed class AccessCacheFaultCachingTests
             return fake;
         }
 
-        public HttpClient CreateClient(TimeSpan timeout)
+        /// <param name="heldRequestsTimeOut">A request this server holds times out at the client; false: only its caller can end it.</param>
+        public HttpClient CreateClient(bool heldRequestsTimeOut)
         {
-            var client = _app.GetTestClient();
+            var transport = _app.GetTestServer().CreateHandler();
+            _heldRequests = heldRequestsTimeOut ? new HeldRequestTimeout(transport) : null;
             // DataverseAccessDataSource addresses relative URLs, as its DI registration's BaseAddress does.
-            client.BaseAddress = new Uri("http://localhost/api/data/v9.2/");
-            client.Timeout = timeout;
-            return client;
+            return new HttpClient(_heldRequests ?? transport) { BaseAddress = new Uri("http://localhost/api/data/v9.2/"), Timeout = HangGuard };
         }
 
         public async ValueTask DisposeAsync()
@@ -1292,7 +1335,8 @@ public sealed class AccessCacheFaultCachingTests
 
             if (behaviour.Hangs)
             {
-                try { await Task.Delay(TimeSpan.FromSeconds(30), context.RequestAborted); }
+                _heldRequests?.TimeOut(context);
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted); }
                 catch (OperationCanceledException) { }
                 return;
             }

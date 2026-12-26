@@ -24,9 +24,11 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
+using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Documents;
 using Sprk.Bff.Api.Services.Records;
+using Sprk.Bff.Api.Tests.Api.Mcp.Analysis;
 using Sprk.Bff.Api.Tests.Api.Mcp.Records;
 using Sprk.Bff.Api.Tests.DataMutation.DocumentContainer;
 using Xunit;
@@ -37,6 +39,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Mcp.Records;
 
 public sealed class CommitRecordCreateToolTests
 {
+    /// <summary>Bounds a real hang only (#4647): every wait ends on a signal, and no result depends on this time.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
+
     [Theory]
     [InlineData("matter", "sprk_matter", "sprk_mattername", "MAT-000123")]
     [InlineData("project", "sprk_project", "sprk_projectname", "PRJ-000045")]
@@ -303,7 +308,7 @@ public sealed class CommitRecordCreateToolTests
         rig.HoldFileSaves();
 
         var commit = rig.CommitAsync(draftId, Matter(), "press-1");
-        await rig.FileSaveEntered.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the record exists; the first file save is held
+        await rig.FileSaveEntered.Task.WaitAsync(HangGuard); // the record exists; the first file save is held
         var discard = JsonOf(await rig.DiscardAsync(draftId));
 
         IsError(discard).Should().BeTrue(discard.GetRawText());
@@ -451,7 +456,7 @@ public sealed class CommitRecordCreateToolTests
         rig.HoldFileSaves();
 
         var first = rig.CommitAsync(draftId, Matter(), "press-1");
-        await rig.FileSaveEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await rig.FileSaveEntered.Task.WaitAsync(HangGuard);
         var second = JsonOf(await rig.CommitAsync(draftId, Matter(), "press-2"));
         rig.ReleaseFileSaves();
         var firstResult = JsonOf(await first);
@@ -463,19 +468,70 @@ public sealed class CommitRecordCreateToolTests
     }
 
     [Fact]
-    public async Task Commit_TwoPressesStartedTogether_CreateOneRecord_AndTheOtherAnswersInProgressOrTheReplay()
+    public async Task Commit_TwoPressesStartedTogether_AndTheFirstStillRunning_CreateOneRecord_AndTheOtherAnswersInProgress()
     {
+        // The overlap is held, not hoped for (#4647): both presses have read "nothing committed" before either claims the draft, and the
+        // press that claims it cannot finish (its file save is held) until the other has answered.
+        await using var rig = await CommitRig.StartAsync();
+        var draftId = await rig.StageAsync("matter", RecordCreateHost.Pdf("a.pdf"));
+        rig.HoldFileSaves();
+        var atTheClaim = 0;
+        var bothAtTheClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task Meet()
+        {
+            if (Interlocked.Increment(ref atTheClaim) == 2)
+            {
+                bothAtTheClaim.TrySetResult();
+            }
+
+            return bothAtTheClaim.Task;
+        }
+
+        var presses = new[]
+        {
+            rig.CommitAsync(draftId, Matter(), "press-1", beforeClaim: Meet),
+            rig.CommitAsync(draftId, Matter(), "press-2", beforeClaim: Meet),
+        };
+        // Ends when the press that lost the claim has answered, or (the claim is broken) when both presses are in the create.
+        var ended = await Task.WhenAny([.. presses, rig.SecondCreateEntered.Task]).WaitAsync(HangGuard);
+        ended.Should().NotBeSameAs(rig.SecondCreateEntered.Task, "the press that lost the claim never reaches the create");
+        var answered = presses.Single(p => p == ended);
+        var other = JsonOf(await answered);
+        await rig.FileSaveEntered.Task.WaitAsync(HangGuard); // the claiming press is past its create and still running
+        rig.ReleaseFileSaves();
+        var claiming = JsonOf(await presses.Single(p => p != answered).WaitAsync(HangGuard));
+
+        IsError(other).Should().BeTrue(other.GetRawText());
+        Code(other).Should().Be(McpIdempotency.KeyInProgressReasonCode);
+        IsError(claiming).Should().BeFalse(claiming.GetRawText());
+        rig.CreateAttempts.Should().Be(1, "a draft is created once");
+        rig.Creates.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Commit_TwoPressesStartedTogether_AndTheFirstFinishedBeforeTheOtherClaims_CreateOneRecord_AndTheOtherAnswersTheReplay()
+    {
+        // The other interleaving: press 2 reads "nothing committed", then press 1 runs to its end, then press 2 claims the free draft.
         await using var rig = await CommitRig.StartAsync();
         var draftId = await rig.StageAsync("matter");
+        var secondAtTheClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var results = (await Task.WhenAll(
-            Task.Run(() => rig.CommitAsync(draftId, Matter(), "press-1")),
-            Task.Run(() => rig.CommitAsync(draftId, Matter(), "press-2")))).Select(JsonOf).ToList();
+        var second = rig.CommitAsync(draftId, Matter(), "press-2", beforeClaim: () =>
+        {
+            secondAtTheClaim.TrySetResult();
+            return firstFinished.Task;
+        });
+        await secondAtTheClaim.Task.WaitAsync(HangGuard);
+        var first = JsonOf(await rig.CommitAsync(draftId, Matter(), "press-1"));
+        firstFinished.TrySetResult();
+        var replay = JsonOf(await second.WaitAsync(HangGuard));
 
-        rig.Creates.Should().ContainSingle("a draft is created once, however the presses interleave");
-        results.Count(r => !IsError(r)).Should().BeGreaterThanOrEqualTo(1);
-        // Both may succeed: the second press then got the replay. (OnlyContain fails on an empty collection.)
-        results.Where(IsError).Should().NotContain(r => Code(r) != McpIdempotency.KeyInProgressReasonCode);
+        IsError(first).Should().BeFalse(first.GetRawText());
+        IsError(replay).Should().BeFalse(replay.GetRawText());
+        Structured(replay).GetProperty("id").GetString().Should().Be(Structured(first).GetProperty("id").GetString(), "it answers the record press 1 created");
+        rig.CreateAttempts.Should().Be(1, "a draft is created once");
+        rig.Creates.Should().ContainSingle();
     }
 
     // ---- fix round 2: the commit's deadline -------------------------------------------------------------------------------------
@@ -489,9 +545,9 @@ public sealed class CommitRecordCreateToolTests
 
         // The deadline is on the rig's fake clock: it passes when the test says so, never because a runner was slow.
         var running = rig.RunAsync(new { draftId, payload = Matter() });
-        await rig.CreateEntered.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the decision is made; the write is held
+        await rig.CreateEntered.Task.WaitAsync(HangGuard); // the decision is made; the write is held
         rig.Clock.Advance(CommitRecordCreateTool.CommitDeadline + TimeSpan.FromSeconds(1));
-        var first = JsonOf(await running.WaitAsync(TimeSpan.FromSeconds(30))); // hang guard only
+        var first = JsonOf(await running.WaitAsync(HangGuard));
         rig.HoldCreateUntilCancelled = false;
         var retry = JsonOf(await rig.CommitAsync(draftId, Matter(), "press-2"));
 
@@ -514,10 +570,10 @@ public sealed class CommitRecordCreateToolTests
         rig.HoldFileSaves();
 
         var running = rig.RunAsync(new { draftId, payload = Matter() });
-        await rig.FileSaveEntered.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the record exists; file 1's save is held
+        await rig.FileSaveEntered.Task.WaitAsync(HangGuard); // the record exists; file 1's save is held
         rig.Clock.Advance(CommitRecordCreateTool.CommitDeadline + TimeSpan.FromSeconds(1)); // the deadline passes while it is in flight
         rig.ReleaseFileSaves();
-        var result = JsonOf(await running.WaitAsync(TimeSpan.FromSeconds(30))); // hang guard only
+        var result = JsonOf(await running.WaitAsync(HangGuard));
 
         IsError(result).Should().BeFalse(result.GetRawText());
         rig.Creates.Should().ContainSingle("the record stands");
@@ -563,7 +619,12 @@ internal sealed class CommitRig : IAsyncDisposable
     /// <summary>The app-only creates of a matter or project, in order (the record's fields exactly as written).</summary>
     public List<(string Table, Guid Id, Dictionary<string, object?> Fields)> Creates { get; } = [];
 
-    public int CreateAttempts { get; private set; }
+    public int CreateAttempts => Volatile.Read(ref _createAttempts);
+
+    private int _createAttempts;
+
+    /// <summary>Signalled when a second app-only create is reached: two commits of one draft got past the claim.</summary>
+    public TaskCompletionSource SecondCreateEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>When set, the app-only create throws it (the outcome is unknown).</summary>
     public Exception? CreateFault { get; set; }
@@ -631,7 +692,11 @@ internal sealed class CommitRig : IAsyncDisposable
                 It.IsAny<CancellationToken>(), It.IsAny<Guid?>()))
             .Callback<string, Guid, Dictionary<string, object?>, CancellationToken, Guid?>((table, id, fields, ct, _) =>
             {
-                rig.CreateAttempts++;
+                if (Interlocked.Increment(ref rig._createAttempts) == 2)
+                {
+                    rig.SecondCreateEntered.TrySetResult();
+                }
+
                 rig.CreateEntered.TrySetResult();
                 ct.ThrowIfCancellationRequested(); // as the real writer does
                 if (rig.HoldCreateUntilCancelled)
@@ -702,17 +767,25 @@ internal sealed class CommitRig : IAsyncDisposable
     public async Task AssertDraftGoneAsync(string draftId) =>
         JsonOf(await Host.RunGetAsync(draftId)).Let(r => Code(r).Should().Be(RecordDraftStore.NotFoundReasonCode, "the draft is deleted"));
 
-    public Task<CallToolResult> CommitAsync(string draftId, object payload, string key, HttpContext? http = null) =>
-        RunAsync(new { draftId, payload, idempotencyKey = key }, http);
+    /// <param name="beforeClaim">Awaited after this press read the draft's key and before it claims it, so a test decides how two presses interleave.</param>
+    public Task<CallToolResult> CommitAsync(string draftId, object payload, string key, HttpContext? http = null, Func<Task>? beforeClaim = null) =>
+        RunAsync(
+            new { draftId, payload, idempotencyKey = key }, http,
+            cache: beforeClaim is null
+                ? null
+                : new HookedTenantCache(Host.World.Cache)
+                {
+                    BeforeSet = (resource, _) => resource == CommitRecordCreateTool.LockResource ? beforeClaim() : Task.CompletedTask,
+                });
 
     public Task<CallToolResult> DiscardAsync(string draftId, HttpContext? http = null) =>
         RunAsync(new { draftId, action = CommitRecordCreateTool.DiscardAction }, http);
 
-    public Task<CallToolResult> RunAsync(object arguments, HttpContext? http = null, CancellationToken ct = default)
+    public Task<CallToolResult> RunAsync(object arguments, HttpContext? http = null, CancellationToken ct = default, ITenantCache? cache = null)
     {
         var context = http ?? Host.DirectContext();
         return CommitRecordCreateTool.RunAsync(
-            Args(arguments), context, Host.World.Cache, Host.World.Recording, Drafts, SaveAsync, Host.World.Dataverse, EnvironmentUrl,
+            Args(arguments), context, cache ?? Host.World.Cache, Host.World.Recording, Drafts, SaveAsync, Host.World.Dataverse, EnvironmentUrl,
             Host.Services.GetRequiredService<ILogger<CommitRecordCreateTool>>(), ct, time: Clock);
     }
 
