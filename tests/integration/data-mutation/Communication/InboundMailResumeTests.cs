@@ -1035,7 +1035,7 @@ public sealed class InboundMailResumeTests
         last.ErrorMessage.Should().NotContain(Subject).And.NotContain(Sender);
         world.Log.Should().NotContain(l => l.Text.Contains("unforeseen"), "a message can carry a name");
         world.Notices(Reader).Should().ContainSingle()
-            .Which.GetAttributeValue<string>("body").Should().Contain("failed before its record was created");
+            .Which.GetAttributeValue<string>("body").Should().Contain("may not be in Spaarke").And.Contain("Resubmit its message");
 
         world.Fault = null;
         (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed, "resubmitting it files it");

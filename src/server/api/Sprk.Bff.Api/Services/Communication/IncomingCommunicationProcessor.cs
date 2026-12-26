@@ -2863,7 +2863,7 @@ public sealed class IncomingCommunicationProcessor
                 + "its message from the ingestion queue's dead-letter."),
             InboundAlert.NotCreated => (
                 "Inbound email not processed",
-                "An inbound email is not in Spaarke: its processing failed before its record was created. Resubmit its message from the "
+                "An inbound email may not be in Spaarke: its processing failed before its record was known to exist. Resubmit its message from the "
                 + "ingestion queue's dead-letter."),
             InboundAlert.MessageGoneUnprocessed => (
                 "Inbound email not processed",
