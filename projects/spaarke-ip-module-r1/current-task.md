@@ -1,22 +1,21 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-25 (hand close S1 to S4 and DEF-40 source change landed; S5/S6 and the mapping source being built)
+> **Last Updated**: 2026-12-25 (candidate for master landed on the work branch; owner asked; hand close being joined)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Work branch** | `work/spaarke-ip-module-r1`: 65d83d5f5b plus notes. rules-engine lands here too: **never rebase or force-push**; fetch, then `git merge --ff-only origin/work/spaarke-ip-module-r1`. The renewal switch is off by default. |
-| **Merge of master** | DONE: 3be5bbe089 (merge commit e9516a70d6 of 239054be98 and 2700b36dac, nine commits on top). Master is 7 merges ahead (0a6d9c3009); a trial merge conflicts in `FieldMappingEndpoints.cs` and `FieldMappingPushFamily.cs` only (rule order, #4657); what to keep, #4672 included: shared notes `ip-next-master-merge.md`; **owner 2026-12-25: "Yes, update from master"**: once, right after the never-copied columns land (rules-engine 405ag first if it is ready). Bringing the IP branch TO master still needs its own go. |
+| **Work branch** | `work/spaarke-ip-module-r1`: 69441114550e plus notes. rules-engine lands here too: **never rebase or force-push**; fetch, then `git merge --ff-only origin/work/spaarke-ip-module-r1`. The renewal switch is off by default. |
+| **Merge of master** | DONE up to e71cf61d31. Bringing the IP branch TO master needs the owner's go (asked 2026-12-25). |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
-| **Owner's go** | 2026-12-25 "Yes update from master": master into THIS branch, once, after 405d slices 1 and 2. Bringing the IP branch to master, deploys and live steps each still need a go. |
+| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The IP branch to master, deploys and live steps each need a go. |
 
 ## In progress
 
-1. **Hand close of a renewal period** (DEF-47, #4475): S5 and S6 built on `ip-r1/close-period-routes` (dbaf664aa8, targeted tests only). S7 is being built there (`C:\wt\iplint`), S9 on `ip-r1/close-period-screens` (`C:\wt\ipmerge`). Briefs `ip-close-period-brief-s7.md`, `-s9.md`; plan `ip-close-period-build-plan.md` sections 8 to 16 (later wins). Then join both, complete run, one Opus review, uac-r2 pass 2a.
-2. **Merge of master with the never-copied columns**: LANDED on this branch 2026-12-25; ArchTests 4,603 and FieldMapping 1,467 clean on the head. NEXT: ask the owner about the IP branch to master. Head c427b5023da9f631ed706f1d2be2712f6fae7ff6 (`C:\wt\ipfieldsec`, `ip-r1/master-merge-2`; 609611633d plus two comments). uac-r2 and field-mapping-r1 AGREE. Complete run on 609611633d: 0 failures (ArchTests 4,603; Bff.Api.Tests 81,943; Core 64, Rules 3,180, Cli 215, Migration 275, Scheduling 90; Spe 431; IntegrationTests 424; ControlPlane 5,642; Job 34). Size 45.130 MB, master 44.181. Running: whole ArchTests and FieldMapping tests on c427b5023d (task bkoq8fpir). Clean: fetch, merge into this branch, push, verify with ls-remote; send the SHA to uac-r2, field-mapping-r1, rules-engine-r1 and the 408b session; then ask the owner about the IP branch to master.
-2a. **Hand close, S1 to S9 joined**: `C:\wt\ipmerge`, branch `ip-r1/close-period-2a`, 44d4207700 (base c427b5023d). Independent review done; fixes in shared notes `ip-close-period-review-fixes.md`, being built. Then complete run, uac-r2 pass 2a, land, send rules-engine-r1 the head. release-order needs: `Set-IpFieldSecurity.ps1 -Verify` before the routes open.
+2. **To master: the candidate is 69441114550e37577882a587b45a32943a370c4f**, landed on the work branch 2026-12-25 (master e71cf61d31 in it; hand close S5 to S9 not in it; reinstatement answers "not available"). uac-r2 AGREE on eee0c46334, only PCF lock files and release-order.md since. Complete run 0 failures on eee0c46334 (one CRLF working-copy failure in Rules.Migration, 276 of 276 after restoring the file); 75 UI test files, 1,804 passed on the candidate; size 45.176 MB against 44.200. DEV has the preparatory builds (build 101). OPEN OWNER QUESTION: may it go to master, once uac-r2, field-mapping-r1 (difference from 3be5bbe089 and 22f6d28be7) and provisioning-r1 (seeder) agree on it. Then: branch of its own at the candidate, PR with release-order.md as text, CI green, tell provisioning-r1 and the Release coordinator, merge pinned to the head.
+2a. **Hand close, S1 to S9, review fixes done**: `C:\wt\ipmerge`, `ip-r1/close-period-2a`, 074d9c505f (66a0f4e81e server, 074d9c505f client). Next: join with the combined head, complete run, uac-r2 pass 2a, land, head to rules-engine-r1. Not needed for master.
 2b. **Lapse design agreed** (draft 3 plus shared notes `lapse-design-draft-3-uac-r2-answer-2026-12-25.md` and `lapse-ip-answer-two-writes-2026-12-25.md`): slice A is ours after 2a: outcome "Not paid", closed reason, lapse record kind, readers, `LastPayableDateAsync` with its default; contract text to uac-r2 and rules-engine-r1 before code.
 
 **Landed 1454e86235:** the right as a mapping source (52c47aee9a; both AGREE; complete run clean).
