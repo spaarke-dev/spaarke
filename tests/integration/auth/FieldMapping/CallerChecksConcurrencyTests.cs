@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Tests.Auth.FieldMapping;
 /// </summary>
 /// <remarks>
 /// The caller's Dataverse is a scripted <see cref="IDataverseUserClient"/> (the documented mock boundary) whose answers can
-/// be delayed per record, so a check that is FIRST in order can be made to finish LAST. Part C's
+/// be held, so a check that is FIRST in order can be made to finish LAST; nothing here is timed (#4699). Part C's
 /// <see cref="CallerMetadataReadMemo"/> is pinned at the end: table metadata is read once per create, access never.
 /// </remarks>
 public partial class CallerChecksConcurrencyTests
@@ -29,8 +29,6 @@ public partial class CallerChecksConcurrencyTests
     private static readonly Guid Me = Guid.Parse("49000000-0000-4000-8000-0000000000aa");
     private static readonly Guid PairType = Guid.Parse("49000000-0000-4000-8000-0000000000b1");
     private static readonly Guid PairRecord = Guid.Parse("49000000-0000-4000-8000-0000000000b2");
-
-    private static readonly TimeSpan Slow = TimeSpan.FromMilliseconds(300);
 
     private readonly ScriptedCaller _caller = new();
 
@@ -54,16 +52,14 @@ public partial class CallerChecksConcurrencyTests
     public async Task AppendTo_OnEightRecords_AsksAtMostFourAtOnce()
     {
         var lookups = Contacts(8, appendable: true);
-        _caller.DelayAll = TimeSpan.FromMilliseconds(150);
 
-        var clock = Stopwatch.StartNew();
-        var outcome = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None);
-        clock.Stop();
+        var (outcome, waves) = await InWavesAsync(
+            () => CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None), 4, 4);
 
         outcome.Succeeded.Should().BeTrue();
         CallerWriteAuthorization.MaxRecordsAskedAtOnce.Should().Be(4);
         _caller.MaxInFlight.Should().Be(4, "UAC-r2: a create naming many records does not flood Dataverse");
-        clock.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(290), "eight records at four at a time are two waves");
+        waves.Select(w => w.Count).Should().Equal(new[] { 4, 4 }, "eight records at four at a time are two waves");
         _caller.Asked.Count(p => p.Contains("RetrievePrincipalAccess", StringComparison.Ordinal)).Should().Be(8);
     }
 
@@ -92,9 +88,9 @@ public partial class CallerChecksConcurrencyTests
     public async Task TwoRecordsRefused_TheFirstInOrderAnswers_EvenWhenItFinishesLast()
     {
         var lookups = Contacts(2, appendable: false);
-        _caller.DelayFor[lookups[0].RecordId] = Slow;
 
-        var outcome = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None);
+        var outcome = await AnsweringLastAsync(About(lookups[0]), others: 2,
+            () => CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None));
 
         ShouldBeTheUniformNotFound(outcome, lookups[0].Column);
     }
@@ -103,12 +99,12 @@ public partial class CallerChecksConcurrencyTests
     public async Task ARecordRefused_BeforeARecordWhoseCheckFaults_TheRefusalAnswers()
     {
         var lookups = Contacts(2, appendable: false);
-        _caller.DelayFor[lookups[0].RecordId] = Slow;
         _caller.ThrowOn = path => path.Contains(lookups[1].RecordId.ToString("D"), StringComparison.Ordinal)
             ? new InvalidOperationException("the second record's check faulted")
             : null;
 
-        var outcome = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None);
+        var outcome = await AnsweringLastAsync(About(lookups[0]), others: 1,
+            () => CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None));
 
         ShouldBeTheUniformNotFound(outcome, lookups[0].Column);
     }
@@ -117,12 +113,12 @@ public partial class CallerChecksConcurrencyTests
     public async Task ARecordWhoseCheckFaults_BeforeARecordRefused_TheFaultPropagates_FailClosed()
     {
         var lookups = Contacts(2, appendable: false);
-        _caller.DelayFor[lookups[0].RecordId] = Slow;
         _caller.ThrowOn = path => path.Contains(lookups[0].RecordId.ToString("D"), StringComparison.Ordinal)
             ? new InvalidOperationException("the first record's check faulted")
             : null;
 
-        var act = () => CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None);
+        var act = () => AnsweringLastAsync(About(lookups[0]), others: 2,
+            () => CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None));
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("the first record's check faulted");
     }
@@ -144,15 +140,13 @@ public partial class CallerChecksConcurrencyTests
     public async Task EveryCheckHasReturned_BeforeTheAnswer_EvenWhenTheFirstRefusesAtOnce()
     {
         var lookups = new[] { Contacts(1, appendable: false)[0], Contacts(1, appendable: true)[0] };
-        _caller.DelayFor[lookups[1].RecordId] = Slow;
 
-        var clock = Stopwatch.StartNew();
-        var outcome = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None);
-        clock.Stop();
+        // Also checks that nothing was answered while the second check was held.
+        var outcome = await AnsweringLastAsync(About(lookups[1]), others: 2,
+            () => CallerWriteAuthorization.CheckCallerMayAppendToAsync(_caller, Me, lookups, CancellationToken.None));
 
         ShouldBeTheUniformNotFound(outcome, lookups[0].Column);
         _caller.InFlight.Should().Be(0, "UAC-r2: nothing answers (and so nothing is written) before every check has returned");
-        clock.Elapsed.Should().BeGreaterThanOrEqualTo(Slow - TimeSpan.FromMilliseconds(20));
     }
 
     [Fact]
@@ -160,10 +154,12 @@ public partial class CallerChecksConcurrencyTests
     {
         _caller.Held.Remove($"prvCreate{Table}");
         _caller.Secured.Add("sprk_description");
-        _caller.DelayAll = Slow; // the privilege chain is two reads: it finishes last
         var item = Item(Contacts(1, appendable: false), "sprk_description");
 
-        var outcome = await CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None);
+        // The privilege chain is two reads: its second one is answered last.
+        var outcome = await AnsweringLastAsync(
+            path => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal), others: 4,
+            () => CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None));
 
         outcome.Denied.Should().Be($"You do not have permission to create records in '{Table}' (prvCreate{Table}).");
         outcome.RefusedColumn.Should().BeNull();
@@ -173,10 +169,10 @@ public partial class CallerChecksConcurrencyTests
     public async Task TheTableMetadataUnreadable_WithARefusedRecord_TheFailureAnswers()
     {
         _caller.MetadataFailure = DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "unavailable");
-        _caller.DelayFor[Guid.Empty] = Slow; // the metadata read (keyed by no record) finishes last
         var item = Item(Contacts(1, appendable: false));
 
-        var outcome = await CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None);
+        var outcome = await AnsweringLastAsync(AboutTheTable, others: 2,
+            () => CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None));
 
         outcome.ClientFailure.Should().BeSameAs(_caller.MetadataFailure);
         outcome.Denied.Should().BeNull();
@@ -186,10 +182,10 @@ public partial class CallerChecksConcurrencyTests
     public async Task ASecuredColumn_WithARefusedRecord_TheSecuredColumnAnswers()
     {
         _caller.Secured.Add("sprk_description");
-        _caller.DelayFor[Guid.Empty] = Slow;
         var item = Item(Contacts(1, appendable: false), "sprk_description");
 
-        var outcome = await CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None);
+        var outcome = await AnsweringLastAsync(AboutTheTable, others: 2,
+            () => CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, item, null, CancellationToken.None));
 
         outcome.Denied.Should().Be("Column 'sprk_description' is field-secured and cannot be set on a record the application creates for you.");
     }
@@ -234,13 +230,13 @@ public partial class CallerChecksConcurrencyTests
     public async Task ARecordWhoseCheckFaults_WithNoCreatePrivilege_TheRefusalAnswers_NotTheFault()
     {
         _caller.Held.Remove($"prvCreate{Table}");
-        _caller.DelayFor[Guid.Empty] = Slow;
         var lookups = Contacts(1, appendable: true);
         _caller.ThrowOn = path => path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal)
             ? new InvalidOperationException("a record check faulted")
             : null;
 
-        var outcome = await CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, Item(lookups), null, CancellationToken.None);
+        var outcome = await AnsweringLastAsync(AboutTheTable, others: 1,
+            () => CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, Table, Item(lookups), null, CancellationToken.None));
 
         outcome.Denied.Should().StartWith($"You do not have permission to create records in '{Table}'");
     }
@@ -330,13 +326,34 @@ public partial class CallerChecksConcurrencyTests
         return (await answer, waves);
     }
 
-    /// <summary>Waits for <paramref name="condition"/>; the 30-second limit only stops a test that would otherwise hang.</summary>
+    /// <summary>
+    /// Runs <paramref name="check"/> with the reads <paramref name="last"/> names held until <paramref name="others"/> other
+    /// reads have ended, so what they decide is known last. Nothing may be answered before that.
+    /// </summary>
+    private async Task<T> AnsweringLastAsync<T>(Func<string, bool> last, int others, Func<Task<T>> check)
+    {
+        _caller.AnsweredLast = last;
+        var answer = check();
+        await Until(() => _caller.Ended >= others, $"{others} other read(s) to end");
+        answer.IsCompleted.Should().BeFalse("nothing is answered while a check is still running");
+        _caller.AnswerTheLast();
+        return await answer;
+    }
+
+    private static Func<string, bool> About(DataverseWriteItemMapper.MappedLookup lookup) =>
+        path => path.Contains(lookup.RecordId.ToString("D"), StringComparison.Ordinal);
+
+    /// <summary>The definition reads of the table being created (its privileges' names, its columns).</summary>
+    private static bool AboutTheTable(string path) =>
+        path.StartsWith($"EntityDefinitions(LogicalName='{Table}')", StringComparison.Ordinal);
+
+    /// <summary>Waits for <paramref name="condition"/>; the limit only stops a test that would otherwise hang.</summary>
     private static async Task Until(Func<bool> condition, string what)
     {
         var limit = Stopwatch.StartNew();
         while (!condition())
         {
-            limit.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30), $"waiting for {what}");
+            limit.Elapsed.Should().BeLessThan(TimeSpan.FromMinutes(5), $"waiting for {what}");
             await Task.Delay(5);
         }
     }
@@ -370,9 +387,8 @@ public partial class CallerChecksConcurrencyTests
 
     /// <summary>
     /// The caller's Dataverse, scripted and thread-safe: table metadata and held privileges for <see cref="Table"/>,
-    /// field-secured columns, contacts that exist and that the caller may append to. Each read can be delayed (all of them,
-    /// or by the record id in its path; <see cref="Guid.Empty"/> keys the table-level reads) and made to throw; the most
-    /// reads in flight at once is recorded.
+    /// field-secured columns, contacts that exist and that the caller may append to. Reads can be held (in waves, or
+    /// some of them until the others have ended) and made to throw; the most reads in flight at once is recorded.
     /// </summary>
     private sealed partial class ScriptedCaller : IDataverseUserClient
     {
@@ -393,9 +409,16 @@ public partial class CallerChecksConcurrencyTests
 
         public ConcurrentBag<Guid> Appendable { get; } = [];
 
-        public ConcurrentDictionary<Guid, TimeSpan> DelayFor { get; } = new();
+        private readonly TaskCompletionSource _answerTheLast = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _ended;
 
-        public TimeSpan DelayAll { get; set; }
+        /// <summary>The reads held until <see cref="AnswerTheLast"/> (see <see cref="AnsweringLastAsync{T}"/>).</summary>
+        public Func<string, bool>? AnsweredLast { get; set; }
+
+        /// <summary>How many reads have been answered or have thrown.</summary>
+        public int Ended => Volatile.Read(ref _ended);
+
+        public void AnswerTheLast() => _answerTheLast.SetResult();
 
         private readonly object _waveLock = new();
         private readonly List<string> _held = [];
@@ -472,9 +495,8 @@ public partial class CallerChecksConcurrencyTests
                     await wave.Task.WaitAsync(cancellationToken);
                 }
 
-                var delay = DelayFor.TryGetValue(record, out var own) ? own : DelayAll;
-                if (delay > TimeSpan.Zero)
-                    await Task.Delay(delay, cancellationToken);
+                if (AnsweredLast?.Invoke(path) == true)
+                    await _answerTheLast.Task.WaitAsync(cancellationToken);
                 if (ThrowOn?.Invoke(path) is { } fault)
                     throw fault;
                 return Answer(path, record);
@@ -482,6 +504,7 @@ public partial class CallerChecksConcurrencyTests
             finally
             {
                 Interlocked.Decrement(ref _inFlight);
+                Interlocked.Increment(ref _ended);
             }
         }
 
