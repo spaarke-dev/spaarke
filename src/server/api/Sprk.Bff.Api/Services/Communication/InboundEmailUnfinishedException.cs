@@ -12,6 +12,12 @@ public enum InboundEmailUnfinishedReason
     /// <summary>The email has no row, and its run could not be recorded as started, so nothing was written.</summary>
     NotStarted,
 
+    /// <summary>The email has no row: a step before the create, or the create itself, failed (#4717).</summary>
+    NotCreated,
+
+    /// <summary>The email has no row, and its message is no longer in the mailbox (#4717). No retry brings it back.</summary>
+    MessageGone,
+
     /// <summary>The email has a row; whether its run finished, or what it had decided, could not be read, so nothing was done.</summary>
     StateUnknown,
 
@@ -54,6 +60,8 @@ public sealed class InboundEmailUnfinishedException : Exception
             InboundEmailUnfinishedReason.StorageIncomplete => $"Inbound email filed, but up to {missingFiles} file(s) could not be stored.",
             InboundEmailUnfinishedReason.LookupFailed => "Whether the inbound email is already in Spaarke could not be read.",
             InboundEmailUnfinishedReason.NotStarted => "The inbound email was not processed: its start could not be recorded.",
+            InboundEmailUnfinishedReason.NotCreated => "The inbound email was not processed: a step before its record was created failed.",
+            InboundEmailUnfinishedReason.MessageGone => "The inbound email left the mailbox before it was processed.",
             InboundEmailUnfinishedReason.StateUnknown =>
                 "The inbound email is in Spaarke, but whether its processing finished could not be read.",
             InboundEmailUnfinishedReason.LockNotAcquired => "Another run is working on the inbound email.",

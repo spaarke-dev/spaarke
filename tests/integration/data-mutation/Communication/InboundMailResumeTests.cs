@@ -1017,6 +1017,53 @@ public sealed class InboundMailResumeTests
             .Which.GetAttributeValue<string>("title").Should().Be("Inbound email may be missing", "it has a text of its own");
     }
 
+    /// <summary>#4717: any failure before the row is retried, whatever its type, and the administrators are told once at the end.</summary>
+    [Theory]
+    [InlineData("fetch message")]
+    [InlineData("create sprk_communication")]
+    public async Task AFailureBeforeTheRow_IsRetriedWhateverItsCause_AndToldAtTheEnd(string step)
+    {
+        var world = new InboundMailWorld();
+        world.Fault = operation => operation == step ? new InvalidOperationException($"unforeseen: {Subject} of {Sender}") : null;
+
+        for (var delivery = 1; delivery < JobContract.MaxDeliveryCount; delivery++)
+            (await world.DeliverAsync(delivery)).Status.Should().Be(JobStatus.Failed);
+        world.Notices(Reader).Should().BeEmpty("a try is left");
+
+        var last = await world.DeliverAsync(JobContract.MaxDeliveryCount);
+        last.Status.Should().Be(JobStatus.Poisoned);
+        last.ErrorMessage.Should().NotContain(Subject).And.NotContain(Sender);
+        world.Log.Should().NotContain(l => l.Text.Contains("unforeseen"), "a message can carry a name");
+        world.Notices(Reader).Should().ContainSingle()
+            .Which.GetAttributeValue<string>("body").Should().Contain("failed before its record was created");
+
+        world.Fault = null;
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed, "resubmitting it files it");
+        world.All("sprk_communication").Should().ContainSingle();
+        world.Documents.Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task AMessageThatLeftTheMailboxBeforeItsRow_IsNotRetried_AndIsToldOnce()
+    {
+        var world = new InboundMailWorld { MessageGone = true };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Poisoned);
+        await world.DeliverAsync(jobId: Guid.NewGuid());
+
+        world.All("sprk_communication").Should().BeEmpty();
+        world.Notices(Reader).Should().ContainSingle()
+            .Which.GetAttributeValue<string>("body").Should().Contain("before it was processed");
+    }
+
+    [Fact]
+    public async Task AMailboxThatIsNotFound_IsRetried()
+    {
+        var world = new InboundMailWorld { MailboxNotFound = "ErrorInvalidUser" };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+    }
+
     // ── The row was deleted, or the markers do not answer ─────────────────────────────────────────────────────────
 
     /// <summary>What is marked as done was done for a row. The new row of an email whose row was deleted starts over, and a stop in
