@@ -3492,3 +3492,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 PR 4718: the AGREE on 8797cad8ee is on hold at the rules session's request (the cursor must follow the application number); a new head comes.
 - 2026-12-26 PR 4715 merged bfa5427373d4082b6b3061fefb6384121d8b13cb (squash): checked, equal to the agreed head on master. Both Communication settings are present on dev by name (field-mapping's check).
 - 2026-12-26 PR 4721 (#4717, inbound mail that fails before its record exists: retry and notices): AGREE d72105538c01edbb111c413180c2b5b1dcd410f7 once every check is clean.
+- 2026-12-26 PR 4718 (rules task 502): AGREE d35926f6dd5aee50307a6c72fe0df657425c1893 once every check is clean; replaces the one on hold. The conditions before switch-on stand, with two more sent by message.
+- 2026-12-26 PR 4720 (rules task 417 part 2a): AGREE ce1dfa416a4d2ea0d1c6e1cce935d41a35ec6129 once every check is clean and onboarding agrees at that head; replaces caadc69dbf.
