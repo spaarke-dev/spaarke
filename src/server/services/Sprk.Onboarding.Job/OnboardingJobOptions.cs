@@ -25,6 +25,20 @@ public sealed class OnboardingJobOptions
 
     /// <summary>Hard cap on one stage's run time, in minutes (<c>Onboarding:StageTimeoutMinutes</c>).</summary>
     public int StageTimeoutMinutes { get; set; } = DefaultStageTimeoutMinutes;
+
+    /// <summary>Default and bound for <see cref="ExtractRowsPerPart"/>.</summary>
+    public const int DefaultExtractRowsPerPart = 50_000;
+    public const int MaxExtractRowsPerPart = 1_000_000;
+
+    /// <summary>The most rows one staged part of an extract holds (<c>Onboarding:ExtractRowsPerPart</c>).</summary>
+    public int ExtractRowsPerPart { get; set; } = DefaultExtractRowsPerPart;
+
+    /// <summary>Default and bound for <see cref="ProfileDistinctValues"/>.</summary>
+    public const int DefaultProfileDistinctValues = 200;
+    public const int MaxProfileDistinctValues = 10_000;
+
+    /// <summary>The most distinct values the profile lists for one column (<c>Onboarding:ProfileDistinctValues</c>).</summary>
+    public int ProfileDistinctValues { get; set; } = DefaultProfileDistinctValues;
 }
 
 /// <summary>
@@ -48,6 +62,20 @@ public sealed class OnboardingJobOptionsValidator : IValidateOptions<OnboardingJ
             failures.Add(
                 $"{OnboardingJobOptions.SectionName}:StageTimeoutMinutes must be between 1 and " +
                 $"{OnboardingJobOptions.MaxStageTimeoutMinutes}.");
+        }
+
+        if (options.ExtractRowsPerPart is < 1 or > OnboardingJobOptions.MaxExtractRowsPerPart)
+        {
+            failures.Add(
+                $"{OnboardingJobOptions.SectionName}:ExtractRowsPerPart must be between 1 and " +
+                $"{OnboardingJobOptions.MaxExtractRowsPerPart}.");
+        }
+
+        if (options.ProfileDistinctValues is < 1 or > OnboardingJobOptions.MaxProfileDistinctValues)
+        {
+            failures.Add(
+                $"{OnboardingJobOptions.SectionName}:ProfileDistinctValues must be between 1 and " +
+                $"{OnboardingJobOptions.MaxProfileDistinctValues}.");
         }
 
         var needsStampConfiguration = !string.Equals(_invocation?.Stage, StageNames.Noop, StringComparison.OrdinalIgnoreCase);

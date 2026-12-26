@@ -54,6 +54,8 @@ public class StageDispatcherTests
     [InlineData(new[] { "--stage", "noop", "--stage", "noop" }, "more than once")]
     [InlineData(new[] { "--stage", "noop", "--surprise", "x" }, "Unrecognised argument")]
     [InlineData(new[] { "--stage", "noop", "--correlation-id", "has space" }, "--correlation-id must be")]
+    [InlineData(new[] { "--stage", "noop\n" }, "--stage must be")]
+    [InlineData(new[] { "--stage", "noop", "--correlation-id", "run-1\n" }, "--correlation-id must be")]
     public void Parse_Invalid_ReturnsFalse_WithMessage(string[] args, string expectedFragment)
     {
         JobArguments.TryParse(args, out var inv, out var error).Should().BeFalse();
@@ -221,6 +223,18 @@ public class StageDispatcherTests
         exit.Should().Be(JobExitCodes.Failure);
         logs.Messages.Should().Contain(m => m.Contains("Onboarding job failed") && m.Contains("InvalidOperationException"));
         logs.Messages.Should().NotContain(m => m.Contains("Acme"));
+    }
+
+    [Fact]
+    public async Task Run_StageRefuses_ExitsOne_AndLogsTheCode()
+    {
+        var logs = new LogCapture();
+        var refusing = new RecordingStage("probe") { Throw = new StageRefusedException("SAMPLE_CODE") };
+
+        var exit = await Run(["--stage", "probe", "--batch", Batch], logs, refusing, null, null, Configured);
+
+        exit.Should().Be(JobExitCodes.Failure);
+        logs.Messages.Should().Contain(m => m.Contains("Onboarding job refused") && m.Contains("Code=SAMPLE_CODE") && m.Contains("ExitCode=1"));
     }
 
     [Fact]

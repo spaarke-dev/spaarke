@@ -12,11 +12,11 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 /// </summary>
 /// <remarks>
 /// <para>A value is taken without the space around it: Dataverse compares keys without regard to trailing space.</para>
-/// <para>Dataverse also compares keys without regard to accents, width and case. The job runs without culture data, where
-/// <see cref="SourceKey.Comparer"/> sees case only, so a value beyond ASCII is never a key itself: its hash has one spelling. Ids that
+/// <para>Dataverse also compares keys without regard to accents, width and case. <see cref="SourceKey.Comparer"/> judges that by culture
+/// data, whose version differs between machines, so a value beyond ASCII is never a key itself: its hash has one spelling. Ids that
 /// differ in case only are one key when they stand alone; with a constant before them (<c>[{const: x}, ID]</c>) each has a hash of its own.</para>
-/// <para>The hash is of the characters as the source writes them: without culture data the runtime cannot bring a composed and a
-/// decomposed accent to one form, so those are two keys.</para>
+/// <para>The hash is of the characters as the source writes them. They are not normalised, so a composed and a decomposed accent are two
+/// keys.</para>
 /// </remarks>
 internal sealed class SourceKeyFunction : ITransformFunction
 {
