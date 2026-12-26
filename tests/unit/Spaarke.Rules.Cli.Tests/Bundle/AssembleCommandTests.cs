@@ -249,6 +249,42 @@ public sealed class AssembleCommandTests
         markdown.Should().Contain("- US (1): US-PAT-DRAFT-WIDE");
     }
 
+    [Fact(DisplayName = "509: assemble leaves out a draft named in withheld.json, with its reason, and keeps the others")]
+    public void Assemble_LeavesOutAWithheldDraft()
+    {
+        using var content = TempContent.WithValidRule();
+        using var drafts = Drafts();
+        drafts.Write("withheld.json", """{ "US-PAT-DRAFT-A": "the period runs from another letter" }""");
+        using var output = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree);
+
+        run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
+        var rules = JsonNode.Parse(File.ReadAllText(Path.Combine(tree, "coverage.json")))!["rules"]!.AsArray().Select(r => r!.AsObject()).ToDictionary(r => r["ruleKey"]!.GetValue<string>());
+        rules["US-PAT-DRAFT-A"]["reason"]!.GetValue<string>().Should().Be("withheld");
+        rules["US-PAT-DRAFT-A"]["detail"]!.GetValue<string>().Should().Be("the period runs from another letter");
+        rules["US-PAT-DRAFT-WIDE"]["included"]!.GetValue<bool>().Should().BeTrue();
+        File.Exists(Path.Combine(tree, "rules", "US", "PAT", "US-PAT-DRAFT-A.json")).Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "509 (negative): a withheld.json that names no draft, gives no reason or does not read stops assemble")]
+    [InlineData("""{ "US-PAT-DRAFT-TYPO": "a reason" }""", "US-PAT-DRAFT-TYPO")]
+    [InlineData("""{ "US-PAT-DRAFT-A": " " }""", "US-PAT-DRAFT-A")]
+    [InlineData("""[ "US-PAT-DRAFT-A" ]""", "WITHHELD-FILE")]
+    public void Assemble_StopsOnAWrongWithheldFile(string json, string named)
+    {
+        using var content = TempContent.WithValidRule();
+        using var drafts = Drafts();
+        drafts.Write("withheld.json", json);
+        using var output = new TempFolder();
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", Path.Combine(output.Path, "tree"));
+
+        run.Exit.Should().Be(ExitCodes.Errors, run.Out + run.Err);
+        (run.Out + run.Err).Should().Contain(named);
+    }
+
     [Fact(DisplayName = "213: assembling twice gives the same tree and the same coverage report, byte for byte")]
     public void Assemble_IsDeterministic()
     {

@@ -145,3 +145,5 @@ Every pattern has a time limit of one second, measured on the clock, so a busy m
 - **Patterns in one record** (`OfficeNoticePatterns`), passed to the detector. Tests run without a limit, so they no longer depend on the machine's speed, and force a time-out at one chosen place with a pattern that cannot finish. The limit in production is unchanged, and a test holds it.
 - **Component justification.** Existing: the static patterns in three classes. Extension: they are the same patterns, moved. Cost of doing nothing: a time-out could not be forced at each place, and the tests would fail on a busy machine.
 - **Same pattern elsewhere in `Services/Rules/Intake`:** none. `DocketSpanVerifier` has time limits and catches nothing, so a time-out there is thrown to the caller, not answered as "no". `SignalMapResolver` answers `PATTERN-TIMEOUT` as unresolved, but the office path gives it no pattern rules, so it cannot happen there today.
+
+**Follow-up:** [#4714](https://github.com/spaarke-dev/spaarke/issues/4714), a pattern time-out of the signal map once this path gets pattern rules.
