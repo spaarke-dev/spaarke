@@ -696,7 +696,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4343 |
 | **Rule** | Values a create copies from a mapping source whose Access Permission is Restricted are kept only on a row that ends Restricted (task 022b, `RecordCreationService.EnforceMappingSourceRestrictedAsync`). The rule should hold over the row's life, not only at create. Details are kept outside the repo (public-repo rule); owner chose an area-only public issue, 2026-12-15. |
 | **Owner** | field-mapping-server-write-path-r1 with unified-access-control-r2. |
-| **Status** | In Progress (2026-12-25): design with uac-r2, then the owner. |
+| **Status** | Won't Fix (owner decision 2026-12-25): the mapping rule at create stays as it is; no code change. #4343 closed. |
 
 ## DI-069 — A record's number is fixed after create on every BFF update path
 

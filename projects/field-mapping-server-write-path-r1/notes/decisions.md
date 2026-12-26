@@ -1231,3 +1231,7 @@ Design: `notes/task-056-private-message-design.md`. UAC-r2 approved its access p
 ## 2026-12-16 — #4315: no backfill (owner)
 
 Owner answer: "No backfill". Documents created before #4335 whose own Access Permission was recorded as following their parent are not corrected by a data pass. The fix is forward-only, in line with this project's standing "No backfill: forward-only" rule.
+
+## 2026-12-25 — #4343: the mapping rule at create stays as it is (owner)
+
+Owner answer: "No keep as it is today (copy the fields )". No code change in create, Repair, the push or the shared import check; #4343 (DI-068) closed as not planned. Do not reopen it without a new owner decision.
