@@ -1090,6 +1090,47 @@ public class BulkRecordWriterTests
         result.CreatedCount.Should().Be(3);
     }
 
+    [Fact]
+    public async Task WriteAsync_OneRowCollidesOnAnotherKey_TheOthersAreCreatedAndTheRowIsNamed()
+    {
+        // A key other than the landing key (a contact's external object id, a record id): the keyed read finds no row of the request.
+        var fake = new FakeDataverse();
+        fake.OtherKeyTaken.Add("SRC-00007");
+        var ledger = new InMemoryBulkWriteLedger();
+
+        var first = await NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(500), chunkSize: 500));
+
+        first.CreatedCount.Should().Be(499);
+        var bad = first.Rows.Single(r => r.Status != BulkWriteRowStatus.Created);
+        bad.SourceId.Should().Be("SRC-00007");
+        bad.Status.Should().Be(BulkWriteRowStatus.Failed);
+        bad.ErrorCode.Should().Be(FakeDataverse.DuplicateKeyErrorCode);
+        fake.WriteCounts.Should().HaveCount(499).And.OnlyContain(kv => kv.Value == 1);
+        fake.Calls.Select(c => c.Message).Should().Equal("CreateMultiple", "CreateMultiple", "ExecuteMultiple");
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty("the key can be freed without changing the row, so the chunk is judged again");
+
+        fake.OtherKeyTaken.Clear();
+        var second = await NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(500), chunkSize: 500));
+
+        second.FailedCount.Should().Be(0);
+        second.Rows.Single(r => r.SourceId == "SRC-00007").Status.Should().Be(BulkWriteRowStatus.Created);
+        fake.StoredBatch("SRC-00007").Should().Be(BatchId);
+        (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WriteAsync_SecondCreateHasAnUnknownOutcomeWithoutADuplicate_IsNotSentRowByRow()
+    {
+        var fake = new FakeDataverse { UnknownOutcomesWithoutApply = 2 };
+        var ledger = new InMemoryBulkWriteLedger();
+
+        var result = await NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(3)));
+
+        result.Rows.Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Failed && r.Code == BulkFaultCodes.OutcomeUnknown);
+        fake.Calls.Select(c => c.Message).Should().Equal("CreateMultiple", "CreateMultiple");
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
+    }
+
     // ---------------------------------------------------------------------------------------------------------------------------
     // Source key and validation (never sent)
     // ---------------------------------------------------------------------------------------------------------------------------
@@ -1799,6 +1840,12 @@ public class BulkRecordWriterTests
         public int KeyedReadFailures { get; set; }
         public int? UnknownOutcomeAfterApplyOnCall { get; init; }
         public int? DuplicateKeyAfterApplyOnCall { get; init; }
+
+        /// <summary>Rows whose create meets a duplicate on a key other than the landing key.</summary>
+        public HashSet<string> OtherKeyTaken { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>How many bulk requests answer "outcome unknown" with nothing written.</summary>
+        public int UnknownOutcomesWithoutApply { get; set; }
         public int? StopOnCall { get; set; }
         public string? FaultOnKey { get; init; }
         public Action? Stop { get; set; }
@@ -2025,7 +2072,7 @@ public class BulkRecordWriterTests
 
                     return request switch
                     {
-                        CreateRequest when Exists(key) =>
+                        CreateRequest when Exists(key) || OtherKeyTaken.Contains(key) =>
                             new BulkRowOutcome(i, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.RowFaulted, ErrorCode: DuplicateKeyErrorCode, Message: PoisonMessage),
                         CreateRequest => Apply(i, targets[i]),
                         UpdateRequest update => ApplyUpdate(i, update),
@@ -2067,7 +2114,13 @@ public class BulkRecordWriterTests
                     return Result(message, Fail(targets.Count, BulkFaultCodes.BulkRequestFaulted), BulkFaultCodes.BulkRequestFaulted, rolledBack: true);
                 }
 
-                if (create && keys.Any(Exists))
+                if (UnknownOutcomesWithoutApply > 0)
+                {
+                    UnknownOutcomesWithoutApply--;
+                    return Result(message, Fail(targets.Count, BulkFaultCodes.OutcomeUnknown), BulkFaultCodes.OutcomeUnknown, unknown: true);
+                }
+
+                if (create && keys.Any(k => Exists(k) || OtherKeyTaken.Contains(k)))
                 {
                     // As DataverseServiceClientImpl.MapBulkMessageFailure maps a duplicate key: unknown, never a rollback.
                     return Result(message, Fail(targets.Count, BulkFaultCodes.OutcomeUnknown, errorCode: DuplicateKeyErrorCode), BulkFaultCodes.OutcomeUnknown, unknown: true);

@@ -1167,7 +1167,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>
     /// Sends Create rows: <c>CreateMultiple</c> (or <c>ExecuteMultiple</c> after a fallback). A rolled-back request is halved
     /// and resent; an unknown outcome (a lost reply, a duplicate key) is first resolved by a keyed read (review F2), and only the
-    /// rows found absent are created again, once.
+    /// rows found absent are created again, once. When that second request meets a duplicate key too, the key is not the landing key
+    /// (another unique key of the table, or a record id): a duplicate refuses the whole create request, so nothing of it was written, and
+    /// the rows are sent one by one, which writes the others and names the row that collides.
     /// </summary>
     private async Task SendCreatesAsync(
         RunContext run, RegistryClearedChunk cleared, IReadOnlyList<PreparedRow> rows, bool followUp, bool reconciled, CancellationToken ct)
@@ -1208,11 +1210,21 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         run.Metrics.FailedRequest();
         if (result.OutcomeUnknown)
         {
+            var requestErrorCode = result.Rows.FirstOrDefault()?.ErrorCode;
+            var otherKeyTaken = reconciled && requestErrorCode is { } code && DataverseServiceClientImpl.DuplicateKeyErrorCodes.Contains(code);
             _logger.LogWarning(
                 "[BULK-WRITER] Chunk {ChunkId} of {Table} batch {BatchId}: {MessageName} of {RowCount} rows has an unknown outcome " +
                 "(error code {ErrorCode}); {Action} (correlation {CorrelationId})",
-                chunk.Id, run.Request.Table, run.Request.BatchId, result.MessageName, rows.Count, result.Rows.FirstOrDefault()?.ErrorCode,
-                reconciled ? "left unconfirmed for the next run" : "reading the rows by key", run.Request.CorrelationId);
+                chunk.Id, run.Request.Table, run.Request.BatchId, result.MessageName, rows.Count, requestErrorCode,
+                otherKeyTaken ? "sending row by row to name the row whose other key is taken"
+                    : reconciled ? "left unconfirmed for the next run" : "reading the rows by key",
+                run.Request.CorrelationId);
+
+            if (otherKeyTaken)
+            {
+                await SendCreatesRowByRowAsync(run, cleared, rows, followUp: true, reconciled: true, ct).ConfigureAwait(false);
+                return;
+            }
 
             if (reconciled)
             {

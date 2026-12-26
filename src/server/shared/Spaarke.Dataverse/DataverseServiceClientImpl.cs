@@ -4568,7 +4568,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// <summary>
     /// The CLOSED list of fault codes that lie in the row's own data: a value the row carries, or lacks, breaks its column's
     /// definition. Only such a fault is final for a bulk load (<see cref="Bulk.BulkRecordWriter"/> records it and replays it on a
-    /// rerun). A code that can also come from the environment or from other records (privilege, missing table or column, plug-in,
+    /// rerun). Several of them also depend on the column's settings (required, length, range): after an administrator widens a column, only a
+    /// deliberate "judge again" of the batch sends the row again (task 037). A code whose cause can lie wholly outside the row (privilege, missing table or column, plug-in,
     /// throttle, SQL, missing lookup target, duplicate key, state, or an option value
     /// not deployed yet, <c>PicklistValueOutOfRange</c> 0x8004431A) is not listed, and an unknown code is not either: the row is then
     /// sent again, which costs a request, while a wrongly listed code would replay the failure on every rerun. Names, values and

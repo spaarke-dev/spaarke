@@ -137,7 +137,8 @@ PR #1507), SignalEvaluator (Signals), ITodoGraphSyncHandler (no caller).
  suppressed rows out in the query (`MigrationGuard.LeaveOutSuppressed`), so an import does not use up their cap; the per-row answer still
  decides. **Limit:** BulkRagIndexingJobHandler still reads its first N rows without a cursor, so suppressed documents WITH a file could
  crowd out newer ones. Its scheduled run is off by default and R1 documents carry no file. Settle it before an import loads documents
- with files while that run is on.
+ with files while that run is on. TodoGenerationService Rule 4 has no filter in its query either (its per-row answer still holds):
+ an import creates no invoices today; settle it before one does.
 - **RecordRepairPassJob watermark.** Rows skipped while unreleased are behind the watermark after release and are not revisited by the
   scheduled pass; the bulk writer applies the create-time rules itself (task 015), and the admin on-demand run (052c) can sweep the
   batch's `createdon` window after release.
