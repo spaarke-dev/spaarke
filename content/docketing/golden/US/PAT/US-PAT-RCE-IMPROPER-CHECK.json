@@ -73,6 +73,26 @@
           }
         ]
       }
+    },
+    {
+      "key": "letter-close-to-the-last-day",
+      "title": "Final rejection 2027-03-02, letter 2027-08-27: the check comes after the six-month date 2027-09-02, so the letter itself must be looked at the same day",
+      "source": "MPEP 706.07(h); form PTO-2051; rule US-PAT-RCE-IMPROPER-CHECK",
+      "action": {
+        "typeCode": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+        "baseDate": "2027-08-27"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.RCE_IMPROPER",
+            "class": "Recommended",
+            "computed": "2027-09-03",
+            "due": "2027-09-03"
+          }
+        ]
+      }
     }
   ]
 }

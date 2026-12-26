@@ -73,6 +73,26 @@
           }
         ]
       }
+    },
+    {
+      "key": "letter-close-to-the-last-day",
+      "title": "Final rejection 2027-03-02, letter 2027-08-27: the check comes after the six-month date 2027-09-02, so the letter itself must be looked at the same day",
+      "source": "MPEP 706.07(f); MPEP 714.13; 35 U.S.C. 133; rule US-PAT-ADVISORY-CHECK",
+      "action": {
+        "typeCode": "US.PAT.OA.ADVISORY.MAILED",
+        "baseDate": "2027-08-27"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.ADVISORY",
+            "class": "Recommended",
+            "computed": "2027-09-03",
+            "due": "2027-09-03"
+          }
+        ]
+      }
     }
   ]
 }
