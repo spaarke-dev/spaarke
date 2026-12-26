@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-26 ~07:30Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-26 ~07:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -112,16 +112,16 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-26 ~05:55Z)
+## Open for the owner (survey of the sessions, 2026-12-26 ~07:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Holds up the engine image, intake's Phase 1 close and ai-consolidation 063c.
 2. Sign-ins to dev in the session's own browser pane: mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: four decisions wait in its question box; two let work start at once.
-4. rules-engine: correct wrong engine dates through a checked step (recommend yes). (Answered 2026-12-26: later renewals with a payment or "Not payable" stay and are listed.)
+4. rules-engine, asked 07:15Z: (a) take the draft rules US-PAT-L540 (amendment after final) and US-PAT-L793 (improper RCE) out of the next rules release until corrected, because their dates can be too late (recommend yes, both); (b) with IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: does the form for closing a right by hand ask for the day the right ended (recommend yes, optional). Its earlier question on correcting wrong engine dates is not in its current list.
 5. (word-add-in: answered and closed.)
-6. messaging: the reply box under a Message conversation sends a Message, or hide it (recommend send). Also: permanently delete its own marked test message on dev, or keep it (recommend delete; covered by the test-data rule, but the session confirms every permanent deletion with the owner; do not message it about this again). The two test sends for #4675: pointed the session to the test-data rule (05:57Z); if it still asks, it stays here (recommend yes). Three or more recipients cannot be tested on dev (two enabled test users).
+6. messaging: the reply box under a Message conversation sends a Message, or hide it (recommend send). Also: permanently delete its own marked test message on dev, or keep it (recommend delete; covered by the test-data rule, but the session confirms every permanent deletion with the owner; do not message it about this again). The two test sends for #4675, to the two test users: it read the test-data rule and still wants the owner's yes in its own chat; do not message it again (recommend yes). Three or more recipients cannot be tested on dev (two enabled test users).
 7. Admin monitoring list `local_734d80f5-4971-40eb-881a-328cd02b2d29` (#4688, draft): the spec is written; turn it into build tasks now, or change something first (recommend yes, build tasks; touches no environment).
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. #4679 is merged (`c0e92d6734`); not approved by the owner, so do nothing: removing the control and its solution from dev, and dropping it from SpaarkeMaster (deletes it at customers; planned release). `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).
@@ -130,12 +130,12 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 12. Here: open the add-in pane in Outlook or Word on dev and see that it signs in (new add-ins since 2026-12-26 02:51Z); the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
-14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: asked, no answer yet (05:47Z), holds up every dev server build from master: (a) the read-only check on dev (engine seal column, writer profile, Ontology writer's identity); (b) the new column that records who last changed an IP right (recommend yes to both). Comes later: the go to record the start of sealing, when I send the exact SHA.
+14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: asked, no answer yet (07:50Z), holds up every dev server build from master: (a) the read-only check on dev (engine seal column, writer profile, Ontology writer's identity); (b) the IP table changes, if its trial run matches the list: a "who last changed it" column on IP rights, change history on it and eight others, a block on deleting an import batch that is still in use (recommend yes to both). Comes later: the go to record the start of sealing, when I send the exact SHA.
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) one live run of the interpreter check, 184 calls, about $0.13 (recommend yes); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
-16. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: nothing open (#4709 merged as `960e389442`, tests only). Coming later from the docketing session, not asked yet: a permanent "docketing" request type, and what the requester sees at the end.
+16. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: add five deployment settings (names and ids, no secrets) to the GitHub environments `production` and `external-spa-prod`, needed before the repo goes private; reversible, deploys nothing (recommend yes; the owner answers there). Coming later from the docketing session, not asked yet: a permanent "docketing" request type, and what the requester sees at the end.
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-Nudges sent 05:57Z: ci-self-hosting (#4709 checks done), messaging (test-data rule). field-mapping is working on #2625; data-onboarding pushes #4695 after its guard tests; provisioning builds the SpaarkeMaster 1.6.0.0 release PR.
+No nudges at 07:50Z. rre-408b is working (501, 502; #4712 waits for #4695); rre-414 is done and waits for the owner and for IP/rules-engine merges; data-onboarding pushes the conflict fix for #4695 after its tests, then uac-r2 reviews it; provisioning tests the SpaarkeMaster 1.6.0.0 release PR; field-mapping is working.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
