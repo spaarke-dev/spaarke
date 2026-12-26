@@ -176,6 +176,33 @@ public class CoreAncestorStampReconciliationJobTests
         world.Lookup("sprk_event", migratedEvent, "sprk_regardingmatter").Should().Be(MatterB, "a released row is repaired as before");
     }
 
+    [Theory(DisplayName = "Data onboarding 016: a migrated event with no import batch is skipped like one of a batch, and counted apart")]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task AMigratedEvent_IsSkipped_AndCountedApartWhenItHasNoBatch(bool withBatch, int withoutBatch)
+    {
+        var batch = Guid.Parse("01600000-0000-4000-8000-0000000000b2");
+        var migrated = Guid.Parse("01600000-0000-4000-8000-0000000000e2");
+        List<(string, string, Guid)> lookups =
+            [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)];
+        if (withBatch)
+            lookups.Add(("sprk_importbatch", "sprk_importbatch", batch));
+        var world = new StampWorld()
+            .WithColumn("sprk_event", "sprk_importbatch")
+            .WithColumn("sprk_event", "sprk_source")
+            .Row("sprk_importbatch", batch)
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_event", migrated, [.. lookups], pairId: Communication.ToString());
+        world.Set("sprk_event", migrated, "sprk_source", new Microsoft.Xrm.Sdk.OptionSetValue(4));
+
+        var run = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service)).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        world.Patches.Should().BeEmpty();
+        Counts(run).GetProperty("suppressed").GetInt32().Should().Be(1);
+        Counts(run).GetProperty("suppressedFlagWithoutBatch").GetInt32().Should().Be(withoutBatch);
+    }
+
     [Fact(DisplayName = "Task 156: the Office carrier to-do (a direct matter) is never touched by the job")]
     public async Task CarrierTodo_IsNeverTouched()
     {

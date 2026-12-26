@@ -161,6 +161,15 @@ public static class GraphModule
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<MigrationGuard>();
 
+        // The same column probe the guard uses, for a read of a table the guard does not know (its columns are the landing tables' only):
+        // the record family's batch edges and a stored file's batch parent. Singleton: it remembers the answers. The entity service is
+        // resolved inside the question, so a client that cannot be built is a probe that faults ("present"), not a reader that cannot be built.
+        services.AddSingleton(sp => new LandingColumnProbe(
+            async (table, column, ct) =>
+                (await sp.GetRequiredService<IGenericEntityService>().GetColumnMetadataAsync(table, ct).ConfigureAwait(false)).ContainsKey(column),
+            sp.GetRequiredService<ILogger<LandingColumnProbe>>(),
+            sp.GetRequiredService<TimeProvider>()));
+
         return services;
     }
 }

@@ -174,7 +174,10 @@ public static class StoredFileSchema
     /// <summary>Every parent lookup column, in a fixed order.</summary>
     public static readonly IReadOnlyList<string> ParentLookups = [ProcedureVersionTable, InvoiceTable, BillingExportTable, ImportBatchTable, RuleSetTable, RuleSimulationTable];
 
-    /// <summary>The columns a read of a row asks for (every column the store's rules look at).</summary>
+    /// <summary>
+    /// The columns a read of a row asks for (every column the store's rules look at), through <c>StoredFileService.PresentColumnsAsync</c>:
+    /// <see cref="ImportBatchTable"/> may be absent in an environment.
+    /// </summary>
     public static readonly string[] ReadColumns =
     [
         IdColumn, Name, Purpose, FirmVisible, Status, SourceDocument, SourceCommunication, Sha256, ContentType, SizeBytes, BlobPath,

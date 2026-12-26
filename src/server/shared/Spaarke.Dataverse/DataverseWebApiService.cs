@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse;
@@ -340,7 +341,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         var url = BuildEventQueryUrl(
             regardingRecordType, regardingRecordId, regardingRecordTypeRefId: null,
             eventTypeId, statusCode, priority, dueDateFrom, dueDateTo, skip, top,
-            new EventOwnershipScope(ownerUserId, null, null), excludeStatusCodes);
+            new EventOwnershipScope(ownerUserId, null, null), excludeStatusCodes, leaveOutMigrated: true);
 
         return QueryEventsCoreAsync(url, skip, top, impersonateSystemUserId: null, ct);
     }
@@ -491,7 +492,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         int skip,
         int top,
         EventOwnershipScope? mine,
-        IReadOnlyCollection<int>? excludeStatusCodes = null)
+        IReadOnlyCollection<int>? excludeStatusCodes = null,
+        bool leaveOutMigrated = false)
     {
         if (skip < 0)
             throw new ArgumentOutOfRangeException(nameof(skip), skip, "skip must not be negative.");
@@ -556,6 +558,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         // in-memory filter after $top would silently drop qualifying rows past the window).
         foreach (var excluded in excludeStatusCodes ?? Array.Empty<int>())
             filters.Add(string.Create(inv, $"statuscode ne {excluded}"));
+
+        // Data onboarding task 016 (FR-19): MigrationGuard never lets a migrated history event through, so the reactive read leaves
+        // it out in the query; read by due date it would otherwise fill the 5000-row window for good. The empty case is its own
+        // clause. sprk_source predates the landing schema, so this needs no column probe.
+        if (leaveOutMigrated)
+            filters.Add(string.Create(inv, $"({LandingColumns.Source} eq null or {LandingColumns.Source} ne {LandingColumns.SourceMigrationValue})"));
 
         var filterQuery = filters.Count > 0 ? $"$filter={string.Join(" and ", filters)}&" : "";
         // Task 097 review F4: sprk_eventid is the final tiebreaker, so the skip+top window is deterministic across pages.

@@ -269,6 +269,7 @@ public sealed class StoredFileRulesPurposesTests
             var clock = new FakeTimeProvider(Rig.Gateway.Now.AddHours(25));
             var services = new ServiceCollection();
             services.AddSingleton(Rig.Dataverse.Service);
+            services.AddSingleton(Rig.Dataverse.Columns);
             var provider = services.BuildServiceProvider();
             Job = new StoredFileReconcileJob(
                 provider.GetRequiredService<IServiceScopeFactory>(),

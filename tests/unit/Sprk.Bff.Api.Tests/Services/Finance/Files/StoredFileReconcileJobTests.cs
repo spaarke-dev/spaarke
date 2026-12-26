@@ -39,6 +39,7 @@ public sealed class StoredFileReconcileJobTests
             Clock = new FakeTimeProvider(Rig.Gateway.Now.AddHours(25));
             var services = new ServiceCollection();
             services.AddSingleton(Rig.Dataverse.Service);
+            services.AddSingleton(Rig.Dataverse.Columns);
             var provider = services.BuildServiceProvider();
             Job = new StoredFileReconcileJob(
                 provider.GetRequiredService<IServiceScopeFactory>(),
@@ -160,6 +161,51 @@ public sealed class StoredFileReconcileJobTests
         h.Counts(result)["rowsDeleted"].GetInt32().Should().Be(1);
         h.Counts(result)["blobsDeleted"].GetInt32().Should().Be(1);
     }
+
+    [Fact(DisplayName = "Batch lookup absent in the environment: the job runs; every other parent is found (a live one keeps its file, a gone one's file is deleted)")]
+    public async Task ImportBatchLookupAbsent_EveryOtherParentIsStillFound()
+    {
+        var h = new Harness();
+        h.Rig.Dataverse.AbsentColumns.Add(StoredFileSchema.ImportBatchTable);
+        var kept = new List<Guid>();
+        foreach (var (purpose, kind) in OtherParents())
+        {
+            var parent = new StoredFileParent(kind, Guid.NewGuid());
+            h.Rig.Dataverse.AddOther(parent.Table, parent.Id);
+            var live = Guid.NewGuid();
+            h.Rig.SeedFile(live, parent, Pdf, purpose: purpose);
+            kept.Add(live);
+            h.Rig.SeedFile(Guid.NewGuid(), new StoredFileParent(kind, Guid.NewGuid()), Pdf, purpose: purpose);
+        }
+
+        var result = await h.RunAsync();
+
+        result.Success.Should().BeTrue();
+        h.Rig.Dataverse.Rows.Keys.Should().BeEquivalentTo(kept);
+        h.Counts(result)["rowsParentlessKept"].GetInt32().Should().Be(0);
+        h.Rig.Dataverse.StoredFileColumnsRead.First().Should().BeEquivalentTo(
+            [StoredFileSchema.IdColumn, StoredFileSchema.Purpose, StoredFileSchema.Status, StoredFileSchema.BlobPath, StoredFileSchema.CreatedOn,
+                .. StoredFileSchema.ParentLookups.Where(c => c != StoredFileSchema.ImportBatchTable)]);
+    }
+
+    [Fact(DisplayName = "Batch lookup absent and the metadata read faults: the column is asked, the run fails and nothing is deleted")]
+    public async Task ImportBatchLookup_ProbeFault_FailsTheRun()
+    {
+        var h = new Harness();
+        h.Rig.Dataverse.AbsentColumns.Add(StoredFileSchema.ImportBatchTable);
+        h.Rig.Dataverse.MetadataFault = new TimeoutException("metadata read timed out");
+        h.Rig.SeedFile(Guid.NewGuid(), new StoredFileParent(StoredFileParentKind.Invoice, Guid.NewGuid()), Pdf);
+
+        var act = () => h.RunAsync();
+
+        await act.Should().ThrowAsync<System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault>>().WithMessage("*sprk_importbatch*");
+        h.Rig.Dataverse.Writes.Should().Be(0);
+    }
+
+    /// <summary>One purpose per parent kind, the import batch's left out.</summary>
+    private static IEnumerable<(StoredFilePurpose Purpose, StoredFileParentKind Kind)> OtherParents() =>
+        Enum.GetValues<StoredFilePurpose>().Select(p => (p, StoredFileSchema.ParentKindOf(p)))
+            .Where(x => x.Item2 != StoredFileParentKind.ImportBatch).DistinctBy(x => x.Item2);
 
     [Fact(DisplayName = "Parent gone, blob delete faults → the row is kept (blob-then-row order), the fault is counted, the run completes")]
     public async Task ParentGone_BlobDeleteFaults_RowKept()

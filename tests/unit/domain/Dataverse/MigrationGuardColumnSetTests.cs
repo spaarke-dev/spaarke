@@ -113,9 +113,11 @@ public sealed class MigrationGuardColumnSetTests
     [Fact]
     public void EmailArchiveCandidateQuery_SelectsTheDocumentGuardColumn()
     {
-        var query = EmailArchiveCommunicationLinkSweepJob.BuildCandidateQuery(after: null, take: 25);
+        var query = EmailArchiveCommunicationLinkSweepJob.BuildCandidateQuery(
+            after: null, take: 25, guardColumns: MigrationGuard.ColumnsFor(MigrationGuard.DocumentTable));
 
         query.EntityName.Should().Be(MigrationGuard.DocumentTable);
+        query.ColumnSet.Columns.Should().NotContain(MigrationGuard.ContentNotMigratedColumn);
         query.ColumnSet.Columns.Should().Contain(MigrationGuard.ImportBatchColumn,
             "the sweep asks the guard per archive; content-not-migrated is not asked (it links, it does not profile or index)");
     }

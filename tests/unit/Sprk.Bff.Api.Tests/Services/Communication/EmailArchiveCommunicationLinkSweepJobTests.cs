@@ -194,12 +194,13 @@ public class EmailArchiveCommunicationLinkSweepJobTests
         archives.GetProperty("unmatched").GetProperty(reason).GetProperty("documentIds").EnumerateArray().Select(e => e.GetGuid()).ToArray();
 
     /// <summary>
-    /// Exhaustive (F3): the job made query reads and NOTHING else on the Dataverse seam — no write of any shape (conditional,
+    /// Exhaustive (F3): the job made query reads (and the guard's column check) and NOTHING else on the Dataverse seam — no write of any shape (conditional,
     /// plain, bulk, create, delete, associate…), because every call that is not a verified read fails VerifyNoOtherCalls.
     /// </summary>
     private void VerifyNoWrite()
     {
         _entity.Verify(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _entity.Verify(e => e.GetColumnMetadataAsync("sprk_document", It.IsAny<CancellationToken>()), Times.AtMost(2)); // the guard's two columns
         _entity.VerifyNoOtherCalls();
     }
 
@@ -507,12 +508,51 @@ public class EmailArchiveCommunicationLinkSweepJobTests
         VerifyNoWrite();
     }
 
+    // ── Data onboarding task 016: the guard's column where the environment has it ──────────────────────────────────
+
+    [Fact]
+    public async Task Apply_WhereTheImportBatchColumnDoesNotExist_TheArchivesAreReadWithoutIt_AndLinkedAsBefore()
+    {
+        _entity.WithColumns("sprk_document"); // task 012 is not applied here
+        AddArchive(1, Rfc);
+        var communication = AddCommunication(1, Rfc);
+
+        var result = await RunAsync(apply: true);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        LinkOf(1).Should().Be(communication.Id);
+        ArchiveQueries().Should().NotBeEmpty().And.OnlyContain(q => !q.ColumnSet.Columns.Contains("sprk_importbatch"));
+    }
+
+    [Fact]
+    public async Task Apply_WhenTheColumnCheckFails_TheColumnIsStillRead_AndAnUnreleasedBatchIsHeldBack()
+    {
+        _entity.Setup(e => e.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("metadata"));
+        var batch = Guid.NewGuid();
+        _entity.WithBatch(batch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded);
+        AddArchive(1, Rfc)["sprk_importbatch"] = new EntityReference("sprk_importbatch", batch);
+        AddCommunication(1, Rfc);
+
+        await RunAsync(apply: true);
+
+        LinkOf(1).Should().BeNull();
+        _writes.Should().BeEmpty();
+        ArchiveQueries().Should().NotBeEmpty().And.OnlyContain(q => q.ColumnSet.Columns.Contains("sprk_importbatch"));
+    }
+
+    /// <summary>The scan's candidate queries, as sent.</summary>
+    private IReadOnlyList<QueryExpression> ArchiveQueries() =>
+        [.. _entity.Invocations.Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => (QueryExpression)i.Arguments[0])
+            .Where(q => q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_isemailarchive"
+                && q.ColumnSet.Columns.Contains("sprk_emailmessageid")))];
+
     [Fact]
     public void TheCandidateQuery_IsUnlinkedArchivesOfAnyState_AfterTheCursor_InIdOrder_Bounded_WithTheRowVersion()
     {
         var after = Id(150);
 
-        var query = EmailArchiveCommunicationLinkSweepJob.BuildCandidateQuery(after, 77);
+        var query = EmailArchiveCommunicationLinkSweepJob.BuildCandidateQuery(after, 77, guardColumns: []);
 
         query.EntityName.Should().Be("sprk_document");
         query.TopCount.Should().Be(77);

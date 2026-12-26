@@ -325,6 +325,39 @@ public class CommunicationThreadFilingSweepJobTests
     // Data onboarding task 016 (FR-19): a communication of an unreleased import batch is not reconciled; one of a released batch
     // and a native one are, as before. The guard reads the batch through the same entity service.
     [Fact]
+    public async Task Apply_WhereTheImportBatchColumnDoesNotExist_TheEmailsAreReadWithoutIt_AndReconciledAsBefore()
+    {
+        _entity.WithColumns("sprk_communication"); // task 012 is not applied here
+        AddEmail(1, threadN: null, "sprk_matter");
+
+        var result = await RunAsync(apply: true);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        Result(result).GetProperty("filing").GetProperty("examined").GetInt32().Should().Be(1);
+        _resolver.Verify(r => r.ReconcileThreadForFilingAsync(Id(101), FilingReconcileHost.Standalone, It.IsAny<CancellationToken>()), Times.Once);
+        EmailQueries().Should().NotBeEmpty().And.OnlyContain(q => !q.ColumnSet.Columns.Contains("sprk_importbatch"));
+    }
+
+    [Fact]
+    public async Task Apply_WhenTheColumnCheckFails_TheColumnIsStillRead_AndAnUnreleasedBatchIsHeldBack()
+    {
+        _entity.Setup(e => e.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("metadata"));
+        var batch = Guid.NewGuid();
+        _entity.WithBatch(batch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded);
+        AddEmail(1, threadN: null, "sprk_matter")["sprk_importbatch"] = new EntityReference("sprk_importbatch", batch);
+
+        await RunAsync(apply: true);
+
+        _resolver.Verify(r => r.ReconcileThreadForFilingAsync(It.IsAny<Guid>(), It.IsAny<FilingReconcileHost>(), It.IsAny<CancellationToken>()), Times.Never);
+        EmailQueries().Should().NotBeEmpty().And.OnlyContain(q => q.ColumnSet.Columns.Contains("sprk_importbatch"));
+    }
+
+    /// <summary>The scan's email queries, as sent.</summary>
+    private IReadOnlyList<QueryExpression> EmailQueries() =>
+        [.. _entity.Invocations.Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => (QueryExpression)i.Arguments[0]).Where(q => q.EntityName == "sprk_communication")];
+
+    [Fact]
     public async Task Apply_AnEmailOfAnUnreleasedImportBatch_IsNotReconciled_AndIsCountedAsSuppressed()
     {
         var unreleased = Guid.NewGuid();
@@ -625,7 +658,7 @@ public class CommunicationThreadFilingSweepJobTests
     {
         var after = Id(150);
 
-        var query = CommunicationThreadFilingSweepJob.BuildEmailQuery(after, 77);
+        var query = CommunicationThreadFilingSweepJob.BuildEmailQuery(after, 77, guardColumns: []);
 
         query.EntityName.Should().Be("sprk_communication");
         query.TopCount.Should().Be(77);

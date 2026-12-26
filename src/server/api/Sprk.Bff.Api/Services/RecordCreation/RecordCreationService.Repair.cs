@@ -76,9 +76,11 @@ internal sealed partial class RecordCreationService
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair
     /// neither reads nor writes either (a user-created task or account is never re-owned to a team); the repair pass leaves
     /// them out of its table list too (<see cref="RecordRepairPassJob.ExcludedTables"/>).
+    /// spaarke-data-onboarding-r1: the same for <c>sprk_organization</c>, registered for its create (the import job's owner answer). An
+    /// organization a person created keeps its owner; repairing organizations would be a separate owner decision.
     /// </summary>
     internal static readonly IReadOnlySet<string> NotRepairedTables =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "task", "account" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "task", "account", "sprk_organization" };
 
     /// <summary>Repair's warning for a mapping source it could not read — neutral: no caller is addressed (K4).</summary>
     internal const string RepairSourceUnreadableWarning =

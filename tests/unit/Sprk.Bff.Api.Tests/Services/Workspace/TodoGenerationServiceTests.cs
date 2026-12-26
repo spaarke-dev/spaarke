@@ -841,7 +841,7 @@ public class TodoGenerationServiceTests
 
         var rule2 = queries.Single(q => q.EntityName == "sprk_matter");
         rule2.ColumnSet.Columns.Should().Contain(Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_matter"));
-        var rule5 = queries.Single(q => q.EntityName == "sprk_event");
+        var rule5 = queries.Single(q => q.EntityName == "sprk_event" && !q.PageInfo.ReturnTotalRecordCount); // not the count of flagged events
         rule5.ColumnSet.Columns.Should().Contain(Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_event"));
         Spaarke.Dataverse.Onboarding.MigrationGuard.ColumnsFor("sprk_event").Should().Contain("sprk_importbatch").And.Contain("sprk_source");
     }

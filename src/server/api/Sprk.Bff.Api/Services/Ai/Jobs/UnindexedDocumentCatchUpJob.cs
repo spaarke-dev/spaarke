@@ -65,7 +65,9 @@ public sealed class UnindexedDocumentCatchUpOptions
 /// <remarks>
 /// <para><b>Selection</b> (one Dataverse query, paged): <c>statecode</c> active, drive id and item id both set (the pointers the
 /// indexer reads; <c>sprk_hasfile</c> is a hint that can be stale), <c>sprk_searchindexcompletedon</c> empty, created at or before
-/// now minus the grace period, and either never queued by this job or queued before now minus <c>RetryAfterHours</c>. Oldest first.</para>
+/// now minus the grace period, and either never queued by this job or queued before now minus <c>RetryAfterHours</c>. Oldest first.
+/// Documents <see cref="MigrationGuard"/> suppresses (an unreleased import batch, or content not migrated) are left out by the query
+/// (<see cref="MigrationGuard.LeaveOutSuppressed"/>), where this environment has the columns; the guard is still asked for each row.</para>
 /// <para><b>Per document.</b> One request through <see cref="IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync"/>, which
 /// applies the producers' own skip rules (a type with no text, empty, too large, indexing off) and builds the job. The idempotency key
 /// is the item's key with a fixed <c>catchup</c> discriminator, so a second run over the same state sends the same key (the handler's
@@ -77,7 +79,11 @@ public sealed class UnindexedDocumentCatchUpOptions
 /// documents the seam skips for a reason of their own do not count against the cap, so a few permanently unindexable files do not use
 /// up the run. They are not stamped (nothing was queued), so they match every run; a run reads at most
 /// <see cref="MaxRowsScannedPerRun"/> rows, oldest first, and reports <c>scanLimitReached</c> when it stops there. If that ever shows,
-/// permanently skipped documents are crowding out newer ones and the selection needs a mime filter or a marker.</para>
+/// permanently skipped documents are crowding out newer ones and the selection needs a mime filter or a marker. The rows of an import
+/// the query leaves out use none of that limit and are not counted, except the ones held back by the flag alone (content not migrated,
+/// no import batch): one bounded count query per run reports them as <c>flagWithoutBatch</c> (null when they could not be counted, which
+/// never fails the run). A row the guard suppresses although the query read it (its batch
+/// is released or rolled back and names no person for it) is counted under the guard's reason and does use the limit.</para>
 /// <para><b>ADR-036 A1.</b> Registered through <c>AddScheduledJob</c> (rule 6), disabled by default; one dispatch per tick under the
 /// host's lease (rule 1); one heartbeat per attempt (rule 5). Rule 3, idempotency: the key above, and a document that gets its stamp
 /// stops matching. Rule 4, retry: it THROWS when Dataverse cannot be read, or when the queue refuses the first job of a run (no
@@ -217,9 +223,12 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
     private async Task CatchUpAsync(Work work, UnindexedDocumentCatchUpOptions options, CancellationToken ct)
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
-        var query = BuildQuery(
-            createdOnOrBefore: now - TimeSpan.FromMinutes(Math.Clamp(options.GraceMinutes, 5, 7 * 24 * 60)),
-            queuedBefore: now - TimeSpan.FromHours(Math.Clamp(options.RetryAfterHours, 1, 30 * 24)));
+        var guardColumns = await work.Guard.PresentColumnsForAsync(MigrationGuard.DocumentTable, ct).ConfigureAwait(false);
+        var createdOnOrBefore = now - TimeSpan.FromMinutes(Math.Clamp(options.GraceMinutes, 5, 7 * 24 * 60));
+        var queuedBefore = now - TimeSpan.FromHours(Math.Clamp(options.RetryAfterHours, 1, 30 * 24));
+        var query = BuildQuery(createdOnOrBefore, queuedBefore, guardColumns);
+        work.Counts.FlagWithoutBatch = await work.Guard.CountFlaggedWithoutBatchAsync(
+            Selection(createdOnOrBefore, queuedBefore), guardColumns, forContent: true, ct).ConfigureAwait(false);
 
         while (true)
         {
@@ -244,7 +253,7 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
                 }
 
                 work.Counts.Selected++;
-                if (!await HandleAsync(work, row, now, ct).ConfigureAwait(false))
+                if (!await HandleAsync(work, row, guardColumns, now, ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -263,16 +272,29 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
     }
 
     /// <summary>
-    /// Active documents with a file pointer, no completion stamp, past the grace period, not queued within the retry period. Oldest
-    /// first, in pages.
+    /// Active documents with a file pointer, no completion stamp, past the grace period, not queued within the retry period, and not
+    /// suppressed by <see cref="MigrationGuard"/>. Oldest first, in pages. <paramref name="guardColumns"/> are the guard's columns this
+    /// environment has (<see cref="MigrationGuard.PresentColumnsForAsync"/>): only those are selected and filtered on.
     /// </summary>
-    internal static QueryExpression BuildQuery(DateTime createdOnOrBefore, DateTime queuedBefore)
+    internal static QueryExpression BuildQuery(DateTime createdOnOrBefore, DateTime queuedBefore, string[] guardColumns)
     {
-        var query = new QueryExpression(DocumentTable)
-        {
-            ColumnSet = new ColumnSet(DriveIdColumn, ItemIdColumn, FileNameColumn, FileSizeColumn, MimeTypeColumn),
-            PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 },
-        };
+        var query = Selection(createdOnOrBefore, queuedBefore);
+        query.ColumnSet = new ColumnSet(DriveIdColumn, ItemIdColumn, FileNameColumn, FileSizeColumn, MimeTypeColumn);
+        query.PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 };
+
+        // Data onboarding task 016: the MigrationGuard facts (landing batch, content not migrated) come with the page, and the rows it
+        // suppresses are left out here, so an import of any size uses none of MaxRowsScannedPerRun.
+        query.ColumnSet.AddColumns(guardColumns);
+        MigrationGuard.LeaveOutSuppressed(query, guardColumns, forContent: true);
+
+        query.AddOrder("createdon", OrderType.Ascending);
+        return query;
+    }
+
+    /// <summary>The documents the catch-up is for (see <see cref="BuildQuery"/>), before <see cref="MigrationGuard"/>; no columns, order or paging.</summary>
+    private static QueryExpression Selection(DateTime createdOnOrBefore, DateTime queuedBefore)
+    {
+        var query = new QueryExpression(DocumentTable);
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         query.Criteria.AddCondition(DriveIdColumn, ConditionOperator.NotNull);
         query.Criteria.AddCondition(ItemIdColumn, ConditionOperator.NotNull);
@@ -284,23 +306,19 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
         due.AddCondition(QueuedOnColumn, ConditionOperator.Null);
         due.AddCondition(QueuedOnColumn, ConditionOperator.LessThan, queuedBefore);
         query.Criteria.AddFilter(due);
-
-        // Data onboarding task 016: the MigrationGuard facts (landing batch, content not migrated) come with the page.
-        query.ColumnSet.AddColumns(MigrationGuard.ColumnsFor(MigrationGuard.DocumentTable));
-
-        query.AddOrder("createdon", OrderType.Ascending);
         return query;
     }
 
     /// <summary>Queues one document. False ends the run (the queue refused the job).</summary>
-    private async Task<bool> HandleAsync(Work work, Entity row, DateTime now, CancellationToken ct)
+    private async Task<bool> HandleAsync(Work work, Entity row, string[] guardColumns, DateTime now, CancellationToken ct)
     {
         var counts = work.Counts;
 
         // Data onboarding task 016 (FR-19, design §9.3): a migrated document of an unreleased batch, or one whose content was
-        // not migrated, is not queued and not stamped. Counted under its reason code, like a file the enqueuer declines.
+        // not migrated, is not queued and not stamped. The query leaves out what it can; this answer decides. Counted under its reason
+        // code, like a file the enqueuer declines.
         var suppression = await work.Guard.GetContentSuppressionAsync(
-            MigrationGuardRow.From(row) with { Table = MigrationGuard.DocumentTable }, ct).ConfigureAwait(false);
+            MigrationGuardRow.From(row, MigrationGuard.DocumentTable, guardColumns), ct).ConfigureAwait(false);
         if (suppression.IsSuppressed)
         {
             var code = suppression.ReasonCode!;
@@ -390,10 +408,10 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
         _logger.LogInformation(
             Heartbeat,
             "Unindexed document catch-up attempt {Attempt}: failed={Failed} skipped={Skipped} pages={Pages} selected={Selected} enqueued={Enqueued} "
-            + "notQueued={NotQueued} stampFaults={StampFaults} queueFaults={QueueFaults} capReached={CapReached} scanLimitReached={ScanLimitReached} "
+            + "notQueued={NotQueued} flagWithoutBatch={FlagWithoutBatch} stampFaults={StampFaults} queueFaults={QueueFaults} capReached={CapReached} scanLimitReached={ScanLimitReached} "
             + "correlationId={CorrelationId}",
             context.Attempt, counts.Failed, counts.SkippedReason ?? "no", counts.Pages, counts.Selected, counts.Enqueued,
-            counts.NotQueued, counts.StampFaults, counts.QueueFaults, counts.CapReached, counts.ScanLimitReached,
+            counts.NotQueued, counts.FlagWithoutBatch, counts.StampFaults, counts.QueueFaults, counts.CapReached, counts.ScanLimitReached,
             context.CorrelationId);
 
     private static string Serialize(RunCounts counts) => JsonSerializer.Serialize(counts, ResultJsonOptions);
@@ -418,6 +436,10 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
         public int Enqueued { get; set; }
         public int NotQueued { get; set; }
         public Dictionary<string, int> NotQueuedReasons { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Documents the query left out for the content flag alone, with no import batch; null when they were not counted.</summary>
+        public int? FlagWithoutBatch { get; set; }
+
         public int StampFaults { get; set; }
         public int QueueFaults { get; set; }
         public bool CapReached { get; set; }

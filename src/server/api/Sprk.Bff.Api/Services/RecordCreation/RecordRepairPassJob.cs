@@ -33,7 +33,7 @@ namespace Sprk.Bff.Api.Services.RecordCreation;
 /// each run; a value that is not an ISO 8601 round-trip instant ("O") logs an error and the run fails. Nothing in this repository
 /// sets it.</para>
 /// <para><b>Tables.</b> Every registry table (<see cref="RecordTableRules.All"/>) except <see cref="ExcludedTables"/>: the owner's
-/// exclusions (<c>task</c>, <c>account</c>), the tables only their own writer creates, the append-only Decision Record, and the
+/// exclusions (<c>task</c>, <c>account</c>, <c>sprk_organization</c>), the tables only their own writer creates, the append-only Decision Record, and the
 /// Procedure Version (created by its own service). A <c>contact</c> is owner-only: no mapping (its registry entry), owned by the
 /// customer business unit's default team through <c>IRecordOwnershipResolver</c>. While that team cannot be resolved (asked once
 /// per run, review F2-b) the contact table is not swept: its watermark stays and its rows wait, and the run is partial.</para>
@@ -593,11 +593,8 @@ public sealed class RecordRepairPassJob : IScheduledJob
 
                     // Data onboarding task 016 (FR-19): a row of an unreleased import batch, or a migrated event, is not repaired
                     // (the bulk load applies the create-time rules itself). Asked from the scanned row; batch reads are cached.
-                    if (await IsSuppressedAsync(guard, table, row, ct).ConfigureAwait(false))
-                    {
-                        counts.Suppressed++;
+                    if (await IsSuppressedAsync(guard, table, row, scan.GuardColumns, counts, ct).ConfigureAwait(false))
                         continue;
-                    }
 
                     var outcome = await repair.RepairAsync(table, row.Id, ct, pass).ConfigureAwait(false);
                     Count(outcome, counts);
@@ -737,11 +734,8 @@ public sealed class RecordRepairPassJob : IScheduledJob
 
                     // Data onboarding task 016 (FR-19): a row of an unreleased import batch, or a migrated event, is not repaired
                     // (the bulk load applies the create-time rules itself). Asked from the scanned row; batch reads are cached.
-                    if (await IsSuppressedAsync(guard, table, row, ct).ConfigureAwait(false))
-                    {
-                        counts.Suppressed++;
+                    if (await IsSuppressedAsync(guard, table, row, scan.GuardColumns, counts, ct).ConfigureAwait(false))
                         continue;
-                    }
 
                     var outcome = await repair.RepairAsync(table, row.Id, ct, pass).ConfigureAwait(false);
                     Count(outcome, counts);
@@ -809,7 +803,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
             var result = await entities.RetrieveMultipleAsync(BuildScanQuery(table, since, until, principals, after, cap, guardColumns), ct)
                 .ConfigureAwait(false);
             var rows = result.Entities.Take(cap).ToList();
-            return new ScanResult(rows, Truncated: rows.Count > 0 && (result.MoreRecords || result.Entities.Count > cap));
+            return new ScanResult(rows, Truncated: rows.Count > 0 && (result.MoreRecords || result.Entities.Count > cap), guardColumns);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -818,9 +812,19 @@ public sealed class RecordRepairPassJob : IScheduledJob
         }
     }
 
-    /// <summary>Data onboarding task 016: whether <see cref="MigrationGuard"/> suppresses a scanned row.</summary>
-    private static async Task<bool> IsSuppressedAsync(MigrationGuard guard, string table, Entity row, CancellationToken ct) =>
-        (await guard.GetSuppressionAsync(MigrationGuardRow.From(row) with { Table = table }, ct: ct).ConfigureAwait(false)).IsSuppressed;
+    /// <summary>Data onboarding task 016: whether <see cref="MigrationGuard"/> suppresses a scanned row, counted when it does.</summary>
+    private static async Task<bool> IsSuppressedAsync(
+        MigrationGuard guard, string table, Entity row, string[] guardColumns, RunCounts counts, CancellationToken ct)
+    {
+        var suppression = await guard.GetSuppressionAsync(MigrationGuardRow.From(row, table, guardColumns), ct: ct).ConfigureAwait(false);
+        if (!suppression.IsSuppressed)
+            return false;
+
+        counts.Suppressed++;
+        if (suppression.ReasonCode == MigrationGuard.ReasonFlagWithoutBatch)
+            counts.SuppressedFlagWithoutBatch++;
+        return true;
+    }
 
     /// <summary>
     /// The scan query of one table (see <see cref="ScanAsync"/>). <paramref name="guardColumns"/> are the MigrationGuard columns the
@@ -1081,6 +1085,7 @@ public sealed class RecordRepairPassJob : IScheduledJob
                     counts.TablesWaiting,
                     counts.OutsidePass,
                     counts.Suppressed,
+                    counts.SuppressedFlagWithoutBatch,
                     counts.Retried,
                     counts.PendingRetry,
                     counts.NeedsRetry,
@@ -1107,8 +1112,8 @@ public sealed class RecordRepairPassJob : IScheduledJob
                 JsonOptions));
     }
 
-    /// <summary>One table's sweep: the rows read, and whether the cap stopped it.</summary>
-    private sealed record ScanResult(List<Entity> Rows, bool Truncated);
+    /// <summary>One table's sweep: the rows read, whether the cap stopped it, and the MigrationGuard columns it read.</summary>
+    private sealed record ScanResult(List<Entity> Rows, bool Truncated, string[] GuardColumns);
 
     /// <summary>One table's state between runs (see the remarks).</summary>
     internal sealed record TableState
@@ -1158,6 +1163,9 @@ public sealed class RecordRepairPassJob : IScheduledJob
 
         /// <summary>Data onboarding task 016: scanned rows MigrationGuard suppressed (an unreleased import batch, or a migrated event).</summary>
         public int Suppressed;
+
+        /// <summary>Of <see cref="Suppressed"/>: migrated events with no import batch (<see cref="MigrationGuard.ReasonFlagWithoutBatch"/>).</summary>
+        public int SuppressedFlagWithoutBatch;
         public int Retried;
         public int PendingRetry;
 

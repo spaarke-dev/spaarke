@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Bulk;
 
 namespace Spaarke.Dataverse.Onboarding;
@@ -13,12 +14,31 @@ namespace Spaarke.Dataverse.Onboarding;
 /// <param name="ImportBatchId">The row's <c>sprk_importbatch</c> lookup; null (or empty) when the row has none.</param>
 /// <param name="EventSource">The row's <c>sprk_source</c> option value; read only for <c>sprk_event</c>.</param>
 /// <param name="ContentNotMigrated">The row's <c>sprk_contentnotmigrated</c>; read only for <c>sprk_document</c>.</param>
+/// <param name="ImportBatchRead">True when the batch column was read for this row, so that a null <paramref name="ImportBatchId"/> means
+/// the column is empty. False (the default) when the consumer cannot tell. It decides a reason code, never the answer.</param>
 public readonly record struct MigrationGuardRow(
     string Table,
     Guid? ImportBatchId,
     int? EventSource = null,
-    bool ContentNotMigrated = false)
+    bool ContentNotMigrated = false,
+    bool ImportBatchRead = false)
 {
+    /// <summary>
+    /// <see cref="From(Entity)"/> for a row of <paramref name="table"/> read with <paramref name="readColumns"/>. Dataverse leaves an
+    /// empty column out of the row, so only the columns asked for tell an empty batch lookup from one that was not read.
+    /// </summary>
+    public static MigrationGuardRow From(Entity row, string table, IReadOnlyCollection<string> readColumns)
+    {
+        ArgumentNullException.ThrowIfNull(readColumns);
+        var facts = From(row);
+        return facts with
+        {
+            Table = table,
+            ImportBatchRead = readColumns.Contains(MigrationGuard.ImportBatchColumn)
+                && (facts.ImportBatchId is not null || !row.Attributes.TryGetValue(MigrationGuard.ImportBatchColumn, out var held) || held is null),
+        };
+    }
+
     /// <summary>
     /// The guard's facts from <paramref name="row"/>: its logical name, its <c>sprk_importbatch</c> lookup, and (when the row
     /// holds them) <c>sprk_source</c> and <c>sprk_contentnotmigrated</c>. A column the row does not hold reads as absent.
@@ -89,6 +109,10 @@ public readonly record struct MigrationSuppression(bool IsSuppressed, string? Re
 /// <para><b>Documents.</b> <see cref="GetContentSuppressionAsync"/> adds the document rule for the profile and index pipeline: a
 /// <c>sprk_document</c> marked "content not migrated" has no file, so no job profiles, indexes or opens it, even once Released
 /// (design §9.3).</para>
+/// <para><b>A flag without a batch.</b> A flag without a batch also holds back; to be narrowed once the batch lookup is fixed on the row.
+/// (The flags are <c>sprk_source</c> = Migration on an event and <c>sprk_contentnotmigrated</c> on a document.) Where the batch column was
+/// read and is empty, the reason is <see cref="ReasonFlagWithoutBatch"/>, so a job's counts show such rows apart from a batch's;
+/// <see cref="CountFlaggedWithoutBatchAsync"/> counts the ones a query leaves out.</para>
 /// <para><b>Check-only bypass (task 061).</b> A reconcile job run in check-only mode for one batch passes that batch's id as
 /// <c>checkOnlyBatchId</c>: rows of that batch are then not suppressed by either rule, because the run writes nothing.
 /// Rows of every other batch are answered as usual.</para>
@@ -97,9 +121,10 @@ public readonly record struct MigrationSuppression(bool IsSuppressed, string? Re
 /// <para><b>Deployment order (owner decision 2026-12-14: reads are tolerant).</b> A BFF carrying the guard may deploy before task
 /// 012's columns exist. <see cref="GetRowSuppressionAsync"/> and <see cref="PresentColumnsForAsync"/> ask a metadata probe
 /// (<see cref="LandingColumnProbe"/>) and leave an absent column out, so a row whose table lacks the batch lookup reads as "no batch"
-/// and is not suppressed: the guard is inert there until the schema lands, and the consumer behaves as it did before task 016. A
-/// consumer that adds <see cref="ColumnsFor"/> to its select without asking the probe fails visibly where a column is absent and is
-/// retried (the per-read verdicts: <c>projects/spaarke-data-onboarding-r1/notes/016-migration-guard.md</c>).</para>
+/// and is not suppressed: the guard is inert there until the schema lands, and the consumer behaves as it did before task 016. Every
+/// consumer's own read, background ones included, selects only the columns present (the reads:
+/// <c>projects/spaarke-data-onboarding-r1/notes/016-migration-guard.md</c>). A probe that faults answers "present": the read then holds
+/// the rows back, or fails where the column is absent.</para>
 /// </remarks>
 public class MigrationGuard
 {
@@ -135,6 +160,11 @@ public class MigrationGuard
 
     /// <summary>A document migrated without its file: never profiled, indexed or opened by a job.</summary>
     public const string ReasonContentNotMigrated = "onboarding.migration_guard.content_not_migrated";
+
+    /// <summary>
+    /// A row held back by its flag alone: a migrated event or a document without its content whose batch column was read and is empty.
+    /// </summary>
+    public const string ReasonFlagWithoutBatch = "onboarding.migration_guard.flag_without_batch";
 
     /// <summary>The stable code logged when a batch status cannot be read (ADR-019).</summary>
     public const string BatchUnreadableCode = "MIGRATION_GUARD_BATCH_UNREADABLE";
@@ -211,6 +241,117 @@ public class MigrationGuard
             : [.. await _columns.PresentAsync(table, columns, ct).ConfigureAwait(false)];
     }
 
+    /// <summary>The link alias <see cref="LeaveOutSuppressed"/> joins the row's import batch under.</summary>
+    internal const string BatchAlias = "migrationguardbatch";
+
+    // Any person at all, for asking EndOf which statuses can end the suppression. Declared before its use: static initialisers run in order.
+    private static readonly Guid AnyPerson = new("00000000-0000-0000-0000-000000000001");
+
+    // The statuses a batch may have for the guard to let its rows through, asked of the one function that decides it (with a person
+    // for both moves), so this list cannot differ from the guard's.
+    private static readonly object[] StatusesTheGuardMayLetThrough =
+    [
+        .. Enum.GetValues<ImportBatchStatus>()
+            .Where(s => ImportBatchStatuses.EndOf(s, AnyPerson, AnyPerson) is ImportBatchEnd.Released or ImportBatchEnd.RolledBack)
+            .Select(s => (object)(int)s),
+    ];
+
+    /// <summary>
+    /// Adds to <paramref name="query"/> (over a table of <see cref="LandingTables"/>) the conditions that leave suppressed rows out in
+    /// Dataverse, for a consumer that caps the rows one run reads: suppressed rows are never stamped or closed by the consumer, so read
+    /// oldest first they would use up the cap of every run and rows behind them would never be reached.
+    /// <paramref name="presentColumns"/> is <see cref="PresentColumnsForAsync"/>'s answer; a column not in it adds no condition.
+    /// <paramref name="forContent"/> adds the document rule of <see cref="GetContentSuppressionAsync"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Not the authority.</b> The filter is never stricter than the guard, and it lets through some rows the guard suppresses, so
+    /// the consumer still asks the guard for each row. It leaves in a batch that is Released or Rolled back and names no person for it (the
+    /// guard suppresses it and logs it), so those rows still count against the consumer's cap.</para>
+    /// <para><b>The batch.</b> A left outer join, with the status condition in the query's own criteria (the link's alias as the condition's
+    /// <c>EntityName</c>), not on the link: there it would only empty the joined columns. The order stays on the row's own columns, which
+    /// Dataverse's paging cookie supports.</para>
+    /// <para>Component justification (CLAUDE.md §11): Existing: <see cref="GetSuppressionAsync"/> answers for a row already read. Extension:
+    /// this is a function beside it, from the same constants. Cost of doing nothing: an import larger than a consumer's cap stops that
+    /// consumer for every other row until the batch is released, and for good where the rule is permanent.</para>
+    /// </remarks>
+    public static void LeaveOutSuppressed(QueryExpression query, IReadOnlyCollection<string> presentColumns, bool forContent = false)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(presentColumns);
+        bool Present(string column) => presentColumns.Contains(column, StringComparer.OrdinalIgnoreCase);
+        bool Over(string table) => string.Equals(query.EntityName, table, StringComparison.OrdinalIgnoreCase);
+
+        // The empty case is its own condition throughout, so no filter depends on how a comparison treats an empty column.
+        if (Present(ImportBatchColumn))
+        {
+            var batch = query.AddLink(ImportBatchStore.EntityName, ImportBatchColumn, ImportBatchStore.EntityName + "id", JoinOperator.LeftOuter);
+            batch.EntityAlias = BatchAlias;
+
+            var released = new FilterExpression(LogicalOperator.Or);
+            released.AddCondition(ImportBatchColumn, ConditionOperator.Null);
+            released.AddCondition(BatchAlias, ImportBatchStore.StatusColumn, ConditionOperator.In, StatusesTheGuardMayLetThrough);
+            query.Criteria.AddFilter(released);
+        }
+
+        if (Over(EventTable) && Present(EventSourceColumn))
+        {
+            var native = new FilterExpression(LogicalOperator.Or);
+            native.AddCondition(EventSourceColumn, ConditionOperator.Null);
+            native.AddCondition(EventSourceColumn, ConditionOperator.NotEqual, LandingColumns.SourceMigrationValue);
+            query.Criteria.AddFilter(native);
+        }
+
+        if (forContent && Over(DocumentTable) && Present(ContentNotMigratedColumn))
+        {
+            var withContent = new FilterExpression(LogicalOperator.Or);
+            withContent.AddCondition(ContentNotMigratedColumn, ConditionOperator.Null);
+            withContent.AddCondition(ContentNotMigratedColumn, ConditionOperator.Equal, false);
+            query.Criteria.AddFilter(withContent);
+        }
+    }
+
+    /// <summary>
+    /// How many rows of <paramref name="selection"/> (events, or with <paramref name="forContent"/> documents) carry the flag and no batch:
+    /// the rows <see cref="LeaveOutSuppressed"/> keeps from a consumer that would have answered <see cref="ReasonFlagWithoutBatch"/>, for the
+    /// consumer's report. One query that returns one row and Dataverse's count, which stops at 5000 (5000 then means "or more").
+    /// Never throws except when cancelled: null when the count failed (logged) or when either column is not in
+    /// <paramref name="presentColumns"/>. The query is the caller's own copy: its columns, order and paging are replaced.
+    /// </summary>
+    public async Task<int?> CountFlaggedWithoutBatchAsync(
+        QueryExpression selection, IReadOnlyCollection<string> presentColumns, bool forContent = false, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(presentColumns);
+        var flag = forContent ? ContentNotMigratedColumn : EventSourceColumn;
+        if (!presentColumns.Contains(ImportBatchColumn) || !presentColumns.Contains(flag))
+        {
+            return null;
+        }
+
+        selection.ColumnSet = new ColumnSet(false);
+        selection.Orders.Clear();
+        selection.PageInfo = new PagingInfo { Count = 1, PageNumber = 1, ReturnTotalRecordCount = true };
+        selection.Criteria.AddCondition(ImportBatchColumn, ConditionOperator.Null);
+        selection.Criteria.AddCondition(flag, ConditionOperator.Equal, forContent ? true : LandingColumns.SourceMigrationValue);
+        try
+        {
+            var counted = await _entities.RetrieveMultipleAsync(selection, ct).ConfigureAwait(false);
+            return counted.TotalRecordCountLimitExceeded ? CountLimit
+                : counted.TotalRecordCount >= 0 ? counted.TotalRecordCount
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "The {Table} rows held back by a flag without an import batch could not be counted ({ExceptionType}); the run goes on",
+                selection.EntityName, ex.GetType().Name);
+            return null;
+        }
+    }
+
+    // Dataverse's own limit for ReturnTotalRecordCount on a standard table.
+    private const int CountLimit = 5000;
+
     // The probe's metadata read: the table's columns through the entity service (one RetrieveEntityRequest). A fault propagates to
     // the probe, which answers "present" and does not cache it.
     private async Task<bool> ColumnExistsAsync(string table, string column, CancellationToken ct)
@@ -246,7 +387,7 @@ public class MigrationGuard
         if (string.Equals(row.Table, EventTable, StringComparison.OrdinalIgnoreCase)
             && row.EventSource == LandingColumns.SourceMigrationValue)
         {
-            return MigrationSuppression.Because(ReasonMigratedEvent);
+            return MigrationSuppression.Because(ReasonOfFlag(row, ReasonMigratedEvent));
         }
 
         return batch is { } batchId
@@ -262,11 +403,14 @@ public class MigrationGuard
     {
         if (row.ContentNotMigrated && string.Equals(row.Table, DocumentTable, StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(MigrationSuppression.Because(ReasonContentNotMigrated));
+            return Task.FromResult(MigrationSuppression.Because(ReasonOfFlag(row, ReasonContentNotMigrated)));
         }
 
         return GetSuppressionAsync(row, null, ct);
     }
+
+    private static string ReasonOfFlag(MigrationGuardRow row, string reason) =>
+        row.ImportBatchRead && (row.ImportBatchId ?? Guid.Empty) == Guid.Empty ? ReasonFlagWithoutBatch : reason;
 
     /// <summary>
     /// For a consumer that holds only a row's id (a queued job whose payload names the row): reads the row's guard columns
@@ -297,7 +441,7 @@ public class MigrationGuard
             return MigrationSuppression.None; // no row, nothing migrated to protect; the consumer's own read reports it missing
         }
 
-        var facts = MigrationGuardRow.From(row) with { Table = table };
+        var facts = MigrationGuardRow.From(row, table, columns);
         return forContent
             ? await GetContentSuppressionAsync(facts, ct).ConfigureAwait(false)
             : await GetSuppressionAsync(facts, null, ct).ConfigureAwait(false);

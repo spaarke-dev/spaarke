@@ -424,6 +424,8 @@ public sealed class TodoGenerationService : IScheduledJob
         totalSkipped += skipped5;
         totalFailed += failed5;
 
+        await LogFlaggedEventsWithoutBatchAsync(ct);
+
         _logger.LogInformation(
             "TodoGeneration completed: {Created} created, {Skipped} skipped, {Failed} failed",
             totalCreated,
@@ -1404,6 +1406,9 @@ public sealed class TodoGenerationService : IScheduledJob
         // IGenericEntityService surface rather than an unwrapped ServiceClient — same query, and Rules 2/4/5 become
         // testable at the module boundary (their Assigned-To precedence is pinned by TodoGenerationServiceTests).
 
+        // Task 016: the guard's columns, only where this environment has them (one remembered metadata read).
+        var guardColumns = await _guard!.PresentColumnsForAsync("sprk_matter", ct);
+
         // Round 11: paged (ReadAllPagesAsync), not TopCount = 100. Most over budget first, so a capped run handles the
         // worst; the id ends the order so pages neither overlap nor skip.
         return await ReadAllPagesAsync("Rule 2", QueryPages(
@@ -1413,8 +1418,10 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_matterid", "sprk_name", "sprk_utilizationpercent"),
                 };
-                // Task 016: the guard's columns, so Rule 2 asks MigrationGuard from the row it reads (no extra read).
-                query.ColumnSet.AddColumns(MigrationGuard.ColumnsFor("sprk_matter"));
+                // Task 016: the guard's columns, so Rule 2 asks MigrationGuard from the row it reads (no extra read). The query
+                // leaves out the rows it suppresses, so an unreleased import does not use up the scan's cap (MaxScanPages).
+                query.ColumnSet.AddColumns(guardColumns);
+                MigrationGuard.LeaveOutSuppressed(query, guardColumns);
                 query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
                 query.Criteria.AddCondition(
                     "sprk_utilizationpercent", ConditionOperator.GreaterThan, _options.BudgetAlertThresholdPercent);
@@ -1491,6 +1498,9 @@ public sealed class TodoGenerationService : IScheduledJob
         // comes from (TaskScanRecord.AssignedToContactId) — must be set. Without it every open-work event qualified, and
         // since new events default to Draft (open work, owner decision A) that was every event (spaarkedev1 2026-10-06:
         // 69 candidates, 58 unassigned; the old Open-only query had 12 unassigned among 20).
+
+        // Task 016: the guard's columns, only where this environment has them (one remembered metadata read).
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.EventTable, ct);
         return await ReadAllPagesAsync("Rule 5", QueryPages(
             () =>
             {
@@ -1498,8 +1508,10 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_eventid", "sprk_eventname", AssignedToDefaults.AssignedToAttribute),
                 };
-                // Task 016: the guard's columns (batch lookup and sprk_source), read with the row.
-                query.ColumnSet.AddColumns(MigrationGuard.ColumnsFor("sprk_event"));
+                // Task 016: the guard's columns (batch lookup and sprk_source), read with the row. The query leaves out the
+                // rows it suppresses: a migrated event stays suppressed after release, so it would use the scan's cap for good.
+                query.ColumnSet.AddColumns(guardColumns);
+                MigrationGuard.LeaveOutSuppressed(query, guardColumns);
 
                 // OWNER DECISION A (task 097 round 9): the ONE "open work" predicate, EventStatusCode.IsOpenWork, selects the
                 // events — expressed exactly as Rules 1 and 3 express it (statuscode ne each NOT-open status).
@@ -1613,6 +1625,23 @@ public sealed class TodoGenerationService : IScheduledJob
     };    // ──────────────────────────────────────────────────────────────────────────
     // Test seam
     // ──────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Data onboarding task 016: the event queries of Rules 1, 3 and 5 leave migrated events out, so no rule logs one. This logs how many
+    /// active ones have no import batch (one count query per run; a count that fails is logged by the guard and changes nothing).
+    /// </summary>
+    private async Task LogFlaggedEventsWithoutBatchAsync(CancellationToken ct)
+    {
+        var active = new QueryExpression(MigrationGuard.EventTable);
+        active.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.EventTable, ct);
+        if (await _guard.CountFlaggedWithoutBatchAsync(active, guardColumns, ct: ct) is { } count and > 0)
+        {
+            _logger.LogInformation(
+                "TodoGeneration: {Count} active events left out of Rules 1, 3 and 5 ({ReasonCode})",
+                count, MigrationGuard.ReasonFlagWithoutBatch);
+        }
+    }
 
     /// <summary>
     /// Data onboarding task 016 (FR-19): true when <see cref="MigrationGuard"/> suppresses the rule's row, logged with the

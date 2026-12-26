@@ -296,6 +296,8 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         report.StartAfter = _cursor;
         var last = _cursor;
         var passComplete = false;
+        // Data onboarding task 016: the guard's columns this environment has (one remembered metadata read).
+        var guardColumns = await guard.PresentColumnsForAsync(DocumentTable, ct).ConfigureAwait(false);
 
         while (report.Examined < maxDocuments)
         {
@@ -305,7 +307,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             IReadOnlyList<Entity> documents;
             try
             {
-                documents = (await entityService.RetrieveMultipleAsync(BuildCandidateQuery(last, take), ct).ConfigureAwait(false)).Entities;
+                documents = (await entityService.RetrieveMultipleAsync(BuildCandidateQuery(last, take, guardColumns), ct).ConfigureAwait(false)).Entities;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -403,16 +405,18 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
 
     /// <summary>
     /// The next <paramref name="take"/> email archives (any state) with no communication link after <paramref name="after"/>,
-    /// in id order, with the key and the row version.
+    /// in id order, with the key and the row version. <paramref name="guardColumns"/> are the guard's columns this environment has
+    /// (<see cref="MigrationGuard.PresentColumnsForAsync"/>); the batch lookup is selected when it is one of them.
     /// </summary>
-    internal static QueryExpression BuildCandidateQuery(Guid? after, int take)
+    internal static QueryExpression BuildCandidateQuery(Guid? after, int take, string[] guardColumns)
     {
         var query = new QueryExpression(DocumentTable)
         {
             ColumnSet = new ColumnSet(CrossPathLink.EmailMessageIdAttribute, ParentDocumentField, VersionNumberField),
             TopCount = take,
         };
-        query.ColumnSet.AddColumn(MigrationGuard.ImportBatchColumn); // data onboarding task 016: the guard's fact
+        if (guardColumns.Contains(MigrationGuard.ImportBatchColumn))
+            query.ColumnSet.AddColumn(MigrationGuard.ImportBatchColumn); // data onboarding task 016: the guard's fact
         query.Criteria.AddCondition(CrossPathLink.IsEmailArchiveAttribute, ConditionOperator.Equal, true);
         query.Criteria.AddCondition(CrossPathLink.LinkedCommunicationAttribute, ConditionOperator.Null);
         if (after is { } cursor)

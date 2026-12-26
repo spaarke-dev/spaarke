@@ -1137,6 +1137,7 @@ public partial class FieldMappingPushAuthorizationContractTests
             builder.Services.AddSingleton(sp => new Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader(
                 sp.GetRequiredService<IImpersonatedCommunicationQuery>(),
                 new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(),
+                Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader>.Instance));
             builder.Services.AddSingleton(_ => RefusingParticipations());
             configure?.Invoke(builder.Services);

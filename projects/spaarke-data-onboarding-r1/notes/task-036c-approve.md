@@ -23,7 +23,7 @@ Built at FULL rigor. Not committed: the session that launched this task commits.
 
 ## The order (`OnboardingApprovalService`)
 
-1. Filter: approver-team member, else one 403 `ONBOARDING_CAPABILITY_REQUIRED` (401 with no token).
+1. Filter, the same as the policy route's (uac-r2, 2026-12-25): the caller is a member of the approver team AND that team owns the batch. A non-member, an unknown batch or a batch of another owner is one 404 `ONBOARDING_BATCH_NOT_FOUND`; an owner that cannot be read, an unresolved caller or team is 403 `ONBOARDING_CAPABILITY_REQUIRED` (401 with no token).
 2. The caller's own Read first (their token, `GetCallerRightsForAuthorizationGateAsync`, which answers missing and unreadable on one schedule), then the batch app-only: missing or unreadable is one 404 `ONBOARDING_BATCH_NOT_FOUND` (item e). An unreadable batch is never read app-only. A 404 from the Read probe is logged (batch and approver ids only) so a role without Read can be diagnosed.
 3. State: Validated continues, with its validation time (`sprk_statuschangedon`; none: 409 WRONG_STATE). Approved with the same approved values, approved by this caller, is the repeat (200, nothing written). Anything else is 409 `ONBOARDING_BATCH_WRONG_STATE`.
 4. Request vs batch: report hash, mapping version, `PolicyHashOf(sprk_triggerpolicy)` (case-insensitive hex). Mismatch: 409 `ONBOARDING_BATCH_CHANGED`.

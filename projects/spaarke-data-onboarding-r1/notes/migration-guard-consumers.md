@@ -133,9 +133,11 @@ PR #1507), SignalEvaluator (Signals), ITodoGraphSyncHandler (no caller).
   scheduled sync never revisits it; task 062 queues a resync of the batch's matters on Released (062 POML notes). The batch's projects,
   contacts and invoices are skipped too, so the resync should cover them (follow-up for 062). A record whose batch status cannot be read
   holds the watermark before it.
-- **Starvation risk (UnindexedDocumentCatchUpJob).** Suppressed documents stay in the job's filter (they are not stamped). It scans at
-  most 5,000 rows per run, oldest first; a very large unreleased batch with old `createdon` values could fill that window run after run
-  until release. Not observed; noted for task 022 / 061.
+- **Scans with a cap (settled 2026-12-25, PR #4695).** UnindexedDocumentCatchUpJob and TodoGenerationService (Rules 1, 2, 3 and 5) leave the
+ suppressed rows out in the query (`MigrationGuard.LeaveOutSuppressed`), so an import does not use up their cap; the per-row answer still
+ decides. **Limit:** BulkRagIndexingJobHandler still reads its first N rows without a cursor, so suppressed documents WITH a file could
+ crowd out newer ones. Its scheduled run is off by default and R1 documents carry no file. Settle it before an import loads documents
+ with files while that run is on.
 - **RecordRepairPassJob watermark.** Rows skipped while unreleased are behind the watermark after release and are not revisited by the
   scheduled pass; the bulk writer applies the create-time rules itself (task 015), and the admin on-demand run (052c) can sweep the
   batch's `createdon` window after release.

@@ -185,6 +185,13 @@ internal static class RecordFamilyEdges
     /// <summary>Every edge, all kinds. Readers take a kind's view (<see cref="Of"/>), never this list directly.</summary>
     internal static readonly IReadOnlyList<Edge> All = Build();
 
+    /// <summary>
+    /// Whether <paramref name="edge"/>'s lookup may be missing in an environment: the import batch edges, whose columns come with the data
+    /// onboarding schema, which may be applied after the BFF is deployed. A reader asks <c>LandingColumnProbe</c> before it selects one.
+    /// </summary>
+    internal static bool ColumnMayBeAbsent(Edge edge) =>
+        string.Equals(edge.ParentTable, ImportBatch, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The edges of one <paramref name="kind"/> (of <paramref name="rows"/>, default <see cref="All"/>).</summary>
     internal static IReadOnlyList<Edge> Of(FamilyKind kind, IEnumerable<Edge>? rows = null) =>
         (rows ?? All).Where(e => e.FamilyKind == kind).ToArray();

@@ -9,7 +9,7 @@
 //
 // The job is real and runs through its scheduled-job entry point; so is the enqueuer. Doubles sit at the boundaries only: Dataverse is
 // a small in-memory IGenericEntityService that evaluates the job's query (equal, null, not-null, less-than, less-or-equal, an OR group,
-// order, and paging by cookie), and the Service Bus wire is JobSubmissionService mocked at its own method.
+// order, a left outer link with a condition on its alias, and paging by cookie), and the Service Bus wire is JobSubmissionService mocked at its own method.
 //
 // NOT covered, and why: the owner's 2026-12-08 criterion (re-index a document whose profile completed after its last index) cannot be
 // built from an existing column, so no test pins it; see notes/task-043-notes.md.
@@ -27,6 +27,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
@@ -50,9 +51,6 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
     private readonly FakeTimeProvider _time = new(Now);
     private readonly PostUploadIndexingOptions _indexingOptions = new();
     private readonly CapturingLogger<UnindexedDocumentCatchUpJob> _log = new();
-
-    /// <summary>Data onboarding task 016: the guard the run asks; default, native rows only.</summary>
-    private Spaarke.Dataverse.Onboarding.MigrationGuard? _guard;
 
     public Issue3657_UnindexedDocumentCatchUpTests()
     {
@@ -83,7 +81,7 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
     {
         var services = new ServiceCollection();
         services.AddSingleton(_dataverse.Service);
-        services.AddSingleton(_guard ?? TestMigrationGuard.Native());
+        services.AddSingleton(TestMigrationGuard.Over(_dataverse.Service));   // task 016: the real guard, over the same rows
         services.AddSingleton<IOptions<PostUploadIndexingOptions>>(Options.Create(_indexingOptions));
         services.AddSingleton<IPostUploadIndexingEnqueuer>(new PostUploadIndexingEnqueuer(
             Mock.Of<IFileIndexingService>(MockBehavior.Strict),
@@ -192,33 +190,191 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
         QueuedDocuments.Should().Equal(Doc(1));
     }
 
-    // Data onboarding task 016 (FR-19, design §9.3): a document of an unreleased import batch, or one migrated without its content,
-    // is not queued and not stamped; a native document and one of a released batch are queued as before.
-    [Fact]
-    public async Task ExecuteAsync_SuppressedDocuments_AreNotQueuedOrStamped_AndAreCountedUnderTheGuardsReason()
+    // ── what an import brings (data onboarding task 016: FR-19, design §9.3) ────────────────────────────────────────
+
+    public static TheoryData<ImportBatchStatus> EveryBatchStatus => new(Enum.GetValues<ImportBatchStatus>());
+
+    [Theory]
+    [MemberData(nameof(EveryBatchStatus))]
+    public async Task ExecuteAsync_ADocumentOfABatch_IsReadAndQueuedExactlyWhenTheBatchIsReleasedOrRolledBack(ImportBatchStatus status)
     {
-        var unreleased = Guid.NewGuid();
-        var released = Guid.NewGuid();
-        var batches = new Mock<IGenericEntityService>()
-            .WithBatch(unreleased, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded)
-            .WithBatch(released, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released);
-        _guard = TestMigrationGuard.Over(batches.Object);
-        _dataverse.Add(Doc(1));
-        _dataverse.Row(Doc(1))["sprk_importbatch"] = new EntityReference("sprk_importbatch", unreleased);
+        _dataverse.Add(Doc(1), batch: _dataverse.AddBatch(status));
         _dataverse.Add(Doc(2));
-        _dataverse.Row(Doc(2))["sprk_importbatch"] = new EntityReference("sprk_importbatch", released);
-        _dataverse.Row(Doc(2))["sprk_contentnotmigrated"] = true;
-        _dataverse.Add(Doc(3));
-        _dataverse.Row(Doc(3))["sprk_importbatch"] = new EntityReference("sprk_importbatch", released);
-        _dataverse.Add(Doc(4));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        var ended = status is ImportBatchStatus.Released or ImportBatchStatus.RolledBack;
+        QueuedDocuments.Should().Equal(ended ? [Doc(1), Doc(2)] : [Doc(2)]);
+        _dataverse.Updated.Should().Equal(ended ? [Doc(1), Doc(2)] : [Doc(2)], "a suppressed document is not stamped queued");
+        Value<int>(result, "selected").Should().Be(ended ? 2 : 1, "the query leaves a suppressed document out");
+        Value<int>(result, "notQueued").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ADocumentWhoseContentWasNotMigrated_IsNotRead_EvenInAReleasedBatch()
+    {
+        _dataverse.Add(Doc(1), batch: _dataverse.AddBatch(ImportBatchStatus.Released), contentNotMigrated: true);
+        _dataverse.Add(Doc(2), contentNotMigrated: true);
+        _dataverse.Add(Doc(3), contentNotMigrated: null);   // the column was added after the row: empty, not No
+        _dataverse.Add(Doc(4), contentNotMigrated: false);
 
         var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
 
         QueuedDocuments.Should().Equal(Doc(3), Doc(4));
-        _dataverse.Updated.Should().Equal([Doc(3), Doc(4)], "a suppressed document is not stamped queued");
-        var reasons = JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("notQueuedReasons");
-        reasons.GetProperty(Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonUnreleasedBatch).GetInt32().Should().Be(1);
-        reasons.GetProperty(Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonContentNotMigrated).GetInt32().Should().Be(1);
+        _dataverse.Updated.Should().Equal(Doc(3), Doc(4));
+        Value<int>(result, "selected").Should().Be(2);
+    }
+
+    // The query leaves these out like the rows of a batch, so the run counts them apart: a flag with no batch behind it.
+    [Fact]
+    public async Task ExecuteAsync_DocumentsHeldBackByTheContentFlagWithoutABatch_AreCountedInTheResultAndTheHeartbeat()
+    {
+        _dataverse.Add(Doc(1), contentNotMigrated: true);
+        _dataverse.Add(Doc(2), contentNotMigrated: true);
+        _dataverse.Add(Doc(3), contentNotMigrated: true, completedOn: Now.UtcDateTime.AddDays(-2));   // not one the run is for
+        _dataverse.Add(Doc(4), contentNotMigrated: true, batch: _dataverse.AddBatch(ImportBatchStatus.Loaded));
+        _dataverse.Add(Doc(5));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().Equal(Doc(5));
+        Value<int>(result, "flagWithoutBatch").Should().Be(2);
+        Value<int>(result, "selected").Should().Be(1);
+        _log.Entries.Single(e => e.EventId == UnindexedDocumentCatchUpJob.Heartbeat).Message.Should().Contain("flagWithoutBatch=2");
+        _dataverse.Counts.Should().Be(1, "one count query per run");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_TheFlagCountFails_TheRunGoesOnAndReportsNoNumber()
+    {
+        _dataverse.CountFailure = new TimeoutException("count");
+        _dataverse.Add(Doc(1), contentNotMigrated: true);
+        _dataverse.Add(Doc(2));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        QueuedDocuments.Should().Equal(Doc(2));
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("flagWithoutBatch").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    // The query's filter is coarser than the guard: it cannot tell that a released batch names no person, and the guard's answer decides.
+    [Theory]
+    [InlineData(ImportBatchStatus.Released)]
+    [InlineData(ImportBatchStatus.RolledBack)]
+    public async Task ExecuteAsync_ADocumentOfABatchThatNamesNoPerson_IsReadButNotQueued_AndIsCountedUnderTheGuardsReason(ImportBatchStatus status)
+    {
+        _dataverse.Add(Doc(1), batch: _dataverse.AddBatch(status, withPerson: false));
+        _dataverse.Add(Doc(2));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().Equal(Doc(2));
+        _dataverse.Updated.Should().Equal([Doc(2)], "a suppressed document is not stamped queued");
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("notQueuedReasons")
+            .GetProperty(MigrationGuard.ReasonPersonMissing).GetInt32().Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Loaded, false)]
+    [InlineData(ImportBatchStatus.Released, true)]
+    public async Task ExecuteAsync_MoreSuppressedDocumentsThanTheScanBound_DoNotKeepANewerDocumentOut(ImportBatchStatus status, bool contentNotMigrated)
+    {
+        const int bound = UnindexedDocumentCatchUpJob.MaxRowsScannedPerRun;
+        var batch = _dataverse.AddBatch(status);
+        for (var i = 1; i <= bound + 1; i++)
+        {
+            _dataverse.Add(Doc(i), createdOn: Now.UtcDateTime.AddDays(-30).AddSeconds(i), batch: batch, contentNotMigrated: contentNotMigrated);
+        }
+
+        _dataverse.Add(Doc(bound + 2), createdOn: Now.UtcDateTime.AddDays(-1));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().Equal(Doc(bound + 2));
+        Value<int>(result, "selected").Should().Be(1);
+        Value<bool>(result, "scanLimitReached").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DocumentsOfAReleasedBatch_AreReadInPagesWithACookieAndQueuedOnce()
+    {
+        const int total = 450;
+        var released = _dataverse.AddBatch(ImportBatchStatus.Released);
+        for (var i = 1; i <= total; i++)
+        {
+            _dataverse.Add(Doc(i), createdOn: Now.UtcDateTime.AddDays(-5).AddMinutes(i), batch: i % 2 == 0 ? released : null);
+        }
+
+        await CreateJob(max: 1000).ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().OnlyHaveUniqueItems().And.HaveCount(total);
+        _dataverse.Queries.Select(q => (q.PageNumber, q.HasCookie)).Should().Equal((1, false), (2, true), (3, true));
+    }
+
+    [Theory]
+    [InlineData()]
+    [InlineData("sprk_importbatch")]
+    [InlineData("sprk_contentnotmigrated")]
+    public async Task ExecuteAsync_WhereTheLandingColumnsDoNotAllExist_NamesOnlyThoseThatDo_AndQueuesAsBefore(params string[] present)
+    {
+        _dataverse.LandingColumns = present;
+        _dataverse.Add(Doc(1));
+        _dataverse.Add(Doc(2), completedOn: Now.UtcDateTime.AddDays(-2));
+
+        await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().Equal(Doc(1));
+        var query = _dataverse.LastQuery!;
+        query.ColumnSet.Columns.Where(c => c is "sprk_importbatch" or "sprk_contentnotmigrated").Should().BeEquivalentTo(present);
+        query.LinkEntities.Should().HaveCount(present.Contains("sprk_importbatch") ? 1 : 0, "without the batch column there is nothing to join on");
+        query.Criteria.Filters.Should().HaveCount(1 + present.Length, "the retry period, and one condition group per column that exists");
+    }
+
+    // Where Dataverse cannot say which landing columns exist, the query names them all: a document of an import stays held back.
+    [Fact]
+    public async Task ExecuteAsync_TheColumnCheckFails_StillHoldsBackWhatAnImportBrought()
+    {
+        _dataverse.MetadataFailure = new TimeoutException("metadata");
+        _dataverse.Add(Doc(1), batch: _dataverse.AddBatch(ImportBatchStatus.Loaded));
+        _dataverse.Add(Doc(2), contentNotMigrated: true);
+        _dataverse.Add(Doc(3));
+
+        await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().Equal(Doc(3));
+        _dataverse.Updated.Should().Equal(Doc(3));
+    }
+
+    // The same check failing where the columns do not exist: the query is refused, and the run fails instead of reading unguarded.
+    [Fact]
+    public async Task ExecuteAsync_TheColumnCheckFailsAndTheQueryIsRefused_FailsTheRunAndQueuesNothing()
+    {
+        _dataverse.MetadataFailure = new TimeoutException("metadata");
+        _dataverse.LandingColumns = [];
+        _dataverse.Add(Doc(1));
+
+        var act = () => CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*sprk_importbatch*");
+        QueuedDocuments.Should().BeEmpty();
+        _dataverse.Updated.Should().BeEmpty();
+    }
+
+    // The query let the document through (its batch is released); the guard's own read of the batch fails, and that answer decides.
+    [Fact]
+    public async Task ExecuteAsync_TheGuardCannotReadTheBatch_DoesNotQueueItsDocument()
+    {
+        _dataverse.BatchReadFailure = new TimeoutException("batch");
+        _dataverse.Add(Doc(1), batch: _dataverse.AddBatch(ImportBatchStatus.Released));
+        _dataverse.Add(Doc(2));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        QueuedDocuments.Should().Equal(Doc(2));
+        _dataverse.Updated.Should().Equal(Doc(2));
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("notQueuedReasons")
+            .GetProperty(MigrationGuard.ReasonBatchUnreadable).GetInt32().Should().Be(1);
     }
 
     [Fact]
@@ -552,13 +708,16 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
 
     /// <summary>
     /// <c>sprk_document</c> rows and the job's query evaluated the way Dataverse does it: conditions (equal, null, not-null, less-than,
-    /// less-or-equal), an OR group, order by created-on, and paging by cookie (the cookie continues after the last row returned, so
+    /// less-or-equal, in), an OR group, a left outer link to the import batch with conditions on its alias, order by created-on, and paging by cookie (the cookie continues after the last row returned, so
     /// rows that leave the filter between pages do not shift the next page). By-id updates fail on a cancelled token, and for ids in
-    /// <see cref="UpdateFailures"/>, as the live client does.
+    /// <see cref="UpdateFailures"/>, as the live client does. A query that names a landing column this environment does not have
+    /// (<see cref="LandingColumns"/>) fails, as in Dataverse.
     /// </summary>
     private sealed class FakeDataverse
     {
+        private static readonly string[] AllLandingColumns = ["sprk_importbatch", "sprk_contentnotmigrated"];
         private readonly Dictionary<Guid, Dictionary<string, object?>> _rows = [];
+        private readonly Dictionary<Guid, Entity> _batches = [];
         private readonly DateTime _now;
         private int _sequence;
 
@@ -570,6 +729,12 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
                 .ReturnsAsync((QueryExpression query, CancellationToken _) => List(query));
             mock.Setup(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken ct) => Update(table, id, fields, ct));
+            mock.Setup(s => s.RetrieveAsync("sprk_importbatch", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => BatchReadFailure is null ? _batches[id] : throw BatchReadFailure);
+            mock.Setup(s => s.GetColumnMetadataAsync("sprk_document", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => MetadataFailure is null
+                    ? LandingColumns.ToDictionary(c => c, c => new ColumnMetadata(c, null, null, null, null))
+                    : throw MetadataFailure);
             Service = mock.Object;
         }
 
@@ -578,11 +743,27 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
         /// <summary>One entry per query the job sent.</summary>
         public List<(int PageNumber, bool HasCookie, int PageSize, int? TopCount)> Queries { get; } = [];
 
+        public QueryExpression? LastQuery { get; private set; }
+
+        /// <summary>The landing columns <c>sprk_document</c> has in this environment; default, both.</summary>
+        public string[] LandingColumns { get; set; } = AllLandingColumns;
+
         public List<Guid> Updated { get; } = [];
 
         public HashSet<Guid> UpdateFailures { get; } = [];
 
         public Exception? ListingFailure { get; set; }
+
+        /// <summary>How many count queries were sent (<c>ReturnTotalRecordCount</c>); they are not in <see cref="Queries"/>.</summary>
+        public int Counts { get; private set; }
+
+        public Exception? CountFailure { get; set; }
+
+        /// <summary>Thrown when the columns of <c>sprk_document</c> are asked for.</summary>
+        public Exception? MetadataFailure { get; set; }
+
+        /// <summary>Thrown when an import batch is read by id (the guard's read, not the query's join).</summary>
+        public Exception? BatchReadFailure { get; set; }
 
         public void Add(
             Guid id,
@@ -595,7 +776,9 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
             int? fileSize = 1024,
             string? mimeType = null,
             int state = 0,
-            DateTime? createdOn = null)
+            DateTime? createdOn = null,
+            Guid? batch = null,
+            bool? contentNotMigrated = false)
         {
             _rows[id] = new Dictionary<string, object?>
             {
@@ -608,7 +791,17 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
                 ["sprk_filename"] = fileName,
                 ["sprk_filesize"] = fileSize,
                 ["sprk_mimetype"] = mimeType,
+                ["sprk_importbatch"] = batch is { } batchId ? new EntityReference("sprk_importbatch", batchId) : null,
+                ["sprk_contentnotmigrated"] = contentNotMigrated,
             };
+        }
+
+        /// <summary>Adds an import batch; a released or rolled-back one names its person unless <paramref name="withPerson"/> is false.</summary>
+        public Guid AddBatch(ImportBatchStatus status, bool withPerson = true)
+        {
+            var id = Guid.NewGuid();
+            _batches[id] = TestMigrationGuard.BatchRow(id, status, withPerson);
+            return id;
         }
 
         public Dictionary<string, object?> Row(Guid id) => _rows[id];
@@ -621,11 +814,27 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
             }
 
             query.EntityName.Should().Be("sprk_document");
+            var counting = query.PageInfo.ReturnTotalRecordCount;
+            LastQuery = counting ? LastQuery : query;
+            foreach (var column in Names(query).Intersect(AllLandingColumns).Except(LandingColumns))
+            {
+                throw new InvalidOperationException($"'sprk_document' entity doesn't contain attribute with Name = '{column}'");
+            }
+
+            if (counting)
+            {
+                Counts++;
+                query.TopCount.Should().BeNull("Dataverse refuses it together with a count");
+                return CountFailure is null
+                    ? new EntityCollection { TotalRecordCount = _rows.Count(r => Matches(query.Criteria, r.Value, query.LinkEntities)) }
+                    : throw CountFailure;
+            }
+
             Queries.Add((query.PageInfo.PageNumber, !string.IsNullOrEmpty(query.PageInfo.PagingCookie), query.PageInfo.Count, query.TopCount));
             query.Orders.Should().ContainSingle().Which.AttributeName.Should().Be("createdon");
 
             var ordered = _rows
-                .Where(r => Matches(query.Criteria, r.Value))
+                .Where(r => Matches(query.Criteria, r.Value, query.LinkEntities))
                 .OrderBy(r => (DateTime)r.Value["createdon"]!)
                 .ThenBy(r => r.Key)
                 .ToList();
@@ -656,20 +865,41 @@ public sealed class Issue3657_UnindexedDocumentCatchUpTests
             return collection;
         }
 
-        private static bool Matches(FilterExpression filter, Dictionary<string, object?> row)
+        /// <summary>The document's own columns the query names: selected, joined on, or in a condition with no link alias.</summary>
+        private static IEnumerable<string> Names(QueryExpression query)
         {
-            var results = filter.Conditions.Select(c => Matches(c, row)).Concat(filter.Filters.Select(f => Matches(f, row)));
+            static IEnumerable<ConditionExpression> All(FilterExpression filter) => filter.Conditions.Concat(filter.Filters.SelectMany(All));
+            return query.ColumnSet.Columns
+                .Concat(query.LinkEntities.Select(l => l.LinkFromAttributeName))
+                .Concat(All(query.Criteria).Where(c => string.IsNullOrEmpty(c.EntityName)).Select(c => c.AttributeName));
+        }
+
+        private bool Matches(FilterExpression filter, Dictionary<string, object?> row, DataCollection<LinkEntity> links)
+        {
+            var results = filter.Conditions.Select(c => Matches(c, row, links)).Concat(filter.Filters.Select(f => Matches(f, row, links)));
             return filter.FilterOperator == LogicalOperator.And ? results.All(r => r) : results.Any(r => r);
         }
 
-        private static bool Matches(ConditionExpression condition, Dictionary<string, object?> row)
+        /// <summary>A column of the joined import batch; null where the left outer join found none.</summary>
+        private object? Joined(LinkEntity link, string column, Dictionary<string, object?> row)
         {
-            var value = row[condition.AttributeName];
+            link.JoinOperator.Should().Be(JoinOperator.LeftOuter, "any other join drops every document without a batch");
+            link.LinkCriteria.Conditions.Should().BeEmpty("a condition on an outer link filters nothing out");
+            (link.LinkFromAttributeName, link.LinkToEntityName, link.LinkToAttributeName).Should().Be(("sprk_importbatch", "sprk_importbatch", "sprk_importbatchid"));
+            return row["sprk_importbatch"] is EntityReference batch ? _batches[batch.Id].GetAttributeValue<OptionSetValue>(column)?.Value : null;
+        }
+
+        private bool Matches(ConditionExpression condition, Dictionary<string, object?> row, DataCollection<LinkEntity> links)
+        {
+            var value = string.IsNullOrEmpty(condition.EntityName)
+                ? row[condition.AttributeName]
+                : Joined(links.Single(l => l.EntityAlias == condition.EntityName), condition.AttributeName, row);
             return condition.Operator switch
             {
                 ConditionOperator.Null => value is null,
                 ConditionOperator.NotNull => value is not null,
                 ConditionOperator.Equal => value is not null && Equals(value, condition.Values.Single()),
+                ConditionOperator.In => value is not null && condition.Values.Contains(value),
                 ConditionOperator.LessThan => value is DateTime d && d < (DateTime)condition.Values.Single(),
                 ConditionOperator.LessEqual => value is DateTime d && d <= (DateTime)condition.Values.Single(),
                 _ => throw new NotSupportedException($"The fake does not evaluate {condition.Operator}."),

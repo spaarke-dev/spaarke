@@ -7,6 +7,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
@@ -507,6 +508,120 @@ public sealed class MigrationGuardTests
             guardColumns: MigrationGuard.ColumnsFor(table));
 
         query.ColumnSet.Columns.Contains("sprk_importbatch").Should().Be(selected);
+    }
+
+    // ── a flag without a batch: its own reason code ──────────────────────────────────────────────────────────────
+
+    // The two flags, each asked the way its consumers ask it. The answer is "held back" in every case; only the code differs.
+    [Theory]
+    [InlineData("sprk_event", true, true, MigrationGuard.ReasonMigratedEvent)]
+    [InlineData("sprk_event", false, true, MigrationGuard.ReasonFlagWithoutBatch)]
+    [InlineData("sprk_event", false, false, MigrationGuard.ReasonMigratedEvent)]
+    [InlineData("sprk_document", true, true, MigrationGuard.ReasonContentNotMigrated)]
+    [InlineData("sprk_document", false, true, MigrationGuard.ReasonFlagWithoutBatch)]
+    [InlineData("sprk_document", false, false, MigrationGuard.ReasonContentNotMigrated)]
+    public async Task AFlaggedRow_IsHeldBack_UnderItsOwnCodeOnlyWhenTheBatchColumnWasReadAndIsEmpty(
+        string table, bool withBatch, bool batchColumnRead, string expected)
+    {
+        BatchIs(ImportBatchStatus.Released);
+        var row = new Entity(table, Guid.NewGuid())
+        {
+            [MigrationGuard.EventSourceColumn] = new OptionSetValue(4),
+            [MigrationGuard.ContentNotMigratedColumn] = true,
+        };
+        if (withBatch)
+        {
+            row[MigrationGuard.ImportBatchColumn] = new EntityReference(ImportBatchStore.EntityName, Batch);
+        }
+
+        var facts = MigrationGuardRow.From(row, table, batchColumnRead ? MigrationGuard.ColumnsFor(table) : ["sprk_name"]);
+        var answer = table == MigrationGuard.DocumentTable
+            ? await Guard().GetContentSuppressionAsync(facts)
+            : await Guard().GetSuppressionAsync(facts);
+
+        answer.IsSuppressed.Should().BeTrue();
+        answer.ReasonCode.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ABatchLookupThatHoldsNoUsableValue_IsNotReadAsEmpty()
+    {
+        var row = new Entity("sprk_event", Guid.NewGuid())
+        {
+            [MigrationGuard.EventSourceColumn] = new OptionSetValue(4),
+            [MigrationGuard.ImportBatchColumn] = "not a lookup",
+        };
+
+        var answer = await Guard().GetSuppressionAsync(MigrationGuardRow.From(row, "sprk_event", MigrationGuard.ColumnsFor("sprk_event")));
+
+        answer.ReasonCode.Should().Be(MigrationGuard.ReasonMigratedEvent);
+    }
+
+    [Fact]
+    public async Task ARowWithNoFlagAndNoBatch_IsNotHeldBack_WhenTheBatchColumnWasRead()
+    {
+        var facts = MigrationGuardRow.From(new Entity("sprk_document", Guid.NewGuid()), "sprk_document", MigrationGuard.ColumnsFor("sprk_document"));
+
+        (await Guard().GetContentSuppressionAsync(facts)).IsSuppressed.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("sprk_event", false, "sprk_source", 4)]
+    [InlineData("sprk_document", true, "sprk_contentnotmigrated", true)]
+    public async Task CountFlaggedWithoutBatch_AsksDataverseForTheCountOnly(string table, bool forContent, string flag, object value)
+    {
+        QueryExpression? asked = null;
+        _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => asked = q)
+            .ReturnsAsync(new EntityCollection { TotalRecordCount = 7 });
+        var selection = new QueryExpression(table);
+        selection.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+
+        var count = await Guard().CountFlaggedWithoutBatchAsync(selection, MigrationGuard.ColumnsFor(table), forContent);
+
+        count.Should().Be(7);
+        asked!.PageInfo.ReturnTotalRecordCount.Should().BeTrue();
+        asked.PageInfo.Count.Should().Be(1, "the rows themselves are not read");
+        asked.TopCount.Should().BeNull("Dataverse refuses it together with a count");
+        asked.Criteria.Conditions.Select(c => (c.AttributeName, c.Operator, c.Values.SingleOrDefault())).Should().Equal(
+            ("statecode", ConditionOperator.Equal, 0),
+            ("sprk_importbatch", ConditionOperator.Null, null),
+            (flag, ConditionOperator.Equal, value));
+    }
+
+    [Fact]
+    public async Task CountFlaggedWithoutBatch_PastDataversesLimit_IsTheLimit()
+    {
+        _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection { TotalRecordCount = -1, TotalRecordCountLimitExceeded = true });
+
+        (await Guard().CountFlaggedWithoutBatchAsync(new QueryExpression("sprk_event"), MigrationGuard.ColumnsFor("sprk_event"))).Should().Be(5000);
+    }
+
+    [Fact]
+    public async Task CountFlaggedWithoutBatch_WhenItFails_IsNullAndLogged_AndACancelledOnePropagates()
+    {
+        _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("secret"));
+
+        (await Guard().CountFlaggedWithoutBatchAsync(new QueryExpression("sprk_event"), MigrationGuard.ColumnsFor("sprk_event"))).Should().BeNull();
+        _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should().Contain("sprk_event").And.NotContain("secret");
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException());
+        var act = () => Guard().CountFlaggedWithoutBatchAsync(new QueryExpression("sprk_event"), MigrationGuard.ColumnsFor("sprk_event"), ct: cancelled.Token);
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Theory]
+    [InlineData("sprk_importbatch")]
+    [InlineData("sprk_source")]
+    [InlineData()]
+    public async Task CountFlaggedWithoutBatch_WhereAColumnDoesNotExist_AsksNothing(params string[] present)
+    {
+        (await Guard().CountFlaggedWithoutBatchAsync(new QueryExpression("sprk_event"), present)).Should().BeNull();
+
+        _entities.Invocations.Should().BeEmpty();
     }
 
     [Fact]

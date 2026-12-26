@@ -73,6 +73,8 @@
     <constraint source="task 030, 2026-12-25">Scope: row positions. `IStagingStore.ReadRowsAsync` without a part does not say which part a row is in, and parts cannot be listed. Either the map stage guarantees contiguous, non-empty parts from 0, or the store gets a way to list them; decide before the checks are written. A check also reports an event that fills both deferred lookups (event and communication), because the filing of such a row is ambiguous.</constraint>
     <constraint source="task 032 review, 2026-12-25">Scope: shared source ids. Two mapped rows of one table with the same `sprk_sourceid` (compared as `SourceKey.Comparer` does), also when they come from different entities, are both rejected and listed; the last one never wins. Negative test across two entities.</constraint>
     <constraint source="task 032 review, 2026-12-25">Scope: referential check. A relationship's `parent` names one entity, but several may fill the table: a child is resolved by table and key, not by entity.</constraint>
+    <constraint source="uac-r2 review of PR #4695, 2026-12-25">Two events with the same number in one load: NumberDuplicateInBatchCode is declared and not used yet. Validation must report them before sprk_event is opened for loading.</constraint>
+    <constraint source="uac-r2 review of PR #4695, 2026-12-25">The trigger policy is moved with the TransitionAsync overload that takes the snapshot the check was made on, never the one that reads again: the requester checked and the requester recorded must be the same person.</constraint>
   </constraints>
 
   <knowledge>

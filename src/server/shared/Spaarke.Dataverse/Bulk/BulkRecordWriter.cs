@@ -53,7 +53,8 @@ namespace Spaarke.Dataverse.Bulk;
 /// naming the row), so the check is carried per row only by <c>UpdateRequest</c>. A conflict is rejected
 /// <see cref="BulkWriteCodes.ConcurrentEdit"/>, never retried blindly.</item>
 /// <item>Record a chunk in the ledger only when every row of it has a lasting outcome (see <see cref="IsConfirmed"/>): a refusal that
-/// is not lasting (<see cref="BulkWriteRowResult.IsLasting"/>), a transient row fault or an unknown outcome leaves the chunk unrecorded.
+/// is not lasting (<see cref="BulkWriteRowResult.IsLasting"/>), a row fault that is not known to lie in the row's own data
+/// (<see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>) or an unknown outcome leaves the chunk unrecorded.
 /// The next run reads it again instead of replaying a failure: the rows this run wrote are found by their landing key and updated, never
 /// created twice, and the others are judged again.</item>
 /// </list>
@@ -90,19 +91,6 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary><c>ConcurrencyVersionMismatch</c> (0x80060882): the stored row's version differs from the one sent.</summary>
     internal const int ConcurrencyVersionMismatchErrorCode = -2147088254;
-
-    /// <summary>
-    /// Row-fault codes a later run may not meet again, so a chunk holding one is NOT recorded (it is read and resent next run
-    /// instead of replaying Failed from the ledger): <c>unManagedidssqltimeouterror</c> (SQL timeout, 0x80044151),
-    /// <c>unManagedidssqlerror</c> (generic SQL error, 0x80044150; a SQL deadlock surfaces as this — Learn lists no dedicated code),
-    /// <c>ObjectDoesNotExist</c> (0x80040217: a lookup target, the import batch included, missing now but perhaps loaded later),
-    /// the service-protection codes (a row-level throttle inside <c>ExecuteMultiple</c>) and the duplicate-key codes (resolved by the
-    /// next run's keyed read).
-    /// </summary>
-    internal static readonly IReadOnlySet<int> UnrecordableRowErrorCodes = new HashSet<int>(
-        new[] { -2147204783, -2147204784, -2147220969 }
-            .Concat(DataverseServiceClientImpl.ServiceProtectionErrorCodes)
-            .Concat(DataverseServiceClientImpl.DuplicateKeyErrorCodes));
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordInvariantRegistry _registry;
@@ -1158,18 +1146,21 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, or named a fault a later run would meet
-    /// again, or the row was refused for a reason that lies in the source row alone (<see cref="BulkWriteRowResult.IsLasting"/>, which
-    /// the refusal itself states; no code is looked at). Only when every row of a chunk is settled is the chunk recorded as complete and
-    /// its refusals replayed from the ledger. Anything else is read and judged again on the next run: a refusal that is not lasting, an
-    /// unknown outcome, a throttle, and a row fault whose code a later run may not meet (<see cref="UnrecordableRowErrorCodes"/>).
+    /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, or named a fault of the row's own data
+    /// (the closed list <see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>), or the row was refused for a reason that lies in the
+    /// source row alone (<see cref="BulkWriteRowResult.IsLasting"/>, which the refusal itself states; no code is looked at). Only when
+    /// every row of a chunk is settled is the chunk recorded as complete and its refusals replayed from the ledger. Anything else is read
+    /// and judged again on the next run: a refusal that is not lasting, an unknown outcome, a throttle, and every row fault that is not on
+    /// the list, one with an unknown code or no code included (a privilege, a missing table or column, a plug-in, a lookup target not
+    /// loaded yet: what causes it can be put right without changing the row).
     /// </summary>
     internal static bool IsConfirmed(BulkWriteRowResult outcome) => outcome.Status switch
     {
         BulkWriteRowStatus.Created or BulkWriteRowStatus.Updated => true,
         BulkWriteRowStatus.Rejected => outcome.IsLasting,
         BulkWriteRowStatus.Failed => outcome.Code == BulkFaultCodes.RowFaulted
-                                     && !(outcome.ErrorCode is { } errorCode && UnrecordableRowErrorCodes.Contains(errorCode)),
+                                     && outcome.ErrorCode is { } errorCode
+                                     && DataverseServiceClientImpl.RowDataErrorCodes.Contains(errorCode),
         _ => false,
     };
 

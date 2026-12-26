@@ -132,6 +132,24 @@ public sealed class TolerantLandingReadTests
         items.Single().Name.Should().Be("Filing");
     }
 
+    // MigrationGuard never lets a migrated history event through, so the reactive read (To Do Rules 1 and 3) must not spend its
+    // 5000-row window on them. A person's own list (the caller-scoped read) shows them.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EventList_OfTheReactiveRead_LeavesMigratedEventsOut_AndTheCallersListDoesNot(bool importBatchExists)
+    {
+        const string leftOut = "(sprk_source eq null or sprk_source ne 4)";
+        var web = WebRig(importBatchExists, batch: null);
+
+        await web.Sut.QueryEventsAsync(top: 10);
+        await web.Sut.QueryEventsAsCallerAsync(Guid.NewGuid(), top: 10);
+
+        web.EventReadUrls.Should().HaveCount(2);
+        Uri.UnescapeDataString(web.EventReadUrls[0]).Should().Contain("$filter=" + leftOut);
+        Uri.UnescapeDataString(web.EventReadUrls[1]).Should().NotContain("sprk_source eq").And.NotContain("sprk_source ne");
+    }
+
     [Fact]
     public async Task SingleEvent_ColumnAbsent_LeavesItOut_AndKeepsTheRemainingExtraColumns()
     {

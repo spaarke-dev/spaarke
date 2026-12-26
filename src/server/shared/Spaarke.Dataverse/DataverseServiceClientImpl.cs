@@ -4413,7 +4413,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     /// <summary>
     /// Pure: a continue-on-error <c>ExecuteMultiple</c> response as outcomes, by each item's <c>RequestIndex</c>. A faulted item is
-    /// Failed (<see cref="BulkFaultCodes.RowFaulted"/>, Dataverse's code and message). A <c>CreateResponse</c> is Created with its id; an
+    /// Failed (<see cref="BulkFaultCodes.RowFaulted"/>, code and message of the fault <see cref="FindDecidingRowFault"/> picks from the
+    /// fault and its inner faults). A <c>CreateResponse</c> is Created with its id; an
     /// <c>UpsertResponse</c> Created or Updated from <c>RecordCreated</c>; an <c>UpdateResponse</c> Updated with the request target's id.
     /// A row with no item is NotSent (<see cref="BulkFaultCodes.NoResponse"/>). An item with neither fault nor a response of the
     /// request's kind is <see cref="BulkFaultCodes.OutcomeUnknown"/>.
@@ -4442,8 +4443,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 continue;
             }
 
-            if (item.Fault is { } fault)
+            if (item.Fault is { } itemFault)
             {
+                var fault = FindDecidingRowFault(itemFault);
                 rows[index] = new BulkRowOutcome(index, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.RowFaulted,
                     ErrorCode: fault.ErrorCode, Message: fault.Message);
                 continue;
@@ -4563,24 +4565,76 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// (0x80073002). Microsoft Learn, "Web service error codes".</summary>
     internal static readonly IReadOnlySet<int> DuplicateKeyErrorCodes = new HashSet<int> { -2147220937, -2147088238, -2147012606 };
 
-    /// <summary>Pure: the fault (or inner fault) carrying a duplicate-key error code, or null.</summary>
-    internal static OrganizationServiceFault? FindDuplicateKeyFault(OrganizationServiceFault fault)
+    /// <summary>
+    /// The CLOSED list of fault codes that lie in the row's own data: a value the row carries, or lacks, breaks its column's
+    /// definition. Only such a fault is final for a bulk load (<see cref="Bulk.BulkRecordWriter"/> records it and replays it on a
+    /// rerun). A code that can also come from the environment or from other records (privilege, missing table or column, plug-in,
+    /// throttle, SQL, missing lookup target, duplicate key, state, or an option value
+    /// not deployed yet, <c>PicklistValueOutOfRange</c> 0x8004431A) is not listed, and an unknown code is not either: the row is then
+    /// sent again, which costs a request, while a wrongly listed code would replay the failure on every rerun. Names, values and
+    /// messages: Microsoft Learn, "Web service error codes (Microsoft Dataverse)".
+    /// <list type="bullet">
+    /// <item><c>RequiredFieldMissing</c> (0x80040200): "Required field missing."</item>
+    /// <item><c>InvalidDateTime</c> (0x80040239): "The date-time format is invalid, or value is outside the supported range."</item>
+    /// <item><c>InvalidCharactersInField</c> (0x80040278): "The field '{0}' contains one or more invalid characters."</item>
+    /// <item><c>MoneySizeExceeded</c> (0x80040317): "Supplied value exceeded the MIN/MAX value of Money Type field."</item>
+    /// <item><c>IntegerValueOutOfRange</c> (0x8004432F): "An integer provided is outside of the allowed values for this attribute."</item>
+    /// <item><c>DecimalValueOutOfRange</c> (0x80044330): "A decimal value provided is outside of the allowed values for this attribute."</item>
+    /// <item><c>StringLengthTooLong</c> (0x80044331): "A string value provided is too long."</item>
+    /// <item><c>CrmSQLCharLengthTooLong</c> (0x80073001): "A string value provided is too long."</item>
+    /// </list>
+    /// </summary>
+    internal static readonly IReadOnlySet<int> RowDataErrorCodes = new HashSet<int>
     {
-        for (var current = fault; current is not null; current = current.InnerFault)
-        {
-            if (DuplicateKeyErrorCodes.Contains(current.ErrorCode))
-                return current;
-        }
+        unchecked((int)0x80040200),
+        unchecked((int)0x80040239),
+        unchecked((int)0x80040278),
+        unchecked((int)0x80040317),
+        unchecked((int)0x8004432F),
+        unchecked((int)0x80044330),
+        unchecked((int)0x80044331),
+        unchecked((int)0x80073001),
+    };
 
-        return null;
-    }
+    /// <summary>Codes that say nothing about the cause, so an inner fault may name it: none (0) and <c>UnExpected</c> (0x80040216,
+    /// "An unexpected error occurred."; Microsoft Learn, "Web service error codes").</summary>
+    private static readonly IReadOnlySet<int> UninformativeErrorCodes = new HashSet<int> { 0, unchecked((int)0x80040216) };
+
+    /// <summary>
+    /// Pure: the fault that decides what became of one faulted row, from the row's fault and its inner faults. A fault that is not
+    /// about the row's own data always wins over one that is, wherever it stands, so a row is never taken for final while any fault of
+    /// the chain has another cause. In this order:
+    /// <list type="number">
+    /// <item>a service protection fault;</item>
+    /// <item>a duplicate-key fault (the writer resolves it by a keyed read);</item>
+    /// <item>the outermost fault with any other code that is neither in <see cref="RowDataErrorCodes"/> nor uninformative (a privilege,
+    /// a plug-in, a version mismatch, a code not known here);</item>
+    /// <item>the outermost fault in <see cref="RowDataErrorCodes"/>: every other fault of the chain is then a data fault too, or
+    /// says nothing (<see cref="UninformativeErrorCodes"/>);</item>
+    /// <item>the row's fault itself.</item>
+    /// </list>
+    /// </summary>
+    internal static OrganizationServiceFault FindDecidingRowFault(OrganizationServiceFault fault) =>
+        FindServiceProtectionFault(fault)
+        ?? FindDuplicateKeyFault(fault)
+        ?? FindFault(fault, code => !RowDataErrorCodes.Contains(code) && !UninformativeErrorCodes.Contains(code))
+        ?? FindFault(fault, RowDataErrorCodes.Contains)
+        ?? fault;
+
+    /// <summary>Pure: the fault (or inner fault) carrying a duplicate-key error code, or null.</summary>
+    internal static OrganizationServiceFault? FindDuplicateKeyFault(OrganizationServiceFault fault) =>
+        FindFault(fault, DuplicateKeyErrorCodes.Contains);
 
     /// <summary>Pure: the fault (or inner fault) carrying a service protection error code, or null.</summary>
-    internal static OrganizationServiceFault? FindServiceProtectionFault(OrganizationServiceFault fault)
+    internal static OrganizationServiceFault? FindServiceProtectionFault(OrganizationServiceFault fault) =>
+        FindFault(fault, ServiceProtectionErrorCodes.Contains);
+
+    /// <summary>Pure: the outermost of the fault and its inner faults whose error code matches, or null.</summary>
+    private static OrganizationServiceFault? FindFault(OrganizationServiceFault fault, Func<int, bool> matches)
     {
         for (var current = fault; current is not null; current = current.InnerFault)
         {
-            if (ServiceProtectionErrorCodes.Contains(current.ErrorCode))
+            if (matches(current.ErrorCode))
                 return current;
         }
 

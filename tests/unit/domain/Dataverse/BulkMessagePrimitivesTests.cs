@@ -31,6 +31,15 @@ public class BulkMessagePrimitivesTests
     private const string KeyColumn = "sprk_sourcekey";
     private const string RowSecret = "ROW-VALUE-7f3a";
 
+    private const int StringLengthTooLong = unchecked((int)0x80044331);
+    private const int PrivilegeDenied = unchecked((int)0x80040220);
+    private const int IsvAborted = unchecked((int)0x80040265);
+    private const int UnExpected = unchecked((int)0x80040216);
+    private const int DuplicateKey = unchecked((int)0x80060892);
+    private const int VersionMismatch = unchecked((int)0x80060882);
+    private const int Throttle = -2147015902;
+    private const int UnknownCode = 0x0BADC0DE;
+
     private static readonly Guid FirstId = Guid.Parse("11111111-0000-0000-0000-000000000001");
     private static readonly Guid SecondId = Guid.Parse("22222222-0000-0000-0000-000000000002");
     private static readonly Guid ThirdId = Guid.Parse("33333333-0000-0000-0000-000000000003");
@@ -303,6 +312,39 @@ public class BulkMessagePrimitivesTests
 
         result.Rows.Single().Kind.Should().Be(BulkRowOutcomeKind.Failed);
         result.Rows.Single().FaultCode.Should().Be(BulkFaultCodes.OutcomeUnknown);
+    }
+
+    /// <summary>A fault that is not about the row's own data wins wherever it stands in the chain; a data fault counts when every
+    /// other fault is one too or says nothing (no code, <c>UnExpected</c>).</summary>
+    [Theory]
+    [InlineData(StringLengthTooLong, new[] { StringLengthTooLong })]
+    [InlineData(StringLengthTooLong, new[] { UnExpected, StringLengthTooLong })]
+    [InlineData(StringLengthTooLong, new[] { 0, UnExpected, StringLengthTooLong })]
+    [InlineData(StringLengthTooLong, new[] { StringLengthTooLong, UnExpected })]
+    [InlineData(PrivilegeDenied, new[] { StringLengthTooLong, PrivilegeDenied })]
+    [InlineData(PrivilegeDenied, new[] { PrivilegeDenied, StringLengthTooLong })]
+    [InlineData(PrivilegeDenied, new[] { UnExpected, StringLengthTooLong, PrivilegeDenied })]
+    [InlineData(IsvAborted, new[] { IsvAborted, StringLengthTooLong })]
+    [InlineData(UnknownCode, new[] { StringLengthTooLong, UnknownCode })]
+    [InlineData(Throttle, new[] { StringLengthTooLong, Throttle })]
+    [InlineData(Throttle, new[] { PrivilegeDenied, DuplicateKey, Throttle })]
+    [InlineData(DuplicateKey, new[] { StringLengthTooLong, DuplicateKey })]
+    [InlineData(DuplicateKey, new[] { IsvAborted, DuplicateKey })]
+    [InlineData(VersionMismatch, new[] { UnExpected, VersionMismatch })]
+    [InlineData(UnExpected, new[] { UnExpected })]
+    [InlineData(0, new[] { 0 })]
+    public void MapExecuteMultipleResponse_ForAFaultWithInnerFaults_CarriesTheCodeAndTextOfTheDecidingOne(int expected, int[] chain)
+    {
+        var fault = chain.Reverse().Aggregate(
+            (OrganizationServiceFault?)null,
+            (inner, code) => new OrganizationServiceFault { ErrorCode = code, Message = $"Text of {code}", InnerFault = inner });
+        var requests = new List<OrganizationRequest> { new CreateRequest { Target = new Entity(Table) } };
+
+        var result = DataverseServiceClientImpl.MapExecuteMultipleResponse(
+            Table, requests, Batch(new ExecuteMultipleResponseItem { RequestIndex = 0, Fault = fault }));
+
+        result.Rows.Should().Equal(
+            new BulkRowOutcome(0, BulkRowOutcomeKind.Failed, null, BulkFaultCodes.RowFaulted, expected, $"Text of {expected}"));
     }
 
     // ---- Failure mapping ------------------------------------------------------------------------------------------------------

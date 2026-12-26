@@ -184,8 +184,9 @@ public partial class RouteAuthorizationGuardTests
             "/api/admin/jobs/* — background-job inspection and control, SystemAdmin."),
         new GovernedFile("Api/Admin/OnboardingAdminEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/admin/onboarding/batches/{batchId}/approve (spaarke-data-onboarding-r1 task 036c, FR-03): approve a validated "
-            + "import batch, behind AddImportBatchAuthorizationFilter (membership of the configured batch approver team; the caller from "
-            + "WhoAmI over their own token, membership read app-only). Every refusal, fault or timeout is the same 403; inside, the "
+            + "import batch, behind AddImportBatchAuthorizationFilter (membership of the configured batch approver team AND the batch owned by "
+            + "that team; the caller from WhoAmI over their own token, membership and owner read app-only). A non-member, an unknown batch and a "
+            + "foreign one are the same 404; every other refusal, fault or timeout is the same 403; inside, the "
             + "caller's own Read on the batch is asked with their token and a missing or unreadable batch is one 404. Task 048 adds POST "
             + "/api/admin/onboarding/batches (create; membership of the same team, every refusal 403) and PUT "
             + "/api/admin/onboarding/batches/{batchId}/trigger-policy (membership AND the batch owned by that team; a non-member, an unknown "

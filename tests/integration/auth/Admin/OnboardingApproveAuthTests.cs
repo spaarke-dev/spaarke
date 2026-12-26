@@ -4,7 +4,8 @@
 //   - Justification: spaarke-data-onboarding-r1 task 036c (ADR-008, ADR-028; uac-r2 rulings 2026-12-08) — who may approve an import
 //     batch: a member of the configured batch approver team, the caller resolved from their OWN token (WhoAmI over OBO) and the
 //     membership read app-only from teammembership on every call. Fail closed: an unresolved caller or team, a non-member, a fault or
-//     a timeout all refuse, and the route answers every refusal with one 403.
+//     a timeout all refuse. The route also needs the batch to be owned by that team (OnboardingBatchCreateAuthTests, and on the wire
+//     OnboardingAdminEndpointsContractTests).
 //
 // Doubles are module boundaries only (ADR-038 §4): the REAL authority and the REAL team resolution over OwnershipDirectory; WhoAmI is
 // the probe's virtual method.

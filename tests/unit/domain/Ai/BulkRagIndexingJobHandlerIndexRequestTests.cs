@@ -453,9 +453,61 @@ public sealed class BulkRagIndexingJobHandlerIndexRequestTests
         select.Should().Contain("_sprk_importbatch_value").And.Contain("sprk_contentnotmigrated");
     }
 
+    [Theory]
+    [InlineData(true, Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonContentNotMigrated)]
+    [InlineData(false, Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonFlagWithoutBatch)]
+    public async Task ProcessAsync_AContentNotMigratedDocument_IsLoggedUnderItsOwnCodeWhenItHasNoBatch(bool withBatch, string expected)
+    {
+        var logger = new CompletionCapturingLogger();
+        var json = GuardedRowJson(contentNotMigrated: true);
+        var (handler, fileIndexingMock, _) = CreateSut(
+            logger, odataJson: withBatch ? json : json.Replace($"\"{GuardBatch}\"", "null", StringComparison.Ordinal),
+            migrationGuard: GuardWhereBatchIs(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released));
+
+        await handler.ProcessAsync(MakeJob(forceReindex: false), CancellationToken.None);
+
+        fileIndexingMock.Verify(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        logger.ReasonCodes.Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WhereTheLandingColumnsDoNotExist_TheSweepNamesNeither_AndIndexesAsBefore()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.WithColumns("sprk_document"); // task 012 is not applied here
+        var (handler, fileIndexingMock, httpHandler) = CreateSut(migrationGuard: TestMigrationGuard.Over(entities.Object));
+
+        var outcome = await handler.ProcessAsync(MakeJob(forceReindex: false), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        fileIndexingMock.Verify(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        var url = httpHandler.RequestedUrls.Single(u => u.Contains("sprk_documents?", StringComparison.Ordinal));
+        url.Should().NotContain("importbatch").And.NotContain("sprk_contentnotmigrated");
+        url.Should().Contain("$select=sprk_documentid,sprk_filename,sprk_graphdriveid,sprk_graphitemid,_sprk_matterid_value&");
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WhenTheColumnCheckFails_TheSweepStillReadsTheColumns_AndHoldsAnUnreleasedBatchBack()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.WithBatch(GuardBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded);
+        entities.Setup(e => e.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("metadata"));
+        var (handler, fileIndexingMock, httpHandler) = CreateSut(
+            odataJson: GuardedRowJson(contentNotMigrated: false), migrationGuard: TestMigrationGuard.Over(entities.Object));
+
+        await handler.ProcessAsync(MakeJob(forceReindex: false), CancellationToken.None);
+
+        fileIndexingMock.Verify(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        httpHandler.RequestedUrls.Single(u => u.Contains("sprk_documents?", StringComparison.Ordinal))
+            .Should().Contain("_sprk_importbatch_value").And.Contain("sprk_contentnotmigrated");
+    }
+
     private sealed class CompletionCapturingLogger : ILogger<BulkRagIndexingJobHandler>
     {
         public Dictionary<string, object?>? Completion { get; private set; }
+
+        /// <summary>The MigrationGuard code of each document skipped as suppressed.</summary>
+        public List<object?> ReasonCodes { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -463,6 +515,9 @@ public sealed class BulkRagIndexingJobHandlerIndexRequestTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> facts)
+                ReasonCodes.AddRange(facts.Where(v => v.Key == "ReasonCode").Select(v => v.Value));
+
             if (state is IReadOnlyList<KeyValuePair<string, object?>> values
                 && values.Any(v => v.Key == "{OriginalFormat}"
                     && (v.Value as string)?.StartsWith("Bulk RAG indexing job {JobId} completed", StringComparison.Ordinal) == true))

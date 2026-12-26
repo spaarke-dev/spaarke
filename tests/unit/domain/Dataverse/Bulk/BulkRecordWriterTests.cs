@@ -830,7 +830,13 @@ public class BulkRecordWriterTests
     [InlineData(-2147204784)] // generic SQL error (a deadlock)
     [InlineData(-2147220969)] // ObjectDoesNotExist (a lookup target, the batch row included)
     [InlineData(-2147015902)] // service protection, row level
-    public async Task WriteAsync_ChunkWithATransientRowFault_IsNotRecordedAndTheCorrectedRerunRetriesIt(int errorCode)
+    [InlineData(unchecked((int)0x80040220))] // PrivilegeDenied
+    [InlineData(unchecked((int)0x80040265))] // IsvAborted (a plug-in)
+    [InlineData(unchecked((int)0x8004431A))] // PicklistValueOutOfRange (an option not deployed yet)
+    [InlineData(unchecked((int)0x80040216))] // UnExpected
+    [InlineData(0x0BADC0DE)] // a code Dataverse does not document
+    [InlineData(0)] // a fault without a code
+    public async Task WriteAsync_ChunkWithARowFaultOutsideTheRowsData_IsNotRecordedAndTheCorrectedRerunRetriesIt(int errorCode)
     {
         var fake = new FakeDataverse();
         fake.TransientFaults["SRC-00002"] = errorCode;
@@ -843,13 +849,124 @@ public class BulkRecordWriterTests
         first.Rows[2].Status.Should().Be(BulkWriteRowStatus.Failed);
         first.Rows[2].ErrorCode.Should().Be(errorCode);
         first.Metrics.ChunksIncomplete.Should().Be(1);
-        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty("a transient fault must not be replayed as Failed from the ledger");
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty("only a fault of the row's own data is replayed as Failed from the ledger");
 
         var second = await writer.WriteAsync(request);
 
         second.Rows[2].Status.Should().Be(BulkWriteRowStatus.Created, "the re-run retries the row instead of replaying Failed");
         second.Rows.Where(r => r.InputIndex != 2).Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Updated);
         (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteAsync_AMissingPrivilege_IsSentAgainOnEveryRerunUntilItIsGranted()
+    {
+        const int privilegeDenied = unchecked((int)0x80040220);
+        var fake = new FakeDataverse();
+        fake.RowFaults["SRC-00002"] = new OrganizationServiceFault { ErrorCode = privilegeDenied };
+        var ledger = new InMemoryBulkWriteLedger();
+        var writer = NewWriter(fake, ledger: ledger);
+        var request = Request(Rows(40));
+        await writer.WriteAsync(request);
+        fake.Calls.Clear();
+
+        var stillDenied = await writer.WriteAsync(request);
+
+        fake.Calls.Should().Contain(c => c.Keys.Contains("SRC-00002"), "the row is judged again, not replayed");
+        stillDenied.Rows[2].ErrorCode.Should().Be(privilegeDenied);
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
+
+        fake.RowFaults.Clear();
+        var granted = await writer.WriteAsync(request);
+
+        granted.Rows[2].Status.Should().Be(BulkWriteRowStatus.Created);
+        (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
+    }
+
+    /// <summary>The closed list of faults that lie in the row's own data (Microsoft Learn, "Web service error codes").</summary>
+    public static TheoryData<int> RowDataErrorCodes => new()
+    {
+        unchecked((int)0x80040200), // RequiredFieldMissing
+        unchecked((int)0x80040239), // InvalidDateTime
+        unchecked((int)0x80040278), // InvalidCharactersInField
+        unchecked((int)0x80040317), // MoneySizeExceeded
+        unchecked((int)0x8004432F), // IntegerValueOutOfRange
+        unchecked((int)0x80044330), // DecimalValueOutOfRange
+        unchecked((int)0x80044331), // StringLengthTooLong
+        unchecked((int)0x80073001), // CrmSQLCharLengthTooLong
+    };
+
+    [Theory]
+    [MemberData(nameof(RowDataErrorCodes))]
+    public async Task WriteAsync_AFaultOfTheRowsOwnData_IsRecordedAndReplayedWithoutAResend(int errorCode)
+    {
+        var fake = new FakeDataverse();
+        fake.RowFaults["SRC-00002"] = new OrganizationServiceFault { ErrorCode = errorCode };
+
+        await AssertRecordedAndReplayed(fake, errorCode);
+    }
+
+    [Fact]
+    public async Task WriteAsync_AFaultOfTheRowsOwnDataUnderAGenericOne_IsRecordedAndReplayedWithoutAResend()
+    {
+        const int stringLengthTooLong = unchecked((int)0x80044331);
+        var fake = new FakeDataverse();
+        fake.RowFaults["SRC-00002"] = new OrganizationServiceFault
+        {
+            ErrorCode = unchecked((int)0x80040216), // UnExpected
+            InnerFault = new OrganizationServiceFault { ErrorCode = stringLengthTooLong },
+        };
+
+        await AssertRecordedAndReplayed(fake, stringLengthTooLong);
+    }
+
+    [Fact]
+    public async Task WriteAsync_AMissingPrivilegeUnderAFaultOfTheRowsOwnData_IsNotRecorded()
+    {
+        const int privilegeDenied = unchecked((int)0x80040220);
+        var fake = new FakeDataverse();
+        fake.RowFaults["SRC-00002"] = new OrganizationServiceFault
+        {
+            ErrorCode = unchecked((int)0x80044331), // StringLengthTooLong
+            InnerFault = new OrganizationServiceFault { ErrorCode = privilegeDenied },
+        };
+        var ledger = new InMemoryBulkWriteLedger();
+
+        var result = await NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(40)));
+
+        result.Rows[2].ErrorCode.Should().Be(privilegeDenied);
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void IsConfirmed_ARowFaultWithNoErrorCode_IsNotFinal()
+    {
+        BulkRecordWriter.IsConfirmed(new BulkWriteRowResult(0, "SRC-00000", BulkWriteRowStatus.Failed, Code: BulkFaultCodes.RowFaulted))
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public void RowDataErrorCodes_AreTheClosedListAndNothingElse()
+    {
+        DataverseServiceClientImpl.RowDataErrorCodes.Should().BeEquivalentTo(RowDataErrorCodes.Select(row => (int)row[0]),
+            "a new code needs its Learn entry and a case above");
+    }
+
+    private static async Task AssertRecordedAndReplayed(FakeDataverse fake, int errorCode)
+    {
+        var ledger = new InMemoryBulkWriteLedger();
+        var writer = NewWriter(fake, ledger: ledger);
+        var request = Request(Rows(40));
+        await writer.WriteAsync(request);
+        (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle().Which.Unwritten
+            .Should().Equal(new BulkWriteLedgerRow("SRC-00002", BulkWriteRowStatus.Failed, BulkFaultCodes.RowFaulted, null, errorCode));
+        fake.Calls.Clear();
+
+        var rerun = await writer.WriteAsync(request);
+
+        fake.Calls.Should().BeEmpty();
+        rerun.Rows[2].Status.Should().Be(BulkWriteRowStatus.Failed);
+        rerun.Rows[2].ErrorCode.Should().Be(errorCode);
     }
 
     [Fact]
@@ -898,7 +1015,7 @@ public class BulkRecordWriterTests
         executeMultiple.Should().ContainSingle().Which.Keys.Should().Contain("SRC-00321").And.HaveCountLessThanOrEqualTo(25);
         executeMultiple.Single().Requests.Should().OnlyContain(r => r.Parameters.Keys.All(k => !k.Contains("Bypass", StringComparison.OrdinalIgnoreCase)));
         result.Metrics.FailedRequests.Should().BeGreaterThan(0);
-        (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle("a named row fault is a confirmed outcome").Which.Unwritten
+        (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle("a fault of the row's own data is a confirmed outcome").Which.Unwritten
             .Should().Equal(new BulkWriteLedgerRow("SRC-00321", BulkWriteRowStatus.Failed, BulkFaultCodes.RowFaulted, null, FakeDataverse.PoisonErrorCode));
     }
 
@@ -1626,14 +1743,14 @@ public class BulkRecordWriterTests
     /// <summary>
     /// A table with the landing alternate key, row versions and the batch lookup. CreateMultiple of an existing key faults as a
     /// duplicate key (mapped as the primitives map it: outcome unknown); an <c>UpdateRequest</c> whose row version is stale faults
-    /// as a version mismatch. Injects: a poison row (bulk rollback; a named row fault in ExecuteMultiple), one-shot transient row
-    /// faults, throttles, an unsupported bulk message, a lost reply (applied, then unknown), an applied-then-duplicate-key reply, a
+    /// as a version mismatch. Injects: a poison row (bulk rollback; a row fault of its own data in ExecuteMultiple), one-shot
+    /// row faults, lasting row faults mapped as the primitives map them, throttles, an unsupported bulk message, a lost reply (applied, then unknown), an applied-then-duplicate-key reply, a
     /// failing keyed read, an action between the keyed read and the send, a stop (kill) on a given call, and a gate that holds
     /// each send until released.
     /// </summary>
     internal sealed class FakeDataverse : IGenericEntityService
     {
-        public const int PoisonErrorCode = -2147220891;
+        public const int PoisonErrorCode = unchecked((int)0x80044331); // StringLengthTooLong: a fault of the row's own data
         public const int DuplicateKeyErrorCode = -2147088238;
         public const string PoisonMessage = "Fault text quoting COLVALUE-SECRET";
 
@@ -1662,6 +1779,9 @@ public class BulkRecordWriterTests
         public ConcurrentDictionary<string, int> WriteCounts { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Poison { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, int> TransientFaults { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The fault Dataverse answers a row with, each time it is sent.</summary>
+        public Dictionary<string, OrganizationServiceFault> RowFaults { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Queue<TimeSpan> Throttles { get; } = new();
         public Dictionary<string, ColumnMetadata> Columns { get; } = new(StringComparer.Ordinal)
         {
@@ -1891,6 +2011,13 @@ public class BulkRecordWriterTests
                         return new BulkRowOutcome(i, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.RowFaulted, ErrorCode: PoisonErrorCode, Message: PoisonMessage);
                     }
 
+                    if (RowFaults.TryGetValue(key, out var fault))
+                    {
+                        var response = new ExecuteMultipleResponse();
+                        response.Results["Responses"] = new ExecuteMultipleResponseItemCollection { new() { RequestIndex = 0, Fault = fault } };
+                        return DataverseServiceClientImpl.MapExecuteMultipleResponse(EntityName, [request], response).Rows[0] with { Index = i };
+                    }
+
                     if (TakeTransient(key) is { } transient)
                     {
                         return new BulkRowOutcome(i, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.RowFaulted, ErrorCode: transient, Message: PoisonMessage);
@@ -1935,7 +2062,7 @@ public class BulkRecordWriterTests
                 }
 
                 var keys = targets.Select(KeyOf).ToList();
-                if (keys.Any(k => Poison.Contains(k) || TransientFaults.ContainsKey(k)))
+                if (keys.Any(k => Poison.Contains(k) || TransientFaults.ContainsKey(k) || RowFaults.ContainsKey(k)))
                 {
                     return Result(message, Fail(targets.Count, BulkFaultCodes.BulkRequestFaulted), BulkFaultCodes.BulkRequestFaulted, rolledBack: true);
                 }

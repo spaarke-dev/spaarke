@@ -323,6 +323,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                     counts.Truncated,
                     counts.Resumed,
                     counts.Suppressed,
+                    counts.SuppressedFlagWithoutBatch,
                     sampleStale = counts.StaleSample,
                 },
                 ResultJsonOptions));
@@ -441,11 +442,16 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                 // Data onboarding task 016 (FR-19): a row of an unreleased import batch, or a migrated event, is not repaired
                 // or reported; the batch's own load stamps it. Checked from the scanned row (a batch status read is cached).
                 var suppression = await guard
-                    .GetSuppressionAsync(MigrationGuardRow.From(row) with { Table = childTable }, checkOnlyBatchId, ct)
+                    .GetSuppressionAsync(MigrationGuardRow.From(row, childTable, columns), checkOnlyBatchId, ct)
                     .ConfigureAwait(false);
                 if (suppression.IsSuppressed)
                 {
                     counts.Suppressed++;
+                    if (suppression.ReasonCode == MigrationGuard.ReasonFlagWithoutBatch)
+                    {
+                        counts.SuppressedFlagWithoutBatch++;
+                    }
+
                     continue;
                 }
 
@@ -897,6 +903,9 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         public bool Truncated;
         public bool Resumed;
         public int Suppressed;
+
+        /// <summary>Of <see cref="Suppressed"/>: migrated events with no import batch (<see cref="MigrationGuard.ReasonFlagWithoutBatch"/>).</summary>
+        public int SuppressedFlagWithoutBatch;
         public List<string> StaleSample { get; } = [];
     }
 }

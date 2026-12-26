@@ -16,6 +16,8 @@ public interface IEventDataverseService
     /// <paramref name="regardingRecordType"/> narrows a <paramref name="regardingRecordId"/> filter to that type's
     /// typed lookup; on its own it needs the type's <c>sprk_recordtype_ref</c> row, which only the caller-scoped
     /// overload takes, so a type without an id is refused here.
+    /// <para>Migrated history events (<c>sprk_source</c> = Migration) are never returned or counted: no reactive consumer
+    /// may act on one (MigrationGuard, data onboarding FR-19). The caller-scoped query returns them.</para>
     /// </remarks>
     Task<(EventEntity[] Items, int TotalCount)> QueryEventsAsync(
         int? regardingRecordType = null,

@@ -271,7 +271,8 @@ public class BulkRagIndexingJobHandler : IJobHandler
             // was not migrated, is never indexed (not even on ForceReindex). The guard columns come with the sweep's query, so
             // the check adds no read per document beyond the cached batch status. Counted as skipped.
             var suppression = await _migrationGuard.GetContentSuppressionAsync(
-                new MigrationGuardRow(MigrationGuard.DocumentTable, doc.ImportBatchId, ContentNotMigrated: doc.ContentNotMigrated), ct);
+                new MigrationGuardRow(MigrationGuard.DocumentTable, doc.ImportBatchId, ContentNotMigrated: doc.ContentNotMigrated,
+                    ImportBatchRead: doc.ImportBatchRead), ct);
             if (suppression.IsSuppressed)
             {
                 _logger.LogInformation(
@@ -477,10 +478,14 @@ public class BulkRagIndexingJobHandler : IJobHandler
         var filterStr = string.Join(" and ", filters);
 
         // Select fields needed for indexing, including parent entity (matter) via $expand
-        // _sprk_importbatch_value and sprk_contentnotmigrated: the MigrationGuard facts (data onboarding task 016; task 012's
-        // columns). A background sweep: where task 012 is not applied the query fails visibly and the job retries; it is not made
-        // tolerant (notes/016-migration-guard.md, part B read verdicts).
-        var selectFields = "sprk_documentid,sprk_filename,sprk_graphdriveid,sprk_graphitemid,_sprk_matterid_value,_sprk_importbatch_value,sprk_contentnotmigrated";
+        // The MigrationGuard facts (data onboarding task 016), only where this environment has task 012's columns (one remembered
+        // metadata read; a read that fails answers "present"). The batch lookup is selected in its Web API form.
+        var guardColumns = await _migrationGuard.PresentColumnsForAsync(MigrationGuard.DocumentTable, ct);
+        var selectFields = string.Join(',', (string[])
+        [
+            "sprk_documentid", "sprk_filename", "sprk_graphdriveid", "sprk_graphitemid", "_sprk_matterid_value",
+            .. guardColumns.Select(c => c == MigrationGuard.ImportBatchColumn ? $"_{c}_value" : c),
+        ]);
         var expandClause = "sprk_Matter($select=sprk_name,sprk_matterid)";
         var url = $"sprk_documents?$select={selectFields}&$expand={expandClause}&$filter={filterStr}&$top={maxDocuments}&$orderby=createdon asc";
 
@@ -548,6 +553,9 @@ public class BulkRagIndexingJobHandler : IJobHandler
                         && batch.ValueKind == JsonValueKind.String && Guid.TryParse(batch.GetString(), out var batchId)
                         ? batchId
                         : null,
+                    // A lookup that was selected and is empty comes back as null; anything else that is no id is not "read and empty".
+                    ImportBatchRead = item.TryGetProperty("_sprk_importbatch_value", out var batchRead)
+                        && batchRead.ValueKind == JsonValueKind.Null,
                     ContentNotMigrated = item.TryGetProperty("sprk_contentnotmigrated", out var notMigrated)
                         && notMigrated.ValueKind == JsonValueKind.True,
                 };
@@ -645,6 +653,9 @@ public class BulkRagIndexingJobHandler : IJobHandler
 
         /// <summary>The landing batch (sprk_importbatch), null for a native row (data onboarding task 016).</summary>
         public Guid? ImportBatchId { get; set; }
+
+        /// <summary>The batch lookup was read and is empty, so a null <see cref="ImportBatchId"/> means "no batch".</summary>
+        public bool ImportBatchRead { get; set; }
 
         /// <summary>sprk_contentnotmigrated (data onboarding task 016).</summary>
         public bool ContentNotMigrated { get; set; }

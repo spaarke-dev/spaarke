@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Workspace;
@@ -111,7 +112,7 @@ internal sealed record RecordFamilyChildren(
 /// field-mapping-server-write-path-r1 task 071 (FR-30; design §12.3 B, §12.12) — the read-only walk of a record's family AS THE
 /// CALLER: every member query and every display-column read impersonates the caller through
 /// <see cref="IImpersonatedCommunicationQuery"/> (the /push pattern), so Dataverse returns only what the caller may read and
-/// applies field security. The reader holds no app-only client.
+/// applies field security. The reader holds no app-only client of rows; <see cref="LandingColumnProbe"/> reads table metadata only.
 /// </summary>
 /// <remarks>
 /// <para><b>The family abstraction (§12.12, #2362).</b> Callers read a family through this reader (or the family endpoint), never
@@ -126,6 +127,11 @@ internal sealed record RecordFamilyChildren(
 /// query with a 403 naming <c>prvRead{table}</c> (<see cref="DataverseForbiddenException.IsMissingReadPrivilegeOn"/>), which
 /// depends only on the caller's own roles, so the walk goes on without that table. Every other refusal (the application
 /// user's impersonation privilege, ADR-028) and every other fault propagates.</para>
+/// <para><b>A lookup the environment does not have yet</b> (<see cref="RecordFamilyEdges.ColumnMayBeAbsent"/>: the import batch
+/// edges, whose columns the data onboarding schema adds): the read asks <see cref="LandingColumnProbe"/> and does not select an absent
+/// one, so every other edge of the table is read as usual and the row has no such parent. A probe that faults answers "present".
+/// An import batch itself is no family this reader walks (it has no entity set here): asked for one, it answers "not found", never
+/// an empty family.</para>
 /// <para><b>Never through an unreadable record (UAC F2).</b> A child is found only from a parent the caller read, so a readable
 /// record below an unreadable one is never reached. Going up, the walk stops at the first ancestor the caller cannot read; the
 /// full view walks down from the highest readable one. Counts and truncation are of accepted members only.</para>
@@ -233,14 +239,17 @@ internal sealed class RecordFamilyReader
 
     private readonly IImpersonatedCommunicationQuery _query;
     private readonly IDataProtector _protector;
+    private readonly LandingColumnProbe _columns;
     private readonly ILogger<RecordFamilyReader> _logger;
 
     public RecordFamilyReader(
-        IImpersonatedCommunicationQuery query, IDataProtectionProvider dataProtection, ILogger<RecordFamilyReader> logger)
+        IImpersonatedCommunicationQuery query, IDataProtectionProvider dataProtection, LandingColumnProbe columns,
+        ILogger<RecordFamilyReader> logger)
     {
         _query = query ?? throw new ArgumentNullException(nameof(query));
         ArgumentNullException.ThrowIfNull(dataProtection);
         _protector = dataProtection.CreateProtector(ContinuationPurpose);
+        _columns = columns ?? throw new ArgumentNullException(nameof(columns));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -307,6 +316,7 @@ internal sealed class RecordFamilyReader
         }
 
         walk.Wanted = offset + MaxMembers + 1;
+        await walk.AskColumnsAsync().ConfigureAwait(false);
         var anchor = await walk.ReadNodeAsync(anchorTable, id).ConfigureAwait(false);
         if (anchor is null)
             return Refused(RecordFamilyReadOutcome.AnchorNotFound);
@@ -410,6 +420,7 @@ internal sealed class RecordFamilyReader
         }
 
         walk.Wanted = max + 1;
+        await walk.AskColumnsAsync().ConfigureAwait(false);
         var anchor = await walk.ReadNodeAsync(anchorTable, sourceId).ConfigureAwait(false);
         if (anchor is null)
             return RefusedChildren(RecordFamilyReadOutcome.AnchorNotFound);
@@ -520,6 +531,9 @@ internal sealed class RecordFamilyReader
         private readonly HashSet<(string, Guid)> _visited = new();
         private readonly Dictionary<string, string[]> _selects = new(StringComparer.Ordinal);
 
+        /// <summary>The edges whose lookup this environment does not have (<see cref="AskColumnsAsync"/>).</summary>
+        private readonly HashSet<Edge> _absent = new();
+
         /// <summary>Tables the caller holds no Read privilege on, met this read: asked once, then read as no rows.</summary>
         private readonly HashSet<string> _noReadPrivilege = new(StringComparer.Ordinal);
 
@@ -564,6 +578,16 @@ internal sealed class RecordFamilyReader
         private bool Full => Sequence.Count >= Wanted;
 
         public bool IsFamilyTable(string table) => _familyTables.Contains(table) && EntitySetOf(table) is not null;
+
+        /// <summary>Asks, before the first row is read, which lookups that may be absent this environment has (remembered by the probe).</summary>
+        public async Task AskColumnsAsync()
+        {
+            foreach (var edge in _edgesByChild.Where(g => EntitySetOf(g.Key) is not null).SelectMany(g => g).Where(RecordFamilyEdges.ColumnMayBeAbsent))
+            {
+                if (!await _reader._columns.ExistsAsync(edge.ChildTable, edge.LookupColumn, _ct).ConfigureAwait(false))
+                    _absent.Add(edge);
+            }
+        }
 
         /// <summary>Adds <paramref name="node"/> to the walk's sequence unless it is already in it (dedupe by (table, id)).</summary>
         public bool Emit(Node node)
@@ -1037,7 +1061,8 @@ internal sealed class RecordFamilyReader
             }
         }
 
-        /// <summary>The columns read for a row of <paramref name="table"/>: its id, display columns and filing lookups.</summary>
+        /// <summary>The columns read for a row of <paramref name="table"/>: its id, display columns and the filing lookups this
+        /// environment has (<see cref="AskColumnsAsync"/>).</summary>
         private string[] SelectFor(string table)
         {
             if (_selects.TryGetValue(table, out var known))
@@ -1050,7 +1075,7 @@ internal sealed class RecordFamilyReader
                 columns.Add(number);
             columns.Add(StatusColumn);
             columns.Add(ModifiedOnColumn);
-            foreach (var edge in _edgesByChild[table])
+            foreach (var edge in _edgesByChild[table].Where(e => !_absent.Contains(e)))
             {
                 if (edge.EdgeKind == EdgeKind.Pair)
                 {

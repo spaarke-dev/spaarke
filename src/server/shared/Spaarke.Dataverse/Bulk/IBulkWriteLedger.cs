@@ -3,8 +3,8 @@ using System.Collections.Concurrent;
 namespace Spaarke.Dataverse.Bulk;
 
 /// <summary>
-/// A row of a completed chunk that was not written: a lasting refusal (<see cref="BulkWriteRowResult.IsLasting"/>), or a row fault
-/// Dataverse named. Kept in the ledger so a resumed run still reports it by name (FR-14) after the run that sent it was stopped before
+/// A row of a completed chunk that was not written: a lasting refusal (<see cref="BulkWriteRowResult.IsLasting"/>), or a fault of the
+/// row's own data (<see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>). Kept in the ledger so a resumed run still reports it by name (FR-14) after the run that sent it was stopped before
 /// returning its result.
 /// </summary>
 /// <param name="SourceId">The row's source id.</param>
@@ -25,7 +25,7 @@ public sealed record BulkWriteLedgerRow(string SourceId, BulkWriteRowStatus Stat
 /// <param name="RowCount">Rows in the chunk.</param>
 /// <param name="Created">Rows Dataverse confirmed created.</param>
 /// <param name="Updated">Rows Dataverse confirmed updated.</param>
-/// <param name="Unwritten">The chunk's rows that were not written (registry rejections and named row faults), in key order;
+/// <param name="Unwritten">The chunk's rows that were not written (lasting refusals and faults of a row's own data), in key order;
 /// empty when every row was written. Codes only: no column values and no fault text.</param>
 public sealed record BulkWriteLedgerEntry(
     Guid BatchId,

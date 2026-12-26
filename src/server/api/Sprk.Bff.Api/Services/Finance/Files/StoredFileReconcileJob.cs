@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -131,7 +132,8 @@ public sealed class StoredFileReconcileJob : IScheduledJob
             var entities = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
 
             // Rows first: a fault here means no progress is possible this attempt (ADR-036 A1-4: throw, the host retries).
-            var rows = await ReadAllRowsAsync(entities, counts, cancellationToken).ConfigureAwait(false);
+            var probe = scope.ServiceProvider.GetRequiredService<LandingColumnProbe>();
+            var rows = await ReadAllRowsAsync(entities, probe, counts, cancellationToken).ConfigureAwait(false);
 
             // (A) rows whose parent is gone.
             await ReconcileRowsAsync(entities, rows, counts, cancellationToken).ConfigureAwait(false);
@@ -164,14 +166,17 @@ public sealed class StoredFileReconcileJob : IScheduledJob
     // (A) rows
     // ------------------------------------------------------------------------------------------------------------------------------
 
-    private async Task<List<RowFacts>> ReadAllRowsAsync(IGenericEntityService entities, ReconcileCounts counts, CancellationToken ct)
+    private async Task<List<RowFacts>> ReadAllRowsAsync(
+        IGenericEntityService entities, LandingColumnProbe probe, ReconcileCounts counts, CancellationToken ct)
     {
+        string[] columns =
+        [
+            StoredFileSchema.IdColumn, StoredFileSchema.Purpose, StoredFileSchema.Status, StoredFileSchema.BlobPath, StoredFileSchema.CreatedOn,
+            .. StoredFileSchema.ParentLookups,
+        ];
         var query = new QueryExpression(StoredFileSchema.Entity)
         {
-            ColumnSet = new ColumnSet(
-                StoredFileSchema.IdColumn, StoredFileSchema.Purpose, StoredFileSchema.Status, StoredFileSchema.BlobPath, StoredFileSchema.CreatedOn,
-                StoredFileSchema.ProcedureVersionTable, StoredFileSchema.InvoiceTable, StoredFileSchema.BillingExportTable, StoredFileSchema.ImportBatchTable,
-                StoredFileSchema.RuleSetTable, StoredFileSchema.RuleSimulationTable),
+            ColumnSet = new ColumnSet(await StoredFileService.PresentColumnsAsync(probe, columns, ct).ConfigureAwait(false)),
             PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 },
         };
         query.AddOrder(StoredFileSchema.IdColumn, OrderType.Ascending);

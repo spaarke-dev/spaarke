@@ -269,6 +269,8 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
         report.StartAfter = _emailCursor;
         var last = _emailCursor;
         var passComplete = false;
+        // Data onboarding task 016: the guard's columns this environment has (one remembered metadata read).
+        var guardColumns = await guard.PresentColumnsForAsync(EmailTable, ct).ConfigureAwait(false);
 
         while (report.Examined < maxEmails)
         {
@@ -279,7 +281,7 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
             IReadOnlyDictionary<Guid, Entity> threads;
             try
             {
-                emails = (await entityService.RetrieveMultipleAsync(BuildEmailQuery(last, take), ct).ConfigureAwait(false)).Entities;
+                emails = (await entityService.RetrieveMultipleAsync(BuildEmailQuery(last, take, guardColumns), ct).ConfigureAwait(false)).Entities;
                 threads = await ReadThreadsAsync(entityService, emails, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -400,12 +402,15 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
         }
     }
 
-    /// <summary>The next <paramref name="take"/> active, filed emails after <paramref name="after"/>, in id order.</summary>
-    internal static QueryExpression BuildEmailQuery(Guid? after, int take)
+    /// <summary>
+    /// The next <paramref name="take"/> active, filed emails after <paramref name="after"/>, in id order. <paramref name="guardColumns"/>
+    /// are the guard's columns this environment has (<see cref="MigrationGuard.PresentColumnsForAsync"/>).
+    /// </summary>
+    internal static QueryExpression BuildEmailQuery(Guid? after, int take, string[] guardColumns)
     {
         var columns = new List<string> { ThreadLookup };
         columns.AddRange(RegardingFieldMap.AllRegardingFields);
-        columns.AddRange(MigrationGuard.ColumnsFor(EmailTable)); // data onboarding task 016: the guard's facts
+        columns.AddRange(guardColumns); // data onboarding task 016: the guard's facts
 
         var query = new QueryExpression(EmailTable)
         {

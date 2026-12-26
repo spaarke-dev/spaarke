@@ -52,3 +52,18 @@ Deploying the role needs `Microsoft.Authorization/roleDefinitions/write` and `ro
 ## Found, not changed
 
 `notes/dev-onboarding-job.bicep` does not compile: it does not pass `serviceBusNamespaceName` and `bffPrincipalId`, which `onboarding-job.bicep` has required since task 063 (BCP035). It must be fixed before a dev what-if from it.
+
+## Before anyone turns `deployOnboardingJob` on (provisioning-r1, 2026-12-25, PR #4695)
+
+provisioning-r1 confirmed the Bicep files at head b48e7331c2 with the switch off. The confirmation holds while `infrastructure/bicep`
+stays the same; after a master merge that changes `customer.bicep`, rebuild `customer.json` and send them the head.
+
+- The change that makes the control plane send the switch also adds `Microsoft.App` to PRQ-S-03 and to H1's default list, and
+  `Microsoft.ContainerRegistry` for a registry inside the customer's resource group. `Prereqs-Recipes.Tests.ps1` fails until then.
+  Someone who sets the switch by hand registers the provider first.
+- A first deployment without an image needs `onboardingJobRegistryLoginServer`, or `onboardingJobGrantAcrPull=false`: with both registry
+  parameters empty and the grant on, the AcrPull grant points at a registry without a name and is expected to fail. Say so in the
+  `onboardingJobImage` description. The intake module has the same condition.
+- Turning it on for an environment is the owner's decision, each time.
+- Text to correct at the next change of `customer.bicep`: the comment above `uamiOnboardingJob` says "no Service Bus role", but the
+  job identity gets Data Sender on the signal queue.
