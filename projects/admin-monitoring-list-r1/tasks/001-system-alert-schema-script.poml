@@ -4,7 +4,7 @@
     <title>Schema script and data-model page for sprk_systemalert</title>
     <phase>1 Table, screen and role</phase>
     <gate>startable</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Schema of a new table; 6+ steps</rigor-reason>
     <model-tier>sonnet</model-tier>
