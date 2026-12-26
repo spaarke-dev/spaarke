@@ -26,6 +26,7 @@
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Activate.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Activate" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.AddConnection.Hide" Location="Mscrm.HomepageGrid.sprk_organization.AddConnection" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.AddToQueue.Hide" Location="Mscrm.HomepageGrid.sprk_organization.AddToQueue" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.ChangeDataSetControlButton.Hide" Location="Mscrm.HomepageGrid.sprk_organization.ChangeDataSetControlButton" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Charts" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Deactivate.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Deactivate" />

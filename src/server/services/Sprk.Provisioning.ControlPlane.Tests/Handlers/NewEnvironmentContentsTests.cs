@@ -28,9 +28,9 @@ public sealed class NewEnvironmentContentsTests
 {
     private const string Guide = "docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md";
 
-    /// <summary>Switches of customer.bicep that provisioning never turns on: the intake engine and the rules engine job
-    /// (spaarke-rules-engine-r1 414b). If a run can deploy one, move it to the included list.</summary>
-    private static readonly string[] SwitchesNeverTurnedOn = ["deployIntakeEngine", "deployRulesJob"];
+    /// <summary>Switches of customer.bicep that provisioning never turns on: the intake engine, the rules engine job
+    /// (spaarke-rules-engine-r1 414b) and the data onboarding job (spaarke-data-onboarding-r1 047). If a run can deploy one, move it to the included list.</summary>
+    private static readonly string[] SwitchesNeverTurnedOn = ["deployIntakeEngine", "deployRulesJob", "deployOnboardingJob"];
     private static readonly string[] RetiredSecrets = ["BFF-API-ClientSecret", "Dataverse-ClientSecret"];
 
     [Fact(DisplayName = "The guide's customer-vault list is exactly what provisioning writes")]
@@ -86,7 +86,7 @@ public sealed class NewEnvironmentContentsTests
             $"{Guide} section 6.0 must list every Azure resource type a new customer environment can get");
     }
 
-    [Fact(DisplayName = "The intake engine and the rules engine job are listed as not included, and provisioning never turns them on")]
+    [Fact(DisplayName = "The intake engine, the rules engine job and the data onboarding job are listed as not included, and provisioning never turns them on")]
     public void JobsBehindASwitchThatStaysOff_AreNotPartOfANewEnvironment()
     {
         var template = TemplateResources();

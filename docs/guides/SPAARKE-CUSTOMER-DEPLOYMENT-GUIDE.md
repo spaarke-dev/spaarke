@@ -802,20 +802,22 @@ or rollback setting. Never use them for a new environment.
 
 #### Azure resources that are not included
 
-The template can also deploy two background jobs, but both switches are off by default and provisioning never turns them on:
-the intake engine (`deployIntakeEngine`) and the rules engine job (`deployRulesJob`). These resource types would come with them:
+The template can also deploy three background jobs, but their switches are off by default and provisioning never turns them on:
+the intake engine (`deployIntakeEngine`), the rules engine job (`deployRulesJob`) and the data onboarding job
+(`deployOnboardingJob`). These resource types would come with them:
 
 <!-- contents:azure-not-included -->
 
 | Type | What it is |
 |---|---|
 | `Microsoft.App/managedEnvironments` | the environment a job runs in, one per job |
-| `Microsoft.App/jobs` | the intake engine job, the rules engine job |
+| `Microsoft.App/jobs` | the intake engine job, the rules engine job, the data onboarding job |
 
 <!-- /contents:azure-not-included -->
 
 Each job would also add its own managed identity and its own Service Bus queues, and the rules engine job its own storage account.
-By default only the job and the BFF get data access to that account; give it to nobody else.
+By default only the job and the BFF get data access to that account; give it to nobody else. The data onboarding job adds a
+private `onboarding-staging` container to the environment's storage account: only the job writes to it, and the BFF can read it.
 
 Also not included: a virtual network, a Power BI workspace or capacity, and a separate development or staging environment for
 the customer (the BFF has a `staging` slot, nothing more).
@@ -2036,10 +2038,11 @@ for the Worker.
 **Release order and settings for a BFF that contains spaarke-data-onboarding-r1 task 036c (import batch approval).**
 `POST /api/admin/onboarding/batches/{batchId}/approve` reads and writes import batch columns on every call, so:
 
-1. **Schema first.** The target environment must already hold task 011's batch schema, including the D-ON-23 columns
+1. **Schema first, before anyone uses onboarding there.** The target environment must already hold task 011's batch schema, including the D-ON-23 columns
    (`sprk_triggerpolicy`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`, `sprk_baselinepasscompletedon`,
    `sprk_baselinedcount`, `sprk_willraisecount`, `sprk_stagedby`, and `sprk_createdbyperson` on `sprk_processingjob`)
-   and the Decision Record lookup `sprk_regardingimportbatch`. A BFF without them fails every batch read.
+   and the Decision Record lookup `sprk_regardingimportbatch`. Without them the onboarding routes fail; ordinary record, stored
+   file and background reads leave the missing columns out and keep working.
 2. **Then the BFF.** The module registers unconditionally. An unconfigured environment refuses every approval: an unset
    approver team gives 403 `ONBOARDING_CAPABILITY_REQUIRED`, and an unset staging endpoint gives 503
    `ONBOARDING_APPROVAL_UNAVAILABLE`. A malformed value stops the BFF at start.
@@ -3862,6 +3865,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-23 | §7.2 H2a, §7.7 H7b S24: a third ontology-writer profile, `Spaarke Ontology Writer IP Right Writers` (H7b procedure version 19), and the order: publish the SpaarkeMaster release that ships it, then deploy the control plane. | spaarke-ip-module-r1 DEF-40 |
 | 2026-12-23 | §6.0 (new): the one list of what a new environment contains and does not contain, secrets first, held equal to the code by `NewEnvironmentContentsTests`. PRQ-E-09 no longer requires the two retired client secrets. §3.2 no longer lists a Power BI workspace, which provisioning never created. | owner directive 2026-12-23 |
 | 2026-12-23 | §6.0: the rules engine job (`deployRulesJob`) is listed as not included, next to the intake engine. | `spaarke-rules-engine-r1` task 414b |
+| 2026-12-25 | §6.0: the data onboarding job (`deployOnboardingJob`) is listed as not included, next to the other two jobs. | `spaarke-data-onboarding-r1` task 047 |
 | 2026-12-24 | §6.0, §7.4 and §7.11: the Direct message setup (unit, owner team, two settings) is required on every environment and is still done after the run; §7.4 gives its order and commands. | `unified-access-control-r2` |
 | 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
 | 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |

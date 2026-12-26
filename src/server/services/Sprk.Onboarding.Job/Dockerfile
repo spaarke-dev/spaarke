@@ -33,9 +33,9 @@
 # Dockerfile.dockerignore. Enforced by tests/Spaarke.ArchTests/OnboardingJobImageContextGuardTests.cs.
 # -----------------------------------------------------------------------------
 
-# Stage 1: publish. SDK 10.0 (Azure Linux 3.0); multi-arch index digest, verified 2026-12-07. Bump the tag AND the
+# Stage 1: publish. SDK 10.0 (Azure Linux 3.0); multi-arch index digest, verified 2026-12-25. Bump the tag AND the
 # digest together, never the tag alone.
-FROM mcr.microsoft.com/dotnet/sdk:10.0-azurelinux3.0@sha256:577d01f70234ffe041751559dde3fdaffb5b8859d70d97a3d7863f77875f4c13 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0-azurelinux3.0@sha256:aa3133453686c0b46e594991b9ab14316a411273f00ae8ff9025f1a1f6c1d611 AS build
 
 WORKDIR /src
 
@@ -51,8 +51,13 @@ COPY src/server/services/Sprk.Onboarding.Job/ src/server/services/Sprk.Onboardin
 RUN dotnet publish src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj \
         -c Release -r linux-x64 --self-contained false --no-restore -p:UseAppHost=false -o /out
 
-# Stage 2: runtime. ASP.NET 10.0 (Azure Linux 3.0); multi-arch index digest, verified 2026-12-07. Same bump rule.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-azurelinux3.0@sha256:299040d3d7dca44ba533c2942f3e2352d20f131483bccab3c74eab77c5c59730
+# Stage 2: runtime. ASP.NET 10.0.16 (Azure Linux 3.0); multi-arch index digest, verified 2026-12-25. Same bump rule.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-azurelinux3.0@sha256:1d1cc18e4952d44d45a89efb21b4f70bc8a1a9b64eccea575dcf5c1b2c99b2ea
+
+# Azure Linux security fixes published after the base digest was cut, as the sidecar and intake images do. The Trivy gate
+# still fails the build on anything fixable that this does not pick up; bumping the base digest stays the first remedy.
+RUN tdnf upgrade -y --refresh \
+    && tdnf clean all
 
 # HOME=/tmp: the non-root user needs no home directory. Telemetry opt-out and invariant globalization keep the
 # runtime from probing the network or ICU at start.
