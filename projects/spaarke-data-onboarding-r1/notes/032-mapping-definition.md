@@ -99,6 +99,7 @@ reported together, except that a file the YAML parser cannot read to its end rep
 | `parse_bool` | column, const list for true, const list for false | null | `bool-unknown` |
 | `source_key` | values, the last one a column | fails | `source-key-empty` |
 | `parent_key` | values, the last one a column | last value missing: null, no parent | `parent-key-incomplete` |
+| `code_list` (033) | column, const list name | null: no code | `code-unmapped` (no default) |
 
 - **`parse_date`** gives text, `yyyy-MM-ddTHH:mm:sszzz` with the offset of the source's zone at that moment. The target
   tables mix date-only, user-local and time-zone-independent columns, so both the day the source shows and the moment must
@@ -163,9 +164,8 @@ replaces, which is what a version needs, and it makes two saves at once safe: th
 - `MappingDefinition.CodeLists` holds the lists; `Values` keeps `long`, `decimal`, `bool` or text; `Default` null means reject.
 - **The comparison of source values is `CodeList.KeyComparer(ignoreCase)`** (ordinal, or ordinal without case). The loader refuses
   clashing keys by it, and `Values` is a dictionary with that comparer: trim the row's value and look it up in `Values`, nothing more.
-- `code_list` becomes a 14th `ITransformFunction` registered in `AddOnboardingMapping()`. A function's `CheckArguments` cannot
-  see the definition's lists, so the check that the named list exists belongs in `MappingDefinitionLoader`, beside `Checked(...)`.
-  Until then a rule that names `code_list` does not load ("There is no function"). `Names_AreTheClosedListOfR1` is the test to extend.
+- `code_list` is the 14th `ITransformFunction`, registered in `AddOnboardingCodeListsAndLoadOrder()`. The loader checks that the
+  named list exists and fits the column it fills, and refuses it under `relationships` (`033-code-lists-load-order.md`).
 - The loader checks that a choice list's column is one a mapping may fill and that a reference list's table is the target of a
   reference lookup. It cannot check the match column: reference tables have no descriptor.
 - `Entities` is sorted by `Order`, then name. Within one table that is the load order.

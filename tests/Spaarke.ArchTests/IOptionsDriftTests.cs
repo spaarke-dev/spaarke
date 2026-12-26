@@ -100,6 +100,13 @@ public class IOptionsDriftTests
                 + "The name of the Key Vault secret with the environment's own USPTO key; the other settings have valid defaults. Whoever turns the connector on for a stamp adds both.",
                 Gate: "Rules:Connectors:Odp:Enabled"),
         },
+        ["TsdrPollerOptions"] = new[]
+        {
+            new Guard("Rules:Connectors:Tsdr:ApiKeySecretName", Disposition.Exempt,
+                "TsdrPollerOptionsValidator (spaarke-rules-engine-r1 task 503, ADR-018): required only when Rules:Connectors:Tsdr:Enabled=true (default false, no stamp channel sets it). "
+                + "The name of the Key Vault secret with the environment's own USPTO TSDR key; the other settings have valid defaults. Whoever turns the connector on for a stamp adds both.",
+                Gate: "Rules:Connectors:Tsdr:Enabled"),
+        },
         ["PublicConfigOptions"] = new[]
         {
             new Guard("PublicConfig:BffUrl", Disposition.Supplied,

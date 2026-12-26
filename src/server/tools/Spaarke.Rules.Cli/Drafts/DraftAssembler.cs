@@ -286,7 +286,7 @@ internal static class DraftAssembler
 
         try
         {
-            var withheld = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? [];
+            var withheld = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? throw new JsonException("it is null");
             var keys = drafts.Select(d => d.Document?.RuleKey).ToHashSet(StringComparer.Ordinal);
             var wrong = withheld.Where(w => !keys.Contains(w.Key) || string.IsNullOrWhiteSpace(w.Value)).Select(w => w.Key).Order(StringComparer.Ordinal).ToList();
             if (wrong.Count == 0)

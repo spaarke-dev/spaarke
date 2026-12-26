@@ -272,6 +272,7 @@ public sealed class AssembleCommandTests
     [InlineData("""{ "US-PAT-DRAFT-TYPO": "a reason" }""", "US-PAT-DRAFT-TYPO")]
     [InlineData("""{ "US-PAT-DRAFT-A": " " }""", "US-PAT-DRAFT-A")]
     [InlineData("""[ "US-PAT-DRAFT-A" ]""", "WITHHELD-FILE")]
+    [InlineData("null", "WITHHELD-FILE")]
     public void Assemble_StopsOnAWrongWithheldFile(string json, string named)
     {
         using var content = TempContent.WithValidRule();
