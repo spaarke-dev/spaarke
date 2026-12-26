@@ -6,12 +6,15 @@ namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
 /// #2625: one run of <see cref="IncomingCommunicationProcessor"/> over one mailbox message: the lock it holds and the markers it
-/// leaves, both in <see cref="IIdempotencyService"/> and keyed on the Graph message id, so a later delivery knows what is done.
+/// leaves, both in <see cref="IIdempotencyService"/> under the Graph message id, so a later delivery knows what is done.
 /// </summary>
 /// <remarks>
-/// The markers and the lock both fail open (a cache fault reads as "no marker" and grants the lock), so neither is the proof that a
-/// file is stored: the per-file checks of the storage step hold without them. Without a cache (a bare test host) there is no lock and
-/// no marker. No file name is written to the cache: a stored name is hashed (<see cref="FileKey"/>).
+/// <para>What was done FOR A ROW (a file stored, a notice sent) also carries the row's id: an email whose row was deleted and that is
+/// delivered again gets a new row, and starts over.</para>
+/// <para>The markers and the lock both fail open (a cache fault reads as "no marker" and grants the lock), so neither is the proof that
+/// a file is stored: the per-file checks of the storage step hold without them. Where "no marker" would end the email's processing, it
+/// is believed only of a cache that answers (<see cref="FirstSeenAsync"/>). Without a cache (a bare test host) there is no lock and no
+/// marker. No file name is written to the cache: a stored name is hashed (<see cref="FileKey"/>).</para>
 /// </remarks>
 internal sealed class InboundRun
 {
@@ -28,15 +31,19 @@ internal sealed class InboundRun
     /// <summary>The LAST write of a run.</summary>
     internal const string Finished = "finished";
 
-    internal const string Arrived = "arrived";
-    internal const string Notified = "notified";
-    internal const string Alerted = "alerted";
+    /// <summary>The administrators were told that the email may not be in Spaarke. It has no row to name.</summary>
+    internal const string AlertedAbsent = "alerted:absent";
+
     internal const string ServerSendYes = "serversend:yes";
     internal const string ServerSendNo = "serversend:no";
 
     private readonly IIdempotencyService? _idempotency;
     private readonly string _owner;
     private readonly ILogger _logger;
+
+    /// <summary>The run began the email's processing, or found it begun, with <see cref="_serverSend"/> as far as it is known.</summary>
+    private bool _started;
+    private bool? _serverSend;
 
     /// <param name="jobId">The job of this delivery. The lock owner adds a per-run id, so a redelivery of the same job cannot take the
     /// lock over while the first run still works.</param>
@@ -60,13 +67,21 @@ internal sealed class InboundRun
     internal static string FileKey(string step, string storedName) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{step}:{storedName}")));
 
-    internal static string FileMarker(string fileKey) => $"file:{fileKey}";
+    internal static string FileMarker(Guid communicationId, string fileKey) => $"{communicationId:N}:file:{fileKey}";
 
     /// <summary>An upload of the file was begun, in whatever container.</summary>
-    internal static string UploadMarker(string fileKey) => $"container:{fileKey}";
+    internal static string UploadMarker(Guid communicationId, string fileKey) => $"{communicationId:N}:container:{fileKey}";
 
     /// <summary>An upload of the file was begun in <paramref name="driveId"/>.</summary>
-    internal static string UploadMarker(string fileKey, string driveId) => UploadMarker(FileKey(fileKey, driveId));
+    internal static string UploadMarker(Guid communicationId, string fileKey, string driveId) =>
+        UploadMarker(communicationId, FileKey(fileKey, driveId));
+
+    internal static string ArrivedMarker(Guid communicationId) => $"{communicationId:N}:arrived";
+
+    internal static string NotifiedMarker(Guid communicationId) => $"{communicationId:N}:notified";
+
+    /// <summary>The administrators were told about the filed email. Its row's id is not always known.</summary>
+    internal static string AlertedMarker(Guid? communicationId) => communicationId is { } id ? $"{id:N}:alerted" : "alerted";
 
     /// <summary>
     /// The id a file's row always gets: a version-5 UUID of the communication, the step and the planned stored name, as
@@ -86,19 +101,109 @@ internal sealed class InboundRun
         return new Guid(bytes, bigEndian: true);
     }
 
+    private string MarkerKey(string marker) => $"{KeyFor(GraphMessageId)}:{marker}";
+
     public Task<bool> HasAsync(string marker, CancellationToken ct) =>
-        _idempotency?.IsEventProcessedAsync($"{KeyFor(GraphMessageId)}:{marker}", ct) ?? Task.FromResult(false);
+        _idempotency?.IsEventProcessedAsync(MarkerKey(marker), ct) ?? Task.FromResult(false);
 
     /// <summary>Not cancellable: the work the marker stands for is done.</summary>
     public Task MarkAsync(string marker) =>
-        _idempotency?.MarkEventAsProcessedAsync($"{KeyFor(GraphMessageId)}:{marker}", MarkerRetention, CancellationToken.None)
-        ?? Task.CompletedTask;
+        _idempotency?.MarkEventAsProcessedAsync(MarkerKey(marker), MarkerRetention, CancellationToken.None) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// The first of <paramref name="markers"/> that is there; <see langword="null"/> when none is. A marker read answers a cache fault
+    /// as "not there", so when none is seen the cache is asked for the lock this run holds: only a cache that answers with it is
+    /// believed, after one more read (the first may have been the fault).
+    /// </summary>
+    /// <exception cref="InboundEmailUnfinishedException">The cache does not answer: the markers are not known.</exception>
+    private async Task<string?> FirstSeenAsync(CancellationToken ct, params string[] markers)
+    {
+        if (await ReadAsync() is { } seen)
+        {
+            return seen;
+        }
+
+        if (_idempotency is null)
+        {
+            return null;
+        }
+
+        if (await _idempotency.IsProcessingLockHeldAsync(KeyFor(GraphMessageId), ct) != true)
+        {
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.StateUnknown, CommunicationId);
+        }
+
+        return await ReadAsync();
+
+        async Task<string?> ReadAsync()
+        {
+            foreach (var marker in markers)
+            {
+                if (await HasAsync(marker, ct))
+                {
+                    return marker;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>How the last run over the email's row ended: <see cref="Finished"/>, <see cref="Started"/> (it did not finish), or
+    /// <see langword="null"/>: no run of it is known.</summary>
+    /// <exception cref="InboundEmailUnfinishedException">It could not be read.</exception>
+    public async Task<string?> ReadStateAsync(CancellationToken ct)
+    {
+        var state = await FirstSeenAsync(ct, Finished, Started);
+        _started = state == Started;
+        return state;
+    }
 
     /// <summary>What an earlier run answered to "is this a send of this server itself"; <see langword="null"/>: not known.</summary>
+    /// <exception cref="InboundEmailUnfinishedException">It could not be read.</exception>
     public async Task<bool?> ReadServerSendAsync(CancellationToken ct) =>
-        await HasAsync(ServerSendYes, ct) ? true
-        : await HasAsync(ServerSendNo, ct) ? false
-        : null;
+        _serverSend = await FirstSeenAsync(ct, ServerSendYes, ServerSendNo) switch
+        {
+            ServerSendYes => true,
+            ServerSendNo => false,
+            _ => null,
+        };
+
+    /// <summary>
+    /// Just before the row is created: a row whose run stops at any later point is then known to be unfinished, with the answer to the
+    /// server-send question it must not ask again. What a run over an earlier, deleted row of the same message left is cleared first.
+    /// </summary>
+    /// <exception cref="InboundEmailUnfinishedException">It could not be cleared; nothing is created.</exception>
+    public async Task StartAsync(bool serverSend, CancellationToken ct)
+    {
+        foreach (var marker in _idempotency is null ? [] : new[] { Finished, serverSend ? ServerSendNo : ServerSendYes })
+        {
+            // True: read back as gone, also when it was never there.
+            if (!await _idempotency!.ClearEventProcessedAsync(MarkerKey(marker), ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.NotStarted, communicationId: null);
+            }
+        }
+
+        (_started, _serverSend) = (true, serverSend);
+        await WriteStartedAsync();
+    }
+
+    /// <summary>Writes what <see cref="StartAsync"/> wrote once more, when the run ends unfinished: a write the cache lost would
+    /// otherwise end the resume. Nothing for a run that did not get that far.</summary>
+    public Task KeepStartedAsync() => _started ? WriteStartedAsync() : Task.CompletedTask;
+
+    /// <summary><see cref="Started"/> last: it says that the server-send answer is known.</summary>
+    private async Task WriteStartedAsync()
+    {
+        if (_serverSend is { } serverSend)
+        {
+            await MarkAsync(serverSend ? ServerSendYes : ServerSendNo);
+        }
+
+        await MarkAsync(Started);
+    }
 
     /// <summary>Takes the lock and reads it back: the acquire reads, then writes, so two runs can both be granted it.</summary>
     /// <exception cref="InboundEmailUnfinishedException">Another run holds it.</exception>

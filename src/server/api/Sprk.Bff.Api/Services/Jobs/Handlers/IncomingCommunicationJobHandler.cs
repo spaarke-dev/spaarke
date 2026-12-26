@@ -178,7 +178,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
 
         _logger.LogError(
             "Incoming communication job {JobId} dead-lettered unfinished ({Reason}, {Cause}): communication {CommunicationId}, "
-            + "{MissingFiles} file(s) missing. {Error}",
+            + "up to {MissingFiles} file(s) missing. {Error}",
             job.JobId, unfinished.Reason, unfinished.InnerException?.GetType().Name, unfinished.CommunicationId,
             unfinished.MissingFiles, unfinished.Message);
 
@@ -192,6 +192,8 @@ public class IncomingCommunicationJobHandler : IJobHandler
                     {
                         InboundEmailUnfinishedReason.StorageIncomplete => IncomingCommunicationProcessor.InboundAlert.FilesMissing,
                         InboundEmailUnfinishedReason.LookupFailed => IncomingCommunicationProcessor.InboundAlert.MayBeAbsent,
+                        InboundEmailUnfinishedReason.NotStarted => IncomingCommunicationProcessor.InboundAlert.NotStarted,
+                        InboundEmailUnfinishedReason.StateUnknown => IncomingCommunicationProcessor.InboundAlert.StateUnknown,
                         _ => IncomingCommunicationProcessor.InboundAlert.NotFinished,
                     },
                     graphMessageId, unfinished.CommunicationId, unfinished.MissingFiles, ct);

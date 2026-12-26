@@ -9,6 +9,12 @@ public enum InboundEmailUnfinishedReason
     /// <summary>Whether the email already has a row could not be read, so nothing was decided.</summary>
     LookupFailed,
 
+    /// <summary>The email has no row, and its run could not be recorded as started, so nothing was written.</summary>
+    NotStarted,
+
+    /// <summary>The email has a row; whether its run finished, or what it had decided, could not be read, so nothing was done.</summary>
+    StateUnknown,
+
     /// <summary>Another run works on the same email.</summary>
     LockNotAcquired,
 
@@ -37,15 +43,19 @@ public sealed class InboundEmailUnfinishedException : Exception
 
     public Guid? CommunicationId { get; }
 
-    /// <summary>How many files are not stored (<see cref="InboundEmailUnfinishedReason.StorageIncomplete"/>).</summary>
+    /// <summary>How many files are not stored, at most (<see cref="InboundEmailUnfinishedReason.StorageIncomplete"/>): a step that
+    /// failed as a whole counts every file it had.</summary>
     public int MissingFiles { get; }
 
     private static string Describe(InboundEmailUnfinishedReason reason, Guid? communicationId, int missingFiles)
     {
         var text = reason switch
         {
-            InboundEmailUnfinishedReason.StorageIncomplete => $"Inbound email filed, but {missingFiles} file(s) could not be stored.",
+            InboundEmailUnfinishedReason.StorageIncomplete => $"Inbound email filed, but up to {missingFiles} file(s) could not be stored.",
             InboundEmailUnfinishedReason.LookupFailed => "Whether the inbound email is already in Spaarke could not be read.",
+            InboundEmailUnfinishedReason.NotStarted => "The inbound email was not processed: its start could not be recorded.",
+            InboundEmailUnfinishedReason.StateUnknown =>
+                "The inbound email is in Spaarke, but whether its processing finished could not be read.",
             InboundEmailUnfinishedReason.LockNotAcquired => "Another run is working on the inbound email.",
             _ => "The processing of the inbound email stopped before its end.",
         };
