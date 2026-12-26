@@ -40,16 +40,22 @@ As ODP's (task 502 note): the same limits, 429 handling, resume point, codes and
 
 ## Watched rights (both connectors)
 
-- Parent rights are followed to the top, at most 20 of them. A right is asked about only when neither it, nor a parent right above it, nor
-  anything one of them is filed under is Restricted. A parent that is not found, a loop and a longer chain leave the right out.
+- The poller asks about a right only when its whole chain of parents is ordinary. The chain is the right, every parent right up to the top (at
+  most 20) and every family one of them is filed under, by `sprk_familyid` or by `sprk_regardingipfamily`.
+- Ordinary means: `sprk_issecure` is "No", the Secure Record owner team is not the owner, and the Access Permission is not Restricted. The flag
+  and the permission count in an environment with no Secure Record business unit too.
+- What cannot be told leaves the right out: an empty flag, a parent that is not found, a loop, a longer chain, a read that fails.
+- An ordinary right and family hold "No": it is the column's default on both tables (`Entity.xml`), and no create path of the BFF writes
+  another value there.
 - Parents are read in batches of 200 ids for a page of 1000 rights. A page whose 1000 rights each have an own family and an own parent right
   with a family takes 15 reads of parents for this check.
 
 ## Cursor (both connectors)
 
 - Kept under the right's id. The number's hash is inside the value, so no cache key holds it. A value kept for another number does not count.
-- A right whose number is corrected starts a new window, and so does one whose number is set back. What was already taken is offered again and
-  changes nothing: the candidate cites its source reference, which still holds the hash.
+- A right whose number is corrected starts a new window, and so does one whose number is set back. The window begins `InitialLookbackDays`
+  before that poll, and only events from then on are offered again. One already taken changes nothing: the candidate cites its source
+  reference, which still holds the hash. An event older than the new window is not offered again.
 
 ## Unmapped codes
 
@@ -103,8 +109,8 @@ No office host was contacted by this task. Shapes come from a third-party mirror
 
 ## Verification
 
-- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Services.Rules`: 6634 passed, 0 failed. No test calls an office host.
-- Break-and-restore checks: 23 rules were taken out once, in three rounds, and each turned a test of its own red.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules`: 10436 passed, 0 failed, 0 skipped. No test calls an office host.
+- Break-and-restore checks: 37 rules were taken out once, in four rounds, and each turned a test of its own red.
 - ArchTests `IOptionsDriftTests` and `MigrationGuardConsumerGuardTests`: 22 passed, 0 failed. The complete ArchTests: the pull request's checks.
 - Publish size (BFF hygiene §10, NFR-01): master `f2af4b17e0` 44.452 MB, branch `1e1e644d93` 44.458 MB, **+0.006 MB** (185 files both).
   `dotnet publish -c Release`, `Compress-Archive -CompressionLevel Optimal`, each side from a fresh copy.
