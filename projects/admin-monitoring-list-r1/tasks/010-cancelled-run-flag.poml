@@ -33,7 +33,7 @@
   </context>
   <constraints>
     <constraint source="ADR-036">Only JobRunResult gains a member: Cancelled, last, optional, default false, with a comment that the host sets it and a job never does. IScheduledJob and IBackgroundJobStore stay as they are.</constraint>
-    <constraint source="FR-08">ScheduledJobHost sets the flag in its private Cancelled(...) helper, the one place behind host shutdown, lost lease and manual cancel. A run whose lease store stayed unreachable is a failure and does not get it.</constraint>
+    <constraint source="FR-08">ScheduledJobHost sets the flag in its private Cancelled(...) helper, and in ExecuteWithRetryAsync on an unsuccessful result of a run whose token is cancelled (a job can catch the cancellation and return its own result). A run whose lease store stayed unreachable is a failure and does not get it.</constraint>
     <constraint source="project">The recorded status text and message stay as today, so the job routes answer the same.</constraint>
     <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
   </constraints>
