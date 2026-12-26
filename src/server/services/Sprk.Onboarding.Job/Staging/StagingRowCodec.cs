@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Sprk.Onboarding.Job.Sources;
 
 namespace Sprk.Onboarding.Job.Staging;
 
@@ -14,7 +15,7 @@ public static class StagingRowCodec
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = false, SkipValidation = false };
 
     /// <summary>Writes <paramref name="row"/> as one JSON object followed by a line feed.</summary>
-    /// <exception cref="ArgumentException">A column name is empty, or a value is of an unsupported type or not a finite number.</exception>
+    /// <exception cref="ArgumentException">A column name is empty, or a value is of an unsupported type, not a finite number, or a text with half of a surrogate pair.</exception>
     public static void WriteLine(Stream output, IReadOnlyDictionary<string, object?> row)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -76,6 +77,9 @@ public static class StagingRowCodec
         switch (value)
         {
             case null: writer.WriteNullValue(); break;
+            // The writer would put U+FFFD in its place, and the value would come back changed.
+            case string s when SourceText.HasLoneSurrogate(s):
+                throw new ArgumentException("A row text must not hold half of a surrogate pair.", "row");
             case string s: writer.WriteStringValue(s); break;
             case bool b: writer.WriteBooleanValue(b); break;
             case sbyte or byte or short or ushort or int or uint or long:

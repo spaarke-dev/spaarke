@@ -4,7 +4,7 @@
     <title>Mapping definition schema, versioning and transforms</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after 030</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (definition model, loader, schema, transform functions, version store, diff) in the job project; 6+ steps.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -122,7 +122,9 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof requested. Paths agreed with the crosswalk tasks (050–057): the schema at `Mapping/Schema/mapping-definition.schema.json`, the crosswalk schema beside it, and the template loader at `Mapping/SourceTemplates/SourceTemplateLoader.cs`. Template promotion (056) writes templates through a PR; this task's loader only reads.</notes>
+  <notes>No seeding proof requested. Paths agreed with the crosswalk tasks (050–057): the schema at `Mapping/Schema/mapping-definition.schema.json`, the crosswalk schema beside it, and the template loader at `Mapping/SourceTemplates/SourceTemplateLoader.cs`. Template promotion (056) writes templates through a PR; this task's loader only reads.
+Completed 2026-12-26: code a542bde940 and 53387160e3, in master with PR #4695 (9aad3e9ac4). One adversarial pass, its findings fixed. Complete run at 6692b9cbc1: 0 failed (ArchTests 4920, job tests 581). Format, decisions and extra tests: notes/032-mapping-definition.md.
+rework: fix-round-1 task 032</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

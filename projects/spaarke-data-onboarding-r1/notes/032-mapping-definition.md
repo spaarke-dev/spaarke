@@ -109,8 +109,8 @@ reported together, except that a file the YAML parser cannot read to its end rep
     none, so it is refused unless the zone is `UTC`. A plain `Z` reads the offset as `K` does. Other fixed words such as `'UTC'` and
     `'GMT'` are not looked for: use the zone `UTC` with them.
   - The format must read back two sample dates, so a month in the place of the minutes (`HH:MM`) is refused. An hour without minutes is fine.
-- **`parse_number`** knows 13 cultures from a table in the code. The job runs with invariant globalization, where
-  `CultureInfo` knows none, and Windows zone names are unknown there too. Another culture is one line and a test.
+- **`parse_number`** knows 13 cultures from a table in the code, not from the machine's culture data, which changes between
+  versions. Another culture is one line and a test.
   Accepted: a leading `-` or `+`, no whole part before decimals (`.5`, `-.50`, `,5` in `de-DE`), and U+2212 (the minus sign) in `sv-SE`,
   the one culture of the table whose locale data writes it. Row errors: a trailing minus (`5-`), brackets (`(5)`), a sign apart from
   its digits, a point without decimals (`12.`), an exponent, a currency or percent sign.
@@ -211,25 +211,19 @@ load gives `Mapping.Errors`. `template.Files` can be saved as a customer's first
 - `relationships` takes lookups to a table the job loads. A lookup may also stand under `fields`, because `code_list` (033) and
   `user_ref` (035) fill one there; the loader cannot tell a function that gives such a value from one that does not.
 - Two source ids that differ in case, accents or width only are one key to Dataverse. The bulk writer's `SourceKey.Comparer` finds
-  such a pair by culture data, which the job lacks (invariant globalization): there it sees case only, and an accent pair would reach
-  Dataverse as two rows. So `source_key` keeps printable ASCII only and hashes everything beyond it, control characters included. A pair
-  that differs in case only is kept, and the writer reports it.
-- **No Unicode normalisation.** `string.Normalize` returns its input unchanged under invariant globalization (measured on .NET 10.0.16),
-  so the composed and the decomposed spelling of one id give two keys. Normalising only where it works would give one id two keys in two
-  environments. One export writes one form; a source that mixes them shows as a missing parent in the validation report. The way out, if a
-  source needs it, is culture data in the job (the base image has ICU), decided before the first load because it changes keys.
+  such a pair by culture data, whose version differs between machines. So `source_key` keeps printable ASCII only and hashes everything
+  beyond it, control characters included. A pair that differs in case only is kept, and the writer reports it.
+- **No Unicode normalisation.** The composed and the decomposed spelling of one id give two keys. One export writes one form; a source
+  that mixes them shows as a missing parent in the validation report. The job has culture data since 031 part 3, so normalising is
+  possible; it would change keys, so it is decided before the first load or not at all.
 - JsonSchema.Net gives a wrong `SchemaLocation` below a `$ref`, so `MarkedSchema` walks the evaluation path itself.
 - YamlDotNet throws several exception kinds besides `YamlException` on malformed text (found by 300,000 random mutations of the
   fixture), so the reader turns any exception into a load error.
 
 ## 6. Running the tests
 
-- The test project runs with culture data, the job without. `JobSettingTests` runs all mapping tests again in a second process
-  with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and checks by name that each one ran and passed.
-- Left out there, each with the trait `Needs`: tests that set a named culture (`cultures`), and on Windows those that use a named time
-  zone (`zones`). On Linux CI the zone tests run in the job's setting too.
-- **IANA zone names do not resolve on Windows in that mode.** So a local run of the job on Windows refuses each definition whose `parse_date`
-  names another zone than `UTC`. Set `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0` for such a run; the image on Linux has the zone table (tzdata).
+- The job runs with culture data and sets the invariant culture first (031 part 3, `031-sql-adapter.md`). `JobSettingTests` pins both.
+- IANA time zone names resolve on Windows too.
 
 ## 7. Tests beyond the acceptance criteria, and why they stay
 
@@ -242,6 +236,6 @@ load gives `Mapping.Errors`. `template.Files` can be saved as a customer's first
 | `SourceKey_KnownValues_...`, `SaveAsync_KnownDefinition_...` | pin the two derivations whose change would reload or re-version everything |
 | `SaveAsync_OneSettingChanged_...` | a setting missing from the content would change a mapping without a version |
 | `SaveAsync_AnotherSave...` | the store has no lock; the ledger decides |
-| `JobSettingTests` | the job compares, folds and normalises text by other rules than the test project |
+| `JobSettingTests` | a culture-dependent job, or one without culture data, fails only where it is deployed |
 | `GetAsync_VersionStoredWithTheFirstMembers_...` | a required member would make every stored version unreadable |
 | `OnboardingJobImageContextGuardTests` (ArchTests) | a file from outside the job's folder breaks the image build only, which no local build shows |

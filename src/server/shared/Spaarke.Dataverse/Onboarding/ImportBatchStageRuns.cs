@@ -19,6 +19,29 @@ public readonly record struct ImportBatchStageRunStart(Guid RunId, bool Created)
 /// <param name="RowVersion">The row version the read saw: the condition of the adoption.</param>
 public sealed record ImportBatchStageRun(Guid RunId, Guid BatchId, string Stage, string RowVersion);
 
+/// <summary>
+/// A run this execution adopted, with the person the BFF recorded on it. Only <see cref="ImportBatchStageRuns.ReadAdoptedAsync"/> builds
+/// one, from the run's row: the constructor is internal and nothing can be set, so no caller can state a person of its own.
+/// </summary>
+public sealed record ImportBatchAdoptedRun
+{
+    internal ImportBatchAdoptedRun(Guid runId, Guid batchId, Guid? personId)
+    {
+        RunId = runId;
+        BatchId = batchId;
+        PersonId = personId;
+    }
+
+    /// <summary>The run's id: the job's <c>--correlation-id</c>.</summary>
+    public Guid RunId { get; }
+
+    /// <summary>The batch the run belongs to.</summary>
+    public Guid BatchId { get; }
+
+    /// <summary>The person who started the run (<c>sprk_createdbyperson</c>); null when the row gave none, empty or hidden from the reader.</summary>
+    public Guid? PersonId { get; }
+}
+
 /// <summary>How a stage run ended (<see cref="ImportBatchStageRuns.CompleteAsync"/>).</summary>
 public enum ImportBatchStageRunOutcome
 {
@@ -347,12 +370,34 @@ public partial class ImportBatchStageRuns
         return new ImportBatchStageRunResult(true, null, stage);
     }
 
+    /// <summary>
+    /// The run this execution adopted, with the person it records, for a stage that must know who started it. Null when the run is
+    /// unknown, is not an onboarding stage run, belongs to another batch, is for another stage or is not Running. A run without a
+    /// readable person is returned with none; whoever needs the person refuses then.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11): Existing: <see cref="FindQueuedAsync"/>. Extension: it answers for a Queued run
+    /// and is every stage's; only a stage that compares the person should read it. Cost of doing nothing: the
+    /// extract could not tell whether the batch's stager is the person who started its run.</remarks>
+    public virtual async Task<ImportBatchAdoptedRun?> ReadAdoptedAsync(Guid runId, Guid batchId, string stage, CancellationToken ct)
+    {
+        var row = runId == Guid.Empty || batchId == Guid.Empty
+            ? null
+            : await ReadRunAsync(runId, ct, [.. ReadColumns, RecordCreatorPersonColumn.LogicalName]).ConfigureAwait(false);
+        return row is not null
+            && row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value == JobType
+            && row.GetAttributeValue<EntityReference>(BatchColumn)?.Id == batchId
+            && string.Equals(row.GetAttributeValue<string>(StageColumn), stage, StringComparison.Ordinal)
+            && row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value == StatusRunning
+                ? new ImportBatchAdoptedRun(runId, batchId, ImportBatchStore.PersonIn(row, RecordCreatorPersonColumn.LogicalName))
+                : null;
+    }
+
     /// <summary>The row, or null when it does not exist (Dataverse's ObjectDoesNotExist fault); any other fault propagates.</summary>
-    private async Task<Entity?> ReadRunAsync(Guid runId, CancellationToken ct)
+    private async Task<Entity?> ReadRunAsync(Guid runId, CancellationToken ct, string[]? columns = null)
     {
         try
         {
-            return await _entities.RetrieveAsync(RunEntity, runId, ReadColumns, ct).ConfigureAwait(false);
+            return await _entities.RetrieveAsync(RunEntity, runId, columns ?? ReadColumns, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ImportBatchStore.IsRecordNotFound(ex))
         {

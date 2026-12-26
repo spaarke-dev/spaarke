@@ -5,11 +5,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Trace;
 using Spaarke.Dataverse;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Signals;
+using Sprk.Onboarding.Job.Sources;
 using Sprk.Onboarding.Job.Stages;
+using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job;
@@ -83,7 +86,9 @@ public static class OnboardingJobModule
         // connection string is present; the run's start line states which.
         if (IsTelemetryConfigured(configuration))
         {
-            services.AddOpenTelemetry().UseAzureMonitor();
+            services.AddOpenTelemetry()
+                .WithTracing(tracing => tracing.AddProcessor(new SourceFileRedaction())) // before the exporter: a source file's name is a customer's
+                .UseAzureMonitor();
         }
 
         // Stages. One registration line per stage extension (each calls AddOnboardingStage<T>(name), which registers the stage as a
@@ -94,6 +99,8 @@ public static class OnboardingJobModule
         services.AddOnboardingSignals(configuration); // task 063: the batch signal sender (Loaded, RolledBack); built lazily
         services.AddOnboardingRegistries(); // task 030: the table descriptors and the plug-in registries
         services.AddOnboardingMapping(); // task 032: the mapping definition, its versions, and the transform functions
+        services.AddOnboardingSourceAdapters(configuration); // task 031: the csv, excel, json, canonical and sql source adapters
+        services.AddOnboardingExtract(); // task 031: the extract and profile stages, and the reader of what they stage
 
         return services;
     }
