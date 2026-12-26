@@ -23,9 +23,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// through the REAL handler over the scripted caller's Dataverse and the real service.
 /// </summary>
 /// <remarks>
-/// <b>Not covered, and why:</b> an unregistered table (<c>table_unsupported</c>) is refused by the service only when it is
-/// team- or user-owned; that is table metadata, which a validation with no I/O does not have (an organisation-owned table is
-/// a valid run-as-user create), so such a table still reaches its confirmation (pinned below as a must-not-fire).
+/// An unregistered table (<c>table_unsupported</c>) is refused only when it is team- or user-owned; that is table metadata, which
+/// <c>ValidateChat</c> does not read, so <c>ValidateChatBeforeConfirmAsync</c> reads it and refuses before the dialog (#2485).
 /// </remarks>
 [Trait("status", "new")]
 public sealed class ChatPreSuspendServiceRefusalTests : TypedToolHandlerTestFixture
@@ -115,6 +114,86 @@ public sealed class ChatPreSuspendServiceRefusalTests : TypedToolHandlerTestFixt
 
         Handler().ValidateChat(Context(args), Tool()).IsValid.Should().BeTrue();
     }
+
+    // ── #2485: a table the service does not create is refused before the dialog, by the check that may read ─────────────
+
+    // Through the interface, as the gate's adapter calls it: a signature drift on the handler would fall back to the default.
+    private Task<ToolValidationResult> BeforeConfirm(string argumentsJson) =>
+        ((IToolHandler)Handler()).ValidateChatBeforeConfirmAsync(Context(argumentsJson), Tool(), CancellationToken.None).AsTask();
+
+    private static readonly string PhoneCall = Args("phonecall", ("subject", JsonSerializer.SerializeToElement("Call back")));
+
+    [Fact]
+    public async Task BeforeConfirm_AnOwnedTableTheServiceDoesNotCreate_IsRefused_InTheWordsOfThePostConfirmRefusal()
+    {
+        var validation = await BeforeConfirm(PhoneCall);
+        var afterConfirm = await Handler().ExecuteChatAsync(Context(PhoneCall), Tool(), CancellationToken.None);
+
+        validation.IsValid.Should().BeFalse("the person is never asked to confirm a create that will be refused");
+        afterConfirm.Success.Should().BeFalse();
+        validation.Errors.Should().ContainSingle().Which.Should().Be(afterConfirm.ErrorMessage, "only the timing changed");
+        validation.Errors[0].Should().Contain("'phonecall' records are not created here");
+        _appCreates.Should().BeEmpty();
+        _user.Posts.Should().BeEmpty("nothing is written on either leg");
+    }
+
+    [Fact]
+    public async Task BeforeConfirm_AnOrganisationOwnedTable_StillGetsItsDialog_MustNotFire()
+    {
+        _user.AlsoOrganizationOwned.Add("phonecall");
+
+        (await BeforeConfirm(PhoneCall)).IsValid.Should().BeTrue("the user's own create is valid there");
+    }
+
+    [Theory]
+    [InlineData(404)]
+    [InlineData(503)]
+    public async Task BeforeConfirm_ATableThatCannotBeRead_StillGetsItsDialog_MustNotFire(int status)
+    {
+        _user.GetOverride = _ => DataverseUserResponse.Fail(status, "TEST", "not read");
+
+        (await BeforeConfirm(PhoneCall)).IsValid.Should().BeTrue("a failed read proves nothing; the post-confirm check decides");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")] // the service creates it
+    [InlineData("sprk_userpreferences")] // a per-user table
+    [InlineData("sprk_communication")] // the service creates it too
+    public async Task BeforeConfirm_ATableThatNeedsNoRead_PassesWithoutOne_MustNotFire(string table)
+    {
+        (await BeforeConfirm(Args(table, ("sprk_name", JsonSerializer.SerializeToElement("x"))))).IsValid.Should().BeTrue();
+
+        _reads.Should().BeEmpty("an ordinary create costs no extra read before its dialog");
+    }
+
+    private static string Thread(object? matter) => matter is null
+        ? Args("sprk_communicationthread", ("sprk_name", JsonSerializer.SerializeToElement("Notes")))
+        : Args("sprk_communicationthread", ("sprk_name", JsonSerializer.SerializeToElement("Notes")),
+            ("sprk_regardingmatter", JsonSerializer.SerializeToElement(matter)));
+
+    [Fact]
+    public async Task BeforeConfirm_AFiledThread_IsRefused_InTheWordsOfThePostConfirmRefusal()
+    {
+        var args = Thread(new { relatedTable = "sprk_matter", recordId = Guid.NewGuid() });
+
+        var validation = await BeforeConfirm(args);
+        var afterConfirm = await Handler().ExecuteChatAsync(Context(args), Tool(), CancellationToken.None);
+
+        validation.IsValid.Should().BeFalse("filed, a thread takes the owned path, and the service does not create threads");
+        afterConfirm.Success.Should().BeFalse();
+        validation.Errors.Should().ContainSingle().Which.Should().Be(afterConfirm.ErrorMessage, "only the timing changed");
+        validation.Errors[0].Should().Contain("'sprk_communicationthread' records are not created here");
+        _user.Posts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task BeforeConfirm_AnUnfiledThread_StillGetsItsDialog_MustNotFire() =>
+        (await BeforeConfirm(Thread(matter: null))).IsValid.Should().BeTrue("unfiled, it keeps its creator and is created as the user");
+
+    [Fact]
+    public async Task BeforeConfirm_AThreadWhoseItemCannotBeMapped_StillGetsItsDialog_MustNotFire() =>
+        (await BeforeConfirm(Thread(new { relatedTable = "sprk_matter", recordId = "not an id" }))).IsValid.Should()
+            .BeTrue("where it is filed is not known, so the post-confirm check decides");
 
     // ── fm task 054b: a BFF-owned communication column is refused before the confirmation, on every create path ──────────
 

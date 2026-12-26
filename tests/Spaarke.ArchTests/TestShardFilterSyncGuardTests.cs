@@ -103,6 +103,7 @@ public class TestShardFilterSyncGuardTests
         (MasterWorkflow, "result", "TEST_SHA: ${{ needs.decide.outputs.sha }}"),
         (MasterWorkflow, "result", "VERDICT: ${{ needs.tests.outputs.unit-tests-result }}"),
         (MasterWorkflow, "result", "TESTS_RESULT: ${{ needs.tests.result }}"),
+        (MasterWorkflow, "result", "RETRIED: ${{ needs.tests.outputs.unit-tests-retried }}"),
         (MasterWorkflow, "result", "run: ./scripts/ci/master-full-tests.ps1 -Mode Result"),
         (PrWorkflow, "full-unit-tests-shard", "if: ${{ inputs.run-unit-tests != 'false' }}"),
     ];
