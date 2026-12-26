@@ -293,6 +293,31 @@ internal static partial class ImportBatchSignalContract
     // ---- building --------------------------------------------------------------------------------------------------------
 
     /// <summary>
+    /// What both senders do before they send: read the batch, then <see cref="TryPrepare"/>. Exactly one of the two results is set: the
+    /// refusal code, or the envelope that is ready to send. A read fault propagates and nothing is sent.
+    /// </summary>
+    /// <param name="store">The batch store of the calling host.</param>
+    /// <param name="batchId">The batch.</param>
+    /// <param name="type">The signal.</param>
+    /// <param name="correlationId">See <see cref="TryPrepare"/>.</param>
+    /// <param name="releaseId">See <see cref="TryPrepare"/>.</param>
+    /// <param name="time">The clock; the creation time is read after the batch.</param>
+    /// <param name="ct">Cancellation.</param>
+    public static async Task<(string? Refusal, ImportBatchSignalEnvelope? Envelope)> PrepareAsync(
+        ImportBatchStore store,
+        Guid batchId,
+        ImportBatchSignalType type,
+        string? correlationId,
+        string? releaseId,
+        TimeProvider time,
+        CancellationToken ct)
+    {
+        var facts = await ImportBatchSignalFacts.ReadAsync(store, batchId, ct).ConfigureAwait(false);
+        var refusal = TryPrepare(facts, type, correlationId, releaseId, time.GetUtcNow(), out var envelope);
+        return (refusal, envelope);
+    }
+
+    /// <summary>
     /// What both senders do after they read the batch: refuse unless it is in a status the signal accepts
     /// (<see cref="AcceptsBatch"/>), then build the
     /// envelope. Nothing is built and nothing is sent when it refuses (<see cref="Codes.StatusNotWritten"/>, <see cref="Codes.BatchNotFound"/>,
