@@ -1,6 +1,6 @@
 # #2625 (DI-020): inbound mail, finish what was started. Design v1, 2026-12-25
 
-Status: out for review, no code. Code owner: messaging-communication-app-r4 (agreed that this project does it; reviews). Also asked to read: unified-access-control-r2 (AGREE needed before the merge), word-add-in-r1, intake-pipeline-r1. Everything here comes from reading master; nothing was run. Access-related conditions agreed with unified-access-control-r2 are part of this design and are kept in the shared side-session notes, not here.
+Status: out for review, no code. v1.1: intake-pipeline-r1's four remarks are in (no objection). Code owner: messaging-communication-app-r4 (agreed that this project does it; reviews). Also asked to read: unified-access-control-r2 (AGREE needed before the merge), word-add-in-r1, intake-pipeline-r1. Everything here comes from reading master; nothing was run. Access-related conditions agreed with unified-access-control-r2 are part of this design and are kept in the shared side-session notes, not here.
 
 ## Defects
 
@@ -17,10 +17,11 @@ Status: out for review, no code. Code owner: messaging-communication-app-r4 (agr
 |---|---|---|
 | `started` | just before the create | 3 days |
 | `serversend:yes` / `serversend:no` | with `started` | 3 days |
-| `file:{storedName}` | after the file's document AND attachment row exist, or it was filtered out | 7 days |
+| `file:{storedName}` | after the file's document, its attachment row (not for the `.eml`) AND its analysis and index enqueues, or when it was filtered out | 7 days |
 | `arrived`, `notified` | just before sending | 7 days |
 | `enrich-started`, `enriched` | as in `CommunicationPostSendJobHandler` | 15 and 7 days |
-| `finished` | at the end, only when storage is complete | 7 days |
+| `finished` | the LAST write of the run, only when storage is complete; the code comment says so (intake task 040 runs its step before it) | 7 days |
+| `alerted` | when the administrators were told | 7 days |
 
 - Lock for the whole run, owner = job id, 10 minutes, renewed between files. Not acquired: the job fails and is retried, never completed.
 - The lock and the markers fail open on a cache fault, so the per-file checks below must hold without them.
@@ -39,7 +40,7 @@ Step 3.5 and the lost create race use the same table when the row they find carr
 
 ### Storage step, the one point both paths reach
 
-`StoreFilesAsync(communicationId, ...)` holds steps 5 and 6 and returns `Complete` or `Incomplete` with the names. First run and resume call the same code. Before each file, in this order:
+`StoreFilesAsync(communicationId, ...)` holds steps 5 and 6 and returns `Complete` with the number of permanently refused files (0 = all stored), or `Incomplete` with the names. First run and resume call the same code. Before each file, in this order:
 
 1. Marker `file:{storedName}`: skip.
 2. Container from the row's present filing, through `ResolveContainerForContentAsync`. A permanent refusal (`IsPermanentContainerRefusal`) counts as done, as today; anything else is `Incomplete`.
@@ -67,8 +68,8 @@ An attachment listed by Graph without content is fetched on its own; if that fai
 
 ### End states
 
-- `Incomplete`: a new exception type; the handler answers `Failure` until `IsFinalDelivery`, through the path `HoldAsync` already uses. The message is NOT marked read, so the backup poll also offers it again.
-- Last delivery and still incomplete: the email stays filed. The job is dead-lettered with an Error naming the communication and the count of missing files, and the administrators in `OwnershipHoldAlertUserIds` are told. **So a file that can never be stored ends as "filed, with a visible gap", never as silent success.** An intake step may start at that point if its own rules allow it.
+- `Incomplete`: a new exception type; the handler answers `Failure` until `IsFinalDelivery`, through the path `HoldAsync` already uses. The message is NOT marked read. The backup poll is not a further retry: it moves past what it enqueued and lists an unread message again only after a restart, a lost cursor or on another instance (intake-pipeline-r1's reading).
+- Last delivery and still incomplete: the email stays filed. The job is dead-lettered with an Error naming the communication and the count of missing files, and the administrators in `OwnershipHoldAlertUserIds` are told, once per email (`alerted`), also when the poll lists it again. **So a file that can never be stored ends as "filed, with a visible gap", never as silent success.** An intake step may start at that point if its own rules allow it.
 - The message is gone from the mailbox on a resume: Error in the log, finish, no retry.
 - The arrived signal, notice, To Do and enrichment don't wait for storage: a file that can't be stored must not hold back the email.
 
@@ -90,6 +91,8 @@ New: one exception type and one method in the existing processor. Existing: `Hol
 - Refiled between the runs; made internal-only between the runs.
 - Container unreadable, then readable; permanent refusal finishes.
 - One failing file: `Failure`, others stored once, not marked read; last delivery dead-letters and alerts.
+- A stop between the `.eml` document and its enqueues; a permanently refused file is counted in the result.
+- A dead-lettered email listed again alerts once.
 - Second delivery during the first; two deliveries with a blank internet message id; a copy in another mailbox only merges.
 - Old row without markers is left alone; row lookup fault retries.
 - Notice, arrived signal and enrichment run once.
