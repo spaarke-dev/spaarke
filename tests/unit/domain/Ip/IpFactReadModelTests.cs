@@ -262,7 +262,7 @@ public class IpFactReadModelTests
             .Select(m => m.Value.Trim('"')).Should().OnlyContain(g => g == g.ToLowerInvariant() && !g.Contains('{'));
         json.Should().NotContain("Fixture", "no fixture title, party or inventor name reaches the document (ADR-015, NFR-04)");
         System.Text.RegularExpressions.Regex.Matches(json, "\"(dates|filingDate|fromDate)\":\"([^\"]*)\"").Should().NotBeEmpty();
-        doc["dates"]!.AsObject().Select(p => p.Value?.GetValue<string>()).Where(v => v is not null)
+        doc["dates"]!.AsObject().Where(p => p.Key != "filingBasis").Select(p => p.Value?.GetValue<string>()).Where(v => v is not null)
             .Should().OnlyContain(v => System.Text.RegularExpressions.Regex.IsMatch(v!, @"^\d{4}-\d{2}-\d{2}$"));
     }
 
@@ -334,8 +334,8 @@ public class IpFactReadModelTests
     [Fact]
     public void FilingDate_OfAEuroPctParentThatDisagrees_IsNullInTheValidationsParentAndChain_AndTheValidationKeepsItsOwn()
     {
-        var disagrees = Fixtures.Build("patent-family.json", "pat-gb-val");
-        var agrees = Fixtures.Build("patent-family.json", "pat-gb-val", filings: [("pat-ep-epct", "2025-01-10")]);
+        var disagrees = Fixtures.Build("patent-family.json", "pat-gb-val", filings: [("pat-ep-epct", "2026-07-10")]);
+        var agrees = Fixtures.Build("patent-family.json", "pat-gb-val");
 
         At(disagrees, "parent.filingTypeCode").Should().Be("EP-PAT-EPCT");
         disagrees["parent"]!["dates"]!.AsObject().ContainsKey("filing").Should().BeTrue("null, not left out");
@@ -362,8 +362,8 @@ public class IpFactReadModelTests
     public void FilingDate_OfAUSNationalStageThatDisagrees_IsNoLinkDate_AndNoEarliestPriority_OfTheRightOrOfItsParent()
     {
         (string From, string To)[] claims = [("pat-gb-val", "pat-us-ns"), ("pat-ep-epct", "pat-us-ns")];
-        var disagrees = Fixtures.Build("patent-family.json", "pat-gb-val", claims: claims);
-        var agrees = Fixtures.Build("patent-family.json", "pat-gb-val", claims: claims, filings: [("pat-us-ns", "2025-01-10")]);
+        var disagrees = Fixtures.Build("patent-family.json", "pat-gb-val", claims: claims, filings: [("pat-us-ns", "2026-07-15")]);
+        var agrees = Fixtures.Build("patent-family.json", "pat-gb-val", claims: claims);
 
         disagrees["links"]!.AsArray().Single()!["date"].Should().BeNull();
         At(disagrees, "dates.earliestPriority").Should().BeNull();

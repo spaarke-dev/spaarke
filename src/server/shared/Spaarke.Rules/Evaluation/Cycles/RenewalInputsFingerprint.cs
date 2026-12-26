@@ -610,6 +610,7 @@ public static class RenewalInputsFingerprint
             // A run's own effects.
             ["asset.renewal.openPeriodNumber"] = RenewalFactDecision.NotAnInput("raising a period opens its row, so it is a run's own effect; the lowest open period of the other rows counts instead", plannerMayRead: true),
             ["asset.dates.nextRenewal"] = RenewalFactDecision.NotAnInput("raising a period sets it, so it is a run's own effect; this holds only while nothing plans from it"),
+            ["asset.dates.filingBasis"] = RenewalFactDecision.NotAnInput("Says where the filing date comes from; the date itself counts."),
 
             // The right's reinstatement (contract 1.9.0; task 405d): what decides the plan counts when it is there, the rest of the record does not.
             [CyclePlanner.SkippedThroughFact] = RenewalFactDecision.NotAnInput(OnlyWhenPresent, plannerMayRead: true),
