@@ -2544,6 +2544,25 @@ public sealed record RecordOwnerResolution(
     /// <summary>A resolved team.</summary>
     public static RecordOwnerResolution Owned(Guid teamId) => new(RecordOwnerOutcome.Owned, teamId, null, null);
 
+    /// <summary>
+    /// #2625: the owner a content row created later under a stored row gets: the stored row's team at this moment; none (the new row
+    /// stays as created) when a person owns it; <paramref name="whenNone"/> when it answers without an owner. Read here, so a writer
+    /// names a row and never a team. A fault, and a row that is not returned, propagate: nothing is created under an unknown owner.
+    /// </summary>
+    public static async Task<RecordOwnerResolution> OfStoredRowAsync(
+        IGenericEntityService dataverse, string entityLogicalName, Guid id, RecordOwnerResolution whenNone, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        var row = await dataverse.RetrieveAsync(entityLogicalName, id, ["ownerid"], ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"The {entityLogicalName} row could not be read, so its owner is not known.");
+        return row.GetAttributeValue<EntityReference>("ownerid") switch
+        {
+            null => whenNone,
+            { LogicalName: "team" } team => Owned(team.Id),
+            _ => Unchanged($"the {entityLogicalName} row is not owned by a team"),
+        };
+    }
+
     /// <summary>A refusal with its stable code and a reason that names what is wrong.</summary>
     public static RecordOwnerResolution Refused(string code, string reason) =>
         new(RecordOwnerOutcome.Refused, null, code, reason);

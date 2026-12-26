@@ -24,7 +24,7 @@ public partial class InboundSameNameAttachmentsTests
         documents.Select(d => (string)d["sprk_documentname"]).Should().Equal("exhibit1.pdf", "exhibit1 (2).pdf");
         documents.Select(d => (string)d["sprk_filename"]).Should().Equal(new[] { "exhibit1.pdf", "exhibit1.pdf" },
             "sprk_filename stays the attachment's own name");
-        world.Drive.Paths.Should().BeEquivalentTo($"{CommunicationId:N}_exhibit1.pdf", $"{CommunicationId:N}_exhibit1 (2).pdf");
+        world.Drive.Names.Should().BeEquivalentTo($"{CommunicationId:N}_exhibit1.pdf", $"{CommunicationId:N}_exhibit1 (2).pdf");
         world.Rows("sprk_communicationattachment").Select(r => (string)r["sprk_name"])
             .Should().Equal(new[] { "exhibit1.pdf", "exhibit1.pdf" }, "the attachment records list the email's attachments as it has them");
     }
@@ -49,7 +49,7 @@ public partial class InboundSameNameAttachmentsTests
         await Capture(world, File("a.pdf", Bytes(1)), File("a?.pdf", Bytes(2)), File("brief.pdf", Bytes(3)));
 
         world.Documents().Select(d => (string)d["sprk_documentname"]).Should().Equal("a.pdf", "a?.pdf", "brief.pdf");
-        world.Drive.Paths.Should().BeEquivalentTo(
+        world.Drive.Names.Should().BeEquivalentTo(
             $"{CommunicationId:N}_a.pdf", $"{CommunicationId:N}_a (2).pdf", $"{CommunicationId:N}_brief.pdf");
     }
 
@@ -64,7 +64,7 @@ public partial class InboundSameNameAttachmentsTests
 
         // Production refuses a second document on one stored item (sprk_graphitemid_uk), which this double does not model: what a
         // retry must keep is the name each stored item's document is written with.
-        world.Drive.Paths.Should().HaveCount(2, "a retry overwrites the same two items");
+        world.Drive.Names.Should().HaveCount(2, "a retry overwrites the same two items");
         world.Documents()
             .GroupBy(d => (string)d["sprk_graphitemid"])
             .Select(g => g.Select(d => (string)d["sprk_documentname"]).Distinct().Should().ContainSingle(
@@ -89,7 +89,7 @@ public partial class InboundSameNameAttachmentsTests
     private static Task Capture(World world, params FileAttachment[] attachments) =>
         world.Processor.ProcessIncomingAttachmentsAsync(
             attachments.Cast<Attachment>().ToList(),
-            "intake@contoso.com", "graph-msg-146", CommunicationId,
+            "intake@contoso.com", Run(), CommunicationId,
             Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Owned(RecordOwnershipResolverDouble.DefaultTeamId),
             CancellationToken.None);
 }
