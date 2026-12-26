@@ -23,9 +23,10 @@ namespace Spaarke.Dataverse.Bulk;
 /// <c>GenericCreateRefused</c>; contract §2.4, §2.8), an invalid source system and a request without a <c>SourceAsOf</c>, before
 /// any I/O.</item>
 /// <item>Per row: validate the source id (<see cref="SourceKey"/>); among rows with the same landing key keep the LAST in input
-/// order (the earlier ones are Skipped <see cref="BulkWriteCodes.DuplicateKey"/>); drop caller values for the writer-owned
-/// columns and every value that is not supplied under FR-02 (null or blank: omitted, never sent as a clear); compute
-/// <c>sprk_sourceetag</c>.</item>
+/// order (the earlier ones are Skipped <see cref="BulkWriteCodes.DuplicateKey"/>); reject a row that names an ownership column
+/// (<see cref="BulkWriteCodes.OwnershipColumnRefused"/>) or the origin column <c>sprk_source</c>
+/// (<see cref="BulkWriteCodes.OriginColumnRefused"/>); drop caller values for the other writer-owned columns and every value that
+/// is not supplied under FR-02 (null or blank: omitted, never sent as a clear); compute <c>sprk_sourceetag</c>.</item>
 /// <item>Sort by key and cut into chunks of <see cref="BulkWriterOptions.ChunkSize"/>. A chunk's id is its index; its hash covers
 /// the source system and each row's key, etag and mapped creator, so the same input always gives the same chunks.</item>
 /// <item>Read the ledger. A recorded chunk whose hash differs from the recomputed one refuses the call
@@ -36,7 +37,9 @@ namespace Spaarke.Dataverse.Bulk;
 /// <item>Per pending chunk, the <b>mandatory keyed read</b> (contract §2.1 rev. 4): each row becomes Create (no stored row holds
 /// its key) or Update(storedRow) (a stored row of THIS batch holds it). A stored row of another batch is rejected
 /// (<see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>, §2.7); a row whose stored state cannot be read is rejected
-/// (<see cref="BulkWriteCodes.OperationUndecided"/>). The Create target is built only by the owner seam
+/// (<see cref="BulkWriteCodes.OperationUndecided"/>). Where the table takes the origin stamp, a stored row must hold the origin
+/// this writer stamps: another one, or none, rejects the row (<see cref="BulkWriteCodes.StoredOriginDiffers"/>), and an origin the
+/// identity cannot read is never taken as none. The stamp is written by a create only. The Create target is built only by the owner seam
 /// <see cref="BuildCreateTarget"/>, which refuses a row with no <see cref="BulkWriteRow.Owner"/>; the Update target only by
 /// <see cref="BuildUpdateTarget"/>, which never sets <c>ownerid</c> (§2.8). Every pending chunk is read before any row is judged,
 /// so a row filed under another row of this call is rejected (<see cref="BulkWriteCodes.ParentInSameCall"/>) whichever chunk holds
@@ -300,6 +303,17 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 continue;
             }
 
+            if (OriginColumnOf(row.Attributes.Keys) is { } originColumn)
+            {
+                // Named at all, as above: the origin is the writer's alone, whether or not this table takes the stamp.
+                run.Outcomes[index] = new BulkWriteRowResult(
+                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OriginColumnRefused, Column: originColumn)
+                {
+                    IsLasting = true,
+                };
+                continue;
+            }
+
             var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
             var sourceNamesOwner = false;
             foreach (var (name, value) in row.Attributes)
@@ -348,6 +362,12 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>Pure: the first (ordinal order) of <paramref name="columns"/> that is an <see cref="OwnershipColumns"/> member, or null.</summary>
     internal static string? OwnershipColumnOf(IEnumerable<string> columns) =>
         columns.Where(OwnershipColumns.Contains).Order(StringComparer.Ordinal).FirstOrDefault();
+
+    /// <summary>Pure: the first (ordinal order) of <paramref name="columns"/> that names the origin column
+    /// (<see cref="LandingColumns.Source"/>) in any form (normalised and trimmed, as for the owner), or null.</summary>
+    internal static string? OriginColumnOf(IEnumerable<string> columns) =>
+        columns.Where(c => string.Equals(Invariants.ServerOwnedColumnRule.NormalizeColumn(c).Trim(), LandingColumns.Source, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal).FirstOrDefault();
 
     /// <summary>Pure: a chunk id the staging store accepts (<c>^[a-z0-9][a-z0-9_-]{0,79}$</c>).</summary>
     internal static string ChunkIdOf(int index) => "c" + index.ToString("D6", CultureInfo.InvariantCulture);
@@ -729,7 +749,48 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return;
         }
 
+        if (OriginRefusal(run, row, existing) is { } refused)
+        {
+            run.Outcomes[row.Index] = refused;
+            return;
+        }
+
         row.Stored = new StoredRow(existing.Id, rowVersion, existing);
+    }
+
+    /// <summary>
+    /// The refusal of <paramref name="row"/> for the origin <paramref name="stored"/> holds, or null when the table takes no origin
+    /// stamp or the stored origin is the one this writer stamps on a create. Judged on every read of a stored row, from the columns of
+    /// that read, whose row version makes an Update conditional. Another origin, or none, is
+    /// <see cref="BulkWriteCodes.StoredOriginDiffers"/>, and it is never filled in. An origin this identity cannot read is not "none":
+    /// the answer is the one for any other unread column (<see cref="BulkWriteCodes.DerivationConflict"/>). Neither is lasting: the
+    /// cause is the stored record or a grant, not the source row, so the next run reads and judges the row again.
+    /// </summary>
+    private static BulkWriteRowResult? OriginRefusal(RunContext run, PreparedRow row, Entity stored)
+    {
+        if (!run.StampSource)
+        {
+            return null;
+        }
+
+        var held = stored.Attributes.TryGetValue(LandingColumns.Source, out var origin) && RowSupply.IsSupplied(origin);
+        if (held && origin is OptionSetValue { Value: LandingColumns.SourceMigrationValue })
+        {
+            return null;
+        }
+
+        if (!held && !run.Read.Includes(LandingColumns.Source))
+        {
+            return Rejected(row, BulkWriteCodes.DerivationConflict, LandingColumns.Source) with
+            {
+                Reason = "The stored origin of this record was not read, so the row is not written.",
+            };
+        }
+
+        return Rejected(row, BulkWriteCodes.StoredOriginDiffers, LandingColumns.Source) with
+        {
+            Reason = "The stored record does not hold the origin a load writes, so the load leaves it as it is.",
+        };
     }
 
     /// <summary>
@@ -792,7 +853,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// The supplied caller columns (never <c>ownerid</c>) and the writer's landing stamps, onto <paramref name="target"/>. Every
+    /// The supplied caller columns (never <c>ownerid</c>) and the writer's landing stamps, onto <paramref name="target"/>. The
+    /// origin stamp goes on a Create only (<see cref="PreparedRow.Stored"/> is null): an Update never writes it. Every
     /// value is a deep copy (<see cref="CopyValue"/>; uac-r2 round 2): each build gets its own SDK objects, so what is sent shares
     /// no object with the target the registry saw, and a registry that changes a lookup or a choice in place changes nothing sent.
     /// </summary>
@@ -812,7 +874,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         target.Attributes[LandingColumns.SourceEtag] = row.Etag;
         target.Attributes[LandingColumns.SourceAsOf] = request.SourceAsOf.UtcDateTime;
         target.Attributes[LandingColumns.ImportBatch] = new EntityReference(LandingColumns.ImportBatchTable, request.BatchId);
-        if (run.StampSource)
+        if (run.StampSource && row.Stored is null)
         {
             target.Attributes[LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue);
         }
@@ -969,7 +1031,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// A registry decision onto its row: a rejection is the row's outcome; derived values fill only columns neither the row nor
     /// (on Update) the stored row supplies (contract §2.1, §2.3). A derived value for a supplied column, a writer-owned column or
     /// <c>ownerid</c> refuses the row instead of overwriting; one for an <see cref="OwnershipColumns"/> member refuses it
-    /// <see cref="BulkWriteCodes.OwnershipColumnRefused"/>. The one value that may replace a stored one is a
+    /// <see cref="BulkWriteCodes.OwnershipColumnRefused"/>, and one for the origin column
+    /// <see cref="BulkWriteCodes.OriginColumnRefused"/>. The one value that may replace a stored one is a
     /// <see cref="RaisedAccessPermission"/> on an Update's own column (contract row 7): it is kept as it is, and only
     /// <see cref="BuildUpdateTarget"/> turns it into a value. A supplied or unread column still refuses the row.
     /// </summary>
@@ -996,6 +1059,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             run.Outcomes[row.Index] = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn,
                 Reason: "The invariant registry proposed a value for an ownership column a load never writes.");
+            return;
+        }
+
+        if (OriginColumnOf(decision.DerivedValues.Keys) is { } originColumn)
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OriginColumnRefused, Column: originColumn,
+                Reason: "The invariant registry proposed a value for the origin column, which only the writer sets.");
             return;
         }
 
@@ -1147,8 +1218,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, or named a fault of the row's own data
-    /// (the closed list <see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>), or the row was refused for a reason that lies in the
-    /// source row alone (<see cref="BulkWriteRowResult.IsLasting"/>, which the refusal itself states; no code is looked at). Only when
+    /// (the closed list <see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>), or the row was refused for a lasting reason
+    /// (<see cref="BulkWriteRowResult.IsLasting"/>, which the refusal itself states; no code is looked at). Only when
     /// every row of a chunk is settled is the chunk recorded as complete and its refusals replayed from the ledger. Anything else is read
     /// and judged again on the next run: a refusal that is not lasting, an unknown outcome, a throttle, and every row fault that is not on
     /// the list, one with an unknown code or no code included (a privilege, a missing table or column, a plug-in, a lookup target not
@@ -1300,7 +1371,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// Resolves Create rows whose outcome is unknown by a keyed read (review F2): a stored row carrying THIS batch's
-    /// <c>sprk_importbatch</c> and the row's key is reported Created (an earlier attempt wrote it); another batch's (or none's) is
+    /// <c>sprk_importbatch</c> and the row's key is reported Created (an earlier attempt wrote it), unless its origin is refused
+    /// (<see cref="OriginRefusal"/>) or was not read (outcome unknown: the create may have landed); another batch's (or none's) is
     /// rejected <see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>; two stored rows leave the row undecided. Returns the rows no
     /// stored row holds: those were not applied and may be created. A failed read leaves every row unconfirmed (Failed,
     /// outcome unknown) for the next run.
@@ -1326,12 +1398,28 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
             run.Outcomes[row.Index] = matches.Count != 1
                 ? Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId)
-                : IsThisBatchRow(run, row, matches[0])
-                    ? new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: matches[0].Id)
-                    : Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch);
+                : !IsThisBatchRow(run, row, matches[0])
+                    ? Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch)
+                    : OriginRefusalAfterCreate(run, row, matches[0])
+                      ?? new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: matches[0].Id);
         }
 
         return absent;
+    }
+
+    /// <summary><see cref="OriginRefusal"/> of a record found after an ambiguous create. "Rejected" says nothing was written, which is not
+    /// known when the origin was not read: that row is Failed, outcome unknown, like a read that failed.</summary>
+    private static BulkWriteRowResult? OriginRefusalAfterCreate(RunContext run, PreparedRow row, Entity stored)
+    {
+        var refusal = OriginRefusal(run, row, stored);
+        return refusal is not { Code: BulkWriteCodes.DerivationConflict }
+            ? refusal
+            : refusal with
+            {
+                Status = BulkWriteRowStatus.Failed,
+                Code = BulkFaultCodes.OutcomeUnknown,
+                Reason = "A record of this batch holds the key, but its origin was not read, so the create is not confirmed.",
+            };
     }
 
     /// <summary>

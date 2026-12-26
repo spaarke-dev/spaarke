@@ -198,6 +198,16 @@ public static class BulkWriteCodes
     /// on a Create or an Update: the row is rejected, never silently stripped, and never sent (contract §2.7, §2.8).</summary>
     public const string OwnershipColumnRefused = "onboarding.ownership_column_refused";
 
+    /// <summary>The row's caller columns, or the invariant registry's derived values, name the origin column <c>sprk_source</c>
+    /// (<see cref="LandingColumns.Source"/>, in any letter case; a null or blank value too), on any table: only the writer sets the
+    /// origin, so the row is rejected, never silently stripped, and never sent. Lasting when the source row names it.</summary>
+    public const string OriginColumnRefused = "onboarding.origin_column_refused";
+
+    /// <summary>On a table that takes the origin stamp, the stored row holding the landing key has another origin than the one this
+    /// writer stamps on a create, or none: rejected, and nothing of the row is written; the stored origin is never filled in. Not
+    /// lasting: the cause is the stored record. An origin the identity cannot read is <see cref="DerivationConflict"/> instead.</summary>
+    public const string StoredOriginDiffers = "onboarding.stored_origin_differs";
+
     /// <summary>The ledger holds a chunk whose hash differs from the one recomputed from this input; nothing is sent.</summary>
     public const string LedgerInputMismatch = "ledger-input-mismatch";
 
@@ -226,7 +236,8 @@ public static class BulkWriteCodes
     public const string LedgerCompleted = "ledger-completed";
 
     /// <summary>The registry proposed a value for a column the row supplied (or, on Update, the stored row holds), for
-    /// <c>ownerid</c>, or for a writer-owned column; the row is refused.</summary>
+    /// <c>ownerid</c>, or for a writer-owned column; the row is refused. Also the answer for any column whose stored value the
+    /// identity cannot read, the stored origin of an Update included (<see cref="StoredOriginDiffers"/>).</summary>
     public const string DerivationConflict = "invariant-derivation-conflict";
 }
 
