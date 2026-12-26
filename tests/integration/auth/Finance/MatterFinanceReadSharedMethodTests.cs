@@ -126,6 +126,18 @@ public sealed class MatterFinanceReadSharedMethodTests
             .Should().Be(result.ReasonCode);
     }
 
+    [Fact(DisplayName = "#1821: the log of a refused read names the matter and where its id came from")]
+    public async Task AuthorizeMatterFinanceRead_ARefusal_IsLoggedWithTheSourceOfTheId()
+    {
+        var matterId = Guid.NewGuid();
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var direct = new DirectCaller(StepZeroCallerKind.FlagFalse, lines);
+
+        (await direct.AuthorizeAsync(matterId)).Outcome.Should().Be(MatterFinanceReadOutcome.Refused);
+
+        lines.Should().ContainSingle(l => l.Contains("Finance authorization DENIED") && l.Contains($"{Matters}({matterId}) [matterId]"));
+    }
+
     // ── No caller ───────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "A null HttpContext is UserContextRequired")]
@@ -210,9 +222,12 @@ public sealed class MatterFinanceReadSharedMethodTests
     {
         private readonly IServiceProvider _services;
 
-        public DirectCaller(StepZeroCallerKind kind)
+        public DirectCaller(StepZeroCallerKind kind, System.Collections.Concurrent.ConcurrentQueue<string>? log = null)
         {
             var services = new ServiceCollection().AddLogging();
+            if (log is not null)
+                services.AddSingleton<Microsoft.Extensions.Logging.ILogger<FinanceAuthorizationFilter>>(
+                    new Sprk.Bff.Api.Tests.Shared.Records.SharedLogger<FinanceAuthorizationFilter>(log));
             Caller = StatedCaller.Register(services, kind);
             services.AddSingleton<IAccessDataSource>(Access);
             services.AddScoped<IAuthorizationRule, OperationAccessRule>();

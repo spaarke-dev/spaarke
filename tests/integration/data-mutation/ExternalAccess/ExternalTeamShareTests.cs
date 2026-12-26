@@ -1425,4 +1425,17 @@ public class ExternalTeamShareTests
         public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
             Exception? exception, Func<TState, Exception?, string> formatter) => Messages.Add((logLevel, formatter(state, exception)));
     }
+
+    /// <summary>The communication-content tables, the IP family and the invoice family are never shared; a matter is.</summary>
+    [Fact(DisplayName = "#1821 must-fire: the communication-content tables, the IP family and the invoice family get no team share")]
+    public void TheNeverSharedTables_GetNoTeamShare()
+    {
+        foreach (var table in new[] { "sprk_emailreviewlog", "sprk_emailartifact", "sprk_attachmentartifact", "sprk_ipright", "sprk_ipfamily", "sprk_invoice" })
+        {
+            ExternalTeamShareSynchronizer.NeverSharedTables.Should().Contain(table);
+            ExternalTeamShareSynchronizer.TeamRightsFor(table).Should().BeNull(table);
+        }
+
+        ExternalTeamShareSynchronizer.TeamRightsFor("sprk_matter").Should().NotBeNull();
+    }
 }

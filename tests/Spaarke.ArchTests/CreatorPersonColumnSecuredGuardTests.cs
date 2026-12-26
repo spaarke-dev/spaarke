@@ -44,7 +44,7 @@ public class CreatorPersonColumnSecuredGuardTests
     /// script's <c>$Tables</c>.
     /// sprk_processingjob (spaarke-intake-pipeline-r1 task 013) left this list when ISS-069 (#3753) put its secured column in the
     /// SpaarkeMaster Entity.xml. sprk_ipwizardrun (spaarke-ip-module-r1 task 037b) left it when SpaarkeMaster 1.4.0.0 shipped its
-    /// Entity.xml (merge of origin/master 2026-12-17; the column declared secured there, as Set-ChildRecordCreatorPersonSchema.ps1 makes it live).
+    /// Entity.xml (merge of origin/master 2026-12-17; the column declared secured there, as Set-ChildRecordCreatorPersonSchema.ps1 makes it live). sprk_iprenewal (task 063) left it with SpaarkeMaster 1.6.0.0.
     /// </summary>
     internal static readonly DeployScriptSecured[] SecuredOnlyByDeployScript =
     [
@@ -55,10 +55,6 @@ public class CreatorPersonColumnSecuredGuardTests
         new("sprk_ruleset", EbillingScriptReason, ChildCreatorPersonScript),
         new("sprk_procedureassignment", EbillingScriptReason, ChildCreatorPersonScript),
         new("sprk_storedfile", EbillingScriptReason, ChildCreatorPersonScript),
-        // spaarke-ip-module-r1 task 063: scripts/Set-IpRenewalSchema.ps1 creates the column with the table (not yet in dev); the SpaarkeMaster
-        // Entity.xml is synchronised in task 067, and the entry leaves this list then (as sprk_ipwizardrun's did).
-        new("sprk_iprenewal", "column created by scripts/Set-IpRenewalSchema.ps1 with the table (IP task 063); secured by the script's "
-            + "empty-before-securing gate; the Entity.xml declaration lands with the solution sync (IP task 067)", ChildCreatorPersonScript),
     ];
 
     private const string ChildCreatorPersonScript = "scripts/Set-ChildRecordCreatorPersonSchema.ps1";
