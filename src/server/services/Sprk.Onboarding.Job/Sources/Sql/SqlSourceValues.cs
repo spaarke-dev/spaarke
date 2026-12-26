@@ -30,10 +30,11 @@ internal static class SqlSourceValues
                 continue;
             }
 
-            if (Read(reader, i, column.Kind) is not { } text)
+            var text = Read(reader, i, column.Kind);
+            if (text is null || (column.Kind == SqlValueKind.Text && !SourceText.IsText(text)))
             {
-                var (code, what) = column.Kind == SqlValueKind.Text
-                    ? (SourceErrorCodes.CellTooLong, FormattableString.Invariant($"is longer than {MaxTextLength} characters"))
+                var (code, what) = text is not null ? (SourceErrorCodes.EncodingInvalid, "holds a character that is no text")
+                    : column.Kind == SqlValueKind.Text ? (SourceErrorCodes.CellTooLong, FormattableString.Invariant($"is longer than {MaxTextLength} characters"))
                     : (SourceErrorCodes.NumberTooLong, "holds a number with more digits than can be kept");
                 return SourceChecks.Failed(
                     rowNumber, $"{table.Schema}.{table.Name}", code,

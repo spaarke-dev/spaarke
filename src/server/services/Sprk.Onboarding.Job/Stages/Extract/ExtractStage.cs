@@ -91,7 +91,7 @@ public sealed class ExtractStage(
         }
         catch (SourceReadException ex)
         {
-            // Its message may name a file or a column: the code only.
+            // Its message may name a file or a column, so it is dropped: the log gets its code, the run the stage's own, and no report is written.
             logger.LogError("Source unreadable. BatchId={BatchId} RunId={RunId} SourceCode={SourceCode}", batchId, runId, ex.Code);
             throw new StageRefusedException(StageCodes.SourceUnreadable);
         }
@@ -118,7 +118,8 @@ public sealed class ExtractStage(
         var version = await LatestMappingAsync(batch, ct).ConfigureAwait(false) ?? throw new StageRefusedException(StageCodes.MappingMissing);
         var definition = loader.Load(version.Files.Definition).Definition ?? throw new StageRefusedException(StageCodes.MappingInvalid);
         var adapter = adapters.Find(definition.Source.Format) ?? throw new StageRefusedException(StageCodes.SourceFormatUnknown);
-        return (version.Version, adapter, new SourceReference(StagingPaths.SourcePrefix(batchId), definition.Source.Options));
+        var system = (string)batch.Extra[ImportBatchStore.SourceSystemColumn]!; // the mapping was found under it
+        return (version.Version, adapter, new SourceReference(StagingPaths.SourcePrefix(batchId), definition.Source.Options, system));
     }
 
     private async Task<MappingVersion?> LatestMappingAsync(ImportBatchSnapshot batch, CancellationToken ct)

@@ -90,6 +90,18 @@ public sealed class ExcelSourceAdapterTests : IDisposable
         rows.Should().ContainSingle().Which.Cells().Should().Equal(expected, "true");
     }
 
+    [Theory]
+    [InlineData("_x0041_", "A")]
+    [InlineData("_x005F_x0041_", "_x0041_")] // an escaped underscore: the text itself
+    [InlineData("_x00000041_", "_x00000041_")] // eight digits are no escape of Excel's
+    [InlineData("_x41_", "_x41_")]
+    public async Task StreamRows_EscapedCharacter_IsDecodedOnlyInExcelsForm(string written, string expected)
+    {
+        _files.Add("book.xlsx", Workbooks.One([Xl.Text("t")], [Xl.Text(written)]));
+
+        (await Adapter.RowsAsync("Sheet1")).Should().ContainSingle().Which.Values["t"].Should().Be(expected);
+    }
+
     [Fact]
     public async Task StreamRows_FormulaWithoutItsResult_IsARowError_AndOneOfEmptyTextIsEmpty()
     {
@@ -112,6 +124,120 @@ public sealed class ExcelSourceAdapterTests : IDisposable
         var rows = await Adapter.RowsAsync("Sheet1");
 
         rows.Should().ContainSingle().Which.Cells().Should().Equal("from a formula", "2026-02-01");
+    }
+
+    [Theory]
+    [InlineData("2026-02-01T23:30:00-05:00")]
+    [InlineData("2026-02-01T00:00:00Z")]
+    [InlineData("10:30:00")] // a time alone would take this machine's day
+    public async Task StreamRows_IsoDateCell_ThatNeedsThisMachinesClockOrZone_IsARowError(string written)
+    {
+        _files.Add("book.xlsx", Workbooks.One([Xl.Text("d")], [new Xl(CellValues.Date, written)], [new Xl(CellValues.Date, "2026-02-01T10:30:00.500")]));
+
+        var rows = await Adapter.RowsAsync("Sheet1");
+
+        rows.Select(r => r.Error?.Code).Should().Equal(SourceErrorCodes.CellDateInvalid, null);
+        rows[1].Values["d"].Should().Be("2026-02-01T10:30:00.5");
+    }
+
+    public static TheoryData<string, string> TextsThatAreNone()
+    {
+        var cases = new TheoryData<string, string>();
+        foreach (var kind in new[] { "shared", "inline", "formula" })
+        {
+            cases.Add(kind, "x_xD83D_"); // half of a pair, as the file escapes it
+            cases.Add(kind, "_xDE00__xD83D_");
+            cases.Add(kind, "x\uFFFD");
+        }
+
+        return cases;
+    }
+
+    private static Xl TextCell(string kind, string text) => kind switch
+    {
+        "shared" => Xl.Text(text),
+        "inline" => Xl.Inline(text),
+        _ => new Xl(CellValues.String, text, Formula: true),
+    };
+
+    [Theory]
+    [MemberData(nameof(TextsThatAreNone))]
+    public async Task StreamRows_TextWithAHalfPairOrAReplacementCharacter_FailsItsRowOrItsHeader(string kind, string text)
+    {
+        _files.Add("book.xlsx", Workbooks.One(
+            [Xl.Text("id"), Xl.Text("t")], [Xl.Number("1"), TextCell(kind, text)], [Xl.Number("2"), TextCell(kind, "_xD83D__xDE00_")]));
+        _files.Add("header.xlsx", Workbooks.Build(date1904: false, ("header", [[TextCell(kind, text)], [Xl.Number("1")]])));
+
+        var rows = await Adapter.RowsAsync("Sheet1");
+        var header = () => Adapter.RowsAsync("header");
+
+        rows.Select(r => r.Error?.Code).Should().Equal(SourceErrorCodes.EncodingInvalid, null);
+        rows[0].Error!.Reason.Should().StartWith("Row 2 on the sheet: column 't'");
+        rows[1].Values["t"].Should().Be("\U0001F600");
+        (await header.Should().ThrowAsync<SourceReadException>()).Which.Code.Should().Be(SourceErrorCodes.HeaderUnreadable);
+    }
+
+    [Fact]
+    public async Task StreamRows_AfterTheSchemaRead_OpensTheSheetsWorkbookOnly()
+    {
+        var source = SourceAdapterTestExtensions.Source();
+        var adapter = Adapter;
+        foreach (var file in new[] { "a", "b", "c" })
+        {
+            _files.Add($"{file}.xlsx", Workbooks.Build(date1904: false, ($"{file}1", [[Xl.Text("v")], [Xl.Text(file)]]), ($"{file}2", [[Xl.Text("v")]])));
+        }
+
+        var sets = (await adapter.ReadSchemaAsync(source, CancellationToken.None)).Sets;
+        _files.Opened.Should().Be(3);
+        var read = new List<object?>();
+        foreach (var set in sets)
+        {
+            await foreach (var row in adapter.StreamRowsAsync(source, set.Name, CancellationToken.None))
+            {
+                read.Add(row.Values["v"]);
+            }
+        }
+
+        read.Should().Equal("a", "b", "c");
+        _files.Opened.Should().Be(3 + 6, "each of the six sheets opens one workbook");
+    }
+
+    [Fact]
+    public async Task StreamRows_SheetThatLeftItsWorkbookAfterTheSchemaRead_IsUnknown()
+    {
+        var source = SourceAdapterTestExtensions.Source();
+        var adapter = Adapter;
+        _files.Add("a.xlsx", Workbooks.One([Xl.Text("v")]));
+        await adapter.ReadSchemaAsync(source, CancellationToken.None);
+        _files.Add("a.xlsx", Workbooks.Build(date1904: false, ("Renamed", [[Xl.Text("v")]])));
+
+        var act = async () => await adapter.StreamRowsAsync(source, "Sheet1", CancellationToken.None).ToListAsync();
+
+        (await act.Should().ThrowAsync<SourceReadException>()).Which.Code.Should().Be(SourceErrorCodes.SetUnknown);
+    }
+
+    [Theory]
+    [InlineData("sharedstrings", "</x:sst>", "<", "true")]
+    [InlineData("sheet1", "r=\"A3\"", "r=\"ZZZZ3\"", "false")]
+    public async Task StreamRows_CancelledBeforeTheSharedStringsOrTheColumnScan_ReadsNoFurther(string part, string text, string broken, string header)
+    {
+        // What stands behind the point of the cancellation cannot be read, so going on would say workbook-invalid.
+        _files.Add("book.xlsx", Workbooks.Edit(
+            Workbooks.One([Xl.Text("1")], [Xl.Text("2")], [Xl.Text("3")]), $"{part}.xml", xml => xml.Replace(text, broken, StringComparison.Ordinal)));
+        using var cancel = new CancellationTokenSource();
+        var closed = 0;
+        _files.OnClosed = () =>
+        {
+            if (++closed == 2)
+            {
+                cancel.Cancel(); // the workbook is copied for the second time: its rows come next
+            }
+        };
+
+        var act = async () => await Adapter.StreamRowsAsync(SourceAdapterTestExtensions.Source(("header", header)), "Sheet1", cancel.Token).ToListAsync();
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        Directory.GetFiles(_temporary).Should().BeEmpty();
     }
 
     [Theory]

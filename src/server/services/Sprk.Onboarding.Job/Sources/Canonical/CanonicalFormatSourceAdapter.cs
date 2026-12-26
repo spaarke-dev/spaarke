@@ -15,7 +15,7 @@ namespace Sprk.Onboarding.Job.Sources.Canonical;
 /// (<see cref="CanonicalFormatGenerator"/>). The source sets are the tables. No options.
 /// </summary>
 /// <remarks>
-/// The whole export is checked before a row is read: the manifest, a descriptor for each table, each file, and each file's columns. A file
+/// The whole export is checked before a row is read: the manifest and its source system, a descriptor for each table, each file, and each file's columns. A file
 /// that holds another number of rows than the manifest states ends with an error row.
 /// </remarks>
 internal sealed class CanonicalFormatSourceAdapter(
@@ -77,7 +77,7 @@ internal sealed class CanonicalFormatSourceAdapter(
     {
         SourceChecks.Options(source);
         var listed = (await files.ListAsync(source.Location, ct).ConfigureAwait(false)).ToDictionary(file => file.Name, StringComparer.Ordinal);
-        var manifest = await ManifestAsync(listed.GetValueOrDefault(source.Location + CanonicalFormatGenerator.ManifestFile), ct).ConfigureAwait(false);
+        var manifest = await ManifestAsync(listed.GetValueOrDefault(source.Location + CanonicalFormatGenerator.ManifestFile), source.SourceSystem, ct).ConfigureAwait(false);
 
         var export = new List<CanonicalTable>();
         foreach (var entry in manifest.Tables)
@@ -125,7 +125,7 @@ internal sealed class CanonicalFormatSourceAdapter(
         }
     }
 
-    private async Task<CanonicalManifest> ManifestAsync(SourceFile? file, CancellationToken ct)
+    private async Task<CanonicalManifest> ManifestAsync(SourceFile? file, string sourceSystem, CancellationToken ct)
     {
         if (file is null)
         {
@@ -146,6 +146,13 @@ internal sealed class CanonicalFormatSourceAdapter(
         if (!Regex.IsMatch(manifest.SourceSystem, CanonicalFormatGenerator.SourceSystemPattern, RegexOptions.CultureInvariant))
         {
             throw Invalid("'sourceSystem' must be a code of lower-case letters, digits and hyphens, 50 characters at most.");
+        }
+
+        // The rows' keys belong to the system the batch was made for. An export of another one would take them over.
+        if (!string.Equals(manifest.SourceSystem, sourceSystem, StringComparison.Ordinal))
+        {
+            throw new SourceReadException(
+                SourceErrorCodes.SourceSystemDiffers, $"{CanonicalFormatGenerator.ManifestFile}: 'sourceSystem' is not the source system of the batch.");
         }
 
         return manifest.Tables.Count > 0 ? manifest : throw Invalid("The manifest names no table.");

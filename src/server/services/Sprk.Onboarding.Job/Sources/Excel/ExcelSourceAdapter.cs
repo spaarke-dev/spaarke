@@ -17,6 +17,9 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
 {
     private static readonly string[] Extensions = [".xlsx"];
 
+    // The workbook of each sheet, from a source's schema read, so that reading a sheet opens one workbook and not all of them.
+    private readonly ConditionalWeakTable<SourceReference, SourceParts> _sheets = [];
+
     private readonly ISourceFiles _files;
     private readonly ILogger<ExcelSourceAdapter> _logger;
     private readonly string _temporaryFolder;
@@ -41,18 +44,20 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
         var header = Header(source);
         var parts = new List<SourcePart>();
         var sets = new List<SourceSet>();
-        foreach (var file in await SourceChecks.FilesAsync(_files, source.Location, Extensions, ct).ConfigureAwait(false))
+        var files = await SourceChecks.FilesAsync(_files, source.Location, Extensions, ct).ConfigureAwait(false);
+        foreach (var file in files.Parts)
         {
             using var workbook = await OpenAsync(file, ct).ConfigureAwait(false);
             foreach (var sheet in workbook.Sheets)
             {
                 ct.ThrowIfCancellationRequested();
                 parts.Add(file with { Set = sheet });
-                sets.Add(new SourceSet(sheet, Columns(workbook, sheet, file.FileName, header)));
+                sets.Add(new SourceSet(sheet, Columns(workbook, sheet, file.FileName, header, ct)));
             }
         }
 
         SourceChecks.UniqueSets(parts);
+        _sheets.AddOrUpdate(source, files with { Parts = parts });
         return new SourceSchema(sets);
     }
 
@@ -60,20 +65,18 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
         SourceReference source, string sourceSet, [EnumeratorCancellation] CancellationToken ct)
     {
         var header = Header(source);
-        var parts = new List<SourcePart>();
-        foreach (var file in await SourceChecks.FilesAsync(_files, source.Location, Extensions, ct).ConfigureAwait(false))
+        var sheets = _sheets.TryGetValue(source, out var known) ? known : await SheetsAsync(source, ct).ConfigureAwait(false);
+        var part = SourceChecks.Find(sheets.Parts, sourceSet);
+        using var workbook = await OpenAsync(part, ct).ConfigureAwait(false);
+        if (!workbook.Sheets.Contains(part.Set, StringComparer.Ordinal))
         {
-            using var listed = await OpenAsync(file, ct).ConfigureAwait(false);
-            parts.AddRange(listed.Sheets.Select(sheet => file with { Set = sheet }));
+            throw SourceChecks.UnknownSet(sourceSet); // the file was replaced since the schema read
         }
 
-        SourceChecks.UniqueSets(parts);
-        var part = SourceChecks.Find(parts, sourceSet);
-        using var workbook = await OpenAsync(part, ct).ConfigureAwait(false);
         long rows = 0, errors = 0;
         try
         {
-            foreach (var row in Rows(workbook, part, header))
+            foreach (var row in Rows(workbook, part, header, ct))
             {
                 ct.ThrowIfCancellationRequested();
                 rows++;
@@ -83,7 +86,8 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
         }
         finally
         {
-            _logger.LogInformation("Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors}", Name, rows, errors);
+            _logger.LogInformation(
+                "Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors} SkippedFiles={SkippedFiles}", Name, rows, errors, sheets.Skipped);
         }
     }
 
@@ -93,17 +97,32 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
         return SourceChecks.Flag(source, "header", fallback: true);
     }
 
+    /// <summary>The sheets of every workbook, for a source whose schema this adapter has not read.</summary>
+    private async Task<SourceParts> SheetsAsync(SourceReference source, CancellationToken ct)
+    {
+        var parts = new List<SourcePart>();
+        var files = await SourceChecks.FilesAsync(_files, source.Location, Extensions, ct).ConfigureAwait(false);
+        foreach (var file in files.Parts)
+        {
+            using var workbook = await OpenAsync(file, ct).ConfigureAwait(false);
+            parts.AddRange(workbook.Sheets.Select(sheet => file with { Set = sheet }));
+        }
+
+        SourceChecks.UniqueSets(parts);
+        return files with { Parts = parts };
+    }
+
     private Task<ExcelWorkbook> OpenAsync(SourcePart part, CancellationToken ct) =>
         ExcelWorkbook.OpenAsync(_files, part.File, part.FileName, _temporaryFolder, ct);
 
-    private static IReadOnlyList<string> Columns(ExcelWorkbook workbook, string sheet, string fileName, bool header)
+    private static IReadOnlyList<string> Columns(ExcelWorkbook workbook, string sheet, string fileName, bool header, CancellationToken ct)
     {
         if (!header)
         {
-            return SourceChecks.Numbered(workbook.Rows(sheet).Aggregate(0, (width, row) => Math.Max(width, row.Cells.Keys.Last())));
+            return SourceChecks.Numbered(workbook.Rows(sheet, ct).Aggregate(0, (width, row) => Math.Max(width, row.Cells.Keys.Last())));
         }
 
-        var first = workbook.Rows(sheet).FirstOrDefault();
+        var first = workbook.Rows(sheet, ct).FirstOrDefault();
         return first is null ? [] : HeaderNames(first, Where(fileName, sheet));
     }
 
@@ -121,12 +140,12 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
 
     private static string Where(string fileName, string sheet) => $"the file '{fileName}', sheet '{sheet}'";
 
-    private static IEnumerable<SourceRow> Rows(ExcelWorkbook workbook, SourcePart part, bool header)
+    private static IEnumerable<SourceRow> Rows(ExcelWorkbook workbook, SourcePart part, bool header, CancellationToken ct)
     {
         var location = $"{part.FileName}, sheet '{part.Set}'";
-        var columns = header ? null : Columns(workbook, part.Set, part.FileName, header: false);
+        var columns = header ? null : Columns(workbook, part.Set, part.FileName, header: false, ct);
         long number = 0;
-        foreach (var row in workbook.Rows(part.Set))
+        foreach (var row in workbook.Rows(part.Set, ct))
         {
             if (columns is null)
             {
@@ -158,6 +177,7 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
                     SourceErrorCodes.CellFormulaNoValue => "holds a formula without its result; open the workbook in Excel and save it",
                     SourceErrorCodes.CellDateInvalid => "holds no date of the calendar in a cell formatted as a date",
                     SourceErrorCodes.NumberTooLong => "holds a number with more digits than can be kept",
+                    SourceErrorCodes.EncodingInvalid => "holds a character that is no text",
                     _ => "cannot be read",
                 };
                 return SourceChecks.Failed(number, location, code,

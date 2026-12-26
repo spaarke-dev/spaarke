@@ -29,7 +29,7 @@ public class CanonicalFormatSourceAdapterTests
     private static JsonObject Manifest(params (string Table, string File, int Rows)[] tables) => new()
     {
         ["formatVersion"] = 1,
-        ["sourceSystem"] = "sample-system",
+        ["sourceSystem"] = SourceAdapterTestExtensions.SourceSystem,
         ["tables"] = new JsonArray([.. tables.Select(t => new JsonObject { ["table"] = t.Table, ["file"] = t.File, ["rows"] = t.Rows })]),
     };
 
@@ -85,6 +85,7 @@ public class CanonicalFormatSourceAdapterTests
     [InlineData("file-in-a-folder", SourceErrorCodes.ManifestInvalid, "without a folder")]
     [InlineData("version", SourceErrorCodes.ManifestInvalid, "format version")]
     [InlineData("source-system", SourceErrorCodes.ManifestInvalid, "'sourceSystem'")]
+    [InlineData("other-source-system", "source-system-differs", "'sourceSystem'")]
     [InlineData("unknown-member", SourceErrorCodes.ManifestInvalid, "Line 1")]
     [InlineData("no-table", SourceErrorCodes.ManifestInvalid, "no table")]
     [InlineData("column-missing", SourceErrorCodes.ColumnsDiffer, "Missing: 'sprk_sourceid'")]
@@ -103,6 +104,7 @@ public class CanonicalFormatSourceAdapterTests
             case "file-in-a-folder": entry["file"] = "../other/second.csv"; break;
             case "version": manifest["formatVersion"] = 2; break;
             case "source-system": manifest["sourceSystem"] = "Sample System"; break;
+            case "other-source-system": manifest["sourceSystem"] = "another-system"; break;
             case "unknown-member": entry["sheet"] = "x"; break;
             case "no-table": manifest["tables"] = new JsonArray(); break;
             case "column-missing": columns = columns[1..]; break;
@@ -126,7 +128,7 @@ public class CanonicalFormatSourceAdapterTests
 
         var error = (await schema.Should().ThrowAsync<SourceReadException>()).Which;
         error.Code.Should().Be(code);
-        error.Message.Should().Contain(named);
+        error.Message.Should().Contain(named).And.NotContain("another-system");
         (await rows.Should().ThrowAsync<SourceReadException>()).Which.Code.Should().Be(code);
         _files.OpenStreams.Should().Be(0);
     }

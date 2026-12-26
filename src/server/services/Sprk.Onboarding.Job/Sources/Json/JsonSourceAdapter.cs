@@ -12,12 +12,12 @@ namespace Sprk.Onboarding.Job.Sources.Json;
 /// <remarks>
 /// The columns are the objects' members, in order of first appearance, so the file is read once for them before its rows. A member that
 /// an object lacks, a null and an empty text are null; a number or a two-option value is text (<see cref="SourceText"/>). A nested object
-/// or array fails the row; nothing is flattened.
+/// or array fails the row; nothing is flattened. The members' names follow the rule of a header: two that differ in case only refuse the
+/// source.
 /// </remarks>
 internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAdapter> logger) : ISourceAdapter
 {
     private const string LinesExtension = ".jsonl";
-    private const char NotDecoded = '�';
 
     private static readonly string[] Extensions = [".json", LinesExtension];
 
@@ -26,8 +26,8 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
     public async Task<SourceSchema> ReadSchemaAsync(SourceReference source, CancellationToken ct)
     {
         var parts = await PartsAsync(source, ct).ConfigureAwait(false);
-        var sets = new List<SourceSet>(parts.Count);
-        foreach (var part in parts)
+        var sets = new List<SourceSet>(parts.Parts.Count);
+        foreach (var part in parts.Parts)
         {
             sets.Add(new SourceSet(part.Set, await ColumnsAsync(part, ct).ConfigureAwait(false)));
         }
@@ -38,7 +38,8 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
     public async IAsyncEnumerable<SourceRow> StreamRowsAsync(
         SourceReference source, string sourceSet, [EnumeratorCancellation] CancellationToken ct)
     {
-        var part = SourceChecks.Find(await PartsAsync(source, ct).ConfigureAwait(false), sourceSet);
+        var parts = await PartsAsync(source, ct).ConfigureAwait(false);
+        var part = SourceChecks.Find(parts.Parts, sourceSet);
         var columns = await ColumnsAsync(part, ct).ConfigureAwait(false);
         long rows = 0, errors = 0;
         try
@@ -53,15 +54,16 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
         }
         finally
         {
-            logger.LogInformation("Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors}", Name, rows, errors);
+            logger.LogInformation(
+                "Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors} SkippedFiles={SkippedFiles}", Name, rows, errors, parts.Skipped);
         }
     }
 
-    private async Task<IReadOnlyList<SourcePart>> PartsAsync(SourceReference source, CancellationToken ct)
+    private async Task<SourceParts> PartsAsync(SourceReference source, CancellationToken ct)
     {
         SourceChecks.Options(source);
         var parts = await SourceChecks.FilesAsync(files, source.Location, Extensions, ct).ConfigureAwait(false);
-        SourceChecks.UniqueSets(parts);
+        SourceChecks.UniqueSets(parts.Parts);
         return parts;
     }
 
@@ -97,6 +99,7 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
             }
         }
 
+        SourceChecks.Header(columns, $"the file '{part.FileName}'");
         return columns;
     }
 
@@ -170,7 +173,7 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
     {
         try
         {
-            return member.Name.Contains(NotDecoded) ? null : member.Name;
+            return SourceText.IsText(member.Name) ? member.Name : null;
         }
         catch (InvalidOperationException)
         {
@@ -182,7 +185,7 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
     {
         try
         {
-            return value.GetString() is { } text && !text.Contains(NotDecoded) ? text : null;
+            return value.GetString() is { } text && SourceText.IsText(text) ? text : null;
         }
         catch (InvalidOperationException)
         {

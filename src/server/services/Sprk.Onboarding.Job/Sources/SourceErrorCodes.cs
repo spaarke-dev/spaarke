@@ -33,6 +33,7 @@ internal static class SourceErrorCodes
     public const string WorkbookInvalid = "workbook-invalid";
     public const string ManifestInvalid = "manifest-invalid";
     public const string TableUnknown = "table-unknown";
+    public const string SourceSystemDiffers = "source-system-differs";
     public const string FileMissing = "file-missing";
     public const string ColumnsDiffer = "columns-differ";
     public const string ColumnTypeUnsupported = "column-type-unsupported";
@@ -44,8 +45,8 @@ internal static class SourceErrorCodes
 }
 
 /// <summary>
-/// A source that cannot be read at all. <see cref="Code"/> is safe to log. The message is for the report: it may name an option, a column
-/// or a file, and holds no cell value.
+/// A source that cannot be read at all. <see cref="Code"/> is safe to log, and is all that leaves the job today: no report is written on a
+/// refusal. The message may name an option, a column or a file, so it is never logged; it holds no cell value.
 /// </summary>
 internal sealed class SourceReadException(string code, string message) : Exception(message)
 {

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.SqlTypes;
+using System.Xml;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Sprk.Onboarding.Job.Registry;
@@ -51,7 +52,7 @@ public class SqlDatabaseSourceAdapterTests
     {
         var options = new Dictionary<string, string> { ["database"] = "legacy", [option] = value };
 
-        var act = () => Matters().Adapter().ReadSchemaAsync(new SourceReference(InMemorySourceFiles.Location, options), CancellationToken.None);
+        var act = () => Matters().Adapter().ReadSchemaAsync(new SourceReference(InMemorySourceFiles.Location, options, "sample"), CancellationToken.None);
 
         (await act.Should().ThrowAsync<SourceReadException>()).Which.Code.Should().Be("option-invalid");
     }
@@ -309,6 +310,35 @@ public class SqlDatabaseSourceAdapterTests
         row.Values.Should().BeEmpty();
         row.Error!.Code.Should().Be("number-too-long");
         row.Error.Reason.Should().Be("Row 1: the column 'v' holds a number with more digits than can be kept.");
+    }
+
+    [Theory]
+    [InlineData("a_xD83D_")] // escaped: an attribute cannot hold half of a pair
+    [InlineData("_xDE00__xD83D_")]
+    [InlineData("a_xFFFD_b")]
+    public async Task Text_WithAHalfPairOrAReplacementCharacter_IsARowError(string text)
+    {
+        var row = await ValueAsync("nvarchar", XmlConvert.DecodeName(text));
+
+        row.Error!.Code.Should().Be("encoding-invalid");
+        row.Error.Reason.Should().StartWith("Row 1: the column 'v'");
+        row.Values.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Text_WithAPairOverTheEndOfAPiece_IsKept()
+    {
+        var text = new string('a', 8191) + "\U0001F600";
+
+        (await ValueAsync("nvarchar", text)).Values["v"].Should().Be(text);
+    }
+
+    [Fact]
+    public async Task Column_WhoseNameIsNoText_RefusesTheSchema()
+    {
+        var act = () => new FakeSqlSource().Table("matter", [("id\uD83D", "int")]).Adapter().SetsAsync(Database);
+
+        (await act.Should().ThrowAsync<SourceReadException>()).Which.Code.Should().Be("header-unreadable");
     }
 
     [Fact]

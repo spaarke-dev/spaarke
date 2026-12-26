@@ -154,6 +154,65 @@ public class CsvSourceAdapterTests
         rows.Select(r => r.Error?.Code).Should().Equal(SourceErrorCodes.EncodingInvalid, null);
     }
 
+    [Theory]
+    [InlineData("us-ascii", new byte[] { 0xE9 })]
+    [InlineData("shift_jis", new byte[] { 0x81, 0x20 })] // no such pair; without the job's own fallback it reads as U+30FB
+    [InlineData("shift_jis", new byte[] { 0xFF })] // the code page gives it a private-use character
+    [InlineData("windows-1253", new byte[] { 0xAA })] // the same, in a code page of single bytes
+    [InlineData("windows-1252", new byte[] { 0x81 })] // the code page gives it a control character
+    [InlineData("gb18030", new byte[] { 0xFF })]
+    [InlineData("iso-2022-jp", new byte[] { 0xE9 })]
+    public async Task StreamRows_BytesThatAreNoTextInTheNamedEncoding_FailTheRow(string encoding, byte[] bytes)
+    {
+        _files.Add("people.csv", [.. "name\nCaf"u8, .. bytes, .. "x\nb\n"u8]).Add("header.csv", [.. "na"u8, .. bytes, .. "me\nb\n"u8]);
+
+        var rows = await Adapter.RowsAsync("people", ("encoding", encoding));
+        var header = () => Adapter.RowsAsync("header", ("encoding", encoding));
+
+        rows.Select(r => r.Error?.Code).Should().Equal(SourceErrorCodes.EncodingInvalid, null);
+        rows[1].Values["name"].Should().Be("b");
+        (await header.Should().ThrowAsync<SourceReadException>()).Which.Code.Should().Be(SourceErrorCodes.HeaderUnreadable);
+    }
+
+    [Fact]
+    public async Task StreamRows_FileThatEndsInsideACharacter_FailsTheLastRow()
+    {
+        _files.Add("people.csv", [.. "name\nb\nCaf"u8, 0x88]);
+
+        var rows = await Adapter.RowsAsync("people", ("encoding", "shift_jis"));
+
+        rows.Select(r => r.Error?.Code).Should().Equal(null, SourceErrorCodes.EncodingInvalid);
+    }
+
+    [Fact]
+    public async Task StreamRows_ShiftJis_ReadsItsOwnCharacters()
+    {
+        _files.Add("people.csv", [.. "name\n"u8, 0x81, 0x45, 0x82, 0xA0, 0xB1, (byte)'\n']);
+
+        var rows = await Adapter.RowsAsync("people", ("encoding", "shift_jis"));
+
+        rows.Should().ContainSingle().Which.Values["name"].Should().Be("\u30FB\u3042\uFF71");
+    }
+
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("gb18030")]
+    [InlineData("windows-1252")] // a byte order mark wins
+    public async Task StreamRows_PrivateUseCharacterInAUnicodeFile_IsText(string encoding)
+    {
+        var content = Encoding.UTF8.GetBytes("name\n\uE000\n");
+        _files.Add("people.csv", encoding switch
+        {
+            "gb18030" => [.. "name\n"u8, 0xAA, 0xA1, (byte)'\n'],
+            "utf-8" => content,
+            _ => [.. Encoding.UTF8.Preamble, .. content],
+        });
+
+        var rows = await Adapter.RowsAsync("people", ("encoding", encoding));
+
+        rows.Should().ContainSingle().Which.Values["name"].Should().Be("\uE000");
+    }
+
     [Fact]
     public async Task ReadSchema_ReadsCsvAndTxtFiles_AndLeavesOthersAlone()
     {

@@ -39,7 +39,7 @@ internal sealed class ExtractWriter(IStagingStore staging, Guid batchId, Guid ru
             {
                 count++;
                 characters += row.Values.Sum(value => value.Key.Length + (value.Value is string text ? text.Length : 0L));
-                yield return Numbered(row);
+                yield return Numbered(row, set.Columns);
                 next = await NextReadableAsync().ConfigureAwait(false);
             }
         }
@@ -74,12 +74,18 @@ internal sealed class ExtractWriter(IStagingStore staging, Guid batchId, Guid ru
     }
 
     /// <summary>The row with its number. The stage has refused a source with a column of that name; Add makes sure of it.</summary>
-    private static Dictionary<string, object?> Numbered(SourceRow row)
+    /// <exception cref="StageRefusedException">The row's columns are not exactly the set's: the summary would name others than it holds.</exception>
+    private static Dictionary<string, object?> Numbered(SourceRow row, IReadOnlyList<string> columns)
     {
-        var staged = new Dictionary<string, object?>(row.Values.Count + 1, StringComparer.Ordinal) { [ExtractReader.RowNumberColumn] = row.RowNumber };
-        foreach (var (column, value) in row.Values)
+        if (row.Values.Count != columns.Count)
         {
-            staged.Add(column, value);
+            throw new StageRefusedException(StageCodes.SourceChanged);
+        }
+
+        var staged = new Dictionary<string, object?>(row.Values.Count + 1, StringComparer.Ordinal) { [ExtractReader.RowNumberColumn] = row.RowNumber };
+        foreach (var column in columns)
+        {
+            staged.Add(column, row.Values.TryGetValue(column, out var value) ? value : throw new StageRefusedException(StageCodes.SourceChanged));
         }
 
         return staged;

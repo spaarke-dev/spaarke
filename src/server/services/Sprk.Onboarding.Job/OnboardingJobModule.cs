@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Trace;
 using Spaarke.Dataverse;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Registry;
@@ -85,7 +86,9 @@ public static class OnboardingJobModule
         // connection string is present; the run's start line states which.
         if (IsTelemetryConfigured(configuration))
         {
-            services.AddOpenTelemetry().UseAzureMonitor();
+            services.AddOpenTelemetry()
+                .WithTracing(tracing => tracing.AddProcessor(new SourceFileRedaction())) // before the exporter: a source file's name is a customer's
+                .UseAzureMonitor();
         }
 
         // Stages. One registration line per stage extension (each calls AddOnboardingStage<T>(name), which registers the stage as a

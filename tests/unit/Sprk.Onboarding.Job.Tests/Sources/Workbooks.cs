@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.IO.Compression;
+using System.Text;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
@@ -74,6 +76,29 @@ internal static class Workbooks
                 part.Worksheet = new Worksheet(data);
                 workbook.Workbook.GetFirstChild<Sheets>()!.Append(new Sheet { Id = workbook.GetIdOfPart(part), SheetId = id++, Name = name });
             }
+        }
+
+        return stream.ToArray();
+    }
+
+    /// <summary>The workbook with one part's XML changed, for what no library writes.</summary>
+    public static byte[] Edit(byte[] workbook, string part, Func<string, string> change)
+    {
+        var stream = new MemoryStream();
+        stream.Write(workbook);
+        using (var package = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = package.Entries.Single(entry => entry.FullName.EndsWith(part, StringComparison.OrdinalIgnoreCase));
+            using var content = entry.Open();
+            var xml = new StreamReader(content).ReadToEnd();
+            var changed = change(xml);
+            if (changed == xml)
+            {
+                throw new InvalidOperationException("The part holds no such text.");
+            }
+
+            content.SetLength(0);
+            content.Write(Encoding.UTF8.GetBytes(changed));
         }
 
         return stream.ToArray();

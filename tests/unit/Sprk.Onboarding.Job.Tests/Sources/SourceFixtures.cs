@@ -13,6 +13,12 @@ internal sealed class InMemorySourceFiles : ISourceFiles
 
     public int OpenStreams { get; private set; }
 
+    /// <summary>How many times a file was opened.</summary>
+    public int Opened { get; private set; }
+
+    /// <summary>Runs each time a file's stream is closed.</summary>
+    public Action? OnClosed { get; set; }
+
     public InMemorySourceFiles Add(string name, string text) => Add(name, Encoding.UTF8.GetBytes(text));
 
     public InMemorySourceFiles Add(string name, byte[] content)
@@ -30,7 +36,12 @@ internal sealed class InMemorySourceFiles : ISourceFiles
     public Task<Stream> OpenReadAsync(SourceFile file, CancellationToken ct)
     {
         OpenStreams++;
-        return Task.FromResult<Stream>(new Tracked(_files[file.Name], () => OpenStreams--));
+        Opened++;
+        return Task.FromResult<Stream>(new Tracked(_files[file.Name], () =>
+        {
+            OpenStreams--;
+            OnClosed?.Invoke();
+        }));
     }
 
     private sealed class Tracked(byte[] content, Action closed) : MemoryStream(content, writable: false)
@@ -52,8 +63,10 @@ internal sealed class InMemorySourceFiles : ISourceFiles
 
 internal static class SourceAdapterTestExtensions
 {
+    public const string SourceSystem = "sample-system";
+
     public static SourceReference Source(params (string Name, string Value)[] options) =>
-        new(InMemorySourceFiles.Location, options.ToDictionary(o => o.Name, o => o.Value, StringComparer.Ordinal));
+        new(InMemorySourceFiles.Location, options.ToDictionary(o => o.Name, o => o.Value, StringComparer.Ordinal), SourceSystem);
 
     public static async Task<List<SourceRow>> RowsAsync(this ISourceAdapter adapter, string set, params (string Name, string Value)[] options)
     {

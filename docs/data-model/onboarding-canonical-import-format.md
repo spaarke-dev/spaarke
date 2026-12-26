@@ -22,7 +22,7 @@ Its JSON Schema is `src/server/services/Sprk.Onboarding.Job/Sources/Canonical/ca
 | Member | Holds |
 |---|---|
 | `formatVersion` | 1 |
-| `sourceSystem` | The code of your source system: lower-case letters, digits and hyphens, 50 characters at most. |
+| `sourceSystem` | The code of your source system: lower-case letters, digits and hyphens, 50 characters at most. It must be the source system of the import batch, or nothing is read. |
 | `tables` | One entry per file: `table`, `file` (the file's name) and `rows` (the number of rows, the header not counted). |
 
 ## Table `contact`

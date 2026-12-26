@@ -10,8 +10,8 @@ internal sealed record CsvSettings(char Delimiter, Encoding Encoding, bool Heade
 /// <summary>One open delimited text file: its columns and its rows. Disposing it closes the file.</summary>
 internal sealed class CsvTable : IAsyncDisposable
 {
-    // What a decoder writes for bytes that are no text in its encoding. Taken as a value it would change source keys unseen.
-    private const char NotDecoded = '�';
+    // UTF-16, UTF-32, UTF-8 and GB 18030: they hold every character.
+    private static readonly int[] UnicodeCodePages = [1200, 1201, 12000, 12001, 65001, 54936];
 
     private readonly StreamReader _reader;
     private readonly CsvRecordReader _records;
@@ -87,7 +87,7 @@ internal sealed class CsvTable : IAsyncDisposable
             return;
         }
 
-        if (header.Reason is not null || header.Fields.Any(name => name.Contains(NotDecoded)))
+        if (header.Reason is not null || !header.Fields.All(IsText))
         {
             throw new SourceReadException(
                 SourceErrorCodes.HeaderUnreadable,
@@ -98,6 +98,14 @@ internal sealed class CsvTable : IAsyncDisposable
         _columns = header.Fields;
     }
 
+    /// <summary>
+    /// Whether the bytes of the field were text. The decoder of a code page gives some bytes without a character a control (U+0080 to
+    /// U+009F) or a private-use character, and turns it back into the same byte, so only the character itself shows it.
+    /// </summary>
+    private bool IsText(string value) => SourceText.IsText(value)
+        && (UnicodeCodePages.Contains(_reader.CurrentEncoding.CodePage)
+            || !(value.AsSpan().ContainsAnyInRange('\u0080', '\u009F') || value.AsSpan().ContainsAnyInRange('\uE000', '\uF8FF')));
+
     private SourceRow Row(long number, CsvRecord record)
     {
         if (record.ErrorCode is not null)
@@ -105,7 +113,7 @@ internal sealed class CsvTable : IAsyncDisposable
             return SourceChecks.Failed(number, _file, record.ErrorCode, record.Reason!);
         }
 
-        if (record.Fields.Any(value => value.Contains(NotDecoded)))
+        if (!record.Fields.All(IsText))
         {
             return SourceChecks.Failed(number, _file, SourceErrorCodes.EncodingInvalid,
                 FormattableString.Invariant($"Line {record.Line}: the row holds bytes that are not text in the encoding."));

@@ -2,7 +2,8 @@
 
 The contract is `tasks/031-source-adapters-canonical-format.poml`. The code is `Sources/Sql/`.
 
-**Not yet proven:** the catalog query and the row query have not run against a real server. The tests use a database in memory.
+**Proven:** both queries, the value reading and a cancelled read, against SQL Server 2025 (LocalDB 17.0.925.4) on 2026-12-26 with
+`Microsoft.Data.SqlClient` 8.0.0. See "The tests against a real server". **Not yet proven:** the Entra sign-in and Azure SQL itself.
 
 ## Packages (task 020 uses the same)
 
@@ -72,11 +73,11 @@ Any other name, a server or a password among them, is `option-unknown`. The sour
 ## Limits
 
 - **Binary columns** (binary, varbinary, image, rowversion) are not read and are not among the set's columns, so a mapping that names one
-  finds no such column. A table with only binary columns is no source set.
+  finds no such column. A table with only binary columns is no source set. A `vector` column counts as binary: the server stores it so.
 - **Any other type** (sql_variant, hierarchyid, geometry, geography, json, ...) refuses the schema (`column-type-unsupported`). Name the
   other tables in `tables`, or give a view that converts the column and name the view.
 - A text cell over 1,048,576 characters is a row error (`cell-too-long`). A number with more digits than `decimal` holds is a row error
-  (`number-too-long`), never a rounded value.
+  (`number-too-long`), never a rounded value. A text with half of a surrogate pair or with U+FFFD is a row error (`encoding-invalid`).
 - **Row order:** primary key order. A view and a table without a primary key come in the server's order, so their row numbers can differ
   between runs.
 - The schema states no row counts.
@@ -87,8 +88,27 @@ Any other name, a server or a password among them, is `option-unknown`. The sour
 ## Refusal codes
 
 `sql-server-missing`, `sql-server-invalid`, `sql-configuration-invalid`, `sql-connect-failed`, `sql-query-failed`, `option-unknown`,
-`option-invalid`, `table-unknown`, `set-unknown`, `set-repeated`, `column-type-unsupported`. The log holds the code and, for a server error,
+`option-invalid`, `table-unknown`, `set-unknown`, `set-repeated`, `header-unreadable`, `column-type-unsupported`. The log holds the code and, for a server error,
 `SqlException.Number`; no name and no message.
+
+## The tests against a real server
+
+`SqlServerContainerTests` makes a database of its own name on the server, reads it with the adapter and drops it. It skips unless one of
+these is set:
+
+| Variable | Server |
+|---|---|
+| `ONBOARDING_SQL_TEST_SERVER` | the server it names, with your Windows sign-in |
+| `ONBOARDING_SQL_CONTAINER_PASSWORD` | the container of the image workflow on `127.0.0.1,1433`, as `sa` |
+
+With LocalDB, in an instance of your own:
+
+```bash
+sqllocaldb create onboarding && sqllocaldb start onboarding
+export ONBOARDING_SQL_TEST_SERVER='(localdb)\onboarding'
+dotnet test tests/unit/Sprk.Onboarding.Job.Tests --filter FullyQualifiedName~SqlServerContainerTests
+sqllocaldb stop onboarding && sqllocaldb delete onboarding
+```
 
 ## The skipped test against a real database
 

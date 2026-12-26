@@ -46,7 +46,7 @@ public class SourceAdapterModuleTests
             }).Build())
             .BuildServiceProvider();
         var adapter = services.GetRequiredService<SourceAdapterRegistry>().Find("sql")!;
-        var source = new SourceReference(InMemorySourceFiles.Location, new Dictionary<string, string> { ["database"] = "legacy" });
+        var source = new SourceReference(InMemorySourceFiles.Location, new Dictionary<string, string> { ["database"] = "legacy" }, "sample");
 
         var act = () => adapter.ReadSchemaAsync(source, CancellationToken.None);
 
@@ -63,6 +63,21 @@ public class SourceAdapterModuleTests
 
         StagingPaths.SourcePrefix(batch).Should().Be(InMemorySourceFiles.Location);
         none.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task FileAdapters_CountTheFilesTheirExtensionLeavesOut_WithoutANameOfOne()
+    {
+        var files = new InMemorySourceFiles()
+            .Add("a.csv", "a\n1\n").Add("a.json", "[]").Add("a.xlsx", Workbooks.One([Xl.Text("a")]))
+            .Add($"{Marker}.xls", "no").Add($"{Marker}/old.docx", "no");
+        var logs = new TestLogs();
+
+        await new CsvSourceAdapter(files, logs.For<CsvSourceAdapter>()).RowsAsync("a");
+        await new JsonSourceAdapter(files, logs.For<JsonSourceAdapter>()).RowsAsync("a");
+        await new ExcelSourceAdapter(files, logs.For<ExcelSourceAdapter>()).RowsAsync("Sheet1");
+
+        logs.Lines.Should().HaveCount(3).And.OnlyContain(line => line.EndsWith("SkippedFiles=4") && !line.Contains(Marker));
     }
 
     [Fact]
@@ -92,7 +107,7 @@ public class SourceAdapterModuleTests
         };
         foreach (var (adapter, location) in readings)
         {
-            var source = new SourceReference(location, new Dictionary<string, string>());
+            var source = new SourceReference(location, new Dictionary<string, string>(), "sample");
             foreach (var set in (await adapter.ReadSchemaAsync(source, CancellationToken.None)).Sets)
             {
                 // The canonical folder lies below the location the others read.
@@ -112,7 +127,7 @@ public class SourceAdapterModuleTests
         {
             () => readings[0].Adapter.SetsAsync(("encoding", Marker)),
             () => readings[0].Adapter.SetsAsync(("delimiter", Marker)),
-            () => readings[3].Adapter.ReadSchemaAsync(new SourceReference(readings[3].Location, new Dictionary<string, string>()), CancellationToken.None),
+            () => readings[3].Adapter.ReadSchemaAsync(new SourceReference(readings[3].Location, new Dictionary<string, string>(), "sample"), CancellationToken.None),
         })
         {
             said.Add((await act.Should().ThrowAsync<SourceReadException>()).Which.ToString());

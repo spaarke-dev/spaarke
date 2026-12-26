@@ -15,6 +15,32 @@ internal static partial class SourceText
     // Beyond this a number is out of decimal's range whatever its digits, and is not written out.
     private const long MaxPoint = 40;
 
+    /// <summary>What a decoder writes for bytes that are no text in its encoding.</summary>
+    private const char NotDecoded = '\uFFFD';
+
+    /// <summary>
+    /// Whether every character of a source's text is one. Half of a surrogate pair is none, and U+FFFD stands where one was lost: taken as a
+    /// value, either would change a source key unseen.
+    /// </summary>
+    public static bool IsText(string text) => !text.Contains(NotDecoded) && !HasLoneSurrogate(text);
+
+    /// <summary>Whether the text holds half of a surrogate pair, which UTF-8 cannot write: a writer puts U+FFFD in its place.</summary>
+    public static bool HasLoneSurrogate(string text)
+    {
+        var rest = text.AsSpan();
+        while (rest.IndexOfAnyInRange('\uD800', '\uDFFF') is var at and >= 0)
+        {
+            if (at + 1 == rest.Length || !char.IsSurrogatePair(rest[at], rest[at + 1]))
+            {
+                return true;
+            }
+
+            rest = rest[(at + 2)..];
+        }
+
+        return false;
+    }
+
     public static string Boolean(bool value) => value ? "true" : "false";
 
     /// <summary>

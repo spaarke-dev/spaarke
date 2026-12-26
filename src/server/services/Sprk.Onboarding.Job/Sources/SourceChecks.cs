@@ -6,6 +6,9 @@ namespace Sprk.Onboarding.Job.Sources;
 /// <summary>One file that is, or holds, source sets: its name below the location, which every message states.</summary>
 internal sealed record SourcePart(string Set, SourceFile File, string FileName);
 
+/// <summary>What an adapter reads of a location, and how many files it leaves alone because of their extension.</summary>
+internal sealed record SourceParts(IReadOnlyList<SourcePart> Parts, int Skipped);
+
 /// <summary>What the file adapters share: the options, the files and their set names, the header rule and a row that failed.</summary>
 internal static class SourceChecks
 {
@@ -25,12 +28,13 @@ internal static class SourceChecks
         : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{name}' must be true or false.");
 
     /// <summary>The files under the location with one of the extensions, each named after its set: the file without folder and extension.</summary>
-    public static async Task<IReadOnlyList<SourcePart>> FilesAsync(ISourceFiles files, string location, string[] extensions, CancellationToken ct)
+    public static async Task<SourceParts> FilesAsync(ISourceFiles files, string location, string[] extensions, CancellationToken ct)
     {
         var listed = await files.ListAsync(location, ct).ConfigureAwait(false);
-        return [.. listed
+        SourcePart[] parts = [.. listed
             .Where(file => extensions.Contains(Path.GetExtension(file.Name), StringComparer.OrdinalIgnoreCase))
             .Select(file => new SourcePart(Path.GetFileNameWithoutExtension(file.Name), file, FileName(location, file)))];
+        return new SourceParts(parts, listed.Count - parts.Length);
     }
 
     public static string FileName(string location, SourceFile file) =>
@@ -50,9 +54,11 @@ internal static class SourceChecks
 
     public static SourcePart Find(IReadOnlyList<SourcePart> parts, string sourceSet) =>
         parts.FirstOrDefault(part => string.Equals(part.Set, sourceSet, StringComparison.Ordinal))
-        ?? throw new SourceReadException(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.");
+        ?? throw UnknownSet(sourceSet);
 
-    /// <summary>Refuses a header with an empty or a repeated name, compared without case. Nothing is repaired.</summary>
+    public static SourceReadException UnknownSet(string sourceSet) => new(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.");
+
+    /// <summary>Refuses a header with a name that is empty, no text or repeated, compared without case. Nothing is repaired.</summary>
     public static void Header(IReadOnlyList<string> columns, string where)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -61,6 +67,11 @@ internal static class SourceChecks
             if (string.IsNullOrWhiteSpace(columns[i]))
             {
                 throw new SourceReadException(SourceErrorCodes.HeaderEmpty, $"Column {i + 1} of {where} has no name.");
+            }
+
+            if (!SourceText.IsText(columns[i]))
+            {
+                throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The name of column {i + 1} of {where} holds a character that is no text.");
             }
 
             if (!seen.Add(columns[i]))

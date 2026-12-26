@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
@@ -17,9 +18,12 @@ internal sealed record ExcelRow(long Number, SortedDictionary<int, ExcelCell> Ce
 /// One <c>.xlsx</c> file, read from a copy in a temporary file, which is deleted when this is disposed. Sheets are read row by row
 /// (SAX); the shared strings are held in memory.
 /// </summary>
-internal sealed class ExcelWorkbook : IDisposable
+internal sealed partial class ExcelWorkbook : IDisposable
 {
     private const int MaxColumn = 16_384; // XFD, the last column of a sheet
+
+    // A date cell without an offset. Anything looser would take the day or the time zone of this machine.
+    private static readonly string[] IsoDates = ["yyyy-MM-dd", "yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm:ss.FFFFFFF"];
 
     private readonly string _file;
     private readonly FileStream _copy;
@@ -66,9 +70,9 @@ internal sealed class ExcelWorkbook : IDisposable
     }
 
     /// <summary>The rows of the sheet that hold something, in sheet order.</summary>
-    public IEnumerable<ExcelRow> Rows(string sheet)
+    public IEnumerable<ExcelRow> Rows(string sheet, CancellationToken ct)
     {
-        using var rows = Read(_sheets.First(candidate => candidate.Name == sheet).Part).GetEnumerator();
+        using var rows = Read(_sheets.First(candidate => candidate.Name == sheet).Part, ct).GetEnumerator();
         while (true)
         {
             bool more;
@@ -123,9 +127,9 @@ internal sealed class ExcelWorkbook : IDisposable
         }
     }
 
-    private IEnumerable<ExcelRow> Read(WorksheetPart part)
+    private IEnumerable<ExcelRow> Read(WorksheetPart part, CancellationToken ct)
     {
-        _strings ??= SharedStrings();
+        _strings ??= SharedStrings(ct);
         _styles ??= Styles();
 
         using var reader = OpenXmlReader.Create(part);
@@ -137,6 +141,7 @@ internal sealed class ExcelWorkbook : IDisposable
                 continue;
             }
 
+            ct.ThrowIfCancellationRequested();
             var row = (Row)reader.LoadCurrentElement()!;
             number = row.RowIndex?.Value ?? number + 1;
             var cells = new SortedDictionary<int, ExcelCell>();
@@ -207,7 +212,7 @@ internal sealed class ExcelWorkbook : IDisposable
         var showsTime = style < _styles!.Length ? _styles[style] : null;
         if (type == CellValues.Date)
         {
-            return DateTime.TryParse(written, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var stated)
+            return DateTime.TryParseExact(written, IsoDates, CultureInfo.InvariantCulture, DateTimeStyles.None, out var stated)
                 ? new ExcelCell(SourceText.Date(stated, showsTime ?? false))
                 : new ExcelCell(null, SourceErrorCodes.CellDateInvalid);
         }
@@ -234,9 +239,11 @@ internal sealed class ExcelWorkbook : IDisposable
             : new ExcelCell(null, SourceErrorCodes.NumberTooLong);
     }
 
-    // A control character stands in the file as _x000D_ and the like.
-    private static ExcelCell Text(string? text) =>
-        string.IsNullOrEmpty(text) ? default : new ExcelCell(XmlConvert.DecodeName(text));
+    // A control character stands in the file as _x000D_ and the like: four hex digits. XmlConvert.DecodeName also takes eight, which Excel does not write.
+    private static ExcelCell Text(string? written) =>
+        string.IsNullOrEmpty(written) ? default
+        : Escape().Replace(written, escape => ((char)Convert.ToInt32(escape.Groups["code"].Value, 16)).ToString()) is var text && SourceText.IsText(text) ? new ExcelCell(text)
+        : new ExcelCell(null, SourceErrorCodes.EncodingInvalid);
 
     /// <summary>The text of a string item: its text and its runs, without the phonetic guide.</summary>
     private static string Plain(RstType item)
@@ -250,7 +257,7 @@ internal sealed class ExcelWorkbook : IDisposable
         return text.ToString();
     }
 
-    private List<string> SharedStrings()
+    private List<string> SharedStrings(CancellationToken ct)
     {
         var strings = new List<string>();
         if (_document!.WorkbookPart!.SharedStringTablePart is not { } part)
@@ -261,6 +268,7 @@ internal sealed class ExcelWorkbook : IDisposable
         using var reader = OpenXmlReader.Create(part);
         while (reader.Read())
         {
+            ct.ThrowIfCancellationRequested();
             if (reader.ElementType == typeof(SharedStringItem) && reader.IsStartElement)
             {
                 strings.Add(Plain((SharedStringItem)reader.LoadCurrentElement()!));
@@ -309,6 +317,9 @@ internal sealed class ExcelWorkbook : IDisposable
     // The parser's own message may hold text of the file, so it is not passed on.
     private SourceReadException Invalid() =>
         new(SourceErrorCodes.WorkbookInvalid, $"The file '{_file}' is not a readable .xlsx workbook.");
+
+    [GeneratedRegex("_x(?<code>[0-9A-Fa-f]{4})_", RegexOptions.CultureInvariant)]
+    private static partial Regex Escape();
 
     private static bool IsUnreadable(Exception ex) =>
         ex is OpenXmlPackageException or XmlException or InvalidDataException or FileFormatException or IOException or ArgumentException

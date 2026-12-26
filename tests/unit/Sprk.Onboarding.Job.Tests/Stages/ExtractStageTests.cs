@@ -1,6 +1,9 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Sources.Canonical;
 using Sprk.Onboarding.Job.Staging;
 using Xunit;
 
@@ -286,6 +289,28 @@ public class ExtractStageTests
     }
 
     [Theory]
+    [InlineData("legacy-ipms", true)]
+    [InlineData("another-ipms", false)]
+    public async Task Extract_OfACanonicalExport_NeedsItsManifestToNameTheBatchsSourceSystem(string system, bool taken)
+    {
+        using var fixture = new StageFixture();
+        await fixture.SaveMappingAsync("canonical");
+        var table = new TableDescriptorRegistry(TableDescriptorFile.Embedded(), RecordInvariants.Entries).All[0];
+        fixture.Files
+            .Add("t.csv", string.Join(',', CanonicalFormatGenerator.Columns(table)) + "\n")
+            .Add("manifest.json", $"{{\"formatVersion\":1,\"sourceSystem\":\"{system}\",\"tables\":[{{\"table\":\"{table.Table}\",\"file\":\"t.csv\",\"rows\":0}}]}}");
+
+        if (taken)
+        {
+            (await fixture.JobAsync("extract", fixture.Queue("extract"))).Should().Be(JobExitCodes.Success);
+            return;
+        }
+
+        await RefusesAsync(fixture, "ONBOARDING_SOURCE_UNREADABLE");
+        fixture.Logs.Lines.Should().Contain(line => line.Contains("SourceCode=source-system-differs"));
+    }
+
+    [Theory]
     [InlineData("$row")]
     [InlineData("$ROW")]
     public async Task Extract_OfASourceWithTheReservedColumn_IsRefused(string column)
@@ -316,6 +341,44 @@ public class ExtractStageTests
         fixture.Run(run).Should().Be((Failed, Changed));
         fixture.Status.Should().Be(ImportBatchStatus.Approved);
         fixture.Staging.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("csv", "CASES.csv", "CASE_ID,NEW_TITLE\n1,Zebra-Title\n")]
+    [InlineData("csv", "CASES.csv", "CASE_ID\n1\n")]
+    [InlineData("csv", "CASES.csv", "CASE_ID,TITLE,ADDED\n1,Zebra-Title,x\n")]
+    [InlineData("json", "CASES.json", "[{\"CASE_ID\":1,\"NEW_TITLE\":\"Zebra-Title\"}]")]
+    public async Task Extract_WhenTheSourcesColumnsChangedAfterTheyWereRead_IsRefused_AndWritesNoSummary(string format, string file, string changed)
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        await fixture.SaveMappingAsync(format);
+        fixture.Files.Add("CASES.json", "[{\"CASE_ID\":1,\"TITLE\":\"Zebra-Title\"}]");
+        var run = fixture.Queue("extract");
+        fixture.Staging.OnList = () =>
+        {
+            fixture.Files.Add(file, changed);
+            return Task.CompletedTask;
+        };
+
+        (await fixture.JobAsync("extract", run)).Should().Be(JobExitCodes.Failure);
+
+        fixture.Run(run).Should().Be((Failed, "ONBOARDING_SOURCE_CHANGED"));
+        (await fixture.SummaryAsync()).Should().BeNull();
+        fixture.Logs.Lines.Should().NotContain(line => line.Contains("NEW_TITLE") || line.Contains("ADDED"));
+        NoSourceTextIsLogged(fixture);
+    }
+
+    [Fact]
+    public async Task Extract_OfJsonObjectsThatLackMembers_StagesTheMissingOnesAsEmpty()
+    {
+        using var fixture = new StageFixture();
+        await fixture.SaveMappingAsync("json");
+        fixture.Files.Add("CASES.json", "[{\"CASE_ID\":1},{\"TITLE\":\"Yak-Title\",\"CASE_ID\":2},{}]");
+
+        (await fixture.JobAsync("extract", fixture.Queue("extract"))).Should().Be(JobExitCodes.Success);
+
+        (await fixture.RowsAsync())["set_001"].Select(row => (row.Values["CASE_ID"], row.Values["TITLE"]))
+            .Should().Equal(("1", null), ("2", "Yak-Title"), (null, null));
     }
 
     public static TheoryData<string, object> ChangesDuringTheRows() => new()

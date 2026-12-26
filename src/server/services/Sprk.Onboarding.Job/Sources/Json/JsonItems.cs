@@ -83,7 +83,7 @@ internal static class JsonItems
             {
                 if (buffer.Length >= MaxValueBytes)
                 {
-                    yield return new JsonItem(default, "", SourceErrorCodes.RecordTooLong, FormattableString.Invariant(
+                    yield return new JsonItem(default, "", SourceErrorCodes.JsonRestUnread, FormattableString.Invariant(
                         $"Item {number + 1} of the array is longer than {MaxValueBytes} bytes; nothing from it on was read."));
                     yield break;
                 }

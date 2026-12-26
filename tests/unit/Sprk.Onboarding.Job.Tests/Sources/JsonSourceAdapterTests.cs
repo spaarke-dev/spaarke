@@ -108,7 +108,8 @@ public class JsonSourceAdapterTests
 
         var rows = await Adapter.RowsAsync("array");
 
-        rows.Select(r => r.Error?.Code).Should().Equal(null, SourceErrorCodes.RecordTooLong);
+        rows.Select(r => r.Error?.Code).Should().Equal(null, SourceErrorCodes.JsonRestUnread);
+        rows[1].Error!.Reason.Should().StartWith("Item 2 of the array is longer than").And.EndWith("nothing from it on was read.");
     }
 
     [Fact]
@@ -121,6 +122,37 @@ public class JsonSourceAdapterTests
         {
             (await Adapter.RowsAsync(set)).Should().ContainSingle().Which.Error!.Code.Should().Be(SourceErrorCodes.EncodingInvalid);
         }
+    }
+
+    [Theory]
+    [InlineData("\\ud83d")] // half of a pair
+    [InlineData("\\ufffd")]
+    public async Task StreamRows_EscapeThatIsNoText_FailsTheRow(string escape)
+    {
+        var bad = $"{{\"a\":\"x{escape}\"}}";
+        _files.Add("array.json", $"[{bad},{{\"a\":\"\\ud83d\\ude00\"}}]");
+
+        var rows = await Adapter.RowsAsync("array");
+
+        rows.Select(r => r.Error?.Code).Should().Equal(SourceErrorCodes.EncodingInvalid, null);
+        rows[1].Values["a"].Should().Be("\U0001F600");
+    }
+
+    [Theory]
+    [InlineData("{\"name\":1}\n{\"other\":1}\n{\"Name\":2}\n")]
+    [InlineData("{\"name\":1,\"Name\":2}\n")]
+    public async Task Read_MembersThatDifferInCaseOnly_FailBeforeAnyRow_AsAHeaderDoes(string text)
+    {
+        _files.Add("lines.jsonl", text);
+
+        var schema = async () => await Adapter.SetsAsync();
+        var rows = async () => await Adapter.RowsAsync("lines");
+
+        var error = (await schema.Should().ThrowAsync<SourceReadException>()).Which;
+        error.Code.Should().Be(SourceErrorCodes.HeaderRepeated);
+        error.Message.Should().Contain("'Name'").And.Contain("lines.jsonl");
+        (await rows.Should().ThrowAsync<SourceReadException>()).Which.Code.Should().Be(SourceErrorCodes.HeaderRepeated);
+        _files.OpenStreams.Should().Be(0);
     }
 
     [Fact]

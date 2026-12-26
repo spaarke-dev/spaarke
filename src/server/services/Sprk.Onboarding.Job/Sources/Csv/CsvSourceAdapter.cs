@@ -11,7 +11,7 @@ namespace Sprk.Onboarding.Job.Sources.Csv;
 /// <remarks>
 /// Options: <c>delimiter</c> (one character, or <c>tab</c>; default comma), <c>encoding</c> (a .NET name; default <c>utf-8</c>; a byte
 /// order mark wins), <c>header</c> (<c>true</c> or <c>false</c>; without one the columns are <c>column1</c>, <c>column2</c>, ...). A value
-/// is the field as the file writes it; an empty field is null.
+/// is the field as the file writes it; an empty field is null. A row with bytes that are no text in the encoding is an error.
 /// </remarks>
 internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdapter> logger) : ISourceAdapter
 {
@@ -26,8 +26,8 @@ internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdap
     {
         var settings = Settings(source);
         var parts = await PartsAsync(source, ct).ConfigureAwait(false);
-        var sets = new List<SourceSet>(parts.Count);
-        foreach (var part in parts)
+        var sets = new List<SourceSet>(parts.Parts.Count);
+        foreach (var part in parts.Parts)
         {
             await using var table = await CsvTable.OpenAsync(files, part.File, part.FileName, settings, ct).ConfigureAwait(false);
             var columns = settings.Header ? table.Columns : await table.ColumnsOfFirstRowAsync(ct).ConfigureAwait(false);
@@ -41,7 +41,8 @@ internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdap
         SourceReference source, string sourceSet, [EnumeratorCancellation] CancellationToken ct)
     {
         var settings = Settings(source);
-        var part = SourceChecks.Find(await PartsAsync(source, ct).ConfigureAwait(false), sourceSet);
+        var parts = await PartsAsync(source, ct).ConfigureAwait(false);
+        var part = SourceChecks.Find(parts.Parts, sourceSet);
         await using var table = await CsvTable.OpenAsync(files, part.File, part.FileName, settings, ct).ConfigureAwait(false);
         long rows = 0, errors = 0;
         try
@@ -55,14 +56,15 @@ internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdap
         }
         finally
         {
-            logger.LogInformation("Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors}", Name, rows, errors);
+            logger.LogInformation(
+                "Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors} SkippedFiles={SkippedFiles}", Name, rows, errors, parts.Skipped);
         }
     }
 
-    private async Task<IReadOnlyList<SourcePart>> PartsAsync(SourceReference source, CancellationToken ct)
+    private async Task<SourceParts> PartsAsync(SourceReference source, CancellationToken ct)
     {
         var parts = await SourceChecks.FilesAsync(files, source.Location, Extensions, ct).ConfigureAwait(false);
-        SourceChecks.UniqueSets(parts);
+        SourceChecks.UniqueSets(parts.Parts);
         return parts;
     }
 
@@ -83,7 +85,8 @@ internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdap
         {
             try
             {
-                encoding = Encoding.GetEncoding(name);
+                // The fallback is the job's own: a code page's writes a character that text can hold, a question mark or U+30FB.
+                encoding = Encoding.GetEncoding(name, EncoderFallback.ExceptionFallback, new DecoderReplacementFallback("\uFFFD"));
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
             {

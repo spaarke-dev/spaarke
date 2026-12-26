@@ -35,6 +35,9 @@ public static class StageCodes
     /// <summary>The source holds no source set.</summary>
     public const string SourceEmpty = "ONBOARDING_SOURCE_EMPTY";
 
+    /// <summary>A row had other columns than the schema read before the batch's move: the source changed in between.</summary>
+    public const string SourceChanged = "ONBOARDING_SOURCE_CHANGED";
+
     /// <summary>A source column has the name staging keeps for the row number.</summary>
     public const string SourceColumnReserved = "ONBOARDING_SOURCE_COLUMN_RESERVED";
 

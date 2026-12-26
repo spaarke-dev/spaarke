@@ -12,6 +12,8 @@ The contract is `tasks/031-source-adapters-canonical-format.poml`. This note set
 
 - The customer's files lie in the staging container under `{batchId}/source/`. `StagingPaths` gets `SourcePrefix(batchId)`; the stage passes
   that prefix as `SourceReference.Location`, so an adapter knows no batch id.
+- The storage client writes each request's address into its span. `SourceFileRedaction`, the job's first span processor, replaces every text
+  of a span that holds a path under `{batchId}/source/`, and keeps the batch id.
 - Adapters open files through one new seam, `Sources/ISourceFiles.cs`: list the files under a prefix (name and length, ordinal order), and
   open one for reading. `BlobSourceFiles` implements it over the container client `StagingModule` already builds, with the managed
   identity. Tests use an in-memory double. (A seam with two implementations: ADR-010 allows it.)
@@ -33,6 +35,10 @@ Every value is text or null, whatever the format, because source keys are made f
 | Excel serial date, format shows a date only | `yyyy-MM-dd`; a time that is there all the same is kept, as below |
 | Excel serial date, format shows a time | `yyyy-MM-ddTHH:mm:ss`, also at midnight; a fraction of a second only when it is not zero |
 
+A text with a character that is none (half of a surrogate pair, or U+FFFD where one was lost) is a row error, `encoding-invalid`; in a header
+it refuses the source, `header-unreadable`. A date cell that states an offset, a `Z` or a time alone is a row error: reading it would take the
+time zone or the day of the machine.
+
 A formula saved without its result is a row error, never an empty cell. A time alone (day 0 of the 1900 system) is `HH:mm:ss`; day 0 without a
 time is a row error. In the 1904 system day 0 is a real date, so a time alone reads as 1904-01-01 with that time.
 
@@ -50,9 +56,15 @@ The formatting is one internal class, `Sources/SourceText.cs`, that the SQL adap
 - CSV: a malformed record (text after a closing quote, a quote never closed, a record over the length limit) is one error; reading goes on at
   the line after the one the record STARTED on. That needs only a buffer of the limit's size (1 MB of text), so memory stays bounded.
   A well-formed record with the wrong number of columns is an error; reading goes on after it. A blank line is no row.
-- A header with an empty or a repeated name (compared without case) stops `ReadSchemaAsync`; it is not repaired.
+- CSV: a byte that is no text in the encoding fails its row. The decoder writes U+FFFD for most of them. For some a code page gives a control
+  (U+0080 to U+009F) or a private-use character instead, and turns it back into the same byte, so a round trip shows nothing: in a file that
+  is not Unicode those characters fail the row too. A second code for one character (shift_jis has some) also fails it.
+- A header with an empty or a repeated name (compared without case) stops `ReadSchemaAsync`; it is not repaired. The members of a JSON set
+  follow the same rule.
 - JSON: a nested object or array is a row error that names the member. In JSON Lines a bad line is a row error and the next line is read. In
   an array nothing after a syntax error can be read: the rows before it stand, then one error row says the rest was not read.
+- Every row has a value or null for each column of its set, and no other column. The extract ends as `ONBOARDING_SOURCE_CHANGED` when a row
+  has other columns than the schema it read before.
 - The columns of a JSON set are the union of its members, in order of first appearance: `ReadSchemaAsync` streams the file once for them.
 
 ## Options
@@ -66,7 +78,8 @@ option. `csv`: `delimiter` (one character, or `tab`; default comma), `encoding` 
 - Files: `manifest.json` and one UTF-8 CSV per table, comma, with a header, read through the CSV reader.
 - Columns per table: `sprk_sourceid` first, then the descriptor's columns, then its parent lookups. A parent lookup holds the parent's source
   id; a lookup to a reference table holds the text a code list translates. The document says so per column.
-- The manifest names the format's version, the source system and per table the file and its row count. `CanonicalFormatSourceAdapter` refuses
+- The manifest names the format's version, the source system (it must be the batch's `sprk_sourcesystem`, `source-system-differs`) and
+  per table the file and its row count. `CanonicalFormatSourceAdapter` refuses
   a table without a descriptor, a missing file, and columns that differ from the format; a row count that differs is an error row at the end.
 - `CanonicalFormatGenerator` is pure: registry in, document and schema out, with `\n` line ends, ordinal order. The drift test compares after
   turning `\r\n` into `\n` (Git may check the files out either way) and names the table that differs. A developer regenerates by running one

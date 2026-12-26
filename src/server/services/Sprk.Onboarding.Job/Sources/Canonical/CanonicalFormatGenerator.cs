@@ -55,7 +55,7 @@ internal static class CanonicalFormatGenerator
         Line("| Member | Holds |");
         Line("|---|---|");
         Line(FormattableString.Invariant($"| `formatVersion` | {FormatVersion} |"));
-        Line("| `sourceSystem` | The code of your source system: lower-case letters, digits and hyphens, 50 characters at most. |");
+        Line("| `sourceSystem` | The code of your source system: lower-case letters, digits and hyphens, 50 characters at most. It must be the source system of the import batch, or nothing is read. |");
         Line("| `tables` | One entry per file: `table`, `file` (the file's name) and `rows` (the number of rows, the header not counted). |");
 
         foreach (var table in tables.All)
