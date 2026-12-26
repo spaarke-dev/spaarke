@@ -126,6 +126,15 @@ async function dismissFailure() {
 }
 
 /**
+ * After a failed send the user closes the dialog and is back at the draft, as they left it. Read the draft only then: while the dialog is open its
+ * modal trap marks the composer aria-hidden, a moment AFTER the dialog appears, so a role query behind the open dialog passes or fails by timing (#1906).
+ */
+async function expectDraftKept() {
+  await dismissFailure();
+  expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue('Hearing date');
+}
+
+/**
  * The picker dialog and its rows. `hidden: true`: tabster's modal trap marks a dialog's surroundings aria-hidden, and in jsdom (where an exit
  * animation never finishes) a trap left by an earlier dialog or test can mark a new dialog hidden too, which empties accessible names.
  * Names are therefore read from the text, never from the accessibility tree.
@@ -331,7 +340,7 @@ describe('the compose widget: Send', () => {
     expect(dialog.textContent).toContain('Email may have been sent');
     expect(dialog.textContent).toContain('Sent Items');
     expect(screen.queryByText(SENT_TITLE)).toBeNull();
-    expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('Hearing date');
+    await expectDraftKept();
   });
 
   it('shows a refusal with its support reference and keeps the draft (a refusal is not a send)', async () => {
@@ -354,7 +363,7 @@ describe('the compose widget: Send', () => {
     expect(dialog.textContent).toContain('corr-123');
     expect(screen.queryByText(SENT_TITLE)).toBeNull();
     expect(sendCalls(calls)).toHaveLength(1);
-    expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('Hearing date');
+    await expectDraftKept();
   });
 
   it('adds a document chosen in the picker to the send', async () => {
