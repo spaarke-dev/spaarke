@@ -1300,6 +1300,9 @@ public class FieldMappingFromFilingParentTests
             { "another batch created the row", r => r with { CreatedByBatchId = Guid.NewGuid() }, Same },
             { "a person's write, not a batch's", Same, c => new InvariantWriteContext(new InvariantPrincipal.SystemPrincipal("job"), c.CorrelationId)
                 { LoadingIdentityId = c.LoadingIdentityId, BatchReleased = c.BatchReleased } },
+            { "an engine run's write, not a migration batch's", Same, c => new InvariantWriteContext(
+                new InvariantPrincipal.EngineRun("engine", Spaarke.Dataverse.Invariants.EngineRunKind.Recalculation, Batch, Batch, null, null, null, null),
+                c.CorrelationId) { LoadingIdentityId = c.LoadingIdentityId, BatchReleased = c.BatchReleased } },
             { "whether the batch is released is not stated", Same, c => c with { BatchReleased = null } },
             { "the batch is released", Same, c => c with { BatchReleased = true } },
             { "the update states no version", r => r with { ConditionalRowVersion = null }, Same },
