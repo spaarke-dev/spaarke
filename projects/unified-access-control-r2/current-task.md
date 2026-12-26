@@ -19,7 +19,7 @@ The Release coordinator holds it. Before: the look clean, the IP step verified. 
 
 ## Awaited
 1. **Onboarding** (local_88c89de6): PR 4695 head 9874758ef1 (merge 4fa9cce9b9): my read clean but a comment and the format check; Opus pass running; then their fix commit, complete run, AGREE at the exact head. The bulk load refuses IP tables until a rule exists. Then live steps on DEV (merged SHA, dry-run list, members: owner's go here). Later 042 (second pass, with 047's role), 031, 034, 037, 062, 063.
-2. **IP** (local_81160a7a): pass 2b on the joined head; PR 4711 agreed 33c176ba79; 405ah agreed (`405ah-uac-r2-answer-2-2026-12-26.md`, shared notes), L1 to L3 confirmed, D, C1, C2 may start; the slice routine close + reopening comes to me before the chain; contract change for lapse slice A before code.
+2. **IP** (local_81160a7a): pass 2b on the joined head; PR 4711 agreed 33c176ba79; 405ah agreed (`405ah-uac-r2-answer-2-` and `-3-2026-12-26.md`, shared notes), L1 to L3 confirmed, D, C1, C2 may start; the slice routine close + reopening comes to me before the chain; contract change for lapse slice A before code.
 3. **Rules** (local_4d54f7e0): 405aj; solution source for the five 405h slice 6 columns, then its live step (owner's go, `-WhatIf` list); 405ad (two passes); 405d slice 4 joined; 405ah slices; lapse slices A to H.
 4. **Rules 408b** (local_864c1c8b): 501 diff; 500b code (design agreed, two passes; payload column secured first, owner's go); 408b-2: new count of Action types without the save button goes to the owner through rules.
 5. **Rules 414** (local_40bb426b): PR 4707 agreed 57c41cdb5c; 511; 414c to f (two passes for c, e, f).
