@@ -178,7 +178,7 @@ public sealed class ExchangePolicySidecarClientContractTests
     [Fact]
     public async Task Apply_Timeout_IsFailure_WithoutRetry()
     {
-        var handler = new CapturingHandler { ResponseFactory = _ => OkJson(WireApply("Success", 1)), DelayBeforeResponse = TimeSpan.FromSeconds(5) };
+        var handler = new CapturingHandler { ResponseFactory = _ => OkJson(WireApply("Success", 1)), DelayBeforeResponse = TimeSpan.FromMinutes(1) };
 
         var result = await NewClient(handler, configureHttpClient: c => c.Timeout = TimeSpan.FromMilliseconds(100))
             .ApplyAsync(BuildRequest(), CancellationToken.None);

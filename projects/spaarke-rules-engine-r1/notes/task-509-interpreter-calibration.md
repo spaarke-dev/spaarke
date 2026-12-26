@@ -35,20 +35,34 @@
 - **Printed numbers.** Done (2026-12-26): a number counts as printed only as a whole. A match that goes on in more digits, directly or after `,` `.` `/` or `-`, is a piece of a longer number. A longer number printed with spaces between its groups is not recognised as one number.
 - **Errors at high.** A confident answer that the interpreter refuses because its code was not offered counts as an error in the gate (Codex review).
 
-## Recount after the asset-number change (2026-12-26)
+## Recounts (2026-12-26)
 
-Same 88 notices of offered types, right answers that quote the shortest label text:
+Same 88 notices of offered types, right answers that quote the shortest label text; wrong at high is 0 throughout:
 
-| | Before | After |
-|---|---|---|
-| Pass every check | 44 | 54 |
-| Red, a quote in several parts | 44 | 34 |
+| | At first | Asset number may repeat | Title may repeat in subject and attachment |
+|---|---|---|---|
+| Pass every check | 44 | 54 | 66 |
+| Red, a quote in several parts | 44 | 34 | 22 |
 
-All 34 are the Action type passage: 29 quote the notice's title, 5 its document code. It is in the email subject and again in the body (22) or in an attachment (12). The base date never repeats. No check was relaxed for these; whether a repeat in the subject and the body or attachment of one message may count is for uac-r2. The model may also quote a longer passage than the label does, so a live run can give another number.
+- **Subject and attachment** (uac-r2, 2026-12-26). A passage in the email subject and in exactly one attachment passes when the base date is quoted from that same attachment. The stored place is the attachment's. The band has no value above yellow.
+- **The 22 that stay red** have the title (17) or document code (5) in the subject and in the email's own body. A reply can quote an older message there. Deferred: #4706.
+- The model may quote a longer passage than the label does, so a live run can give another number.
+
+## Options for a larger corpus (no work started)
+
+Needed for U-11: at least 299 right notices at or above 0.999 with no error, at least 30 for each type, and no non-notice above it. Today the 11 offered types have 8 each (88). 30 each is 330, so at least 242 more; plan about 40 each (440), because some right answers score below 0.999.
+
+| | Source | For | Against |
+|---|---|---|---|
+| A | More synthetic notices, newly written | No personal or client data; can start at once; may be in the public repository | We test on our own wording. Variants of one template are not independent, so 299 of them prove less than the number says. Needs new wording and layouts, not filled-in copies |
+| B | Real office notices from the public USPTO files (ODP, TSDR) | Real wording and layout; many of each type | Holds real names, so it stays outside the public repository, and the runner needs a second source (today it refuses anything not marked synthetic). Needs the USPTO keys (task 704) and labelling. Documents only, no emails |
+| C | Redacted notices from a customer mailbox | Real emails, replies and attachments | Customer data: the notes of task 013 rule it out. Only on the owner's decision |
+| D | Count while in use: every item red, a person decides, and the decision is compared with the score | The real mix; the only route to the 598 per type for auto-accept; ids, codes and scores only | Needs the pipeline live (511, 710) and months of volume; rare types stay below 30 |
+
+**Recommendation:** B for the documents and A for the emails around them and the non-notices, to reach a provisional R1 gate; D from the first day of use, to confirm or withdraw it. Keep the results of A and B apart in the report, so that A cannot hide a weakness in B. The owner decides on B's storage place and on C.
 
 ## What is missing before the task can close
 
 - A live run of the 184 items on the shipped Action (owner's go). It measures the Action; it cannot calibrate it, because the corpus is too small.
-- A corpus that meets U-11: 299 or more notices, 30 per type.
-- Decision on the 34 notices whose title or document code repeats in one message (recount above).
+- A corpus that meets U-11: 299 or more notices, 30 per type (options above; the owner chooses).
 - The BFF reading its thresholds from the content file (finding 4). There is nothing to read until a type is calibrated.
