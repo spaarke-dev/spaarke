@@ -633,7 +633,7 @@ public class ConnectorPollerTests
     }
 
     [Fact]
-    public async Task After_a_check_that_failed_the_run_goes_on_with_the_next_group_and_keeps_the_resume_point_of_the_last_right_asked()
+    public async Task After_a_check_that_failed_the_run_goes_on_with_the_next_group()
     {
         var world = new PollerWorld(rights: 110) { MaxRequestsPerRun = 60 };
         world.OnRecheck = next => world.Rechecks.Count == 1 ? new WatchedRights([], next.Count, true) : new WatchedRights(next, 0, false);
@@ -643,6 +643,29 @@ public class ConnectorPollerTests
         world.Fetched.Should().Equal(Enumerable.Range(51, 60).Select(R));
         summary.LeftOut.Should().Be(50);
         summary.StopCode.Should().Be(ConnectorPoller.SecureCheckFailedCode);
+    }
+
+    [Fact]
+    public async Task A_check_that_failed_does_not_move_the_resume_point_so_the_next_run_begins_there()
+    {
+        var world = new PollerWorld(rights: 60);
+        world.OnRecheck = next =>
+        {
+            if (world.Rechecks.Count == 1)
+                return new WatchedRights(next, 0, false);
+            world.Time.Advance(TimeSpan.FromMinutes(31));
+            throw new TimeoutException();
+        };
+
+        var summary = await world.RunAsync();
+
+        summary.StopCode.Should().Be(ConnectorPoller.SecureCheckFailedCode);
+        (await world.RunState()).ResumeAfter.Should().Be(R(50));
+
+        world.Fetched.Clear();
+        world.OnRecheck = next => new WatchedRights(next, 0, false);
+        await world.RunAsync();
+        world.Fetched[0].Should().Be(R(51));
     }
 
     // ── Support ──────────────────────────────────────────────────────────────────────────────────────────────────
