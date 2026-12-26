@@ -20,8 +20,7 @@ public class InviteOrganizationResolverTests
     private readonly RecordingTenantCache _cache = new();
 
     private InviteOrganizationResolver Resolver(params Guid[] customers)
-        => InviteOrganizationTestKit.Resolver(_handler, _cache, customers.Length == 0 ? new[] { Customer } : customers,
-            timeout: TimeSpan.FromMilliseconds(200));
+        => InviteOrganizationTestKit.Resolver(_handler, _cache, customers.Length == 0 ? new[] { Customer } : customers);
 
     /// <summary>
     /// The domain grammar: normalised (trim, lower-case, one trailing dot, IDN to punycode), then a plain host name with at
@@ -198,9 +197,15 @@ public class InviteOrganizationResolverTests
             _ => _handler.Throw(new HttpRequestException("dns")),
         };
 
-        var decision = await Resolver().DecideAsync("p@customer.example", CallerTenant, CancellationToken.None);
+        // Only the call that hangs may time out: another fault cut short would give the same answer unnoticed.
+        var log = new BindingLogCapture<InviteOrganizationResolver>();
+        var resolver = InviteOrganizationTestKit.Resolver(_handler, _cache, new[] { Customer },
+            timeout: fault == "timeout" ? TimeSpan.FromMilliseconds(200) : null, logger: log);
+
+        var decision = await resolver.DecideAsync("p@customer.example", CallerTenant, CancellationToken.None);
 
         decision.Status.Should().Be(InviteOrganizationStatus.LookupUnavailable, fault);
+        log.Messages.Any(m => m.Contains("timed out", StringComparison.Ordinal)).Should().Be(fault == "timeout");
         decision.WorkAccountTenantId.Should().BeNull();
         _cache.Writes.Should().BeEmpty();
     }
