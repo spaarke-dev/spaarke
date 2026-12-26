@@ -49,6 +49,7 @@ Notes:
 - Between steps 1 and 4 the IP buttons and the IP Administration page answer with an error and create nothing.
 
 ## Also before a build of this branch runs in an environment
+- The code of the creating Action (`sprk_ipfilingtype_ref.sprk_creatingactioncode`): the column is there, and every filing type has its code. `Set-IpReferenceSchema.ps1` (dry run, `-Apply`, `-Verify`) for the column, then `Set-IpFilingTypeCreatingActions.ps1` (the same three modes) for the 50 codes. The provisioning seeder creates missing rows and never updates one, so an environment whose filing types were seeded before the column needs the second script; a new environment gets the codes with the seed.
 - The engine seal (rules task 405h): the seal column and the writer profile are live there first.
 - The person who last changed a right (`sprk_keychangebyid`): the column and its audit exist there first (`Set-IpRecordSchema.ps1`), and both writer identities can write it. Customers get the column with the package.
 - The closing role: stage and closed reason are secured first, then the roles.
