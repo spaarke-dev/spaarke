@@ -135,6 +135,38 @@ user reads go.
   `contact-linked`. A `contact` entry gives the key, resolved or not found, so the row binds it as any parent.
 - The 503 is the gate's and has the owner route's code (`ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`).
 
+**The home directory's binding and what the first review changed (2026-12-26; wins over "As built" and the table)**
+
+uac-r2 decided that the binding counts for "belongs to an enabled user" and for "another user has the contact", by the rules of
+`Infrastructure/ExternalAccess`. The review showed how they fit a call of 200 entries:
+- **The rules are reused, the reads are sets.** The pure functions judge the rows (`ContactBindingDecision.ReadBinding`, `DecideHomeLink`,
+  `MatchHomeContact` and their row types); the rows come from `In` reads as the service's others do. Never the key mirrors, never one call per entry.
+- **WorkforceHome:** the key is the pair of home directory and object id, never the object id alone.
+- **Every other plane** compares the object id with `azureactivedirectoryobjectid`, as before: a contact without a plane, or on the External plane, that
+  holds a user's object id stays `contact-linked` by key, and `user-contact-differs` by name when it is another's.
+- **Proof:** `SecuredColumnReadProof`, per call, for `systemuser.sprk_hometenantid`, `systemuser.sprk_homeobjectid` and `contact.sprk_externaltenantid`.
+  `ProbeHomeReadabilityAsync` is no proof and is not used. The user's pair has a read of its own.
+- **Columns missing in the environment** (told apart from "not proven"): no user has a pair; a contact on that plane is undecided, all others go on.
+  **Not proven:** every entry that needs a pair is undecided. A name needs it (a second contact may hold the user's pair); a key needs it when its
+  contact is on that plane.
+- **Outcomes:** pair and linked contact match: resolved. A second contact holds the user's pair: `user-contact-differs`. The contact's pair is another
+  user's, disabled ones included: `user-contact-shared` with the user id. By key: an enabled holder, one or several: `contact-linked`; only disabled ones:
+  as for the link; a holder whose state is not given, or a contact on the plane without a directory: undecided.
+- **Only people:** a non-interactive, support or delegated-admin user is `user-not-usable`. The people part of `InternalShareEndpoints.ClassifyEligibility`
+  (access mode 0 to 2, no application id) is shared, not copied. It is asked before anything else is told of the user; an access mode that is not given is undecided.
+- **"External access removed"** refuses nothing. A resolved answer has the member `externalAccessRemoved`: true, false, or null for "not known" (read not
+  proven). The report counts true and null on lines of their own (034).
+- **An undecided answer has a cause**, one of `read-failed`, `read-unproven`, `configuration`, `record-incomplete`. The BFF logs a count per cause. The job
+  still stops, and first writes per source user or contact entry the cause to the report's staging, as `UserMapCounts` does, so the operator knows which
+  record to repair. An unknown or missing cause reads as undecided.
+
+**Person lookups filled by a relationship** (`MappingDefinitionLoader`)
+- `matchOn` is refused, with its line, on a lookup to a table that holds people: nobody is found by name or email.
+- `parent_key` stays. 034 and 037 ask the route, by source key, about every contact such a rule puts in an access-giving column, as about `sourceKey` entries.
+
+**Tests:** the same object id with another directory; the pair by name and by key; a masked pair; missing columns; a Workforce contact is not looked up by the
+pair; a contact without a plane; the External plane; a support user; each cause in a log; the log double records the exception's text, proven by mutation.
+
 **At the load (037):** asked again while Loading. An answer that differs from the approved one stops the load. Asked once more after the contact step and before any
 table that names people, for every `sourceKey` entry, contacts created by the batch included; a hit stops the load there with its reason.
 **In the report (034):** the dedupe targets of contact rows that an entry names are asked about too.
