@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Timeline;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Admin.SettingsTestData;
 
@@ -64,6 +65,80 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         timeline.Projection!.HorizonEnd.Should().Be("2046-12-09"); // the default settings' P20Y from the as-of date
         timeline.Projection.AsOf.Should().Be("2026-12-09");
         timeline.AsOf.Should().Be("2026-12-09");
+    }
+
+    private const string PaidCode = "US.PAT.MAINT.FEE.PAID";
+
+    private static readonly Guid PaidAction = Guid.Parse("a0000000-0000-4000-8000-000000000405");
+
+    /// <summary>The completion Action the engine recorded when period 1 of the maintenance fee was paid.</summary>
+    private static JsonObject PaidPeriodOne()
+    {
+        var row = TimelineHarness.Action(RightA, PaidAction, PaidCode, "2029-12-01");
+        row["sprk_source"] = 5;
+        row["sprk_rulekey"] = "US-PAT-MAINT-FEE";
+        row["sprk_ruleversion"] = "1";
+        row["sprk_releaseid"] = RulesReleaseFiles.ReleaseId;
+        row["sprk_contenthash"] = "sha256:" + new string('a', 64);
+        row["sprk_intentkey"] = Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionKey.For(RightA, PaidCode, 1);
+        return row;
+    }
+
+    private static async Task<RightTimelineResponse> WithThePaidPeriodAsync(GrantedPatentFixtures fixtures, Action<TimelineHarness> arrange)
+    {
+        var h = await GrantedAsync(fixtures, RightA, PaidPeriodOne());
+        arrange(h);
+        return (await h.Service().GetRightAsync(RightA, true, TimelineHarness.Caller, CancellationToken.None)).Value!;
+    }
+
+    [Fact(DisplayName = "405ad: a corrected Action is still shown, with the mark; another Action has none")]
+    public async Task Timeline_ShowsTheMark()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        var h = await GrantedAsync(fixtures, RightA, TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"), PaidPeriodOne());
+        h.Mistakes.Settle(RightA, 1, "PAID", "ABANDONED");
+
+        var timeline = (await h.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        timeline.Entries.Should().HaveCount(2);
+        timeline.Entries.Single(e => e.EventId == PaidAction).Correction.Should().Be(
+            new TimelineDiagnostic("rules.timeline.action_corrected", "Corrected: the outcome of this renewal period was changed afterwards."));
+        timeline.Entries.Single(e => e.EventId == GrantAction).Correction.Should().BeNull();
+        timeline.Diagnostics.Should().BeEmpty();
+        h.User.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405ad: the projection starts nothing from a corrected Action")]
+    public async Task Projection_LeavesTheCorrectedActionOut()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+
+        var held = await WithThePaidPeriodAsync(fixtures, _ => { });
+        var corrected = await WithThePaidPeriodAsync(fixtures, h => h.Mistakes.Settle(RightA, 1, "PAID", "ABANDONED"));
+
+        held.Entries.Where(e => e.Source == TimelineSources.Projected).Should().NotBeEmpty("the paid Action starts the next period");
+        held.Entries.Single(e => e.EventId == PaidAction).Correction.Should().BeNull();
+        corrected.Entries.Should().ContainSingle().Which.EventId.Should().Be(PaidAction);
+        corrected.Diagnostics.Should().Equal(TimelineDiagnostic.CallerScopedFacts);
+    }
+
+    [Theory(DisplayName = "405ad: an Action that could not be checked starts nothing, and the response and its entry say so; only a read that faulted says try again")]
+    [InlineData(true, "It could not be checked whether this Action was corrected. Try again.")]
+    [InlineData(false, "It could not be checked whether this Action was corrected.")]
+    public async Task Projection_CannotTell_ShowsNoDatesAndSaysSo(bool faulted, string text)
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+
+        var timeline = await WithThePaidPeriodAsync(fixtures, h =>
+        {
+            if (faulted)
+                h.Mistakes.Fault = new InvalidOperationException("ip_mistake_read.query_failed");
+            else
+                h.Mistakes.Settle(RightA, 1, "PAID", null);
+        });
+
+        timeline.Entries.Should().ContainSingle().Which.Correction!.Message.Should().Be(text);
+        timeline.Diagnostics.Should().Equal(TimelineDiagnostic.CallerScopedFacts, TimelineDiagnostic.NextDatesNotChecked);
     }
 
     [Fact(DisplayName = "420: without includeProjected nothing is projected, no release or settings is read, and the right is still read as the caller")]

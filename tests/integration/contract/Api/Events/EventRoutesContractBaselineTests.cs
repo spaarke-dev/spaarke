@@ -448,7 +448,7 @@ public sealed class EventRoutesContractBaselineTests
         (await SendAsync(host, Complete(FirstEvent))).Status.Should().Be(200);
     }
 
-    [Fact(DisplayName = "405b switch off: completing a renewal Task on this route is 200 as before, and its stamps are never read")]
+    [Fact(DisplayName = "405b switch off: completing a renewal Task on this route is 200 as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]
     public async Task Complete_ARenewalTask_WhileRenewalsAreOff_Is200()
     {
         await using var host = await EventsAuthHost.StartAsync();
@@ -460,7 +460,7 @@ public sealed class EventRoutesContractBaselineTests
 
         (await SendAsync(host, Complete(FirstEvent))).Status.Should().Be(200);
 
-        host.RenewalStamps.Asked.Should().BeEmpty();
+        host.RenewalStamps.Asked.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "405b fail closed: a stamp read that faults is 503 and nothing is written")]

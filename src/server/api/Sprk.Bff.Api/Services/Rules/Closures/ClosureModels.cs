@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
 using Spaarke.Rules.Bundles;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -176,6 +177,18 @@ internal static class ClosureCodes
 
     /// <summary>Task 405b: the close was written and IP refused to record the period as paid (<c>reasonCode</c>: IP's code). No completion Action.</summary>
     internal const string RenewalRefused = "rules.closure.renewal_refused";
+
+    /// <summary>
+    /// Task 405ad (rule 11): the Task asks for the true outcome of a period that was closed by mistake, and the statement is still in force. Every outcome is
+    /// refused; nothing was written.
+    /// </summary>
+    internal const string ClosedByMistake = "rules.closure.closed_by_mistake";
+
+    /// <summary>
+    /// Task 405ad (rule 14a): the Task's renewal period is stated as closed by mistake. 409: every outcome is refused and nothing was written. 422: the
+    /// statement was found after the Task was closed; no completion Action.
+    /// </summary>
+    internal const string RenewalMistakeStated = "rules.closure.renewal_mistake_stated";
 
     /// <summary>
     /// Task 405b (uac-r2 item 6 and the ruling after it): IP has no renewal row for the Task's right and period, so a close as Completed is refused until the
@@ -467,25 +480,17 @@ internal sealed class ClosureRelease
     /// <summary>
     /// The close mode and class a CycleSchedule gives its Task <paramref name="memberKey"/>, as <c>CycleScheduleEvaluator</c> plans it:
     /// <c>period:{n}/due</c> and <c>period:{n}/grace</c> (only when grace is a tier) take <c>closeMode</c>; <c>period:{n}/instruction</c>
-    /// (only when the rule declares an instruction Task) takes <c>instructionCloseMode</c>; every Task takes the rule's <c>class</c>. Anything
-    /// else is null.
+    /// (only when the rule declares an instruction Task) takes <c>instructionCloseMode</c>; every Task takes the rule's <c>class</c>. A period with a
+    /// mark takes the same (<see cref="CycleMemberKeys.Read"/>, task 405ah). Anything else is null.
     /// </summary>
     internal static ClosureLoneRule? CycleLoneRule(ParametersCycleSchedule cycle, string memberKey)
     {
         ArgumentNullException.ThrowIfNull(cycle);
-        const string Prefix = "period:";
-        var slash = memberKey.IndexOf('/', StringComparison.Ordinal);
-        if (!memberKey.StartsWith(Prefix, StringComparison.Ordinal) || slash <= Prefix.Length
-            || !int.TryParse(memberKey.AsSpan(Prefix.Length, slash - Prefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
+        ContentCloseMode? mode = CycleMemberKeys.Read(memberKey)?.Part switch
         {
-            return null;
-        }
-
-        ContentCloseMode? mode = memberKey[(slash + 1)..] switch
-        {
-            "due" => cycle.CloseMode,
-            "grace" when cycle.Grace is { AsTier: true } => cycle.CloseMode,
-            "instruction" when cycle.InstructionTaskType is not null => cycle.InstructionCloseMode,
+            CycleMemberKeys.DuePart => cycle.CloseMode,
+            CycleMemberKeys.GracePart when cycle.Grace is { AsTier: true } => cycle.CloseMode,
+            CycleMemberKeys.InstructionPart when cycle.InstructionTaskType is not null => cycle.InstructionCloseMode,
             _ => null,
         };
         return mode is { } closeMode ? new ClosureLoneRule(closeMode, cycle.Class) : null;

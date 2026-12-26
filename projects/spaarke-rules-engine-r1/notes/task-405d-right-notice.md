@@ -1,6 +1,6 @@
 # Task 405d: one lasting Task on a right, made from code
 
-`RightNotice` (`Services/Rules/Execution/Outcomes/Events`) makes one sealed engine Task on a right and ends it. The Task comes from code, not from a rule of a release. Nobody calls it yet: each later slice adds its kind and its caller.
+`RightNotice` (`Services/Rules/Execution/Outcomes/Events`) makes one sealed engine Task on a right and ends it. The Task comes from code, not from a rule of a release. Each slice that needs one adds its kind and its caller. The first is the correction Task of task 405ad (`task-405ad-hand-close-and-correction.md`, slice 5).
 
 ## The parts
 
@@ -15,14 +15,14 @@
 
 ## Decisions
 
-- **The list of kinds is empty.** A kind needs its texts and its close rule, and those belong to the slice that makes its Tasks. The tests have three kinds of their own through an internal seam. A declared kind is never removed, because its Tasks stay in the docket.
+- **The list of kinds is closed.** A kind needs its texts and its close rule, and those belong to the slice that makes its Tasks. The tests have three kinds of their own through an internal seam. A declared kind is never removed, because its Tasks stay in the docket.
 - **Keys.** The rule key starts with `SYS.NOTICE.` and is exact per kind, at version 1 with the release in force. The member key is `notice:{kind}:{subject}`, at most 200 characters. The subject is an id or a number. No release can have either key: a release's rule key has no dot, and its member key has a colon only in `period:`.
 - **Repeats.** The Task is looked up by right and subject, whatever Action it came from. An open one is the answer; so is a closed one of the asked attempt or a later one. The second attempt has `#2` after the subject. If the first was deleted, the first key is used again. A row of the subject that is not verified stops the create.
-- **Two Actions at the same moment.** The claim keeps one Action to one Task. After its create the class reads again, and a Task that is not alone is taken back with the answer Retry (`rules.notice.made_twice`).
+- **Two Actions at the same moment.** The claim keeps one Action to one Task. After its create the class reads again, and a Task that is not alone is taken back with the answer Retry (`rules.notice.made_twice`). From the create on, the caller's own token is not used: the look and the taking back each have a token of their own, so a caller that stops waiting leaves no two Tasks (task 405ad).
 - **People.** The caller's, else the engine's normal order. Each must be one enabled person who can already read the right. When the caller names people and none of them can, the Task is unassigned and the answer says so; the normal order is not tried after that. A check that could not be made is a retry.
 - **A passed date.** The people are told once for each due date. The mark is a run row (`sprk_processingjob`) with an id made from the Task and the date, so there is no new column. A Task whose date a person moves is told once more when the new date passes. While nobody can be told there is no mark, and it is tried again after an hour.
 - **A closed notice that was opened again** is not closed a second time over its completed record (`rules.closure.closed_task_reopened`), the same as a renewal Task.
-- **The guard with the renewal switch off** reads the row only once a kind is declared, so nothing is read for it today.
+- **The guard with the renewal switch off** reads the row once a kind is declared. Since task 405ad there is one, so a completion outside the close route reads the row in both positions of the switch.
 
 ## Who looks a Task's rule or member up, and what each does with a notice
 

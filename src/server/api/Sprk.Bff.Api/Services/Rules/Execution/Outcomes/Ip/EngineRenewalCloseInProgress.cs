@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk.Query;
 using NodaTime.Text;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -161,7 +162,7 @@ internal sealed class EngineRenewalCloseInProgress(IGenericEntityService dataver
             return true;
         return row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction) is { } action
                && int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var version)
-               && new[] { "due", "grace" }.Any(part => EngineTaskRow.CreatingVersionOf(row.GetAttributeValue<string>(EngineEventColumns.IntentKey), action.Id,
-                   row.GetAttributeValue<string>(EngineEventColumns.RuleKey), version, string.Create(CultureInfo.InvariantCulture, $"period:{period}/{part}")) is not null);
+               && new[] { CycleMemberKeys.DuePart, CycleMemberKeys.GracePart }.Any(part => EngineTaskRow.CreatingVersionOf(row.GetAttributeValue<string>(EngineEventColumns.IntentKey), action.Id,
+                   row.GetAttributeValue<string>(EngineEventColumns.RuleKey), version, CycleMemberKeys.Of(period, part)) is not null);
     }
 }

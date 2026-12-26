@@ -84,6 +84,8 @@ export interface RuleTimelineEntry {
   dueDate?: string | null;
   finalDueDate?: string | null;
   completedDate?: string | null;
+  /** A renewal period's completion Action only: that its outcome was corrected afterwards, or that this could not be checked. */
+  correction?: RuleTimelineCaveat | null;
   /** `Computed` or `Estimated` (projected only). */
   dateBasis?: string | null;
   /** The projected item as the projection serialized it (projected only). */
@@ -105,7 +107,7 @@ export interface RuleTimelineProjection {
   diagnostics: unknown;
 }
 
-/** `TimelineDiagnostic`: the constant caveat of a projected timeline. */
+/** `TimelineDiagnostic`: a caveat of a projected timeline, or of one entry (`correction`). */
 export interface RuleTimelineCaveat {
   code: string;
   message: string;

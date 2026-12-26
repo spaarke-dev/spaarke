@@ -289,7 +289,6 @@ public sealed class EngineRowSealGuardTests
         [ReadLists[0]] =
         [
             Rules + "Evaluation.ActionPlanEvaluator..cctor",
-            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync",
             Rules + "Execution.EngineEventColumns.EngineRightReadColumns",
             Rules + "Execution.EngineEventRegardingLock.EveryRowIsOfRightAsync", // task 405ag: the rows made from an Action, for the way back
             Rules + "Execution.EngineRowSeal..cctor",
@@ -299,6 +298,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.Outcomes.Events.EngineTaskOrigin.TaskColumns",
             Rules + "Execution.Outcomes.Fields.AcceptHeldChangeService.ReadTargetAsync", // task 405n: whether the held date is a renewal period's
             Rules + "Interactive.InteractiveRulesService..cctor",
+            Rules + "Recalculation.RecalculationCorrections.RecordedAsync", // task 405ad: whether an Action is a renewal period's completion Action
         ],
         [ReadLists[1]] =
         [
@@ -307,6 +307,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EngineOpenBlockReader..cctor",
             Rules + "Evaluation.EvaluateActionJobHandler..cctor",
             Rules + "Evaluation.RunRecorder.IsCurrentAsync",
+            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", // task 405ah: with the row's state, so that a Task under the period's other form of key counts while it is open
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindHeldAsync", // task 405n: the period's items that are still held for a person
             Rules + "Execution.EngineEventCreator.FindClaimAsync",
             Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: the read its one write is bound to
@@ -317,7 +318,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.OwnMissActionBesideAsync",
             Rules + "Execution.Outcomes.Events.CompletionRegarding..cctor",
-            Rules + "Execution.Outcomes.Events.RightNotice.FindAsync", // task 405d: a right's notices of one subject
+            Rules + "Execution.Outcomes.Events.RightNotice.ReadTasksAsync", // task 405d: a right's notices of one kind
             Rules + "Execution.Outcomes.Events.TaskMissedRegarding..cctor",
             Rules + "Execution.Outcomes.Events.UndoService.ReadAsync",
             Rules + "Execution.Outcomes.Fields.AcceptHeldChangeService.ReadAsync",
@@ -325,6 +326,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.Outcomes.Ip.EngineRenewalCloseInProgress..cctor", // task 405ad: a period's Tasks, for the question whether one is being closed
             Rules + "Execution.Outcomes.Ip.EngineRenewalTaskConfirmation..cctor",
             Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake..cctor",
+            Rules + "Execution.Outcomes.Ip.IpRenewalCorrectionIntake..cctor", // task 405ad: a period's rows, for the Action and the people of a correction Task
             Rules + "Recalculation.RecalculationService.ReadTasksAsync",
             Rules + "Recalculation.RollbackService.HeldChangesOfRunAsync",
             Rules + "Sweeps.Miss.MissQuery..cctor",

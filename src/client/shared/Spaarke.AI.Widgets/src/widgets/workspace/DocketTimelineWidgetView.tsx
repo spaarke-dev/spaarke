@@ -192,6 +192,10 @@ const Row: React.FC<{ row: TimelineRow; onExplain: (row: TimelineRow) => void }>
             </Badge>
           ) : null}
         </div>
+        {entry.correction ? (
+          // The words say it: no colour or icon carries it alone.
+          <Text data-testid="docket-timeline-correction">{entry.correction.message}</Text>
+        ) : null}
         {row.createdWhen ? (
           <Text className={styles.meta} data-testid="docket-timeline-created-when">
             {row.createdWhen}

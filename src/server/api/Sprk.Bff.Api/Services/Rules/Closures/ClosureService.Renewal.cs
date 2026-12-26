@@ -27,11 +27,16 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// keyed on the period. A fault or refusal in 5 keeps the close and records no Action; the same close again resumes there
 /// (<see cref="ResumeRenewalAsync"/>). A refusal because the period was paid meanwhile, by its other Task for example, is not one: the close goes on as
 /// already paid.</para>
+/// <para><b>A period stated as closed by mistake</b> (task 405ad, rule 14a). When IP's row has a final outcome, <see cref="RenewalMistakeStatements"/> is asked
+/// before that outcome is relied on. Stated: every outcome is refused, first close and repeat, and nothing is written
+/// (<see cref="ClosureCodes.RenewalMistakeStated"/>). After the Task was written, a period that is paid by then is asked about again: when it is stated, no
+/// completion Action is recorded and the answer says that the Task is closed. This does not depend on the switch: with it off, a close records the completion
+/// Action all the same. An open period is not asked about.</para>
 /// <para><b>An open Task's open record</b> is of a close that was never written. A later close replaces it in step 4, whoever opened it; the write is
 /// conditional on the record's version this close read, so the earlier one, if it is only late, then writes nothing. A Completed record of a Task that is
 /// still open when read again means the Task was reopened: that is a person's to look at (<see cref="ClosureCodes.ClosedTaskReopened"/>). One of a Task that
 /// is closed by then is another close's, which was only faster (<see cref="ClosureCodes.RowChanged"/>).</para>
-/// <para><b>Switch.</b> <see cref="IpRenewalsOptions"/>. Off: none of steps 1, 2, 3 and 5 runs, step 4 writes the Task alone, and step 5, the one write to
+/// <para><b>Switch.</b> <see cref="IpRenewalsOptions"/>. Off: none of steps 1, 2, 3 and 5 runs (IP's row is read only for the question above), step 4 writes the Task alone, and step 5, the one write to
 /// IP, also refuses by itself (<see cref="RecordRenewalPaidAsync"/>), and a close without a date is dated today. The completion Action is keyed on the
 /// period in both switch states (uac-r2 ruling, 2026-12-22): a key per Task while it is off would give the period a second Action once it is on.</para>
 /// <para><b>What a caller learns.</b> A stable code, and whether the period was already paid. Never a date IP holds or who closed the Task.</para>
@@ -93,6 +98,42 @@ internal sealed partial class ClosureService
     /// <summary>Whether the engine may write to IP's renewal records here (default off; a host without the options is off).</summary>
     private bool RenewalWritesOn => _services.GetService<IOptions<IpRenewalsOptions>>()?.Value.Enabled == true;
 
+    /// <summary>Task 405ad: the one place that says whether a period is stated as closed by mistake.</summary>
+    private RenewalMistakeStatements Statements() => _services.GetRequiredService<RenewalMistakeStatements>();
+
+    /// <summary>
+    /// Rule 14a, part 1: the refusal of a Task whose period is stated as closed by mistake, for every outcome; the answer of an unreadable row when that cannot be
+    /// told; null when it is not stated, or when <paramref name="state"/> is no final outcome (then nothing is read).
+    /// </summary>
+    private async Task<RenewalStep?> MistakeRefusalAsync(Guid taskId, Guid rightId, int period, RenewalState state, CancellationToken ct)
+    {
+        if (state is not (RenewalState.Paid or RenewalState.Ended))
+            return null;
+        switch (await Statements().OfPeriodAsync(rightId, period, ct).ConfigureAwait(false))
+        {
+            case RenewalMistake.NotStated:
+                return null;
+            case RenewalMistake.Stated:
+                _logger.LogInformation("[RULES-CLOSE] Task {TaskId}: its period is stated as closed by mistake ({Code}); nothing written.", taskId, ClosureCodes.RenewalMistakeStated);
+                return Conflict(ClosureCodes.RenewalMistakeStated,
+                    "Somebody stated that this renewal period was closed by mistake. Record the true outcome on the renewal first. Nothing was closed.");
+            default:
+                return StateUnavailable(taskId);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="MistakeRefusalAsync"/> while the switch is off: only this question is asked then. A host without the renewal options has no renewals at all, and
+    /// is not asked.
+    /// </summary>
+    private async Task<RenewalStep?> MistakeRefusalWhileOffAsync(Guid taskId, Guid rightId, int period, Guid app, CancellationToken ct)
+    {
+        if (_services.GetService<IOptions<IpRenewalsOptions>>() is null)
+            return null;
+        var state = await RenewalStateAsync(rightId, period, app, ct).ConfigureAwait(false);
+        return state == RenewalState.Unreadable ? StateUnavailable(taskId) : await MistakeRefusalAsync(taskId, rightId, period, state, ct).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// R2.4: abandoning a renewal due or grace Task is a decision to let the right lapse, which IP must record through the decision flow (task 410). When IP
     /// already shows the period paid there is nothing left to decide, and the answer says that instead. Null for any other member or outcome, and while the
@@ -103,7 +144,10 @@ internal sealed partial class ClosureService
     {
         if (outcome != ContentCompletionOutcome.Abandoned || RenewalTaskMember.DueOrGracePeriodOf(memberKey) is not { } period || !RenewalWritesOn)
             return null;
-        if (await RenewalStateAsync(rightId, period, app, ct).ConfigureAwait(false) == RenewalState.Paid)
+        var state = await RenewalStateAsync(rightId, period, app, ct).ConfigureAwait(false);
+        if (await MistakeRefusalAsync(taskId, rightId, period, state, ct).ConfigureAwait(false) is { } stated)
+            return stated.Refusal;
+        if (state == RenewalState.Paid)
             return ContradictsPaid(taskId);
 
         _logger.LogInformation("[RULES-CLOSE] Task {TaskId}: abandoning a renewal needs a decision ({Code}); nothing written.", taskId, ClosureCodes.RenewalDecisionRequired);
@@ -116,13 +160,16 @@ internal sealed partial class ClosureService
 
     /// <summary>
     /// Steps 2 and 3 of a first close of an open Task, before anything is written to it. A close as anything but Completed tells IP nothing and opens no
-    /// record, but it still replaces one that is open, and it is refused when IP shows the period paid.
+    /// record, but it still replaces one that is open, and it is refused when IP shows the period paid. A period that is stated as closed by mistake refuses
+    /// every outcome.
     /// </summary>
     private async Task<RenewalStep> BeginRenewalAsync(
         VerifiedEngineRow task, Guid action, Guid app, Guid rightId, int? period, ContentCompletionOutcome outcome, DateOnly completedOn, ClosureCaller caller, CancellationToken ct)
     {
-        if (period is not { } number || !RenewalWritesOn)
+        if (period is not { } number)
             return default;
+        if (!RenewalWritesOn)
+            return await MistakeRefusalWhileOffAsync(task.EventId, rightId, number, app, ct).ConfigureAwait(false) ?? default;
 
         var asPaid = outcome == ContentCompletionOutcome.Completed;
         if (asPaid && AnotherRight(task, rightId) is { } anotherRight)
@@ -132,6 +179,8 @@ internal sealed partial class ClosureService
         var rowProblem = RowProblemOf(state);
         if (state == RenewalState.Unreadable)
             return StateUnavailable(task.EventId);
+        if (await MistakeRefusalAsync(task.EventId, rightId, number, state, ct).ConfigureAwait(false) is { } stated)
+            return stated;
         if (rowProblem is not null && asPaid)
         {
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: IP's renewal row of its period needs correcting ({Code}); nothing written.", task.EventId, rowProblem);
@@ -201,10 +250,17 @@ internal sealed partial class ClosureService
         var isRenewal = period is not null && RenewalWritesOn;
         if (!isRenewal || outcome != ContentCompletionOutcome.Completed)
         {
+            var read = isRenewal ? await RenewalStateAsync(rightId, period!.Value, app, ct).ConfigureAwait(false) : default(RenewalState?);
+            var refusedAsStated = read is { } known ? await MistakeRefusalAsync(task.EventId, rightId, period!.Value, known, ct).ConfigureAwait(false)
+                : period is { } off ? await MistakeRefusalWhileOffAsync(task.EventId, rightId, off, app, ct).ConfigureAwait(false)
+                : null;
+            if (refusedAsStated is { } statedElsewise)
+                return statedElsewise;
+
             // No record gives this close's date, so the Task's own is the only one.
             if (CloseDateRefusal(task.EventId, closedOn, asked) is { } refused)
                 return new RenewalStep(Refusal: refused);
-            return isRenewal ? new RenewalStep(RowProblem: RowProblemOf(await RenewalStateAsync(rightId, period!.Value, app, ct).ConfigureAwait(false))) : default;
+            return read is { } row ? new RenewalStep(RowProblem: RowProblemOf(row)) : default;
         }
 
         if (AnotherRight(task, rightId) is { } anotherRight)
@@ -214,6 +270,8 @@ internal sealed partial class ClosureService
         var state = await RenewalStateAsync(rightId, number, app, ct).ConfigureAwait(false);
         if (state == RenewalState.Unreadable)
             return StateUnavailable(task.EventId);
+        if (await MistakeRefusalAsync(task.EventId, rightId, number, state, ct).ConfigureAwait(false) is { } stated)
+            return stated;
 
         var alreadyPaid = state == RenewalState.Paid;
         ClosureRecord? record;
@@ -332,14 +390,19 @@ internal sealed partial class ClosureService
     /// is <see cref="ClosureCodes.FinishChanged"/>, never <see cref="ClosureCodes.RowChanged"/>, which says that nothing was written.</para>
     /// <para>IP refuses a period that has an outcome. When its row shows the period paid, by the close of the period's other Task or another channel, the
     /// payment is recorded and only the Action is left to do.</para>
+    /// <para>Rule 14a, part 2: a period that is paid already, or by then, is asked about first. When it is stated as closed by mistake it is not taken as paid: the
+    /// Task is closed, no completion Action is recorded, and the answer says that the true outcome is still to be recorded.</para>
     /// </remarks>
     /// <param name="afterWrite">Never the request's token (<see cref="AfterWriteLimit"/>): when it ends, the renewal was not recorded.</param>
     private async Task<RenewalStep> FinishRenewalAsync(RenewalClose? close, Guid action, Guid app, CancellationToken afterWrite)
     {
-        if (close is null or { AlreadyPaid: true } || close.Closure.Outcome != nameof(ContentCompletionOutcome.Completed))
+        if (close is null || close.Closure.Outcome != nameof(ContentCompletionOutcome.Completed))
             return new RenewalStep(close);
 
         var taskId = close.Closure.TaskId;
+        if (close.AlreadyPaid)
+            return await StatedAfterCloseAsync(close, reason: null, afterWrite).ConfigureAwait(false) ?? new RenewalStep(close);
+
         IpRenewalWriteResult written;
         var state = RenewalState.Unpaid;
         try
@@ -371,6 +434,9 @@ internal sealed partial class ClosureService
         {
             case IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.Updated or IpRenewalWriteOutcome.AlreadyWritten:
                 return new RenewalStep(close);
+            case IpRenewalWriteOutcome.Refused when state == RenewalState.Paid
+                                                   && await StatedAfterCloseAsync(close, written.Code, afterWrite).ConfigureAwait(false) is { } stated:
+                return stated;
             case IpRenewalWriteOutcome.Refused when state == RenewalState.Paid:
                 _logger.LogInformation("[RULES-CLOSE] Task {TaskId}: closed; its period was paid meanwhile ({ReasonCode}).", taskId, written.Code);
                 return new RenewalStep(close with { AlreadyPaid = true });
@@ -384,8 +450,41 @@ internal sealed partial class ClosureService
                     "The Task was closed, but the renewal could not be recorded as paid, so its next period was not planned. Check the renewal.", written.Code));
         }
 
-        static RenewalStep NotRecorded(string? reason) => new(Refusal: ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.RenewalNotRecorded,
-            "The Task was closed, but the renewal was not recorded as paid yet. Close it again with the same outcome to retry.", reason));
+    }
+
+    private static RenewalStep NotRecorded(string? reason) => new(Refusal: ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.RenewalNotRecorded,
+        "The Task was closed, but the renewal was not recorded as paid yet. Close it again with the same outcome to retry.", reason));
+
+    /// <summary>
+    /// Rule 14a, part 2: the answer when a period that IP shows as paid is stated as closed by mistake and the Task is closed by now; the one of a renewal that is not
+    /// recorded yet when that cannot be told; null when it is not stated. <paramref name="afterWrite"/> is never the request's token, so its end is no answer either.
+    /// </summary>
+    private async Task<RenewalStep?> StatedAfterCloseAsync(RenewalClose close, string? reason, CancellationToken afterWrite)
+    {
+        RenewalMistake mistake;
+        try
+        {
+            mistake = await Statements().OfPeriodAsync(close.RightId, close.Period, afterWrite).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            mistake = RenewalMistake.CannotTell;
+        }
+
+        switch (mistake)
+        {
+            case RenewalMistake.NotStated:
+                return null;
+            case RenewalMistake.Stated:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed, but its period is stated as closed by mistake ({Code}); no completion Action.",
+                    close.Closure.TaskId, ClosureCodes.RenewalMistakeStated);
+                return new RenewalStep(Refusal: ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RenewalMistakeStated,
+                    "The Task was closed. Somebody stated that this renewal period was closed by mistake, so its next step was not planned. Record the true outcome on the renewal.", reason));
+            default:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed, but whether its period is stated as closed by mistake could not be read; no completion Action.",
+                    close.Closure.TaskId);
+                return NotRecorded(reason);
+        }
     }
 
     /// <summary>

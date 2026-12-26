@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
@@ -39,7 +40,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 /// change the person looked at (<see cref="RenewalItemCodes.VersionRequired"/>, <see cref="RenewalItemCodes.Updated"/>), and what the date was planned from
 /// must still be so, and the period must not lie before a reinstatement of the right (<see cref="HeldRenewalItem"/>). The first is what the change set of the recalculation that raised it recorded
 /// (<see cref="InputsOfAsync"/>): the set must hold this Action, this Task and field and exactly this date. The write is for the version the target had before
-/// the facts were read, under the right's lease. For any other target nothing changes, except that a version, when given, is checked.</para>
+/// the facts were read, under the right's lease. Last before the write the Task, its source Action and the Action its date was planned by are asked the check
+/// of an apply (<see cref="UpdateFieldHandler.HeldSecureAsync"/>): when one of them waits, so does the acceptance (task 405ad). For any other target nothing changes, except that a version, when given, is checked.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>EventDueAssigneeWrite</c> (the person's due date; never the
 /// statutory bar), the confirmation apply of tasks 408/409 (whole intents, not held fields). (2) Extension: the write itself is the handler's
 /// field-write path; this class only turns a held change into that request. (3) Cost of doing nothing: a held change can never be accepted, so
@@ -57,11 +59,14 @@ internal sealed class AcceptHeldChangeService
     private readonly UpdateFieldHandler _fields;
     private readonly RenewalRightGuard _renewals;
     private readonly ChangeSetStore _changeSets;
+    private readonly AnsweringPair _pair;
     private readonly ILogger<AcceptHeldChangeService> _logger;
 
     public AcceptHeldChangeService(
-        IGenericEntityService dataverse, UpdateFieldHandler fields, RenewalRightGuard renewals, ChangeSetStore changeSets, ILogger<AcceptHeldChangeService> logger)
+        IGenericEntityService dataverse, UpdateFieldHandler fields, RenewalRightGuard renewals, ChangeSetStore changeSets,
+        CorrectedCompletionActions corrected, ILogger<AcceptHeldChangeService> logger)
     {
+        _pair = new AnsweringPair(dataverse, corrected);
         _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
         _changeSets = changeSets ?? throw new ArgumentNullException(nameof(changeSets));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -169,6 +174,25 @@ internal sealed class AcceptHeldChangeService
         if (!held.GoesOn)
             return Refused(heldChangeId, key.Column, RenewalItemCodes.CodeOf(held.Answer), held.Answer == HeldRenewalAnswer.NotAvailable ? null : now);
 
+        // Task 405ad: under the lease, last: the Action the date was planned by still answers for the Task.
+        try
+        {
+            if (await _pair.RefusalOfAsync(own.SourceActionId.Value, inputs.ActionId, own.RightId.Value, ct).ConfigureAwait(false) is { } refusal)
+            {
+                // Another Action answers now: a next calculation can bring another date. Every other cause stays until a person has looked at it.
+                _logger.LogInformation("[RULES-FIELD] Held change {HeldChangeId}: its date is not the one to write now ({Code}).", heldChangeId, refusal);
+                return Refused(heldChangeId, key.Column, refusal == RecalculationCodes.AnsweringActionChanged ? RenewalItemCodes.OutOfDate : RenewalItemCodes.CannotTell, now);
+            }
+        }
+        catch (RenewalGuardUnavailableException)
+        {
+            return Refused(heldChangeId, key.Column, RenewalItemCodes.Unavailable, null);
+        }
+
+        // Task 405ad (uac-r2 2026-12-26): an acceptance is an apply, so it asks what an apply asks, about the Task and both Actions, last before the write.
+        if (await WaitsAsync(heldChangeId, [targetId, own.SourceActionId.Value, inputs.ActionId ?? own.SourceActionId.Value], ct).ConfigureAwait(false) is { } waits)
+            return Refused(heldChangeId, key.Column, waits, null);
+
         return Accepted(await _fields.WriteFieldAsync(write with { ExpectedRowVersion = held.VersionOf(targetId) }, ct).ConfigureAwait(false)) with { Note = held.Note };
 
         FieldWriteResult Accepted(FieldWriteResult result)
@@ -176,6 +200,31 @@ internal sealed class AcceptHeldChangeService
             _logger.LogInformation("[RULES-FIELD] Held change {HeldChangeId} accepted by {UserId} for event {TargetId}: {Outcome} {Code}.",
                 heldChangeId, acceptedBy, key.TargetId, result.Outcome, result.Code);
             return result;
+        }
+    }
+
+    /// <summary>
+    /// Why a renewal date is not written now for one of <paramref name="rows"/>, or null: <see cref="UpdateFieldHandler.HeldSecureWaitingCode"/> when one is secure,
+    /// Restricted or cannot be told (<see cref="UpdateFieldHandler.HeldSecureAsync"/>), <see cref="RenewalItemCodes.Unavailable"/> when a read faults. Neither
+    /// says which row it is about.
+    /// </summary>
+    private async Task<string?> WaitsAsync(Guid heldChangeId, IReadOnlyList<Guid> rows, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var row in rows.Distinct())
+            {
+                if ((await _fields.HeldSecureAsync(row, ct).ConfigureAwait(false)).Reason is not null)
+                    return UpdateFieldHandler.HeldSecureWaitingCode;
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-FIELD] Held change {HeldChangeId}: whether its date may be written could not be read ({ExceptionType}); nothing written.",
+                heldChangeId, ex.GetType().Name);
+            return RenewalItemCodes.Unavailable;
         }
     }
 
@@ -221,14 +270,13 @@ internal sealed class AcceptHeldChangeService
             return new HeldItemInputs(Readable: false);
         }
 
-        var recorded = changes.Items.FirstOrDefault(i => i.Kind == ChangeSetItemKind.Changed && i.TaskId == target.EventId && i.After == date
+        var item = changes.Items.FirstOrDefault(i => i.Kind == ChangeSetItemKind.Changed && i.TaskId == target.EventId && i.After == date
                                                          && string.Equals(i.Column, column, StringComparison.Ordinal)
                                                          && i.Key.SourceActionId == held.SourceActionId
                                                          && string.Equals(i.Key.RuleKey, target.RuleKey, StringComparison.Ordinal)
-                                                         && string.Equals(i.Key.MemberKey, target.MemberKey, StringComparison.Ordinal)) is { } change
-            ? changes.RenewalOf(change)
-            : null;
-        return new HeldItemInputs(Readable: true, recorded?.Inputs, recorded?.FamilyId);
+                                                         && string.Equals(i.Key.MemberKey, target.MemberKey, StringComparison.Ordinal));
+        var recorded = item is null ? null : changes.RenewalOf(item);
+        return new HeldItemInputs(Readable: true, recorded?.Inputs, recorded?.FamilyId, item?.AnsweringActionId);
     }
 
     private static bool TryParseDate(string text, out DateOnly date) =>

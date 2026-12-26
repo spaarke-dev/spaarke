@@ -22,7 +22,9 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// does not know the two members, so it refuses such a report whole (<c>rules.recalc.invalid</c>) and writes nothing. Also task 405n: <c>unchanged</c> lines
 /// (<see cref="ChangeSetItemKind.Unchanged"/>), present only where a held change of the date is open. A report without one reads as before; an earlier build does
 /// not know the kind and refuses a report that has one, the same way. Slice 2g: a <c>claimOnly</c> line of a renewal period's Task is not written any more, and a
-/// report that has one is refused whole (<see cref="ChangeSetItem.IsGuardedPeriodTask"/>); the change set is calculated again.</remarks>
+/// report that has one is refused whole (<see cref="ChangeSetItem.IsGuardedPeriodTask"/>); the change set is calculated again. Task 405ad: <c>answeringAction</c> on a
+/// date whose plan is another Action's than the Task's source Action, and <c>omitted</c>, the Actions left out with their codes. Both absent when there are none; an
+/// earlier build knows neither, so it refuses such a report whole.</remarks>
 internal static class ChangeSetReport
 {
     /// <summary>The report's schema marker; a later shape gets a new one.</summary>
@@ -48,6 +50,7 @@ internal static class ChangeSetReport
             NotSelectedCount = changeSet.NotSelectedCount,
             Origin = changeSet.Origin is { } origin ? OriginName(origin) : null,
             Renewals = changeSet.Renewals.Count == 0 ? null : changeSet.Renewals.OrderBy(r => r.ActionId).ToList<ActionRenewalInputs?>(),
+            Omitted = changeSet.Omitted.Count == 0 ? null : changeSet.Omitted.OrderBy(o => o.ActionId).ToList<OmittedAction?>(),
         };
         return JsonSerializer.SerializeToUtf8Bytes(document, Options);
     }
@@ -81,13 +84,13 @@ internal static class ChangeSetReport
             CorrectedDateOrigin => ChangeSetOrigin.CorrectedDate,
             _ => (ChangeSetOrigin)0, // a value this build does not know
         };
-        if (origin == 0 || document.Renewals?.Any(r => r is null) == true)
+        if (origin == 0 || document.Renewals?.Any(r => r is null) == true || document.Omitted?.Any(o => o is null || o.Problem() is not null) == true)
             return null;
 
         var items = new List<ChangeSetItem>(document.Items.Count);
         foreach (var line in document.Items)
         {
-            if (line is null || FromLine(line) is not { } item || item.Problem() is not null)
+            if (line is null || FromLine(line)?.AnsweredBy(line.AnsweringAction) is not { } item || item.Problem() is not null)
                 return null;
             items.Add(item);
         }
@@ -100,6 +103,7 @@ internal static class ChangeSetReport
             NotSelectedCount = document.NotSelectedCount,
             Origin = origin,
             Renewals = document.Renewals?.Select(r => r!).ToList() ?? [],
+            Omitted = document.Omitted?.Select(o => o!).ToList() ?? [],
         };
     }
 
@@ -122,6 +126,7 @@ internal static class ChangeSetReport
             : null)
     {
         ActionRight = item.ActionRightId,
+        AnsweringAction = item.AnsweringActionId,
     };
 
     private static ChangeSetItem? FromLine(ReportLine line)
@@ -175,6 +180,9 @@ internal static class ChangeSetReport
 
         /// <summary>Task 405n: what the set's renewal dates were made from; absent in an earlier report, and when there are none.</summary>
         public List<ActionRenewalInputs?>? Renewals { get; init; }
+
+        /// <summary>Task 405ad: the Actions left out; absent when there are none.</summary>
+        public List<OmittedAction?>? Omitted { get; init; }
     }
 
     private sealed record ReportLine(
@@ -184,6 +192,9 @@ internal static class ChangeSetReport
     {
         /// <summary>Task 411c S2: the source Action's trusted run right (changed, claim-only and unchanged lines); absent in an earlier report.</summary>
         public Guid? ActionRight { get; init; }
+
+        /// <summary>Task 405ad: the Action whose plan gives the date (changed and unchanged lines); absent when it is the source Action.</summary>
+        public Guid? AnsweringAction { get; init; }
     }
 
     private sealed record ReportStamp(string? RuleVersion, string? ReleaseId, string? ContentHash, string? EngineVersion, string? CalendarVersion);
@@ -200,4 +211,7 @@ internal sealed record ChangeSetReportContent(string ReleaseId, IReadOnlyList<Ch
 
     /// <summary>Task 405n: <see cref="RecalculationChangeSet.Renewals"/> as the report carries them.</summary>
     public IReadOnlyList<ActionRenewalInputs> Renewals { get; init; } = [];
+
+    /// <summary>Task 405ad: <see cref="RecalculationChangeSet.Omitted"/> as the report carries it.</summary>
+    public IReadOnlyList<OmittedAction> Omitted { get; init; } = [];
 }

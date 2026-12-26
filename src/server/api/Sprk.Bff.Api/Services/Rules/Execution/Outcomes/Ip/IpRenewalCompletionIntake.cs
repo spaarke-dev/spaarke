@@ -44,14 +44,22 @@ internal sealed record IpRenewalCompletion(
 {
     /// <summary>
     /// The raise's own key, the same on every delivery: <c>{renewalId}:{outcomeKind}</c>, and for a person's close (task 405ad: Completed or Not payable with its
-    /// Decision Record) IP's own <see cref="IpPeriodClosedRaise.RaiseKey"/>, <c>{renewalId}:{kind}:{decisionRecordId}</c>.
+    /// Decision Record) IP's own <see cref="IpPeriodClosedRaise.RaiseKey"/>, <c>{renewalId}:{kind}:{decisionRecordId}</c>. For the true outcome of a period closed by
+    /// mistake (<see cref="SettlesMistake"/>) it is that raise's own key.
     /// </summary>
     internal string RaiseKey => (OutcomeKind, DecisionRecordId) switch
     {
+        (_, { } record) when SettlesMistake => IpClosedByMistakeRaise.KeyOf(RenewalId, IpClosedByMistakeRaise.SettledKind, record),
         (IpRenewalOutcomeKind.Completed, { } record) => IpClosedByMistakeRaise.KeyOf(RenewalId, IpPeriodClosedRaise.CompletedKind, record),
         (IpRenewalOutcomeKind.NotPayable, { } record) => IpClosedByMistakeRaise.KeyOf(RenewalId, IpPeriodClosedRaise.NotPayableKind, record),
         _ => RenewalId.ToString("D", CultureInfo.InvariantCulture) + ":" + OutcomeKind,
     };
+
+    /// <summary>
+    /// Task 405ad (rule 12): the true outcome of a period that was closed by mistake, recorded by <see cref="IpRenewalCorrectionIntake"/> after it ended the
+    /// correction Task. <see cref="DecisionRecordId"/> is the Decision Record of that outcome.
+    /// </summary>
+    internal bool SettlesMistake { get; init; }
 }
 
 /// <summary>How a completion raise ended (<see cref="IpRenewalCompletionIntake.RaiseAsync"/>).</summary>
@@ -133,6 +141,13 @@ internal static class IpRenewalCompletionCodes
     /// from the facts.</summary>
     internal const string PeriodNeverRaised = "rules.ip_completion.period_never_raised";
 
+    /// <summary>The period was recorded by a person, and somebody stated since that this was a mistake (task 405ad, rule 14a): nothing is closed and nothing is
+    /// recorded. Not final: the raise of the true outcome records the Action.</summary>
+    internal const string MistakeStated = "rules.ip_completion.mistake_stated";
+
+    /// <summary>Whether the period is stated as closed by mistake could not be read: raise it again.</summary>
+    internal const string MistakeUnavailable = "rules.ip_completion.mistake_unavailable";
+
     /// <summary>Lapsed was raised and the right is not Closed.</summary>
     internal const string RightNotClosed = "rules.ip_completion.right_not_closed";
 
@@ -182,8 +197,12 @@ internal static class IpRenewalCompletionCodes
     /// <summary>Counted, left as it is: a period's Task still held for a person's confirmation.</summary>
     internal const string RowPending = "rules.ip_completion.row_pending";
 
+    /// <summary>Logged as a warning, never answered (uac-r2, 2026-12-25): a Task of the period is verified, and its own Action names a right but is not verified
+    /// itself. The Task closes with the period; this code says that it did, so that a person can check the Action.</summary>
+    internal const string SourceNotVerified = "rules.ip_completion.source_not_verified";
+
     /// <summary>The codes that are only logged, beside a raise that is recorded: no result and no count ever carries one.</summary>
-    internal static readonly IReadOnlyList<string> LogOnly = [OfficeZoneMissing, OfficeZoneInvalid];
+    internal static readonly IReadOnlyList<string> LogOnly = [OfficeZoneMissing, OfficeZoneInvalid, SourceNotVerified];
 
     /// <summary>Every code of a result or of a row left as it is, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
@@ -191,6 +210,7 @@ internal static class IpRenewalCompletionCodes
         SwitchedOff, InvalidRequest, ContractUnsupported, DesignItemUnsupported, RenewalMismatch, RenewalMissing, RenewalUntrusted, RenewalUnavailable,
         PeriodNotRecorded, PeriodNotPaid, PeriodPaid, PeriodNotAbandoned, PeriodOtherOutcome, PeriodEndedNotPaid, PeriodNeverRaised, PaidDateMissing, DueDateMissing, DecisionDateMissing,
         RightNotClosed, RightUnavailable, NoPeriodClaim, ClaimRightMismatch, ClaimRightUnconfirmed, TooManyRows, TaskChanged, Unavailable, RowUntrusted, RowUnbound, RowPending,
+        MistakeStated, MistakeUnavailable,
     ];
 }
 
@@ -216,10 +236,14 @@ internal static class IpRenewalCompletionCodes
 /// (<see cref="CompletionActionEnqueuer.ResolveNotPayableActionAsync"/>), never the paid one; no other raise and no close of a Task reads it. A period without a
 /// claim is <see cref="IpRenewalCompletionCodes.PeriodNeverRaised"/> only when no engine row of the right names it, verified or not, and IP's row holds no rule
 /// key; every doubt is <see cref="IpRenewalCompletionCodes.NoPeriodClaim"/>, which IP does not take as final.</para>
+/// <para><b>A period stated as closed by mistake</b> (task 405ad, rule 14a). Before a person's close is acted on, <see cref="RenewalMistakeStatements"/> is asked.
+/// Stated: nothing is closed and nothing is recorded (<see cref="IpRenewalCompletionCodes.MistakeStated"/>, not final). The true outcome of such a period comes
+/// from <see cref="IpRenewalCorrectionIntake"/> (<see cref="IpRenewalCompletion.SettlesMistake"/>) and is asked the same, for a period stated once more since. At
+/// a lapse the right's open correction Tasks end as Not applicable with its other renewal Tasks (rule 17); the statements stay.</para>
 /// <para><b>Once.</b> The Tasks close first, then the Action is recorded under the period's key and its evaluation enqueued. A raise repeated after a stop
 /// anywhere between the two finds the Tasks closed and goes on; a raise after a Task close, or the reverse, finds the key held. A Task that changed while it
 /// was being closed answers <see cref="IpRenewalCompletionState.Unavailable"/> before anything is recorded.</para>
-/// <para><b>Callers.</b> Only IP's gateway calls it, after IP's own access check, and the outcome is the one IP recorded (ArchTest
+/// <para><b>Callers.</b> IP's gateway, after IP's own access check, and <see cref="IpRenewalCorrectionIntake"/> for a true outcome; the outcome is the one IP recorded (ArchTest
 /// <c>IpRenewalCompletionIntakeCallerGuardTests</c>). Of IP's data it reads that one row and, for Lapsed, the right's lifecycle. Only codes leave, never a
 /// stored value. Logs carry ids, codes and counts.</para>
 /// <para><b>Placement (CLAUDE.md section 10).</b> In the BFF, beside W3's handler and the enqueuer it uses, called in-process by IP: no endpoint, no package,
@@ -252,16 +276,20 @@ internal class IpRenewalCompletionIntake
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
     private readonly CompletionActionEnqueuer _actions;
+    private readonly RenewalMistakeStatements _mistakes;
+    private readonly RightNotice _notices;
     private readonly IOptions<IpRenewalsOptions> _options;
     private readonly ILogger<IpRenewalCompletionIntake> _logger;
 
     public IpRenewalCompletionIntake(
-        IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions,
+        IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, RenewalMistakeStatements mistakes, RightNotice notices,
         IOptions<IpRenewalsOptions> options, ILogger<IpRenewalCompletionIntake> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _actions = actions ?? throw new ArgumentNullException(nameof(actions));
+        _mistakes = mistakes ?? throw new ArgumentNullException(nameof(mistakes));
+        _notices = notices ?? throw new ArgumentNullException(nameof(notices));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -287,15 +315,17 @@ internal class IpRenewalCompletionIntake
             var renewal = await IpRenewalRowReader.ReadAsync(_dataverse, raise.RightId, raise.PeriodNumber, app, ct).ConfigureAwait(false);
             if (RenewalProblem(raise, renewal) is { } notShown)
                 return Ended(raise, notShown);
+            if (await MistakeProblemAsync(raise, ct).ConfigureAwait(false) is { } stated)
+                return Ended(raise, stated);
             var (storedDate, dateProblem) = BaseDateOf(renewal);
             if (storedDate is not { } baseDate)
                 return Ended(raise, IpRenewalCompletionResult.Refused(dateProblem!));
             if (raise.OutcomeKind == IpRenewalOutcomeKind.Lapsed && await RightProblemAsync(raise.RightId, ct).ConfigureAwait(false) is { } notClosed)
                 return Ended(raise, notClosed);
 
-            if (await ReadPeriodRowsAsync(raise.RightId, ct).ConfigureAwait(false) is not { } rows)
+            if (await ReadPeriodRowsAsync(_dataverse, raise.RightId, Columns, ct).ConfigureAwait(false) is not { } rows)
                 return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.TooManyRows));
-            if (ClaimOf(rows, raise, app) is not { } claim)
+            if (ClaimOf(rows, raise.RightId, raise.PeriodNumber, app, _logger) is not { } claim)
             {
                 return Ended(raise, IpRenewalCompletionResult.Refused(
                     WasNeverRaised(rows, raise, renewal) ? IpRenewalCompletionCodes.PeriodNeverRaised : IpRenewalCompletionCodes.NoPeriodClaim));
@@ -357,6 +387,14 @@ internal class IpRenewalCompletionIntake
                 }
             }
 
+            if (raise.OutcomeKind == IpRenewalOutcomeKind.Lapsed)
+            {
+                var (ended, stopped) = await EndCorrectionTasksAsync(raise, route.RunId, baseDate.ToDateOnly(), left, ct).ConfigureAwait(false);
+                closed += ended;
+                if (stopped is not null)
+                    return Ended(raise, IpRenewalCompletionResult.Unavailable(stopped, closed));
+            }
+
             if (left.Count > 0)
             {
                 _logger.LogWarning("[RULES-IP-COMPLETION] raise {RaiseKey}: right={RightId}: open rows left as they are: {Left}.",
@@ -416,6 +454,65 @@ internal class IpRenewalCompletionIntake
         }
 
         return OutcomeProblem(raise.OutcomeKind, row.Outcome) is { } code ? IpRenewalCompletionResult.Refused(code) : null;
+    }
+
+    /// <summary>
+    /// Task 405ad (rule 14a, part 4): how a person's close or a true outcome ends when the period is stated as closed by mistake, or null. It is asked of a row with
+    /// a final outcome only (<see cref="OutcomeProblem"/> refused every other). A lapse is not asked about: nobody states a mistake of an outcome the lapse needs.
+    /// </summary>
+    private async Task<IpRenewalCompletionResult?> MistakeProblemAsync(IpRenewalCompletion raise, CancellationToken ct)
+    {
+        if (raise.OutcomeKind is not (IpRenewalOutcomeKind.Completed or IpRenewalOutcomeKind.NotPayable) && !raise.SettlesMistake)
+            return null;
+        return await _mistakes.OfPeriodAsync(raise.RightId, raise.PeriodNumber, ct).ConfigureAwait(false) switch
+        {
+            RenewalMistake.NotStated => null,
+            RenewalMistake.Stated => IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.MistakeStated),
+            _ => IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.MistakeUnavailable),
+        };
+    }
+
+    /// <summary>
+    /// Task 405ad (rule 17): ends the right's open correction Tasks as Not applicable, whatever period they are about. How many ended, and the code of what stops
+    /// the raise: a read that failed or a Task that changed. One that is not verified or cannot be ended is counted and left as it is.
+    /// </summary>
+    private async Task<(int Ended, string? Stopped)> EndCorrectionTasksAsync(
+        IpRenewalCompletion raise, Guid runId, DateOnly on, SortedDictionary<string, int> left, CancellationToken ct)
+    {
+        var tasks = await _notices.TasksOfAsync(raise.RightId, RightNoticeKinds.ClosedByMistake, subject: null, ct).ConfigureAwait(false);
+        if (tasks.IsFault)
+            return (0, IpRenewalCompletionCodes.Unavailable);
+        if (tasks.Code is not null)
+            Count(left, IpRenewalCompletionCodes.RowUntrusted);
+
+        var ended = 0;
+        foreach (var task in tasks.Tasks.Where(t => t.IsOpen))
+        {
+            if (task.RowVersion is not { } version)
+            {
+                Count(left, IpRenewalCompletionCodes.RowUnbound);
+                continue;
+            }
+
+            var write = await _notices.EndAsync(
+                new RightNoticeEnd(task.TaskId, version, raise.RightId, RightNoticeKinds.ClosedByMistake, ContentCompletionOutcome.NotApplicable,
+                    IpRenewalCorrectionCodes.RightLapsed, on, runId), ct).ConfigureAwait(false);
+            switch (write.Outcome)
+            {
+                case EngineEventWriteOutcome.Written:
+                    ended++;
+                    break;
+                case EngineEventWriteOutcome.Conflict:
+                    return (ended, IpRenewalCompletionCodes.TaskChanged);
+                case EngineEventWriteOutcome.NotFound:
+                    break;
+                default:
+                    Count(left, write.ReasonCode ?? IpRenewalCompletionCodes.RowUntrusted);
+                    break;
+            }
+        }
+
+        return (ended, null);
     }
 
     /// <summary>The code of a trusted row whose outcome does not bear out a raise of <paramref name="kind"/>; null when it does.</summary>
@@ -482,7 +579,7 @@ internal class IpRenewalCompletionIntake
     }
 
     /// <summary>The right's rows whose member key names a renewal period (claims and Tasks), app-only, or null when there are more than <see cref="MaxRows"/>.</summary>
-    private async Task<List<Entity>?> ReadPeriodRowsAsync(Guid rightId, CancellationToken ct)
+    internal static async Task<List<Entity>?> ReadPeriodRowsAsync(IGenericEntityService dataverse, Guid rightId, string[] columns, CancellationToken ct)
     {
         var rows = new List<Entity>();
         string? cookie = null;
@@ -490,14 +587,14 @@ internal class IpRenewalCompletionIntake
         {
             var query = new QueryExpression(EngineEventColumns.Table)
             {
-                ColumnSet = new ColumnSet(Columns),
+                ColumnSet = new ColumnSet(columns),
                 PageInfo = new PagingInfo { PageNumber = page, Count = PageSize, PagingCookie = cookie },
             };
             query.Criteria.AddCondition(EngineEventColumns.EngineRight, ConditionOperator.Equal, rightId);
             query.Criteria.AddCondition(EngineEventColumns.MemberKey, ConditionOperator.Like, RenewalTaskMember.AnyPeriodPattern);
             query.AddOrder(EventIdColumn, OrderType.Ascending);
 
-            var result = await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            var result = await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
             rows.AddRange(result.Entities);
             if (rows.Count > MaxRows)
                 return null;
@@ -542,14 +639,14 @@ internal class IpRenewalCompletionIntake
     }
 
     /// <summary>The latest verified claim row of the raised period (see the class remarks), or null.</summary>
-    private PeriodClaim? ClaimOf(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app)
+    internal static PeriodClaim? ClaimOf(IEnumerable<Entity> rows, Guid rightId, int period, Guid app, ILogger logger)
     {
         foreach (var row in rows
-                     .Where(r => RenewalTaskMember.ClaimPeriodOf(r.GetAttributeValue<string>(EngineEventColumns.MemberKey)) == raise.PeriodNumber)
+                     .Where(r => RenewalTaskMember.ClaimPeriodOf(r.GetAttributeValue<string>(EngineEventColumns.MemberKey)) == period)
                      .OrderByDescending(r => r.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MinValue)
                      .ThenBy(r => r.Id))
         {
-            if (Verified(row, app) is { } claim && claim.RightId == raise.RightId
+            if (EngineRowSeal.VerifyAndLog(row, app, logger, "renewal completion").Verified is { } claim && claim.RightId == rightId
                 && claim.SourceActionId is { } action && action != Guid.Empty
                 && EngineTaskRow.CreatingVersionOf(claim, action, IntentKind.RaiseRenewal) is { } version)
             {
@@ -586,7 +683,14 @@ internal class IpRenewalCompletionIntake
         var own = await EvaluateActionJobHandler.ActionRightOfAsync(_dataverse, action.Row, ct).ConfigureAwait(false);
         if (own.SealReason is { } reason)
             EngineRowSeal.LogRefused(_logger, task.SourceAction, reason, "Action of a period Task");
-        return SourceActionNow.Of(action.Row, own, raise.RightId) is SourceActionRight.AnotherRight or SourceActionRight.NoRight;
+        var about = SourceActionNow.Of(action.Row, own, raise.RightId);
+        if (about == SourceActionRight.NotVerified)
+        {
+            _logger.LogWarning("[RULES-IP-COMPLETION] raise {RaiseKey}: right={RightId}: Task {TaskId} closes with its period; its Action {ActionId} is not verified ({Code}).",
+                raise.RaiseKey, raise.RightId, task.Id, task.SourceAction, IpRenewalCompletionCodes.SourceNotVerified);
+        }
+
+        return about is SourceActionRight.AnotherRight or SourceActionRight.NoRight;
     }
 
     /// <summary>The open Tasks the raise closes, each trusted, of this right and bound to its period; the open rows left out are counted by code.</summary>
@@ -650,7 +754,7 @@ internal class IpRenewalCompletionIntake
     }
 
     /// <summary>The period's verified claim row: the Action it was raised under, its stamps and the rule version its intent key binds.</summary>
-    private sealed record PeriodClaim(Guid SourceAction, EngineEventStamp Stamp, int Version);
+    internal sealed record PeriodClaim(Guid SourceAction, EngineEventStamp Stamp, int Version);
 
     private sealed record OpenTask(Guid Id, Guid SourceAction, EngineEventStamp Stamp, long Version);
 }

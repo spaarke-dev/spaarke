@@ -1209,6 +1209,8 @@ public class RecalculationRenewalGuardTests
 
     // ── One reading of "the executor looks for this Task" (slice 2g) ──
 
+    private const string Marked = "period:4~4051ee00aaaa4000800000000000c105";
+
     public static TheoryData<string, bool> MemberKeys()
     {
         var data = new TheoryData<string, bool>();
@@ -1216,6 +1218,8 @@ public class RecalculationRenewalGuardTests
                  {
                      "period:4/instruction", "period:4/due", "period:4/grace", "period:4/do-not-pay", // the four the executor looks for
                      "period:4", "period:4/other", "period:04/due", "period:0/due", "period:4/due/x", "Period:4/due", "m1", "response",
+                     Marked + "/instruction", Marked + "/due", Marked + "/grace", Marked + "/do-not-pay", // task 405ah: the same four of a period with a mark
+                     Marked, Marked + "/other", "period:4~4051EE00AAAA4000800000000000C105/due",
                  })
         {
             data.Add(key, true);
@@ -1239,7 +1243,8 @@ public class RecalculationRenewalGuardTests
         var looked = false;
         empty.BeforeQuery = table => looked |= table == EngineEventColumns.Table;
         (await empty.RunAsync(W.Plan(W.Release1, Of(1, Due)), Later1)).Intents!.Single().State.Should().Be(nameof(IntentState.Applied));
-        var guarded = member is "period:4/instruction" or "period:4/due" or "period:4/grace" or "period:4/do-not-pay";
+        var guarded = member is "period:4/instruction" or "period:4/due" or "period:4/grace" or "period:4/do-not-pay"
+            or Marked + "/instruction" or Marked + "/due" or Marked + "/grace" or Marked + "/do-not-pay";
         looked.Should().Be(isTask && guarded, "the executor's own side");
 
         // Compute, for dates that stand.
@@ -1263,7 +1268,7 @@ public class RecalculationRenewalGuardTests
         // recorded inputs for a member no renewal rule plans.
         world.SwitchedOn = false;
         var moving = await world.ComputeAsync(ApplyRun, W.Plan(W.Release2, Of(2, NewDue)), W.Release2);
-        moving.ChangedTaskCount.Should().Be(member == "period:4/do-not-pay" ? 0 : 1);
+        moving.ChangedTaskCount.Should().Be(member is "period:4/do-not-pay" or Marked + "/do-not-pay" ? 0 : 1);
         var applied = await ApplyAsync(world, moving);
         applied.Items.Select(i => i.State).Should().Equal(moving.Items.Select(_ => RecalculationItemState.Written));
         applied.Claims.Should().HaveCount(looked || moving.ChangedTaskCount == 0 ? 0 : 1);

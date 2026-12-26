@@ -2633,7 +2633,7 @@ public sealed class RenewalHeldItemTests
     private Task<FieldWriteResult> AcceptAsync(Entity item)
     {
         var other = new Recalculation.RecalculationWorld();
-        return new AcceptHeldChangeService(_world.Entities.Object, other.Fields(), _world.Guard(), other.ChangeSets.Store,
+        return new AcceptHeldChangeService(_world.Entities.Object, other.Fields(), _world.Guard(), other.ChangeSets.Store, other.Judge(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<AcceptHeldChangeService>.Instance).AcceptAsync(item.Id, item.Id, RenewalWorld.Person, item.RowVersion, CancellationToken.None);
     }
 

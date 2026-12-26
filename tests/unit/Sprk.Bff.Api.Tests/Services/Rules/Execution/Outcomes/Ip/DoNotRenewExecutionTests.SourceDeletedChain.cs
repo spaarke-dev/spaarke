@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Closures;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 
@@ -85,7 +86,7 @@ public sealed partial class DoNotRenewExecutionTests
         {
             ReleaseSource = (_, _) => Task.FromResult(new ReleaseContentRead(ReleaseContentState.Found, content)),
         };
-        var intake = new IpRenewalCompletionIntake(close.Dataverse.Object, close.Writer(), actions, options, NullLogger<IpRenewalCompletionIntake>.Instance);
+        var intake = new IpRenewalCompletionIntake(close.Dataverse.Object, close.Writer(), actions, MistakeRecords.None(), RightNoticeSamples.EndsOnly(close.Dataverse.Object, close.Writer()), options, NullLogger<IpRenewalCompletionIntake>.Instance);
         var raised = await intake.RaiseAsync(
             new IpRenewalCompletion("1.6.0", IpRenewalRowId.RowIdOf(Right, null, 2), Right, null, 2, IpRenewalOutcomeKind.Completed, "PAID", new LocalDate(2027, 1, 15),
                 "USER", null, Instant.FromUtc(2027, 1, 20, 12, 0)), "corr-405h", CancellationToken.None);
@@ -145,7 +146,7 @@ public sealed partial class DoNotRenewExecutionTests
                 close.ConfirmRuns.Add(row.Id, row);
                 return row.Id;
             });
-        close.Register = services => services.AddSingleton(options).AddSingleton<TimeProvider>(path.Rig.Time).AddSingleton(_ => new IpRenewalDecisionWriter(
+        close.Register = services => services.AddSingleton(options).AddSingleton<TimeProvider>(path.Rig.Time).AddSingleton(_ => MistakeRecords.None()).AddSingleton(_ => new IpRenewalDecisionWriter(
             world.Entities.Object, new ProcessLocalScheduledJobLease(),
             new EngineRenewalTaskConfirmation(close.Dataverse.Object, close.Runs(), options, NullLogger<EngineRenewalTaskConfirmation>.Instance),
             _ => throw new InvalidOperationException("the outcome entry reads no decision record"),

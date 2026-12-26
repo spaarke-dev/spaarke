@@ -70,7 +70,7 @@ internal sealed class MissWorld
     {
         Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => AppIdentity);
         Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
+            .Returns<QueryExpression, CancellationToken>((query, ct) => ct.IsCancellationRequested ? Task.FromCanceled<EntityCollection>(ct) : Task.FromResult(Query(query)));
         Dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == OutboxTable), It.IsAny<CancellationToken>()))
             .Returns<Entity, CancellationToken>((row, _) => CreateOutbox(row));
         Links.UsersByLink[ContactA] = [Candidate(UserA, ContactA)];
@@ -398,6 +398,7 @@ internal sealed class MissWorld
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             var body = EngineEventCreator.BodyOf(route, create);
             if (Answer is { } answer)
                 return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, AnswerCode));
@@ -427,7 +428,7 @@ internal sealed class MissWorld
                 ["versionnumber"] = 1L,
             };
             foreach (var (column, value) in create.Columns)
-                row[column] = column is EngineEventColumns.BaseDate or EventStateColumns.DueDate && value is string day
+                row[column] = column is EngineEventColumns.BaseDate or EventStateColumns.DueDate or EngineEventColumns.FinalDueDate && value is string day
                     ? DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
                     : value;
             if (create.MemberKey is not null)
@@ -455,8 +456,11 @@ internal sealed class MissWorld
             return System.Threading.Tasks.Task.FromResult(holder);
         }
 
-        public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
-            System.Threading.Tasks.Task.FromResult(Releases && world.Rows.TryRemove(eventId, out _));
+        public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return System.Threading.Tasks.Task.FromResult(Releases && world.Rows.TryRemove(eventId, out _));
+        }
     }
 
     // ── Task 405h: the run rows, where the review item of an overdue Task that is not verified is kept ──

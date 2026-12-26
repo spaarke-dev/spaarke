@@ -267,7 +267,7 @@ public sealed class RenewalTaskCloseGuardPathTests
         (await Refile($$"""{ "statuscode": {{EventStatusCode.Completed}} }""", app: null)).OwnerRefusal!.RefusalCode
             .Should().Be(RenewalTaskCloseGuard.CheckUnavailableCode);
 
-    [Theory(DisplayName = "405b: the child-record update core hands the host's own switch to the check: on, a renewal Task set to Completed is refused; off, it is the caller's own PATCH and its stamps are never read")]
+    [Theory(DisplayName = "405b: the child-record update core hands the host's own switch to the check: on, a renewal Task set to Completed is refused; off, it is the caller's own PATCH")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ChildRecordUpdate_FollowsTheHostsSwitch(bool renewalsOn)
@@ -298,14 +298,14 @@ public sealed class RenewalTaskCloseGuardPathTests
         reply.Status.Should().Be(renewalsOn ? 409 : 204);
         _user.Verify(u => u.PatchAsync(It.Is<string>(p => p.StartsWith($"sprk_events({Row:D})", StringComparison.Ordinal)), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             renewalsOn ? Times.Never() : Times.Once());
-        _stamps.Asked.Should().HaveCount(renewalsOn ? 1 : 0);
+        _stamps.Asked.Should().ContainSingle();
 
         static DataverseUserResponse Ok(string json) => DataverseUserResponse.Ok(200, JsonDocument.Parse(json).RootElement.Clone());
     }
 
     // ── The switch (uac-r2, 2026-12-22) ──
 
-    [Theory(DisplayName = "405b switch off: every generic writer completes a renewal due or grace Task as before, and never reads its stamps, even when that read would fail")]
+    [Theory(DisplayName = "405b switch off: every generic writer completes a renewal due or grace Task as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]
     [InlineData("output mapping", RenewalStampReads.RenewalDue)]
     [InlineData("output mapping", RenewalStampReads.RenewalGrace)]
     [InlineData("update record", RenewalStampReads.RenewalDue)]
@@ -319,7 +319,6 @@ public sealed class RenewalTaskCloseGuardPathTests
         Stored(member);
         TheCallerReads(200);
         _stamps.RenewalsOn = false;
-        _stamps.Fault = new TimeoutException("down");
 
         switch (writer)
         {
@@ -334,7 +333,7 @@ public sealed class RenewalTaskCloseGuardPathTests
 
         if (writer != "re-file core")
             Written.Should().BeTrue();
-        _stamps.Asked.Should().BeEmpty();
+        _stamps.Asked.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "405b: a path that was given no switch checks as if renewals were on")]
@@ -428,6 +427,15 @@ public sealed class RenewalTaskCloseGuardPathTests
         var problem = Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefused(refusal.RefusalCode, refusal.Reason, "event")
             .Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails;
         (problem.Status, problem.Title).Should().Be((409, "Task closed in the docket"));
+    }
+
+    [Fact(DisplayName = "405ad must-fire: the correction Task of a renewal closed by mistake is refused with the list that production has, in both positions of the switch")]
+    public async Task TheCorrectionTask_IsRefused()
+    {
+        Stored(RightNotice.MemberKeyOf(RightNoticeKinds.ClosedByMistake, Guid.NewGuid().ToString("D"))!);
+
+        foreach (var on in new[] { true, false })
+            (await RefuseAsync(on, kinds: null))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
     }
 
     [Fact(DisplayName = "405d must-fire: a notice of a kind that is not in the list is refused too")]

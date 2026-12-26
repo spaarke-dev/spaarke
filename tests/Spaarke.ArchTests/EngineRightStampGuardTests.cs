@@ -472,9 +472,11 @@ public class EngineRightStampGuardTests
         typeof(EngineEventRegardingLock), // task 405ag: an Action may go back only to the right all its verified rows are sealed to
         typeof(CompletionActionEnqueuer), typeof(CompletionRegarding), typeof(TaskMissedRegarding),
         typeof(EngineRenewalTaskConfirmation), typeof(IpRenewalCompletionIntake),
+        typeof(IpRenewalCorrectionIntake), // task 405ad: a period's Action and people count for a correction Task only from rows sealed to the raise's right; it reads, and writes no stamp
         typeof(EngineRenewalCloseInProgress), // task 405ad: a Task counts for the asked right only when it is sealed to it; it reads, and writes nothing
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.EngineOpenBlockReader),
         typeof(RecalculationService),
+        typeof(RecalculationCorrections), // task 405ad (uac-r2 2026-12-26): in the one method CorrectedActionLookUp names; gives ids and the right to the correction check only
         typeof(SourceDeletedAction), // task 405h: the right the key is for, and the one its answer gives the run (its readers: EngineRowSealGuardTests)
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem), // task 405n (uac-r2 2026-12-24, item 1): the comparison is about the held item's own right
@@ -496,6 +498,36 @@ public class EngineRightStampGuardTests
     internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig PeriodHeldItemLookUp = IpCloseWriterCallSiteGuardTests.Sig(
         "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindHeldAsync",
         "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Sprk.Bff.Api.Services.Rules.Evaluation.RenewalCheckPeriod", "System.Threading.CancellationToken");
+
+    /// <summary>
+    /// The one method of <c>RecalculationCorrections</c> that reads a row's right (task 405ad, uac-r2 2026-12-26). Reason: whether an Action is a verified
+    /// completion Action of a renewal period, and of which right. It reads, and gives ids and the right to the correction check only.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig CorrectedActionLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Recalculation.RecalculationCorrections", "RecordedAsync",
+        "Spaarke.Dataverse.IGenericEntityService", "System.Collections.Generic.IReadOnlyList`1<System.Guid>", "System.Collections.Generic.ICollection`1<System.Guid>",
+        "System.Threading.CancellationToken");
+
+    /// <summary>The methods of <paramref name="type"/>, by full signature, that ask the shared check or read a row's right.</summary>
+    private static List<string> RowReadersOf(Mono.Cecil.ModuleDefinition module, string type) =>
+        IpCloseWriterCallSiteGuardTests.References(module)
+            .Where(r => r.Outer == type
+                && ((r.TargetType == typeof(EngineRowSeal).FullName && r.TargetName is nameof(EngineRowSeal.Verify) or nameof(EngineRowSeal.VerifyAndLog))
+                    || (r.TargetType == typeof(VerifiedEngineRow).FullName && r.TargetName == "get_" + nameof(VerifiedEngineRow.RightId))
+                    || (r.TargetType == typeof(EngineEventColumns).FullName && r.TargetName is nameof(EngineEventColumns.StillNames) or nameof(EngineEventColumns.ReadEngineRight))))
+            .Select(r => r.Source).Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "405ad (uac-r2 2026-12-26): of RecalculationCorrections one method reads a row's right, pinned by full signature; a second method of a type fires")]
+    public void TheCorrectedActionLookUp_IsOneMethod()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        Assert.Equal([CorrectedActionLookUp.ToString()], RowReadersOf(module, CorrectedActionLookUp.Type));
+
+        using var controls = Mono.Cecil.ModuleDefinition.ReadModule(typeof(RowRightControlSecondMethod).Assembly.Location);
+        var found = RowReadersOf(controls, typeof(RowRightControlSecondMethod).FullName!);
+        Assert.Equal(3, found.Count);
+        Assert.All(new[] { "::RecordedAsync(", "::Another(", "::Asks(" }, name => Assert.Contains(found, f => f.Contains(name, StringComparison.Ordinal)));
+    }
 
     private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString()];
 
@@ -578,6 +610,20 @@ public class EngineRightStampGuardTests
 internal static class RowRightControlMethod
 {
     internal static bool Ask(Microsoft.Xrm.Sdk.Entity row, Guid action, Guid right) => EngineEventColumns.StillNames(row, action, right);
+}
+
+/// <summary>MUST FIRE (the pin of one method): a second method of a type reads the right, in a lambda, and a third asks the check.</summary>
+internal static class RowRightControlSecondMethod
+{
+    internal static async Task<Guid?> RecordedAsync(VerifiedEngineRow row)
+    {
+        await Task.Yield();
+        return row.RightId;
+    }
+
+    internal static Func<Guid?> Another(VerifiedEngineRow row) => () => row.RightId;
+
+    internal static object Asks(Microsoft.Xrm.Sdk.Entity row, Guid app) => EngineRowSeal.Verify(row, app);
 }
 
 /// <summary>MUST FIRE (2c): takes the comparison in a static initializer.</summary>

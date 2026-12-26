@@ -9,6 +9,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -65,19 +66,26 @@ internal static class CompletionActionKey
     /// <summary>The hashing scheme, part of the hashed text.</summary>
     internal const string Scheme = "spaarke.rules.completion-claim/1";
 
-    /// <summary><c>sha256:</c> and 64 lowercase hex digits over the canonical JSON of the scheme, the right, the code and the period.</summary>
-    internal static string For(Guid rightId, string actionTypeCode, int period)
+    /// <summary>
+    /// <c>sha256:</c> and 64 lowercase hex digits over the canonical JSON of the scheme, the right, the code and the period, and of the period's mark when it has
+    /// one (task 405ah, D3). Without a mark the text has no line for it, so the key is the one such rows were always stored under.
+    /// </summary>
+    internal static string For(Guid rightId, string actionTypeCode, int period, string? mark = null)
     {
         if (rightId == Guid.Empty)
             throw new ArgumentException("The right is required.", nameof(rightId));
         ArgumentException.ThrowIfNullOrWhiteSpace(actionTypeCode);
         ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
+        if (mark is not null && !CycleMemberKeys.IsMark(mark))
+            throw new ArgumentException("The mark of the period is not one.", nameof(mark));
 
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
             writer.WriteString("actionTypeCode", actionTypeCode);
+            if (mark is not null)
+                writer.WriteString("mark", mark);
             writer.WriteNumber("period", period);
             writer.WriteString("right", rightId.ToString("D", CultureInfo.InvariantCulture));
             writer.WriteString("scheme", Scheme);
@@ -515,11 +523,12 @@ internal static class CompletionRegarding
 
     /// <summary>
     /// Whether <paramref name="key"/> is <see cref="CompletionActionKey.For"/> of this right and type for a period IP can hold (1 to
-    /// <see cref="Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod"/>).
+    /// <see cref="Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod"/>): without a mark, or with one of <paramref name="marks"/>, the ids of the closings in this right's
+    /// chain (task 405ah, D7).
     /// </summary>
-    internal static bool IsPeriodKey(string key, Guid rightId, string typeCode) =>
-        Enumerable.Range(1, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod)
-            .Any(period => string.Equals(CompletionActionKey.For(rightId, typeCode, period), key, StringComparison.Ordinal));
+    internal static bool IsPeriodKey(string key, Guid rightId, string typeCode, IReadOnlyCollection<string>? marks = null) =>
+        new string?[] { null }.Concat(marks ?? []).Any(mark => Enumerable.Range(1, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod)
+            .Any(period => string.Equals(CompletionActionKey.For(rightId, typeCode, period, mark), key, StringComparison.Ordinal)));
 
     /// <summary>
     /// The Task <paramref name="action"/> (a completion Action of type <paramref name="typeCode"/>, read with its intent key, source Action, base

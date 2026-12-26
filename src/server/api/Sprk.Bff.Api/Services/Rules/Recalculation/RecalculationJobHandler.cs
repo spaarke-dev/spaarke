@@ -11,6 +11,8 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -160,6 +162,11 @@ internal sealed class RecalculationJobHandler : IJobHandler
         {
             return await RunAsync(job, payload, runId, stopwatch, ct).ConfigureAwait(false);
         }
+        catch (RenewalGuardUnavailableException ex)
+        {
+            _logger.LogWarning("[RULES-RECALC] run {RunId}: what the calculation needs could not be read ({Code}); retried, nothing stored.", runId, ex.Code);
+            return JobOutcome.Failure(job.JobId, JobType, ex.Code, job.Attempt, stopwatch.Elapsed);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("[RULES-RECALC] run {RunId}: the delivery faulted ({ExceptionType}); retried.", runId, ex.GetType().Name);
@@ -245,11 +252,21 @@ internal sealed class RecalculationJobHandler : IJobHandler
             evaluate = (actionId, _, token) => evaluator.EvaluateAsync(actionId, facts, FactCaller.ForBackgroundRun(), index, token);
         }
 
+        // 4b. Task 405ad: which of them are corrected completion Actions, and which Action answers instead. A read that faults ends every delivery as a Failure, the
+        //     last one too: a stored set is never calculated again, so nothing is left out for a fault.
+        var corrections = await RecalculationCorrections.ReadAsync(
+            _services.GetRequiredService<IGenericEntityService>(), _services.GetRequiredService<CorrectedCompletionActions>, actions, ct).ConfigureAwait(false);
+        if (corrections is null)
+        {
+            _logger.LogWarning("[RULES-RECALC] run {RunId}: whether an Action was corrected could not be read ({Code}); retried, nothing stored.", runId, ActionCorrectionCodes.NotRead);
+            return JobOutcome.Failure(job.JobId, JobType, ActionCorrectionCodes.NotRead, job.Attempt, stopwatch.Elapsed);
+        }
+
         // 5. Evaluate each Action. A final reason is counted, never listed; a read that throws propagates (ProcessAsync: Failure, nothing stored).
         var inputs = new List<RecalculationInput>();
         var unevaluated = new List<Guid>();
         var reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        foreach (var actionId in actions)
+        foreach (var actionId in corrections.ToEvaluate(actions))
         {
             var evaluation = await evaluate(actionId, releaseId, ct).ConfigureAwait(false);
             if (evaluation.Plan is { } plan && evaluation.RightId is { } actionRight)
@@ -279,7 +296,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
 
         // 6. Compute (writes nothing) and store.
         var changeSet = await _services.GetRequiredService<RecalculationService>()
-            .ComputeAsync(runId, releaseId, ChangeSetOrigin.Release, inputs, unevaluated, ct).ConfigureAwait(false);
+            .ComputeAsync(runId, releaseId, ChangeSetOrigin.Release, inputs, unevaluated, ct, corrections).ConfigureAwait(false);
         var saved = await store.SaveAsync(changeSet, requestedBy: null, ct).ConfigureAwait(false);
         if (saved.IsStored)
         {

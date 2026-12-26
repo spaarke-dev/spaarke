@@ -5,10 +5,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Timeline;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 
@@ -316,6 +318,9 @@ internal sealed class TimelineHarness
 
     public FamilySourceFake Families { get; set; } = new(FamilyMembersResult.Unavailable);
 
+    /// <summary>IP's settled mistakes (task 405ad); none by default.</summary>
+    public SettledMistakes Mistakes { get; } = new();
+
     /// <summary>The fixture-backed fact source behind <see cref="Facts"/>.</summary>
     public IFactResolver Inner { get; set; } = RulesFactTestSupport.FixtureReader();
 
@@ -327,6 +332,11 @@ internal sealed class TimelineHarness
         new ActualEventReader(User, NullLogger<ActualEventReader>.Instance),
         new DocketingSettingsStore(SettingsRows.Service),
         Families,
+        new CorrectedCompletionActions(
+            Mistakes.ReadAsync,
+            new ReleaseRulesReader(Rig.Store.Store, new Sprk.Bff.Api.Services.Rules.Provenance.VerifiedReleaseCache(), NullLogger<ReleaseRulesReader>.Instance).ReadReleaseContentAsync,
+            Moq.Mock.Of<Sprk.Bff.Api.Services.Rules.Execution.IEngineEventCreator>(Moq.MockBehavior.Strict),
+            NullLogger<CorrectedCompletionActions>.Instance),
         Rig.Time,
         NullLogger<TimelineService>.Instance);
 

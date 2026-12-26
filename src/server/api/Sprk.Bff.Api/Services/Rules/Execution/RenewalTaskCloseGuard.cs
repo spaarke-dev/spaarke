@@ -17,8 +17,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// never learn the period was paid, and the next period would never be planned.
 /// </summary>
 /// <remarks>
-/// <para><b>Switch (uac-r2, 2026-12-22).</b> <see cref="IpRenewalsOptions"/>, the one <see cref="RaiseRenewalHandler"/> reads. Off: nothing is read and
-/// nothing is refused, so completing a Task behaves exactly as before this check. Each caller hands over the options it was given; one that has none asks
+/// <para><b>Switch (uac-r2, 2026-12-22).</b> <see cref="IpRenewalsOptions"/>, the one <see cref="RaiseRenewalHandler"/> reads. Off: no renewal
+/// Task is refused, so completing one behaves as before this check. Each caller hands over the options it was given; one that has none asks
 /// as if the switch were on, so a path that forgets them is never the path that lets a renewal Task through.</para>
 /// <para><b>Notices on a right (task 405d).</b> A Task that <c>RightNotice</c> made is refused too, with a code and words of its own, in both positions of the
 /// switch: its close is recorded by the closure route only. While the switch is off, the row is read only once a kind of notice is declared.</para>

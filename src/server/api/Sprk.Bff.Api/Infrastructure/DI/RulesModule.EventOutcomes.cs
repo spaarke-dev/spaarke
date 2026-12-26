@@ -22,7 +22,7 @@ public static partial class RulesModule
         services.TryAddScoped<CompletionActionEnqueuer>();
         services.TryAddScoped<UndoService>();
 
-        // Task 405d: a notice on a right, made from code. No caller yet; each later one is pinned (RightNoticeGuardTests).
+        // Task 405d: a notice on a right, made from code. Its callers are pinned (RightNoticeGuardTests).
         services.TryAddScoped<RightNotice>();
     }
 }
