@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// there a fault is never answered with "the period was not changed" (<see cref="FromTheWriteOnAsync"/>). A refusal by W5 is: its Decision Record exists then, and
 /// the row is as it was.</para>
 /// <para><b>A repeat</b> of a request that was carried out writes nothing and raises again under the same key: that is how a raise that was lost is repaired. A
-/// repeated close does not raise while the period is stated as closed by mistake, or while that cannot be read. When W5 is busy or loses its lease on a repeat,
+/// repeated close or true outcome does not raise while the period is stated as closed by mistake, or while that cannot be read. When W5 is busy or loses its lease on a repeat,
 /// the answer is that the change is not confirmed, never that the period was not changed.</para>
 /// <para><b>Answers</b> are ProblemDetails with a stable code and a text for the person, which has no internal code of the server's checks. <b>Logs</b> carry ids and codes only; a
 /// reason, a reference and a Task's name are never logged (ADR-015).</para>

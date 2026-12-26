@@ -579,6 +579,62 @@ public sealed partial class IpRenewalDecisionWriterTests
         await IsRefusedWithNothingWritten(() => SendStatement(), 409, IpErrorCodes.RenewalMistakeNotApplicable);
     }
 
+    /// <summary>A true outcome that is itself a close by hand can be stated as a mistake too; the engine then never hears again that the period is settled.</summary>
+    [Theory]
+    [InlineData("trusted")]
+    [InlineData("not trusted")]
+    [InlineData("with facts that cannot be read")]
+    public async Task TheSameTrueOutcomeAgain_WhileItIsStatedAsAMistakeToo_RaisesNothing(string second)
+    {
+        var first = await AStatedMistake(NotPayable);
+        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "ip_engine.fault");
+        var seen = Row.RowVersion;
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(first, OtherChannel, seen)).FollowUp.Should().Be(IpRenewalByHand.FollowUps.NotTaken);
+        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, string.Empty);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        _caller.Person = Ben;
+        var statement = Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).StatementId;
+        statement.Should().NotBe(first);
+        TakeWhatWasRecorded();
+        if (second == "not trusted")
+            SomebodyChanged(statement);
+        else if (second != "trusted")
+            _records[statement]["sprk_factsnapshot"] = "{\"facts\":{\"mistakenOutcome\":7}}";
+        _caller.Person = Ann;
+        var (raises, records) = (_engine.Raises.Count, _recordStore.Created.Count);
+
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(first, OtherChannel, seen)).Should().Be(
+            new IpRenewalByHand.TrueOutcomeRecorded(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null));
+
+        (_engine.Raises.Count, _recordStore.Created.Count).Should().Be((raises, records));
+        (await StillInForce()).Should().ContainSingle().Which.StatementId.Should().Be(statement);
+    }
+
+    [Theory]
+    [InlineData(OtherChannel)]
+    [InlineData(Paid)]
+    public async Task TheSameTrueOutcomeAgain_WhenTheStatementsAreNotRead_RaisesNothing_AndSaysThatTheRestIsNotConfirmed(string truth)
+    {
+        var statement = await AStatedMistake(NotPayable);
+        var seen = Row.RowVersion;
+        await SendTrueOutcome(statement, truth, seen);
+        var (raises, reads) = (_engine.Raises.Count, 0);
+        // Only the reader of statements asks for all the rows of a right here. It is asked by the route, by W5, and before the raise.
+        _beforeRead = q =>
+        {
+            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && ++reads == 3)
+                throw new TimeoutException("scripted");
+        };
+
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, truth, seen)).Should().Be(
+            new IpRenewalByHand.TrueOutcomeRecorded(Renewal, truth, AlreadyRecorded: true, FollowUp: IpRenewalByHand.FollowUps.NotConfirmed));
+        _engine.Raises.Should().HaveCount(raises);
+
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, truth, seen)).FollowUp.Should().BeNull();
+        _engine.Raises.Should().HaveCount(raises + 1, "the same request again raises again");
+    }
+
     [Fact]
     public async Task ATrueOutcomeNotPayable_IsNotAvailable_WhileTheEnginesContractDoesNotHaveIt()
     {

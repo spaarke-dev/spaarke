@@ -131,21 +131,33 @@ internal sealed partial class IpRenewalByHand
         {
             // The caller whose close this is: CloseAsync confirmed their rights and made or matched these facts. Nothing is asked as them here, so there is no token.
             var closedBy = new Caller(facts.RenewalId, facts.RightId, facts.ClosedBy, Token: null);
-            if (await StatementsAsync(closedBy, CancellationToken.None).ConfigureAwait(false) is not { } statements)
-                return Closed(FollowUps.NotConfirmed);
             var statementId = new IpMistakeStatementFacts(
                 facts.RenewalId, facts.RightId, facts.DesignItemId, facts.PeriodNumber, facts.RowCreatedOn, facts.Outcome, facts.DecidedOnToWrite).RecordId;
-            if (statements.InForce.Any(s => s.RenewalId == facts.RenewalId || s.StatementId == statementId))
-            {
-                _logger.LogInformation("{Tag} not raised again, a mistake is stated | RenewalId: {RenewalId} | RecordId: {RecordId}", Tag, facts.RenewalId, facts.RecordId);
-                return Closed(followUp: null);
-            }
+            if (await RaisesAgainAsync(closedBy, facts.RecordId, statementId).ConfigureAwait(false) is { Raises: false } not)
+                return Closed(not.FollowUp);
         }
 
         var raised = await IpPeriodCloseRaise.AfterCloseAsync(() => _gateway, facts, _time.GetUtcNow(), _logger).ConfigureAwait(false);
         return Closed(IpPeriodCloseRaise.IsPeriodNeverRaised(raised) ? FollowUps.NeverPlanned
             : IpPeriodCloseRaise.IsPeriodEndedNotPaid(raised) ? FollowUps.EndedNotPaid
             : FollowUpOf(raised));
+    }
+
+    /// <summary>
+    /// Whether an outcome that the row held before this request, by the record <paramref name="recordId"/>, is raised again: only when it is certain that nobody
+    /// stated since that the period was closed by mistake. Else nothing is raised, with what the answer says of the Tasks.
+    /// </summary>
+    /// <param name="caller">Whose change it is; their rights are confirmed.</param>
+    /// <param name="recordId">The change's own record, for the log.</param>
+    /// <param name="statementId">The id of a statement about the row as that record wrote it; null when a person cannot state one about it.</param>
+    private async Task<(bool Raises, string? FollowUp)> RaisesAgainAsync(Caller caller, Guid recordId, Guid? statementId)
+    {
+        if (await StatementsAsync(caller, CancellationToken.None).ConfigureAwait(false) is not { } statements)
+            return (false, FollowUps.NotConfirmed);
+        if (!statements.InForce.Any(s => s.RenewalId == caller.RenewalId || s.StatementId == statementId))
+            return (true, null);
+        _logger.LogInformation("{Tag} not raised again, a mistake is stated | RenewalId: {RenewalId} | RecordId: {RecordId}", Tag, caller.RenewalId, recordId);
+        return (false, null);
     }
 
     /// <summary>What no version of the row changes: a design item's renewal, and one without a due date.</summary>

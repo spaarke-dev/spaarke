@@ -316,7 +316,8 @@ internal sealed partial class IpRenewalByHand
         }).ConfigureAwait(false);
     }
 
-    /// <summary>W5 writes the row with the outcome that <paramref name="facts"/> record, or says that it already holds it; then the raise.</summary>
+    /// <summary>W5 writes the row with the outcome that <paramref name="facts"/> record, or says that it already holds it; then the raise. An
+    /// outcome that was there already is raised again only when it is certain that nobody stated the period as closed by mistake once more since.</summary>
     private async Task<(IResult? Result, Refusal? Refusal)> TrueOutcomeRecordedAsync(
         Caller caller, TrueOutcomeRequest request, IpTrueOutcomeFacts facts, IpRenewalLook look, bool repeat)
     {
@@ -333,12 +334,33 @@ internal sealed partial class IpRenewalByHand
                 : await AfterARefusalAsync(written.Code, facts, look.Row!, caller).ConfigureAwait(false));
         }
 
+        var alreadyRecorded = repeat || written.Outcome == IpRenewalWriteOutcome.AlreadyWritten;
+        (IResult?, Refusal?) Recorded(string? followUp) => (Results.Ok(new TrueOutcomeRecorded(facts.RenewalId, facts.TrueOutcome, alreadyRecorded, followUp)), null);
+        if (alreadyRecorded)
+        {
+            // Only the record says when the outcome was written, and the id of a statement about it is computed from that. A repeat comes with the record's facts;
+            // else the same request wrote the row while this one was on its way, and the record is read here.
+            var recorded = repeat ? facts
+                : (await TrustOfAsync(facts.RecordId, caller, CancellationToken.None).ConfigureAwait(false) as IpPeriodRecordTrust.Trusted)?.Facts as IpTrueOutcomeFacts;
+            if (recorded is null)
+                return Recorded(FollowUps.NotConfirmed);
+            if (await RaisesAgainAsync(caller, facts.RecordId, StatementAfter(recorded, look.Row!)).ConfigureAwait(false) is { Raises: false } not)
+                return Recorded(not.FollowUp);
+        }
+
         var due = look.Row!.DueDate!.Value;
         var raised = await IpPeriodCloseRaise.AfterTrueOutcomeAsync(
             () => _gateway, facts, due, look.Row.GraceEnd ?? due, _time.GetUtcNow(), _logger).ConfigureAwait(false);
-        return (Results.Ok(new TrueOutcomeRecorded(
-            facts.RenewalId, facts.TrueOutcome, repeat || written.Outcome == IpRenewalWriteOutcome.AlreadyWritten, FollowUpOf(raised))), null);
+        return Recorded(FollowUpOf(raised));
     }
+
+    /// <summary>The id of a statement about <paramref name="row"/> as <paramref name="recorded"/> wrote it; null for an outcome that no person closes by hand.</summary>
+    private static Guid? StatementAfter(IpTrueOutcomeFacts recorded, IpRenewalDecisionRow row) =>
+        IpRenewalDecisionKey.PersonCloseOutcomes.Contains(recorded.TrueOutcome)
+            ? new IpMistakeStatementFacts(
+                recorded.RenewalId, recorded.RightId, recorded.DesignItemId, recorded.PeriodNumber, IpRenewalDecisionKey.ToStoredSecond(row.CreatedOn!.Value),
+                recorded.TrueOutcome, recorded.DecidedOnToWrite).RecordId
+            : null;
 
     /// <summary>
     /// The statement is not in force. This same request may have settled it: then nothing is recorded, and the engine is told again. Else the person hears that
