@@ -660,6 +660,24 @@ public sealed class InboundMailResumeTests
         FilesInTheEml(world).Should().Equal("exhibit.pdf=9");
     }
 
+    [Fact]
+    public async Task TheEml_WaitsForTheContentOfEveryAttachment_FilteredAndStoredOnesToo()
+    {
+        var signature = new MailFile("att-2", "image001.png", Bytes(2)) { ListedWithoutContent = true, ContentUnreadable = true };
+        var world = new InboundMailWorld
+        {
+            Attachments = [new("att-9", "exhibit.pdf", Bytes(9)) { ListedWithoutContent = true }, signature],
+        };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+        StoredFiles(world).Should().Equal(["exhibit.pdf=9"], "an archive without one of its attachments would never be made whole");
+
+        signature.ContentUnreadable = false;
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+        StoredFiles(world).Should().BeEquivalentTo("exhibit.pdf=9", $"Archived: {Subject}=eml");
+        FilesInTheEml(world).Should().BeEquivalentTo("exhibit.pdf=9", "image001.png=2");
+    }
+
     [Theory]
     [InlineData(0, 100)]
     [InlineData(0, 3)]

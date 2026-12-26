@@ -528,7 +528,7 @@ internal sealed class InboundMailWorld
 
         var filter = new Mock<IEmailAttachmentProcessor>();
         filter.Setup(f => f.ShouldFilterAttachment(It.IsAny<string>(), It.IsAny<long>(), It.IsAny<string>()))
-            .Returns((string name, long size, string? _) => name == "logo.png" && size < 5_000);
+            .Returns((string name, long size, string? _) => name == "image001.png" || (name == "logo.png" && size < 5_000));
 
         var indexing = new Mock<IPostUploadIndexingEnqueuer>();
         indexing.Setup(i => i.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))

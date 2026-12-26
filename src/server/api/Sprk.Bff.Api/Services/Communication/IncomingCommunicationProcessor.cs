@@ -2470,6 +2470,20 @@ public sealed class IncomingCommunicationProcessor
 
             if (itemId is null)
             {
+                // The archive is made once, so it is made whole: an attachment still without its content (filtered out, stored by an
+                // earlier run, or not readable just now) is fetched, and one that cannot be fetched leaves the .eml for the next run.
+                var withoutContent = (message.Attachments ?? []).OfType<FileAttachment>()
+                    .Where(file => file.ContentBytes is not { Length: > 0 }).ToList();
+                foreach (var file in withoutContent)
+                {
+                    file.ContentBytes = await FetchAttachmentContentAsync(file, mailboxEmail, run.GraphMessageId, ct);
+                }
+
+                if (withoutContent.Count > 0)
+                {
+                    emlResult = _emlConverter.ConvertToEml(message);
+                }
+
                 await NoteUploadAsync(run, fileKey, driveId, communicationId, fixedDocumentId, ct);
                 using var emlStream = new MemoryStream(emlResult.Content);
                 try

@@ -274,7 +274,7 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 | Setting | Default | Location | Required | Description |
 |---------|---------|----------|----------|-------------|
 | `Communication:DefaultMailbox` | -- | Env Var | No | Default sender mailbox |
-| `Communication:ArchiveContainerId` | -- | Env Var | No | SPE container for .eml archives |
+| `Communication:ArchiveContainerId` | -- | Env Var | Yes, for inbound mail | SPE container for the files and .eml archive of emails without a container of their own. Without it such an inbound email is filed but its job ends dead-lettered as unfinished |
 | `Communication:WebhookNotificationUrl` | -- | Env Var | Yes | Public HTTPS callback URL for Graph webhooks |
 | `Communication:WebhookClientState` | -- | Key Vault | Yes | Graph-native subscription validation secret (returned during Graph subscription challenge — separate from HMAC signing) |
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
