@@ -223,7 +223,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2625 |
 | **Class** | K, known limit: pre-existing, not changed by 030b or 034 |
 | **Failure** | In `IncomingCommunicationProcessor` (~:143), the Graph-id check is check-then-act and fails open. A blank `InternetMessageId` takes the plain create with no guard, so a concurrent redelivery can create two rows. If the host stops after the create, the redelivery stops at the duplicate check, and the attachment and archive steps never run |
-| **Status** | In Progress (2026-12-26): code written and reviewed, PR next (branch `fix/2625-inbound-mail-resume`). messaging-r4 agreed that this project does it. Notes: `notes/design-2625-inbound-resume.md`. |
+| **Status** | Done (2026-12-26), PR #4715, bfa5427373. |
 
 ## DI-021 — Rate card and rule set imports write the SPE pointer by a follow-up update
 
@@ -802,4 +802,4 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4717 |
 | **Failure** | A Graph read or a create that fails before the communication row exists is retried only for a few exception types; anything else dead-letters the job on its first delivery and no administrator is told. |
 | **Fix** | Retry until the last delivery except for known permanent failures; tell the administrators once when the job is given up. |
-| **Status** | Open; after PR #4715. |
+| **Status** | In Progress: PR #4721. |
