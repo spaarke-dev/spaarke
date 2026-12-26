@@ -33,3 +33,9 @@ Stop after the create, after the first attachment, after the archive, each with 
 ## Open
 
 - word-add-in-r1's answer (a stable key per attachment document; running the filing step twice).
+- intake-pipeline-r1 (lists the file in `projects/INDEX.md`): asked on 2026-12-25 whether it has work on it.
+
+## Other branches on this file (checked 2026-12-25)
+
+- spaarke-ip-module-r1 (PR #4702, not merged): one more code in `IsPermanentContainerRefusal` and a log text. The design uses `IsPermanentContainerRefusal` for "permanently refused" and adds no list of its own, so the two fit together; expect a small merge.
+- spaarke-legal-ai-accelerator-r1 and unified-access-control-r2: only merges of master, no difference.
