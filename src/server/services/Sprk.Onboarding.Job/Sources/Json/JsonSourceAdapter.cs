@@ -53,7 +53,7 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
         }
         finally
         {
-            logger.LogInformation("Source set read. Adapter={Adapter} File={File} Rows={Rows} Errors={Errors}", Name, part.FileName, rows, errors);
+            logger.LogInformation("Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors}", Name, rows, errors);
         }
     }
 

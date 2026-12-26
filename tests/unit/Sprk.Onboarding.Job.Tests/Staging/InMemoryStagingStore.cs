@@ -98,10 +98,35 @@ public sealed class InMemoryStagingStore : IStagingStore
         }
     }
 
-    public Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, CancellationToken ct = default)
+    public Task RemoveRawTableAsync(Guid batchId, string table, CancellationToken ct = default)
+    {
+        var prefix = StagingPaths.RemovableTablePrefix(batchId, table);
+        lock (_gate)
+        {
+            foreach (var name in _blobs.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+            {
+                _blobs.Remove(name);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default)
     {
         var blobName = StagingPaths.Report(batchId, name);
         ArgumentNullException.ThrowIfNull(content);
+        if (overwrite)
+        {
+            StagingPaths.ValidateReplaceable(name);
+            lock (_gate)
+            {
+                _blobs[blobName] = content.ToArray();
+            }
+
+            return Task.CompletedTask;
+        }
+
         CreateOnly(blobName, content, StagingErrorCodes.ReportExists);
         return Task.CompletedTask;
     }

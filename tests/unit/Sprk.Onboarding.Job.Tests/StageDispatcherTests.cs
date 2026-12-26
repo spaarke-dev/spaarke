@@ -224,6 +224,18 @@ public class StageDispatcherTests
     }
 
     [Fact]
+    public async Task Run_StageRefuses_ExitsOne_AndLogsTheCode()
+    {
+        var logs = new LogCapture();
+        var refusing = new RecordingStage("probe") { Throw = new StageRefusedException("SAMPLE_CODE") };
+
+        var exit = await Run(["--stage", "probe", "--batch", Batch], logs, refusing, null, null, Configured);
+
+        exit.Should().Be(JobExitCodes.Failure);
+        logs.Messages.Should().Contain(m => m.Contains("Onboarding job refused") && m.Contains("Code=SAMPLE_CODE") && m.Contains("ExitCode=1"));
+    }
+
+    [Fact]
     public async Task Run_StageThatCannotBeBuilt_ExitsOne_LogsTypeAndCorrelationId_NotTheMessage()
     {
         var logs = new LogCapture();

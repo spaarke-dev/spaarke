@@ -21,6 +21,8 @@ internal sealed class InMemorySourceFiles : ISourceFiles
         return this;
     }
 
+    public void Remove(string name) => _files.Remove(Location + name);
+
     public Task<IReadOnlyList<SourceFile>> ListAsync(string location, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<SourceFile>>(
             [.. _files.Where(f => f.Key.StartsWith(location, StringComparison.Ordinal)).Select(f => new SourceFile(f.Key, f.Value.Length))]);

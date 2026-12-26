@@ -83,8 +83,7 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
         }
         finally
         {
-            _logger.LogInformation(
-                "Source set read. Adapter={Adapter} File={File} Sheet={Sheet} Rows={Rows} Errors={Errors}", Name, part.FileName, part.Set, rows, errors);
+            _logger.LogInformation("Source set read. Adapter={Adapter} Rows={Rows} Errors={Errors}", Name, rows, errors);
         }
     }
 

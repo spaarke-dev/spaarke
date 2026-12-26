@@ -11,6 +11,7 @@ using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Signals;
 using Sprk.Onboarding.Job.Sources;
 using Sprk.Onboarding.Job.Stages;
+using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job;
@@ -96,6 +97,7 @@ public static class OnboardingJobModule
         services.AddOnboardingRegistries(); // task 030: the table descriptors and the plug-in registries
         services.AddOnboardingMapping(); // task 032: the mapping definition, its versions, and the transform functions
         services.AddOnboardingSourceAdapters(); // task 031: the csv, excel, json and canonical source adapters
+        services.AddOnboardingExtract(); // task 031: the extract and profile stages, and the reader of what they stage
 
         return services;
     }

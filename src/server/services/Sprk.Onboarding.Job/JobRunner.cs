@@ -20,7 +20,7 @@ public static class JobExitCodes
 /// <summary>
 /// Runs one onboarding stage and returns the process exit code. Not a long-running host: it starts the generic
 /// host (so options validate and telemetry starts), runs the stage once and stops the host (which flushes telemetry).
-/// Logs carry the stage name, batch id, correlation id, durations and exception type names only (ADR-015, NFR-07):
+/// Logs carry the stage name, batch id, correlation id, durations, refusal codes and exception type names only (ADR-015, NFR-07):
 /// an exception message from a stage is never logged here, because a stage may have built it from customer values.
 /// </summary>
 internal static class JobRunner
@@ -148,6 +148,12 @@ internal static class JobRunner
             logger.LogError(
                 "Onboarding job cancelled or timed out. Stage={Stage} BatchId={BatchId} CorrelationId={CorrelationId} ExitCode={ExitCode} DurationMs={DurationMs}",
                 invocation.Stage, invocation.BatchId, correlationId, exitCode, stopwatch.ElapsedMilliseconds);
+        }
+        catch (StageRefusedException ex)
+        {
+            logger.LogError(
+                "Onboarding job refused. Stage={Stage} BatchId={BatchId} CorrelationId={CorrelationId} ExitCode={ExitCode} Code={Code} DurationMs={DurationMs}",
+                invocation.Stage, invocation.BatchId, correlationId, exitCode, ex.Code, stopwatch.ElapsedMilliseconds);
         }
         catch (Exception ex)
         {

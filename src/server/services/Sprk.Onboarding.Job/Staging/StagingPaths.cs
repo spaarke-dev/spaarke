@@ -23,6 +23,7 @@ public enum StagingReportName
     Validation = 3,
     Load = 4,
     Reconciliation = 5,
+    Profile = 6,
 }
 
 /// <summary>
@@ -34,7 +35,9 @@ public enum StagingReportName
 /// </summary>
 /// <remarks>
 /// Layout: <c>{batchId}/source/</c> (the customer's files, by their own names), <c>{batchId}/raw/{table}/{part:D5}.ndjson.gz</c>, <c>{batchId}/mapped/...</c>, <c>{batchId}/reports/{name}.json</c>,
-/// <c>{batchId}/ledger/{table}/{chunkId}.json</c>. Pure: no I/O, so the in-memory store and the Blob store share one rule set.
+/// <c>{batchId}/ledger/{table}/{chunkId}.json</c>. A raw table belongs to one extract run and carries its id in its name:
+/// <c>x{runId:N}_{key}</c> (<see cref="ExtractTable"/>), so the rows of two extracts never stand under one name.
+/// Pure: no I/O, so the in-memory store and the Blob store share one rule set.
 /// </remarks>
 public static class StagingPaths
 {
@@ -53,6 +56,9 @@ public static class StagingPaths
     /// <summary>The file suffix of a ledger entry.</summary>
     public const string LedgerSuffix = ".json";
 
+    private const string ExtractTablePattern = "^x(?<run>[0-9a-f]{32})_[a-z0-9_]+\\z";
+
+    private static readonly Regex ExtractTableRegex = new(ExtractTablePattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex TableRegex = new(TableNamePattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex ChunkRegex = new(ChunkIdPattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -82,6 +88,50 @@ public static class StagingPaths
     {
         ValidateBatch(batchId);
         return $"{batchId:D}/{AreaSegment(area)}/";
+    }
+
+    /// <summary><c>x{runId:N}_{key}</c>: the raw table of one extract run that <paramref name="key"/> names.</summary>
+    public static string ExtractTable(Guid runId, string key)
+    {
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("An extract run id (a non-empty GUID) is required.", nameof(runId));
+        }
+
+        var table = $"x{runId:N}_{key}";
+        return IsExtractTable(table) && IsValidTable(table)
+            ? table
+            : throw new ArgumentException($"A raw table's key must give a name that matches {ExtractTablePattern}.", nameof(key));
+    }
+
+    /// <summary>True when <paramref name="table"/> is the raw table of an extract run.</summary>
+    public static bool IsExtractTable(string? table) => table is not null && ExtractTableRegex.IsMatch(table);
+
+    /// <summary>True when <paramref name="table"/> is a raw table of the extract run <paramref name="runId"/>.</summary>
+    public static bool IsExtractTableOf(Guid runId, string? table) =>
+        table is not null && ExtractTableRegex.Match(table) is { Success: true } match && match.Groups["run"].Value == runId.ToString("N");
+
+    /// <summary><c>{batchId}/raw/{table}/</c>: what a store removes with one raw table. Refuses a name that is no extract run's.</summary>
+    public static string RemovableTablePrefix(Guid batchId, string table)
+    {
+        if (!IsExtractTable(table))
+        {
+            throw new ArgumentException("Only a raw table of an extract run is removed.", nameof(table));
+        }
+
+        return RowsPrefix(batchId, StagingArea.Raw, table);
+    }
+
+    /// <summary>
+    /// Refuses to replace a report that must stay as it was written. Only the two that describe the raw rows, the extract summary and the
+    /// profile, are written again by a later run; a decision may rest on any other.
+    /// </summary>
+    public static void ValidateReplaceable(StagingReportName name)
+    {
+        if (name is not (StagingReportName.ExtractSummary or StagingReportName.Profile))
+        {
+            throw new ArgumentException("This report is written once and never replaced.", nameof(name));
+        }
     }
 
     /// <summary><c>{batchId}/reports/{name}.json</c>.</summary>
@@ -159,6 +209,7 @@ public static class StagingPaths
         StagingReportName.Validation => "validation",
         StagingReportName.Load => "load",
         StagingReportName.Reconciliation => "reconciliation",
+        StagingReportName.Profile => "profile",
         _ => throw new ArgumentException("The report name is not a defined value.", nameof(name)),
     };
 }

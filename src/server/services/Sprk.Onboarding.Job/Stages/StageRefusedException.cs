@@ -1,0 +1,46 @@
+namespace Sprk.Onboarding.Job.Stages;
+
+/// <summary>
+/// A stage stopped for a reason it knows. It carries a stable code only, which the job logs and the stage run records; there is no text
+/// and no inner exception, so nothing of a customer can travel with it.
+/// </summary>
+public sealed class StageRefusedException(string code) : Exception("The stage was refused.")
+{
+    /// <summary>The reason: a <see cref="StageCodes"/> value or a code of the batch or the run.</summary>
+    public string Code { get; } = code;
+}
+
+/// <summary>The stable reasons of the extract and profile stages. Safe to log. The batch's and the run's own codes stand on
+/// <c>ImportBatchStore</c>, <c>ImportBatchStateMachine</c> and <c>ImportBatchStageRuns</c>.</summary>
+public static class StageCodes
+{
+    /// <summary>The stage failed for a reason it did not foresee; the job's log line names the exception type.</summary>
+    public const string Failed = "ONBOARDING_STAGE_FAILED";
+
+    /// <summary>The host stopped or the stage's time ran out.</summary>
+    public const string Cancelled = "ONBOARDING_STAGE_CANCELLED";
+
+    /// <summary>The batch's customer and source system have no mapping version.</summary>
+    public const string MappingMissing = "ONBOARDING_MAPPING_MISSING";
+
+    /// <summary>The newest mapping version does not load any more.</summary>
+    public const string MappingInvalid = "ONBOARDING_MAPPING_INVALID";
+
+    /// <summary>The mapping names a source format that no adapter reads.</summary>
+    public const string SourceFormatUnknown = "ONBOARDING_SOURCE_FORMAT_UNKNOWN";
+
+    /// <summary>The source as a whole cannot be read; the log holds the adapter's code.</summary>
+    public const string SourceUnreadable = "ONBOARDING_SOURCE_UNREADABLE";
+
+    /// <summary>The source holds no source set.</summary>
+    public const string SourceEmpty = "ONBOARDING_SOURCE_EMPTY";
+
+    /// <summary>A source column has the name staging keeps for the row number.</summary>
+    public const string SourceColumnReserved = "ONBOARDING_SOURCE_COLUMN_RESERVED";
+
+    /// <summary>The batch has no extract summary.</summary>
+    public const string ExtractSummaryMissing = "ONBOARDING_EXTRACT_SUMMARY_MISSING";
+
+    /// <summary>Staging holds another number of rows than the extract summary states.</summary>
+    public const string StagedRowsDiffer = "ONBOARDING_STAGED_ROWS_DIFFER";
+}

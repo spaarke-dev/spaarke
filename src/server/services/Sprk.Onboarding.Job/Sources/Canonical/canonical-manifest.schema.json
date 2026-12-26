@@ -4,7 +4,11 @@
   "description": "Generated from the table descriptors by CanonicalFormatGenerator. Do not edit by hand.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["formatVersion", "sourceSystem", "tables"],
+  "required": [
+    "formatVersion",
+    "sourceSystem",
+    "tables"
+  ],
   "properties": {
     "formatVersion": {
       "const": 1
@@ -19,7 +23,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["table", "file", "rows"],
+        "required": [
+          "table",
+          "file",
+          "rows"
+        ],
         "properties": {
           "table": {
             "enum": [
