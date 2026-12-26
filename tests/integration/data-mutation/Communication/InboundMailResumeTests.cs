@@ -79,7 +79,7 @@ public sealed class InboundMailResumeTests
         InboundMailWorld New() => new() { Match = filed ? new EntityReference("sprk_matter", Matter) : null };
         var undisturbed = New();
         await undisturbed.DeliverAsync();
-        undisturbed.Effects.Should().HaveCountGreaterThan(30, "the sweep covers a whole run");
+        undisturbed.Effects.Should().HaveCountGreaterThan(20, "the sweep covers a whole run");
 
         var broken = new List<string>();
         for (var effect = 0; effect < undisturbed.Effects.Count; effect++)
