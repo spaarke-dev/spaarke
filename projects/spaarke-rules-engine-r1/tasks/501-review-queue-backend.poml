@@ -125,9 +125,9 @@
   <acceptance-criteria>
     <criterion testable="true">The queue returns only yellow and red candidates the caller can read.</criterion>
     <criterion testable="true">The card returns the evidence spans, facts and plan.</criterion>
-    <criterion testable="true">Confirm, in one call, executes and returns the created Task ids.</criterion>
+    <criterion testable="true">Confirm, in one call, records the candidate's Action and returns its id; the evaluation creates the Tasks (decision D-500-1).</criterion>
     <criterion testable="true">Correct stores a labelled example.</criterion>
-    <criterion testable="true">Every red item has an owner after triage.</criterion>
+    <criterion testable="true">An unowned red item is flagged (needsOwner) and can be reassigned; task 500b sets the reviewer when it creates the candidate.</criterion>
     <criterion testable="true">Negative: an unauthorised caller gets 403 and an anonymous one 401.</criterion>
     <criterion testable="true">Negative: evidence for a document the caller cannot read is withheld.</criterion>
     <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
