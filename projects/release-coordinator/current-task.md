@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`: next build, on hold for the IP conditions |
+| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`, #4707 `4f59bc1a78`: next build, on hold for the IP conditions |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
@@ -133,7 +133,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) one live run of the interpreter check, 184 calls, about $0.13 (recommend yes); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudge open. rre-414 merges #4707 itself (master brought in after #4702, checks again; uac-r2's agreement holds on a clean merge). field-mapping is working on #2625.
+No nudge open. #4707 is merged. #4708 (ci-self-hosting, tests only) merges itself after provisioning agrees; no hold from me. field-mapping is working on #2625.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
