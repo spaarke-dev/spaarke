@@ -75,6 +75,12 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
+**When the IP branch merges (owner asked in IP's session, 2026-12-26; proposed head `6944111455`):** nothing deploys on the merge (deploy workflows checked: a push only builds or validates). From then on every master commit holds the IP module, so:
+
+- Round 102 (server, add-ins, conversation page, script, five PCFs) is built from the last master commit BEFORE the IP merge, with a green `master-full-unit-tests` status on exactly that commit; note its SHA when IP announces the merge.
+- The Console workflow builds master's head and takes no SHA: either publish it from a detached worktree at the pinned commit (`scripts/Deploy-SpaarkeAi.ps1`; read its procedure first), or wait for the IP round.
+- Any later dev server build, an urgent fix included, needs all IP conditions first. Full list: `projects/spaarke-ip-module-r1/notes/release-order.md` (read at `6944111455`; re-read at the gate). It has live steps on dev that need the owner's go in other sessions: the engine seal column and writer profile (405h), `sprk_keychangebyid` with its audit, field-security profiles read back, the count checks at 0, the Ontology writer's identity.
+
 **First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
 **Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. On dev this is met by build 101 (2026-12-25). A brand-new environment may start directly on an IP build, according to IP reading the code (reported by provisioning ~12:50Z); rules-engine has still to confirm it.
@@ -119,7 +125,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 11. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 12. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
-Coming, not asked yet: IP's branch to master, after its reinstatement switch, hand close fixes, full tests and review (merge only; its deploy conditions are recorded below). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
+13. IP module `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: may its branch go to master (merge only, deploys nothing)? Recommend yes once its tests and uac-r2's review are done; for deploys it is simplest after round 102, but not a blocker (see "When the IP branch merges"). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
 No nudge open.
 
