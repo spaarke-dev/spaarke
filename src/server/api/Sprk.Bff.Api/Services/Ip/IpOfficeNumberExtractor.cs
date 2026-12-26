@@ -18,7 +18,8 @@ public sealed record IpOfficeNumberCandidate(string OfficeSt3Code, string Printe
 /// <c>EP23123456.7</c>, <c>U.S. Pat. No. 11,234,567</c>, <c>PCT/US2025/000100</c>, which is the WO office). The code must be a known office
 /// (the ST.3 codes of <c>sprk_countryregion_ref</c>, passed in), and is upper-case in the text: "us 123456" is a word, not an office. (2) A
 /// labelled number with no code (<c>Application No. 17/123,456</c>) takes the office of the sender's domain (<see cref="OfficeOfDomain"/>,
-/// a short list of the offices' own mail domains). A number with no office is not returned: an office number is office plus number.</para>
+/// a short list of the offices' own mail domains). A number whose own office the text names is never read as the sender's.
+/// A number with no office is not returned: an office number is office plus number.</para>
 /// <para><b>Number.</b> Starts and ends with a digit, with the separators offices print (<c>/ , . -</c>) between; at least six digits; a date
 /// (<c>01/12/2023</c>, <c>2023-01-15</c>) is not a number. A trailing kind code (<c>B2</c>) is not part of it.</para>
 /// <para><b>Known limits (K).</b> A long-form office name ("European Patent Application No.") and a number with a space inside
@@ -140,6 +141,7 @@ public static class IpOfficeNumberExtractor
                 }
             }
 
+            var namesItsOffice = new HashSet<int>();
             foreach (Match m in OfficeNumber.Matches(scan))
             {
                 // PCT/US2025/000100 is one WO number: the US2025/000100 inside it is not a US number.
@@ -149,7 +151,13 @@ public static class IpOfficeNumberExtractor
                 }
 
                 var office = m.Groups["office"].Value == "U.S." ? "US" : m.Groups["office"].Value;
-                if (knownOfficeCodes.Contains(office) && IsNumber(m.Groups["num"].Value)
+                if (!knownOfficeCodes.Contains(office))
+                {
+                    continue;
+                }
+
+                namesItsOffice.Add(m.Groups["num"].Index);
+                if (IsNumber(m.Groups["num"].Value)
                     && Refine(scan, m.Groups["num"], office, KindOf(m.Groups["label"].Value)) is (true, var kind))
                 {
                     found.Add((m.Index, new IpOfficeNumberCandidate(office, m.Groups["num"].Value, kind)));
@@ -160,7 +168,7 @@ public static class IpOfficeNumberExtractor
             {
                 foreach (Match m in LabelledNumber.Matches(scan))
                 {
-                    if (IsNumber(m.Groups["num"].Value)
+                    if (!namesItsOffice.Contains(m.Groups["num"].Index) && IsNumber(m.Groups["num"].Value)
                         && Refine(scan, m.Groups["num"], senderOffice, KindOf(m.Groups["label"].Value)) is (true, var kind))
                     {
                         found.Add((m.Index, new IpOfficeNumberCandidate(senderOffice, m.Groups["num"].Value, kind)));
