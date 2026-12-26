@@ -14,7 +14,7 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 /// (<c>K</c>, <c>zzz</c>) keeps its moment and is written in the source's zone. A <c>Z</c> in quotes or after a backslash is fixed text and
 /// reads no offset, so the format may hold one only where the zone is <c>UTC</c>. A date without a time is midnight, and a year of two
 /// digits lies between 1950 and 2049.</para>
-/// <para>The zone is an IANA name (<c>Europe/Berlin</c>) or <c>UTC</c>: the job's image has no table for Windows names. An hour the clock
+/// <para>The zone is an IANA name (<c>Europe/Berlin</c>) or <c>UTC</c>; a Windows name is refused. An hour the clock
 /// repeats in autumn is taken at the standard offset. An hour it skips in spring is no time and fails, except midnight, which stands for
 /// the day and moves to the day's first moment.</para>
 /// </remarks>

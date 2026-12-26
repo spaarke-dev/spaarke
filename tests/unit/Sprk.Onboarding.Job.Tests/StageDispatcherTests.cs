@@ -54,6 +54,8 @@ public class StageDispatcherTests
     [InlineData(new[] { "--stage", "noop", "--stage", "noop" }, "more than once")]
     [InlineData(new[] { "--stage", "noop", "--surprise", "x" }, "Unrecognised argument")]
     [InlineData(new[] { "--stage", "noop", "--correlation-id", "has space" }, "--correlation-id must be")]
+    [InlineData(new[] { "--stage", "noop\n" }, "--stage must be")]
+    [InlineData(new[] { "--stage", "noop", "--correlation-id", "run-1\n" }, "--correlation-id must be")]
     public void Parse_Invalid_ReturnsFalse_WithMessage(string[] args, string expectedFragment)
     {
         JobArguments.TryParse(args, out var inv, out var error).Should().BeFalse();

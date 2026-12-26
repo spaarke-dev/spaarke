@@ -7,7 +7,8 @@ namespace Sprk.Onboarding.Job.Sources;
 /// <summary>
 /// The one text form of a value, whatever the source's format, because source keys are made from it: a number in plain decimal digits
 /// without exponent or trailing zeros, a two-option value as <c>true</c> or <c>false</c>, a date as <c>yyyy-MM-dd</c> or
-/// <c>yyyy-MM-ddTHH:mm:ss</c>. A value that is text in the source (a CSV field, a JSON string) is never reformatted.
+/// <c>yyyy-MM-ddTHH:mm:ss</c> (with <c>+hh:mm</c> where the source holds an offset), an identifier in small letters with dashes. A value
+/// that is text in the source (a CSV field, a JSON string) is never reformatted.
 /// </summary>
 internal static partial class SourceText
 {
@@ -66,6 +67,11 @@ internal static partial class SourceText
     /// <summary>The day alone when the source shows no time and there is none; otherwise the day and the time, with a fraction only when there is one.</summary>
     public static string Date(DateTime value, bool showsTime) =>
         value.ToString(!showsTime && value.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
+
+    /// <summary>A moment whose source holds its offset.</summary>
+    public static string DateWithOffset(DateTimeOffset value) => value.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture);
+
+    public static string Identifier(Guid value) => value.ToString("D");
 
     /// <summary>A time of day that belongs to no date.</summary>
     public static string Time(TimeSpan value) =>

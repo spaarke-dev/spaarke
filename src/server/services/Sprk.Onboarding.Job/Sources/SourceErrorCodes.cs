@@ -14,6 +14,7 @@ internal static class SourceErrorCodes
     public const string CellFormulaNoValue = "cell-formula-no-value";
     public const string CellDateInvalid = "cell-date-invalid";
     public const string NumberTooLong = "number-too-long";
+    public const string CellTooLong = "cell-too-long";
     public const string JsonInvalid = "json-invalid";
     public const string JsonRestUnread = "json-rest-unread";
     public const string JsonNotObject = "json-not-object";
@@ -34,6 +35,12 @@ internal static class SourceErrorCodes
     public const string TableUnknown = "table-unknown";
     public const string FileMissing = "file-missing";
     public const string ColumnsDiffer = "columns-differ";
+    public const string ColumnTypeUnsupported = "column-type-unsupported";
+    public const string SqlServerMissing = "sql-server-missing";
+    public const string SqlServerInvalid = "sql-server-invalid";
+    public const string SqlConfigurationInvalid = "sql-configuration-invalid";
+    public const string SqlConnectFailed = "sql-connect-failed";
+    public const string SqlQueryFailed = "sql-query-failed";
 }
 
 /// <summary>

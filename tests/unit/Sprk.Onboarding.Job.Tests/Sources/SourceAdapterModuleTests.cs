@@ -22,14 +22,37 @@ public class SourceAdapterModuleTests
     private const string Marker = "Zq9Marker";
 
     [Fact]
-    public void AddOnboardingJob_RegistersTheFileAdaptersByName()
+    public void AddOnboardingJob_RegistersTheAdaptersByName_WithoutSqlConfiguration()
     {
         using var services = new ServiceCollection()
             .AddLogging()
             .AddOnboardingJob(new ConfigurationBuilder().Build())
             .BuildServiceProvider();
 
-        services.GetRequiredService<SourceAdapterRegistry>().Names.Should().Equal("canonical", "csv", "excel", "json");
+        services.GetRequiredService<SourceAdapterRegistry>().Names.Should().Equal("canonical", "csv", "excel", "json", "sql");
+    }
+
+    [Theory]
+    [InlineData(null, null, "sql-server-missing")]
+    [InlineData("example.database.windows.net", "soon", "sql-configuration-invalid")]
+    public async Task SqlAdapter_FromAJobNotSetUpForIt_RefusesWhenItIsUsed(string? server, string? timeout, string code)
+    {
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .AddOnboardingJob(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Onboarding:Sources:Sql:Server"] = server,
+                ["Onboarding:Sources:Sql:ConnectTimeoutSeconds"] = timeout,
+            }).Build())
+            .BuildServiceProvider();
+        var adapter = services.GetRequiredService<SourceAdapterRegistry>().Find("sql")!;
+        var source = new SourceReference(InMemorySourceFiles.Location, new Dictionary<string, string> { ["database"] = "legacy" });
+
+        var act = () => adapter.ReadSchemaAsync(source, CancellationToken.None);
+
+        var refused = (await act.Should().ThrowAsync<SourceReadException>()).Which;
+        refused.Code.Should().Be(code);
+        refused.ToString().Should().NotContain("soon");
     }
 
     [Fact]

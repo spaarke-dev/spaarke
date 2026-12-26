@@ -1,3 +1,4 @@
+using System.Data.SqlTypes;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sprk.Onboarding.Job.Mapping.Transforms;
@@ -14,7 +15,7 @@ namespace Sprk.Onboarding.Job.Tests.Sources;
 public class SourceValueTests
 {
     [Fact]
-    public async Task SourceKey_OfTheSameValues_IsTheSameThroughCsvExcelAndJson()
+    public async Task SourceKey_OfTheSameValues_IsTheSameThroughCsvExcelJsonAndSql()
     {
         var files = new InMemorySourceFiles()
             .Add("csv.csv", "number,date,text\n1234,2026-02-01,Acme Ltd\n")
@@ -27,9 +28,14 @@ public class SourceValueTests
         var excel = await KeysAsync(new ExcelSourceAdapter(files, NullLogger<ExcelSourceAdapter>.Instance), "Sheet1");
         var json = await KeysAsync(new JsonSourceAdapter(files, NullLogger<JsonSourceAdapter>.Instance), "json");
 
+        var database = new FakeSqlSource()
+            .Table("values", [("number", "decimal"), ("date", "date"), ("text", "nvarchar")], [new SqlDecimal(1234.0m), new DateTime(2026, 2, 1), "Acme Ltd"]);
+        var sql = await KeysAsync(database.Adapter(), "values", ("database", "legacy"));
+
         csv.Should().Equal("1234", "2026-02-01", "Acme Ltd");
         excel.Should().Equal(csv);
         json.Should().Equal(csv);
+        sql.Should().Equal(csv);
     }
 
     [Theory]
@@ -64,9 +70,9 @@ public class SourceValueTests
     public void ExcelNumber_ShortensOnlyTheLongFormOfAFraction(string written, string expected) =>
         SourceText.ExcelNumber(written).Should().Be(expected);
 
-    private static async Task<List<object?>> KeysAsync(ISourceAdapter adapter, string set)
+    private static async Task<List<object?>> KeysAsync(ISourceAdapter adapter, string set, params (string Name, string Value)[] options)
     {
-        var row = (await adapter.RowsAsync(set)).Single();
+        var row = (await adapter.RowsAsync(set, options)).Single();
         var key = new SourceKeyFunction();
         return [.. row.Cells().Select(value => key.Apply([value]).Value)];
     }

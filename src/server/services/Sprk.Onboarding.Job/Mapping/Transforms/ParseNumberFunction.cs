@@ -11,8 +11,8 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 /// the whole part may be left out before decimals (<c>-.50</c>). A value the source already holds as a number is taken as it is.
 /// </summary>
 /// <remarks>
-/// The separators and the minus signs of each culture stand here, not in the machine's culture data: the job runs without that data, and the data changes
-/// between versions. Another culture is one more line, with its test.
+/// The separators and the minus signs of each culture stand here, not in the machine's culture data: that data changes between versions.
+/// Another culture is one more line, with its test.
 /// </remarks>
 internal sealed class ParseNumberFunction : ITransformFunction
 {

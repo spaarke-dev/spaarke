@@ -52,7 +52,6 @@ public sealed class MappingVersionStoreTests : IDisposable
     }
 
     [Fact]
-    [Trait(JobSettingTests.Needs, JobSettingTests.Cultures)]
     public async Task SaveAsync_OtherKeyOrderCommentsQuotesOrCulture_CreatesNoVersion()
     {
         var first = await SaveNew(Files(MappingFixture.Definition));

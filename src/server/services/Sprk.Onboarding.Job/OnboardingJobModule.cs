@@ -96,7 +96,7 @@ public static class OnboardingJobModule
         services.AddOnboardingSignals(configuration); // task 063: the batch signal sender (Loaded, RolledBack); built lazily
         services.AddOnboardingRegistries(); // task 030: the table descriptors and the plug-in registries
         services.AddOnboardingMapping(); // task 032: the mapping definition, its versions, and the transform functions
-        services.AddOnboardingSourceAdapters(); // task 031: the csv, excel, json and canonical source adapters
+        services.AddOnboardingSourceAdapters(configuration); // task 031: the csv, excel, json, canonical and sql source adapters
         services.AddOnboardingExtract(); // task 031: the extract and profile stages, and the reader of what they stage
 
         return services;
