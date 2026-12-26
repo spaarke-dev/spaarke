@@ -82,6 +82,42 @@ internal sealed class InMemoryCandidateStore : ICandidateStore
         }
     }
 
+    /// <summary>The office each right is filed at: what a real store resolves from the right for the office filter.</summary>
+    public Dictionary<Guid, string> OfficeByRight { get; } = new();
+
+    /// <summary>Every query asked, in order.</summary>
+    public List<CandidateQuery> Queries { get; } = [];
+
+    /// <summary>Oldest first (earliest source, then id); the continuation is this fake's own token.</summary>
+    public Task<CandidatePage?> QueryAsync(CandidateQuery query, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            Queries.Add(query);
+            var start = 0;
+            if (query.Continuation is { } token
+                && !(token.StartsWith("fake:", StringComparison.Ordinal) && int.TryParse(token["fake:".Length..], out start)))
+            {
+                return Task.FromResult<CandidatePage?>(null);
+            }
+
+            var matching = _rows.Values
+                .Where(c => query.Scope == CandidateQueryScope.Corrected
+                    ? c.State == CandidateState.Corrected
+                    : c.State == CandidateState.Pending || (c.State != CandidateState.Dismissed && c.ActionEventId is null))
+                .Where(c => query.OwnerId is not { } owner || c.OwnerId == owner)
+                .Where(c => query.Band is not { } band || c.Band == band)
+                .Where(c => query.OfficeCode is not { } office || OfficeByRight.GetValueOrDefault(c.RightId) == office)
+                .Where(c => query.ReceivedOnOrBefore is not { } day || c.Sources.Min(x => x.ReceivedOn) <= day)
+                .OrderBy(c => c.Sources.Min(x => x.ReceivedOn))
+                .ThenBy(c => c.Id)
+                .ToList();
+            var items = matching.Skip(start).Take(query.PageSize).ToList();
+            var next = start + items.Count;
+            return Task.FromResult<CandidatePage?>(new CandidatePage(items, next < matching.Count ? $"fake:{next}" : null));
+        }
+    }
+
     /// <summary>Seeds a row without the claim path (as another writer would have).</summary>
     public void Put(DocketCandidate candidate)
     {
