@@ -33,7 +33,7 @@ public enum StagingReportName
 /// and a refusal message never echoes the value (it may be a customer string). No caller string is used as a raw path.
 /// </summary>
 /// <remarks>
-/// Layout: <c>{batchId}/raw/{table}/{part:D5}.ndjson.gz</c>, <c>{batchId}/mapped/...</c>, <c>{batchId}/reports/{name}.json</c>,
+/// Layout: <c>{batchId}/source/</c> (the customer's files, by their own names), <c>{batchId}/raw/{table}/{part:D5}.ndjson.gz</c>, <c>{batchId}/mapped/...</c>, <c>{batchId}/reports/{name}.json</c>,
 /// <c>{batchId}/ledger/{table}/{chunkId}.json</c>. Pure: no I/O, so the in-memory store and the Blob store share one rule set.
 /// </remarks>
 public static class StagingPaths
@@ -55,6 +55,13 @@ public static class StagingPaths
 
     private static readonly Regex TableRegex = new(TableNamePattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex ChunkRegex = new(ChunkIdPattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary><c>{batchId}/source/</c>: the customer's files, as they were uploaded. The source adapters read them.</summary>
+    public static string SourcePrefix(Guid batchId)
+    {
+        ValidateBatch(batchId);
+        return $"{batchId:D}/source/";
+    }
 
     /// <summary><c>{batchId}/{area}/{table}/{part:D5}.ndjson.gz</c>.</summary>
     public static string RowPart(Guid batchId, StagingArea area, string table, int part)

@@ -63,6 +63,9 @@ public sealed class BlobStagingStore : IStagingStore
         _container = new Lazy<BlobContainerClient>(container);
     }
 
+    /// <summary>The staging container, where the source files lie too (<c>Sources.BlobSourceFiles</c> reads them through it).</summary>
+    internal BlobContainerClient Container => _container.Value;
+
     // ---- rows ----
 
     public async Task<long> WriteRowsAsync(

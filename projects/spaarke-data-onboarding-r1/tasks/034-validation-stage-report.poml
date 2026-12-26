@@ -75,6 +75,7 @@
     <constraint source="task 032 review, 2026-12-25">Scope: referential check. A relationship's `parent` names one entity, but several may fill the table: a child is resolved by table and key, not by entity.</constraint>
     <constraint source="uac-r2 review of PR #4695, 2026-12-25">Two events with the same number in one load: NumberDuplicateInBatchCode is declared and not used yet. Validation must report them before sprk_event is opened for loading.</constraint>
     <constraint source="uac-r2 review of PR #4695, 2026-12-25">The trigger policy is moved with the TransitionAsync overload that takes the snapshot the check was made on, never the one that reads again: the requester checked and the requester recorded must be the same person.</constraint>
+    <constraint source="uac-r2 2026-12-26 (task 031 design)">Scope: which rows validation reads. Read the batch's row version BEFORE the rows. Read only the raw area the extract summary names, and only when that run is Completed and is the batch's latest extract run. Compare the row counts read with the summary's. The move to Validated is conditional on that row version. A profile report that names another extract run is refused. Design: notes/031-stages-design.md section 3.</constraint>
   </constraints>
 
   <knowledge>

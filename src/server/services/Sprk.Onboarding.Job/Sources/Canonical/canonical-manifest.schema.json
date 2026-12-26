@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Canonical import manifest",
+  "description": "Generated from the table descriptors by CanonicalFormatGenerator. Do not edit by hand.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["formatVersion", "sourceSystem", "tables"],
+  "properties": {
+    "formatVersion": {
+      "const": 1
+    },
+    "sourceSystem": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,50}$"
+    },
+    "tables": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["table", "file", "rows"],
+        "properties": {
+          "table": {
+            "enum": [
+              "contact",
+              "sprk_communication",
+              "sprk_document",
+              "sprk_event",
+              "sprk_matter",
+              "sprk_organization",
+              "sprk_project"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^[^/\\\\]+\\.csv$"
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

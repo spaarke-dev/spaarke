@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Sprk.Onboarding.Job.Mapping.Transforms;
+
+namespace Sprk.Onboarding.Job.Sources;
+
+/// <summary>
+/// The one text form of a value, whatever the source's format, because source keys are made from it: a number in plain decimal digits
+/// without exponent or trailing zeros, a two-option value as <c>true</c> or <c>false</c>, a date as <c>yyyy-MM-dd</c> or
+/// <c>yyyy-MM-ddTHH:mm:ss</c>. A value that is text in the source (a CSV field, a JSON string) is never reformatted.
+/// </summary>
+internal static partial class SourceText
+{
+    // Beyond this a number is out of decimal's range whatever its digits, and is not written out.
+    private const long MaxPoint = 40;
+
+    public static string Boolean(bool value) => value ? "true" : "false";
+
+    /// <summary>
+    /// A number as the source writes it (<c>1.50</c>, <c>1E+3</c>) in plain digits, or null when it is no number or has more digits than
+    /// <see cref="decimal"/> holds. A value is never rounded.
+    /// </summary>
+    public static string? Number(string written)
+    {
+        if (Parts(written) is not var (negative, digits, point))
+        {
+            return null;
+        }
+
+        if (digits.Length == 0)
+        {
+            return "0";
+        }
+
+        if (point is > MaxPoint or < -MaxPoint)
+        {
+            return null;
+        }
+
+        var places = (int)point;
+        var plain = (negative ? "-" : "") + (places <= 0 ? "0." + new string('0', -places) + digits
+            : places >= digits.Length ? digits + new string('0', places - digits.Length)
+            : digits[..places] + "." + digits[places..]);
+
+        // decimal rounds what it cannot hold without a word, so the value is taken only when it comes back unchanged.
+        return decimal.TryParse(plain, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) && TransformValues.Text(number) == plain
+            ? plain
+            : null;
+    }
+
+    /// <summary>
+    /// A number cell of a spreadsheet, which is a double. A fraction written with 16 or 17 digits is the long form of one
+    /// (<c>1234.5599999999999</c>) and reads as its shortest form (<c>1234.56</c>); every other number as <see cref="Number"/> reads it.
+    /// </summary>
+    public static string? ExcelNumber(string written)
+    {
+        if (Parts(written) is var (_, digits, point) && digits.Length is 16 or 17 && digits.Length > point
+            && double.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        {
+            written = value.ToString("R", CultureInfo.InvariantCulture);
+        }
+
+        return Number(written);
+    }
+
+    /// <summary>The day alone when the source shows no time and there is none; otherwise the day and the time, with a fraction only when there is one.</summary>
+    public static string Date(DateTime value, bool showsTime) =>
+        value.ToString(!showsTime && value.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
+
+    /// <summary>A time of day that belongs to no date.</summary>
+    public static string Time(TimeSpan value) =>
+        DateTime.MinValue.Add(value).ToString("HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
+
+    /// <summary>The sign, the digits without leading and trailing zeros, and the place of the decimal point among them.</summary>
+    private static (bool Negative, string Digits, long Point)? Parts(string written)
+    {
+        var match = NumberPattern().Match(written);
+        if (!match.Success || match.Groups["whole"].Length + match.Groups["fraction"].Length == 0)
+        {
+            return null;
+        }
+
+        var exponent = 0;
+        if (match.Groups["exponent"].Success
+            && !int.TryParse(match.Groups["exponent"].ValueSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent))
+        {
+            return null;
+        }
+
+        var all = match.Groups["whole"].Value + match.Groups["fraction"].Value;
+        var digits = all.TrimStart('0');
+        var point = (long)match.Groups["whole"].Length + exponent - (all.Length - digits.Length);
+        return (match.Groups["sign"].Value == "-", digits.TrimEnd('0'), point);
+    }
+
+    [GeneratedRegex(@"^(?<sign>[+-])?(?<whole>[0-9]*)(\.(?<fraction>[0-9]*))?([eE](?<exponent>[+-]?[0-9]+))?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberPattern();
+}
