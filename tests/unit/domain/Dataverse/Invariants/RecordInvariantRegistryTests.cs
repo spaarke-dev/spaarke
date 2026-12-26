@@ -55,13 +55,12 @@ public class RecordInvariantRegistryTests
         var withIp = new RecordInvariantRegistry([.. RecordInvariants.Entries, .. IpInvariantRegistration.Entries], []);
 
         IpLanding.Tables.Should().Contain(["sprk_ipfamily", "sprk_ipright"], "premise: the list is read");
+        RecordInvariants.IpTablesClosedToLoads.Should().Contain(IpLanding.Tables).And.Contain("sprk_ipinventor", "it has no entry yet");
         foreach (var table in IpLanding.Tables.Concat(IpInvariantRegistration.Entries.Select(e => e.TableLogicalName)).Distinct())
         {
-            shared.GetTableAdmission(table).Should().Be(RecordTableAdmission.Unregistered, table);
-            withIp.GetTableAdmission(table.ToUpperInvariant()).Should().BeOneOf([RecordTableAdmission.RulesIncomplete, RecordTableAdmission.Unregistered], table);
+            shared.GetTableAdmission(table).Should().Be(RecordTableAdmission.RulesIncomplete, table);
+            withIp.GetTableAdmission(table.ToUpperInvariant()).Should().Be(RecordTableAdmission.RulesIncomplete, table);
         }
-
-        withIp.GetTableAdmission("sprk_ipright").Should().Be(RecordTableAdmission.RulesIncomplete);
     }
 
     [Fact]

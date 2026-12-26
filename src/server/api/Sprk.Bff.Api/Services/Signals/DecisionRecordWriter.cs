@@ -409,6 +409,7 @@ public sealed record ImportBatchDecisionRecordRequest(
     Guid? CreatedBy = null,
     Guid? PolicyRequestedBy = null);
 
+/// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
 /// and the row version the close was decided on (read by the server in the same request, never a client value). Its prefix
 /// (<c>ip-close-dr-</c>) differs from every other key's. The record's primary id is <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.

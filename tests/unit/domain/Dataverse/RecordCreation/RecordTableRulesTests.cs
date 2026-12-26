@@ -456,7 +456,8 @@ public class RecordTableRulesTests
     {
         RecordTableRules.All.Where(r => !r.MappingApplies).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account",
-                "sprk_organization", // data-onboarding task 015 (Q-F5): registered unmapped (OrganizationIsNotMapped)
+                // data-onboarding task 015 (Q-F5): registered unmapped (OrganizationIsNotMapped).
+                "sprk_organization",
                 // spaarke-ip-module-r1 task 037b (b1): IpWizardRunIsNotMapped.
                 "sprk_ipwizardrun");
     }

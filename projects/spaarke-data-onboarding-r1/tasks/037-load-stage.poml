@@ -82,6 +82,8 @@
     <constraint source="uac-r2 review of PR #4695, 2026-12-26">The required, length, range and money fault codes the writer records as final also depend on the column's settings. After an administrator changes a column, a rerun replays the old failure. The deliberate "judge again" path covers recorded ROW FAULTS too, not only refusals.</constraint>
     <constraint source="uac-r2 review of PR #4695, 2026-12-26">The BFF identity needs Read on sprk_importbatch in every environment where the batch column exists; without it the catch-up run and Rules 2 and 5 of TodoGenerationService fail as a whole. The pre-load `-Verify` list checks it.</constraint>
     <constraint source="uac-r2 review of PR #4695, 2026-12-26">No load starts in the first 5 minutes after a schema apply: a BFF or job may still remember that a column is absent (LandingColumnProbe).</constraint>
+    <constraint source="uac-r2 ruling 2026-12-26 (rules-engine-r1 417)">GATE before the first load of sprk_event in any environment, DEV included; the rules-engine session builds both right after PR #4695. (1) A row that names sprk_source at all, a blank value too, is refused. (2) The origin is stamped on create only and compared on update, from the same keyed read as the row version; a different or empty stored origin refuses the row with its own code, and the run's report names the row.</constraint>
+    <constraint source="uac-r2 2026-12-26 (slice 4f)">GATE before the first table opens for loads that can be filed under an IP right (event, document, communication): decided whether a load may file rows there and what starts work from them, including a document filed under an event that is itself under an IP right.</constraint>
   </constraints>
 
   <knowledge>

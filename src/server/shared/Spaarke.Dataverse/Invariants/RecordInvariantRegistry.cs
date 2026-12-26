@@ -147,12 +147,18 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     public RecordTableAdmission GetTableAdmission(string tableLogicalName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableLogicalName);
+        // Before the question whether it is registered: an IP table is closed whatever entries this registry was built from.
+        if (RecordInvariants.IpTablesClosedToLoads.Contains(tableLogicalName))
+        {
+            return RecordTableAdmission.RulesIncomplete;
+        }
+
         if (!_byTable.ContainsKey(tableLogicalName))
         {
             return RecordTableAdmission.Unregistered;
         }
 
-        return RecordInvariants.ClosedToLoads.Contains(tableLogicalName) || RecordInvariants.IpTablesClosedToLoads.Contains(tableLogicalName)
+        return RecordInvariants.ClosedToLoads.Contains(tableLogicalName)
             ? RecordTableAdmission.RulesIncomplete
             : RecordTableAdmission.Admitted;
     }
