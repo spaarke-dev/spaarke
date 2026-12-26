@@ -403,7 +403,8 @@ public sealed class InboundMailResumeTests
         var made = world.Seed(new Entity("sprk_document", Guid.NewGuid()) { ["sprk_graphitemid"] = "item-od", ["sprk_graphdriveid"] = ArchiveDrive });
         world.Seed(new Entity("sprk_communicationattachment", InboundRun.RowIdFor(email.Id, "attachment-row", "brief.docx"))
         {
-            ["sprk_communication"] = email.ToEntityReference(), ["sprk_document"] = made.ToEntityReference(),
+            ["sprk_communication"] = email.ToEntityReference(),
+            ["sprk_document"] = made.ToEntityReference(),
         });
         world.Refile(SecureMatter, SecureTeam);
 
@@ -877,7 +878,8 @@ public sealed class InboundMailResumeTests
         var world = new InboundMailWorld();
         world.Seed(new Entity("sprk_communication", Guid.NewGuid())
         {
-            ["sprk_graphmessageid"] = GraphId, ["sprk_internetmessageid"] = InternetId,
+            ["sprk_graphmessageid"] = GraphId,
+            ["sprk_internetmessageid"] = InternetId,
         });
 
         (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
@@ -969,6 +971,24 @@ public sealed class InboundMailResumeTests
         StoredFiles(world).Should().HaveCount(4);
     }
 
+    /// <summary>A marker write that fails is not reported. A row created without its markers would pass for an older one.</summary>
+    [Theory]
+    [InlineData(":started")]
+    [InlineData(":serversend:no")]
+    public async Task AStartMarkerThatIsNotWritten_MeansNoRowIsCreated_AndTheNextRunIsWhole(string marker)
+    {
+        var world = new InboundMailWorld();
+        world.Cache.WritesDown = key => key.EndsWith(marker, StringComparison.Ordinal);
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+        world.All("sprk_communication").Should().BeEmpty();
+
+        world.Cache.WritesDown = null;
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+        world.All("sprk_communication").Should().ContainSingle();
+        StoredFiles(world).Should().HaveCount(4);
+    }
+
     /// <summary>A marker read that fails answers "no marker". The unfinished email is not left for that.</summary>
     [Theory]
     [InlineData(":started")]
@@ -1033,13 +1053,12 @@ public sealed class InboundMailResumeTests
     public async Task AStartMarkerTheCacheLost_IsWrittenAgainWhenTheRunEndsUnfinished()
     {
         var world = WithoutBrief(new InboundMailWorld());
-        world.Cache.Down = key => key.EndsWith(":started", StringComparison.Ordinal) || key.EndsWith(":serversend:no", StringComparison.Ordinal);
         world.During = operation =>
         {
             if (operation == "create sprk_communication")
             {
-                world.Has(InboundRun.Started).Should().BeFalse("the first write was lost");
-                world.Cache.Down = null;
+                world.Has(InboundRun.Started).Should().BeTrue("the row is only created with its markers");
+                world.Cache.Lose(":started", ":serversend");
             }
 
             return Task.CompletedTask;
@@ -1132,8 +1151,10 @@ public sealed class InboundMailResumeTests
         var file = world.Put(ArchiveDrive, byTheServer ? $"{email.Id:N}_on demand.eml" : "Saved by me.eml", Bytes(7));
         world.Seed(new Entity("sprk_document", Guid.NewGuid())
         {
-            ["sprk_relatedcommunication"] = email.ToEntityReference(), ["sprk_isemailarchive"] = true,
-            ["sprk_graphdriveid"] = ArchiveDrive, ["sprk_graphitemid"] = file.Id,
+            ["sprk_relatedcommunication"] = email.ToEntityReference(),
+            ["sprk_isemailarchive"] = true,
+            ["sprk_graphdriveid"] = ArchiveDrive,
+            ["sprk_graphitemid"] = file.Id,
         });
 
         world.Restart();
@@ -1150,8 +1171,10 @@ public sealed class InboundMailResumeTests
         await world.DeliverAsync();
         world.Seed(new Entity("sprk_document", Guid.NewGuid())
         {
-            ["sprk_relatedcommunication"] = world.Communication.ToEntityReference(), ["sprk_isemailarchive"] = true,
-            ["sprk_graphdriveid"] = ArchiveDrive, ["sprk_graphitemid"] = "item-deleted",
+            ["sprk_relatedcommunication"] = world.Communication.ToEntityReference(),
+            ["sprk_isemailarchive"] = true,
+            ["sprk_graphdriveid"] = ArchiveDrive,
+            ["sprk_graphitemid"] = "item-deleted",
         });
 
         world.Restart();

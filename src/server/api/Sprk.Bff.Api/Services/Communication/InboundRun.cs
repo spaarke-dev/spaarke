@@ -173,7 +173,7 @@ internal sealed class InboundRun
     /// Just before the row is created: a row whose run stops at any later point is then known to be unfinished, with the answer to the
     /// server-send question it must not ask again. What a run over an earlier, deleted row of the same message left is cleared first.
     /// </summary>
-    /// <exception cref="InboundEmailUnfinishedException">It could not be cleared; nothing is created.</exception>
+    /// <exception cref="InboundEmailUnfinishedException">It could not be cleared or recorded; nothing is created.</exception>
     public async Task StartAsync(bool serverSend, CancellationToken ct)
     {
         foreach (var marker in _idempotency is null ? [] : new[] { Finished, serverSend ? ServerSendNo : ServerSendYes })
@@ -188,9 +188,17 @@ internal sealed class InboundRun
 
         (_started, _serverSend) = (true, serverSend);
         await WriteStartedAsync();
+
+        // A write the cache lost is not reported: read back, or the row would later pass for an older one that nobody resumes.
+        if (_idempotency is not null
+            && !(await HasAsync(serverSend ? ServerSendYes : ServerSendNo, ct) && await HasAsync(Started, ct)))
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.NotStarted, communicationId: null);
+        }
     }
 
-    /// <summary>Writes what <see cref="StartAsync"/> wrote once more, when the run ends unfinished: a write the cache lost would
+    /// <summary>Writes what <see cref="StartAsync"/> wrote once more, when the run ends unfinished: a marker the cache lost would
     /// otherwise end the resume. Nothing for a run that did not get that far.</summary>
     public Task KeepStartedAsync() => _started ? WriteStartedAsync() : Task.CompletedTask;
 

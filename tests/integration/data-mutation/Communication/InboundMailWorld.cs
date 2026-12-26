@@ -675,8 +675,11 @@ internal sealed class InboundMailWorld
         Seed(new Entity("businessunit", BusinessUnit) { ["businessunitid"] = BusinessUnit, ["name"] = "Unit of the matter" });
         Seed(new Entity("team", UnitTeam)
         {
-            ["teamid"] = UnitTeam, ["name"] = "Unit of the matter", ["businessunitid"] = new EntityReference("businessunit", BusinessUnit),
-            ["isdefault"] = true, ["teamtype"] = new OptionSetValue(0),
+            ["teamid"] = UnitTeam,
+            ["name"] = "Unit of the matter",
+            ["businessunitid"] = new EntityReference("businessunit", BusinessUnit),
+            ["isdefault"] = true,
+            ["teamtype"] = new OptionSetValue(0),
         });
         var after = SecureChildShareWorld.Standard();
         var children = SecureChildShareWorld.ReconcilerOver(
@@ -880,6 +883,9 @@ internal sealed class InboundMailWorld
         /// <summary>A read of a key this answers true for fails; a write goes through.</summary>
         public Func<string, bool>? ReadsDown { get; set; }
 
+        /// <summary>A write of a key this answers true for fails; a read goes through.</summary>
+        public Func<string, bool>? WritesDown { get; set; }
+
         /// <summary>The keys present now.</summary>
         public IReadOnlyList<string> Keys => _entries.Where(e => e.Value.Until > world.Clock.Now).Select(e => e.Key).ToList();
 
@@ -915,6 +921,7 @@ internal sealed class InboundMailWorld
         public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
         {
             Check(key, CancellationToken.None);
+            if (WritesDown?.Invoke(key) == true) throw new TimeoutException("cache write timed out");
             _entries[key] = (value, world.Clock.Now + (options.AbsoluteExpirationRelativeToNow ?? TimeSpan.FromDays(1)));
             if (Encoding.UTF8.GetString(value) == "processed")
                 world.Effect($"mark {key}");
