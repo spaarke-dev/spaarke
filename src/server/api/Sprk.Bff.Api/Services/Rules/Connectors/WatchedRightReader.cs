@@ -163,16 +163,9 @@ internal sealed class WatchedRightReader
             if (above.Count != open.Count)
                 throw new InvalidOperationException("The secure-root walk did not answer every right.");
 
-            var secureOwners = new HashSet<Guid>();
-            foreach (var owner in open.Select(TeamOf).OfType<Guid>().Distinct())
-            {
-                if (await _shares.IsSecureOwnerTeamAsync(owner, ct).ConfigureAwait(false))
-                    secureOwners.Add(owner);
-            }
-
             var cleared = open.Where((row, i) =>
                     above[i] is { Status: SecureChildShareSyncStatus.Completed, Roots.Count: 0, Undetermined.Count: 0, UndeterminedRowRefs.Count: 0 }
-                    && !(TeamOf(row) is { } team && secureOwners.Contains(team))
+                    && TeamOf(row) != teamId
                     && !parentTeams[row.Id].Contains(teamId))
                 .Select(r => r.Id)
                 .ToHashSet();

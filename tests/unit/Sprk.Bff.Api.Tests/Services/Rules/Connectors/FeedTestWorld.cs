@@ -87,7 +87,12 @@ internal abstract class FeedWorld : IDisposable
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection(SecureUnits.ToList()));
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "team"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new EntityCollection(SecureTeams.ToList()));
+            .ReturnsAsync(() =>
+            {
+                var answer = new EntityCollection(SecureTeams.ToList());
+                AfterSecureTeamRead?.Invoke();
+                return answer;
+            });
         SecureUnits.Add(new Entity("businessunit", SecureUnit));
         SecureTeams.Add(new Entity("team", SecureTeam));
         Rights.Add(RightRow(Right, WatchedNumber, feed.IpType));
@@ -147,6 +152,9 @@ internal abstract class FeedWorld : IDisposable
     internal List<Entity> SecureUnits { get; } = [];
 
     internal List<Entity> SecureTeams { get; } = [];
+
+    /// <summary>Runs after each read of <see cref="SecureTeams"/>, for a change between two reads.</summary>
+    internal Action? AfterSecureTeamRead { get; set; }
 
     private EntityCollection ParentRows(QueryExpression query)
     {

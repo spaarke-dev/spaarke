@@ -77,6 +77,18 @@ public sealed class OdpSecureRightTests
         LeftOut(result).Should().Be(1);
     }
 
+    [Fact]
+    public async Task A_page_is_judged_by_the_secure_team_it_was_read_with()
+    {
+        using var world = TwoRights(second => second["owningteam"] = new EntityReference("team", SecureTeam));
+        world.AfterSecureTeamRead = world.SecureTeams.Clear;
+
+        var result = await world.RunAsync();
+
+        world.Office.Numbers.Should().Equal(WatchedNumber);
+        LeftOut(result).Should().Be(1);
+    }
+
     [Theory]
     [InlineData(InheritedAccessPermission.Restricted)]
     [InlineData(999)] // no known level: ranks as Restricted
