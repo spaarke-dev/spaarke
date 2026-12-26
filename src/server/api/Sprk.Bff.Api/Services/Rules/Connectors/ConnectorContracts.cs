@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Spaarke.Rules.Model;
 
 namespace Sprk.Bff.Api.Services.Rules.Connectors;
@@ -11,7 +13,16 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// <param name="IpType">The right's IP type, for the signal map's scope.</param>
 /// <param name="FilingTypeCode">The right's filing-type code, for the signal map's scope.</param>
 /// <param name="SharedNumber">Another watched right holds the same number: the match is weak and a person decides.</param>
-internal sealed record WatchedAsset(Guid RightId, string Number, ContentIpType? IpType, string? FilingTypeCode, bool SharedNumber);
+internal sealed record WatchedAsset(Guid RightId, string Number, ContentIpType? IpType, string? FilingTypeCode, bool SharedNumber)
+{
+    /// <summary>
+    /// The right together with the number asked about, without the number itself: what cursors and source references are kept under. A right
+    /// whose number is corrected gets another one, so what was taken for the earlier number says nothing about the new one. The hash takes
+    /// the right in, so two rights with one number do not show the same value. Client data like the number: never logged or shown.
+    /// </summary>
+    internal string FeedKey =>
+        $"{RightId:N}.{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{RightId:N}|{Number}")).AsSpan(0, 8))}";
+}
 
 /// <summary>One office event: its code and the office's date of it.</summary>
 internal sealed record OfficeEvent(string Code, DateOnly Date);
@@ -93,6 +104,10 @@ internal sealed class ConnectorPollSummary
 
     public int BeforeWindow { get; set; }
 
+    /// <summary>Events of a right's corrected number that joined a candidate a person had already dismissed, or changed to another key, on the
+    /// earlier number's account. Nobody is asked about them again, so the run says so.</summary>
+    public int DecidedForEarlierNumber { get; set; }
+
     public int Refused { get; set; }
 
     public int Malformed { get; set; }
@@ -105,7 +120,7 @@ internal sealed class ConnectorPollSummary
 
     /// <summary>A run that stopped at its request or time bound, or waits out a delay, is healthy; anything lost or left unread is not.</summary>
     public bool Success => StopCode is null or ConnectorPoller.RequestLimitCode or ConnectorPoller.TimeLimitCode or ConnectorPoller.WaitingCode
-        && Failed == 0 && NotStored == 0 && Malformed == 0 && Refused == 0;
+        && Failed == 0 && NotStored == 0 && Malformed == 0 && Refused == 0 && DecidedForEarlierNumber == 0;
 
     /// <summary>Records that the secure check could not be made for some rights. A healthy stop gives way to it; a fault's code stays.</summary>
     internal void RecordCheckFailed()

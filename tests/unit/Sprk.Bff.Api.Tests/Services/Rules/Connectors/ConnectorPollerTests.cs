@@ -43,6 +43,85 @@ public class ConnectorPollerTests
     }
 
     [Fact]
+    public async Task A_corrected_number_starts_its_own_cursor_and_its_events_reach_the_intake()
+    {
+        var world = new PollerWorld(rights: 1);
+        await world.RunAsync();
+        (await world.RunAsync()).Unchanged.Should().Be(0, "the same number's event is known and not submitted again");
+        world.Store.All.Single().Sources.Should().ContainSingle();
+
+        world.Numbers[R(1)] = "99990001";
+        var corrected = await world.RunAsync();
+
+        corrected.Merged.Should().Be(1, "the same code and date of another application is an event of its own");
+        var sources = world.Store.All.Single().Sources;
+        sources.Should().HaveCount(2);
+        sources.Should().OnlyContain(s => !s.SignalRef.Contains("99990001") && !s.SignalRef.Contains(Number(1)));
+        world.Store.All.Single().State.Should().Be(CandidateState.Pending, "a person still decides");
+        corrected.Success.Should().BeTrue();
+        Taken(await world.RunAsync()).Should().Be(0);
+
+        world.Numbers.Clear();
+        Taken(await world.RunAsync()).Should().Be(0, "a number set back finds what was taken for it");
+        world.Store.All.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(nameof(CandidateState.Dismissed), false, 1)]
+    [InlineData(nameof(CandidateState.Corrected), true, 1)]
+    [InlineData(nameof(CandidateState.Confirmed), false, 0)]
+    public async Task An_event_of_a_corrected_number_that_joins_a_decided_candidate_is_reported_once(
+        string state, bool otherDate, int reported)
+    {
+        var world = new PollerWorld(rights: 1);
+        await world.RunAsync();
+        var held = world.Store.All.Single();
+        await world.Store.ReplaceAsync(
+            held with
+            {
+                State = Enum.Parse<CandidateState>(state),
+                OfficeDate = otherDate ? held.OfficeDate.AddDays(-1) : held.OfficeDate,
+                Original = otherDate ? held : null,
+            },
+            held.Version,
+            CancellationToken.None);
+
+        world.Numbers[R(1)] = "99990001";
+        var corrected = await world.RunAsync();
+
+        corrected.DecidedForEarlierNumber.Should().Be(reported);
+        corrected.Success.Should().Be(reported == 0);
+        world.Log.Entries.Count(e => e.Contains(held.Id.ToString(), StringComparison.Ordinal) && e.Contains("earlier number", StringComparison.Ordinal))
+            .Should().Be(reported);
+        world.Log.Entries.Should().NotContain(e => e.Contains("99990001", StringComparison.Ordinal));
+        (await world.RunAsync()).Success.Should().BeTrue();
+    }
+
+    [Fact]
+    public void The_feed_key_differs_per_right_and_number_and_names_no_number()
+    {
+        var one = new WatchedAsset(R(1), Number(1), null, null, false);
+        var sameNumber = one with { RightId = R(2) };
+
+        one.FeedKey.Should().NotContain(Number(1)).And.NotBe((one with { Number = Number(2) }).FeedKey);
+        sameNumber.FeedKey.Split('.')[1].Should().NotBe(one.FeedKey.Split('.')[1]);
+    }
+
+    [Fact]
+    public async Task An_unmapped_event_of_a_corrected_number_is_counted_for_it()
+    {
+        var world = new PollerWorld(rights: 1) { ActionCode = _ => null };
+        await world.RunAsync();
+        await world.RunAsync();
+        (await world.Unmapped()).Single().Count.Should().Be(1);
+
+        world.Numbers[R(1)] = "99990001";
+        await world.RunAsync();
+
+        (await world.Unmapped()).Single().Count.Should().Be(2);
+    }
+
+    [Fact]
     public async Task Rights_the_store_cannot_take_end_the_run_at_the_limit_and_the_next_begins_after_the_last_one_tried()
     {
         var world = new PollerWorld(rights: 5);
@@ -145,7 +224,7 @@ public class ConnectorPollerTests
     {
         var world = new PollerWorld(rights: 4);
         using var stop = new CancellationTokenSource();
-        world.Cache.AfterSet = id => { if (id.EndsWith($":right:{R(2):N}", StringComparison.Ordinal)) stop.Cancel(); };
+        world.Cache.AfterSet = id => { if (id.Contains($":right:{R(2):N}.", StringComparison.Ordinal)) stop.Cancel(); };
 
         await FluentActions.Awaiting(() => world.RunAsync(stop.Token)).Should().ThrowAsync<OperationCanceledException>();
 
@@ -232,7 +311,7 @@ public class ConnectorPollerTests
     public async Task A_cursor_store_fault_ends_the_run_and_it_does_not_succeed(string fault)
     {
         var world = new PollerWorld(rights: 3);
-        bool OfRight2(string id) => id.EndsWith($":right:{R(2):N}", StringComparison.Ordinal);
+        bool OfRight2(string id) => id.Contains($":right:{R(2):N}.", StringComparison.Ordinal);
         if (fault == "read")
             world.Cache.FailGet = OfRight2;
         else
@@ -346,6 +425,8 @@ public class ConnectorPollerTests
 
     // ── Support ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+    private static int Taken(ConnectorPollSummary summary) => summary.Created + summary.Merged + summary.Unchanged;
+
     private static Guid R(int right) => Guid.Parse($"50200000-0000-4000-8000-{right:D12}");
 
     private static string Number(int right) => $"9900{right:D4}";
@@ -397,9 +478,7 @@ public class ConnectorPollerTests
         {
             var poller = new ConnectorPoller(
                 Cursors, new CandidateIntake(Store, _logs.CreateLogger<CandidateIntake>()), Time, _logs.CreateLogger<ConnectorPoller>());
-            var assets = Enumerable.Range(1, _rights)
-                .Select(i => new WatchedAsset(R(i), Number(i), Designs.Contains(R(i)) ? ContentIpType.Design : ContentIpType.Patent, "UTIL", false))
-                .ToList();
+            var assets = Enumerable.Range(1, _rights).Select(Asset).ToList();
 
             return poller.RunAsync(
                 Connector,
@@ -428,7 +507,12 @@ public class ConnectorPollerTests
                 ct);
         }
 
-        internal Task<ConnectorCursor?> CursorOf(int right) => Cursors.ReadAsync(Connector, R(right), CancellationToken.None);
+        internal Dictionary<Guid, string> Numbers { get; } = [];
+
+        private WatchedAsset Asset(int right) => new(
+            R(right), Numbers.GetValueOrDefault(R(right), Number(right)), Designs.Contains(R(right)) ? ContentIpType.Design : ContentIpType.Patent, "UTIL", false);
+
+        internal Task<ConnectorCursor?> CursorOf(int right) => Cursors.ReadAsync(Connector, Asset(right), CancellationToken.None);
 
         internal Task<ConnectorRunState> RunState() => Cursors.ReadRunStateAsync(Connector, CancellationToken.None);
 
@@ -442,6 +526,8 @@ public class ConnectorPollerTests
 
         internal Func<Guid, bool> Refuses { get; set; } = _ => false;
 
+        internal IReadOnlyList<DocketCandidate> All => _inner.All;
+
         public Task<DocketCandidate?> FindAsync(Guid id, CancellationToken ct) => _inner.FindAsync(id, ct);
 
         public Task<DocketCandidate?> FindByKeyAsync(CandidateKey key, CancellationToken ct) => _inner.FindByKeyAsync(key, ct);
@@ -451,6 +537,8 @@ public class ConnectorPollerTests
 
         public Task<CandidateStoreResult> ReplaceAsync(DocketCandidate candidate, int expectedVersion, CancellationToken ct) =>
             _inner.ReplaceAsync(candidate, expectedVersion, ct);
+
+        public Task<CandidatePage> QueryAsync(CandidateQuery query, CancellationToken ct) => _inner.QueryAsync(query, ct);
     }
 
     /// <summary>The real cache with faults by key, honouring a cancelled token as a networked one does.</summary>

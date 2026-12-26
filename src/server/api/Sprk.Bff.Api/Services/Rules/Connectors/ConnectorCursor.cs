@@ -4,7 +4,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 namespace Sprk.Bff.Api.Services.Rules.Connectors;
 
 /// <summary>
-/// What a connector has already handed to the intake for one watched right.
+/// What a connector has already handed to the intake for one watched right under one office number (<see cref="WatchedAsset.FeedKey"/>).
 /// </summary>
 /// <param name="Since">The oldest office date this right is watched from, fixed by the first poll. Older events are never submitted.</param>
 /// <param name="Seen">The keys (<c>code|yyyyMMdd</c>) of the events the intake has taken. A set, not a high-water date: the office can record an
@@ -49,11 +49,11 @@ internal sealed class ConnectorCursorStore
     // One stamp is one customer environment: the engine's own key for "this environment" (EvaluateActionJobHandler.TenantKey).
     private static string Tenant => EvaluateActionJobHandler.TenantKey;
 
-    internal Task<ConnectorCursor?> ReadAsync(string connectorId, Guid rightId, CancellationToken ct) =>
-        _cache.GetAsync<ConnectorCursor>(Tenant, Resource, RightKey(connectorId, rightId), Version, ct: ct);
+    internal Task<ConnectorCursor?> ReadAsync(string connectorId, WatchedAsset asset, CancellationToken ct) =>
+        _cache.GetAsync<ConnectorCursor>(Tenant, Resource, RightKey(connectorId, asset), Version, ct: ct);
 
-    internal Task WriteAsync(string connectorId, Guid rightId, ConnectorCursor cursor, CancellationToken ct) =>
-        _cache.SetAsync(Tenant, Resource, RightKey(connectorId, rightId), Version, cursor, ct: ct);
+    internal Task WriteAsync(string connectorId, WatchedAsset asset, ConnectorCursor cursor, CancellationToken ct) =>
+        _cache.SetAsync(Tenant, Resource, RightKey(connectorId, asset), Version, cursor, ct: ct);
 
     internal async Task<ConnectorRunState> ReadRunStateAsync(string connectorId, CancellationToken ct) =>
         await _cache.GetAsync<ConnectorRunState>(Tenant, Resource, RunKey(connectorId), Version, ct: ct).ConfigureAwait(false)
@@ -70,17 +70,17 @@ internal sealed class ConnectorCursorStore
         _cache.SetAsync(Tenant, Resource, UnmappedKey(connectorId), Version, codes, ct: ct);
 
     /// <summary>The keys of a right's unplaced events already counted in the unmapped list.</summary>
-    internal async Task<IReadOnlyList<string>> ReadCountedAsync(string connectorId, Guid rightId, CancellationToken ct) =>
-        await _cache.GetAsync<List<string>>(Tenant, Resource, CountedKey(connectorId, rightId), Version, ct: ct).ConfigureAwait(false) ?? [];
+    internal async Task<IReadOnlyList<string>> ReadCountedAsync(string connectorId, WatchedAsset asset, CancellationToken ct) =>
+        await _cache.GetAsync<List<string>>(Tenant, Resource, CountedKey(connectorId, asset), Version, ct: ct).ConfigureAwait(false) ?? [];
 
-    internal Task WriteCountedAsync(string connectorId, Guid rightId, List<string> keys, CancellationToken ct) =>
-        _cache.SetAsync(Tenant, Resource, CountedKey(connectorId, rightId), Version, keys, ct: ct);
+    internal Task WriteCountedAsync(string connectorId, WatchedAsset asset, List<string> keys, CancellationToken ct) =>
+        _cache.SetAsync(Tenant, Resource, CountedKey(connectorId, asset), Version, keys, ct: ct);
 
     private static string UnmappedKey(string connectorId) => $"{connectorId}:unmapped";
 
-    private static string CountedKey(string connectorId, Guid rightId) => $"{connectorId}:counted:{rightId:N}";
+    private static string CountedKey(string connectorId, WatchedAsset asset) => $"{connectorId}:counted:{asset.FeedKey}";
 
-    private static string RightKey(string connectorId, Guid rightId) => $"{connectorId}:right:{rightId:N}";
+    private static string RightKey(string connectorId, WatchedAsset asset) => $"{connectorId}:right:{asset.FeedKey}";
 
     private static string RunKey(string connectorId) => $"{connectorId}:run";
 }

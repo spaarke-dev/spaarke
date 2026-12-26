@@ -53,8 +53,16 @@ are not read. None of these is an office quota.
 
 Held in `ITenantCache` with no expiry (the existing watermark precedent, `RecordSyncJob`). No Dataverse column or table.
 
-- Per right: the first window start and the set of events the intake has taken; and the keys of unmapped events already counted.
+- Per right and application number (kept as a hash): the first window start and the set of events the intake has taken; and the keys of unmapped events already counted.
 - Per connector: the resume point, the 429 wait, and the unmapped-codes list.
+
+**A corrected number** starts its own window, so its events are offered even when the earlier number had one with the same code and date:
+
+- An open candidate from the earlier number stays until a person decides it; a person can dismiss it. A new event with the same code and date
+  joins it as a second source. It stays open: nothing is confirmed without a person.
+- When a person had already dismissed that candidate, or changed it to another code or date, the new event joins it and nobody is asked again.
+  The run then counts it (`decidedForEarlierNumber`), logs the right and candidate ids and is not successful. Once per event.
+- A number set back to the earlier one finds its old cursor: nothing already taken is offered again.
 
 A flushed cache restarts each window; the intake's candidate key and source reference stop duplicates.
 

@@ -9,8 +9,9 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// </summary>
 /// <remarks>
 /// <para><b>Cursor.</b> An event's key is recorded only when the intake took it (created, merged or unchanged). A right the store could not
-/// take keeps its cursor as it was. An unmapped or refused event is not recorded, so it is offered again; a later content release that maps
-/// the code picks it up.</para>
+/// take keeps its cursor as it was. The cursor and the source reference belong to the right and the number asked about
+/// (<see cref="WatchedAsset.FeedKey"/>), so a corrected number starts its own window. An unmapped or refused event is not recorded, so it is
+/// offered again; a later content release that maps the code picks it up.</para>
 /// <para><b>One right does not stop the rest.</b> A right that cannot be read, mapped or stored is counted and the run goes on;
 /// <see cref="ConnectorLimits.MaxConsecutiveFailures"/> of them in a row end it. A right with nothing to submit neither adds to nor clears
 /// the "not stored" count, and while the store has refused and never taken anything, no right's first window is fixed.</para>
@@ -160,7 +161,7 @@ internal sealed class ConnectorPoller
         public bool StoreTook { get; set; }
 
         /// <summary>First windows of rights with nothing taken, held until it is known that the store is not simply absent.</summary>
-        public List<(Guid RightId, ConnectorCursor Cursor)> FirstWindows { get; } = [];
+        public List<(WatchedAsset Asset, ConnectorCursor Cursor)> FirstWindows { get; } = [];
 
         /// <summary>The codes met unplaced in this run, with the kind of right: they stay on the list.</summary>
         public HashSet<(string Code, string Scope)> Unplaced { get; } = [];
@@ -201,7 +202,7 @@ internal sealed class ConnectorPoller
             ConnectorCursor? stored;
             try
             {
-                stored = await _cursors.ReadAsync(connectorId, asset.RightId, ct).ConfigureAwait(false);
+                stored = await _cursors.ReadAsync(connectorId, asset, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -374,8 +375,8 @@ internal sealed class ConnectorPoller
 
         try
         {
-            foreach (var (rightId, cursor) in run.FirstWindows)
-                await _cursors.WriteAsync(run.ConnectorId, rightId, cursor, ct).ConfigureAwait(false);
+            foreach (var (asset, cursor) in run.FirstWindows)
+                await _cursors.WriteAsync(run.ConnectorId, asset, cursor, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -432,7 +433,7 @@ internal sealed class ConnectorPoller
             if (seen.Contains(key))
                 continue;
 
-            var source = new CandidateSource(CandidateChannel.OfficeFeed, $"{connectorId}:{asset.RightId:N}:{key}", today);
+            var source = new CandidateSource(CandidateChannel.OfficeFeed, $"{connectorId}:{asset.FeedKey}:{key}", today);
             if (map(asset, officeEvent, source) is not { } signal)
             {
                 summary.AddUnmapped(officeEvent.Code);
@@ -465,6 +466,14 @@ internal sealed class ConnectorPoller
                     continue;
             }
 
+            if (DecidedForEarlierNumber(connectorId, asset, signal, result.Candidate))
+            {
+                summary.DecidedForEarlierNumber++;
+                _logger.LogWarning(
+                    "[RULES-CONNECTOR] {Connector}: right {RightId}: an event of the corrected number joined candidate {CandidateId}, decided for the earlier number; a person has to look.",
+                    connectorId, asset.RightId, result.Candidate!.Id);
+            }
+
             seen.Add(key);
             took = true;
             run.StoreTook = true;
@@ -481,9 +490,9 @@ internal sealed class ConnectorPoller
 
             var cursor = new ConnectorCursor(since, [.. seen.Order(StringComparer.Ordinal)]);
             if (!took && !run.StoreTook)
-                run.FirstWindows.Add((asset.RightId, cursor));
+                run.FirstWindows.Add((asset, cursor));
             else
-                await _cursors.WriteAsync(connectorId, asset.RightId, cursor, ct).ConfigureAwait(false);
+                await _cursors.WriteAsync(connectorId, asset, cursor, ct).ConfigureAwait(false);
             return Taken.Done;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -491,6 +500,25 @@ internal sealed class ConnectorPoller
             CursorFault(summary, ex);
             return Taken.CursorFault;
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="holder"/> was dismissed, or changed to another key, by a person who had this feed's event of an earlier number
+    /// of the right before them. A confirmed one is not meant: its Action has the same right, code and date.
+    /// </summary>
+    private static bool DecidedForEarlierNumber(string connectorId, WatchedAsset asset, CandidateSignal signal, DocketCandidate? holder)
+    {
+        if (holder is null || (holder.State != CandidateState.Dismissed
+            && holder.Key == new CandidateKey(signal.RightId, signal.Resolution.ActionTypeCode, signal.OfficeDate)))
+        {
+            return false;
+        }
+
+        var right = $"{connectorId}:{asset.RightId:N}.";
+        var number = $"{connectorId}:{asset.FeedKey}:";
+        return holder.Sources.Any(s => s.Channel == CandidateChannel.OfficeFeed
+            && s.SignalRef.StartsWith(right, StringComparison.Ordinal)
+            && !s.SignalRef.StartsWith(number, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -534,7 +562,7 @@ internal sealed class ConnectorPoller
         var countedGrew = false;
         if (unplaced.Count > 0)
         {
-            counted.UnionWith(await _cursors.ReadCountedAsync(run.ConnectorId, asset.RightId, ct).ConfigureAwait(false));
+            counted.UnionWith(await _cursors.ReadCountedAsync(run.ConnectorId, asset, ct).ConfigureAwait(false));
             foreach (var group in unplaced.GroupBy(u => u.Code, StringComparer.Ordinal))
             {
                 var keys = group.Select(u => u.Key).Distinct(StringComparer.Ordinal).ToList();
@@ -572,7 +600,7 @@ internal sealed class ConnectorPoller
         if (changed)
             await _cursors.WriteUnmappedAsync(run.ConnectorId, [.. list.Values.OrderBy(c => c.Code, StringComparer.Ordinal)], ct).ConfigureAwait(false);
         if (countedGrew)
-            await _cursors.WriteCountedAsync(run.ConnectorId, asset.RightId, [.. counted.Order(StringComparer.Ordinal)], ct).ConfigureAwait(false);
+            await _cursors.WriteCountedAsync(run.ConnectorId, asset, [.. counted.Order(StringComparer.Ordinal)], ct).ConfigureAwait(false);
     }
 
     private ConnectorPollSummary CursorFault(ConnectorPollSummary summary, Exception ex)
