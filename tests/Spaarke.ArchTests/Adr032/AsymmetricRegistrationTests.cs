@@ -84,6 +84,8 @@ public class AsymmetricRegistrationTests
     {
         ["ToolFrameworkExtensions.cs::AddToolHandler"] =
             "Public library helper (AddToolHandler<T>/AddToolHandler(Type)); the BFF registers its handlers by reflection through AddToolHandlersFromAssembly inside AddToolFramework, whose gate (analysis && docIntel) is the only one that matters and is covered by the runtime oracle.",
+        ["BulkRecordWriterModule.cs::AddBulkRecordWriter"] =
+            "Shared-library registrar for the bulk writer (spaarke-data-onboarding-r1 task 014). The BFF deliberately never calls it: its callers are the onboarding job host (task 037) and the rules engine's docket build, each with its own Dataverse client. It registers unconditionally (no gate), so there is no asymmetry to check.",
         ["RulesModule.FieldOutcomes.cs::AddUpdateFieldOutcomeHandler"] =
             "Deliberately uncalled in R1 (spaarke-rules-engine-r1 D-404-1, task 422 D-422-9): the one registration of UpdateFieldHandler as an IOutcomeHandler, and the gate the held-change accept route is mapped behind. The task that gives the handler a writable target calls it from AddFieldOutcomes. BootedBff calls it (every mapping gate on), so the validating boot constructs what it registers.",
     };

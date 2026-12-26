@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="049" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Secure the import batch's status and approval columns</title>
+    <phase>2 Pipeline</phase>
+    <gate>uac-r2 gate before merge (two Opus passes, script and BFF refusals together); the BFF refusals are deployed before any column is secured; each live apply needs the owner's go; done before 037 writes its first real row</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api, auth and dataverse: decides who can approve and load a batch.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: anyone able to write these columns could grant the import's write allowance.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>O</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>May edit the shared generic-write refusal sets, which 043 also edits.</parallel-reason>
+    <deps>011, 021, 036, 048</deps>
+    <tags>bff-api, auth, dataverse, security, unit-test, testing</tags>
+  </metadata>
+
+  <prompt>Field-secure the `sprk_importbatch` columns that decide whether a batch may load, and make every generic BFF write path refuse them. Today only the five person lookups are secured, so anyone with Write on the batch could set its status or approval (uac-r2 DEF-45 ruling, 2026-12-22).</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse field security and the BFF's server-owned column rules.</role>
+  <goal>No identity except the BFF can write the approval columns; only the BFF and the migration identity can write the shared batch columns; every generic create, update and field-mapping path refuses all of them; a script secures and verifies each environment.</goal>
+
+  <context>
+    <background>Full ruling: notes/015-invariant-registry.md "DEF-45 ruled". Column constants: `ImportBatchStore.cs`. The comparison to protect: `ImportBatchStateMachine.ApprovedFieldsMatch`.</background>
+    <relevant-files>
+      <file role="modify">scripts/dataverse/Setup-OnboardingBatchSchema.ps1 (secures the person lookups today; extend it, or state in the notes why a separate script is safer)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs (column names)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStateMachine.cs (`ApprovedFieldsMatch`)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 DEF-45, 2026-12-22">Scope: approval columns `sprk_approval`, `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_triggerpolicyhash`. Written by the BFF writer profile only. The migration identity holds Read on them and no write, through a profile that is not the BFF writer or reader profile (the schema script refuses if it holds either).</constraint>
+    <constraint source="uac-r2 DEF-45, 2026-12-22">Scope: shared columns `sprk_batchstatus`, `sprk_reporthash`, `sprk_mappingversion`, `sprk_triggerpolicy`. A second writer profile holds the BFF and the migration identity. Leave `sprk_triggerpolicy` out of the job's grant if no job stage writes it (task 034's validate stage does, as planned). Every column `ApprovedFieldsMatch` compares is secured; a test pins that list to the script's.</constraint>
+    <constraint source="uac-r2 DEF-45, 2026-12-22">Scope: an empty or unreadable approval column. It refuses the batch and never counts as a match, both sides empty included.</constraint>
+    <constraint source="uac-r2 DEF-45, 2026-12-22">Scope: who moves a batch. Only the BFF's approve and release routes write Approved or Released; a test proves the job's code writes neither. Because the job can write the status, every check that matters reads the approval columns too.</constraint>
+    <constraint source="uac-r2 DEF-45, 2026-12-22">Scope: generic BFF paths. Create, update and field mapping refuse every column above. This ships and is deployed BEFORE the columns are secured in that environment.</constraint>
+    <constraint source="uac-r2 DEF-45, 2026-12-22">Scope: two-person approval. The approve route enforces it; the job does not check it. The approval's Decision Record states whether the setting was on when the approval was given, and names the batch's creator and the approver.</constraint>
+    <constraint source="uac-r2, 2026-12-22 (ip-module shape one, D7; name and shape agreed)">Scope: the loading identity. One field-secured lookup to `systemuser` on the batch (`sprk_loadedby`), BFF writer profile only, the migration identity reads it. The BFF writes it once, in the load-start route (042), before it starts the job; no route changes it. Lookups from loaded rows to the batch become Restrict on delete, so a batch with rows cannot be deleted (our tables; ip-module owns the IP ones). The migration user is disabled after use, never deleted.</constraint>
+    <constraint source="uac-r2, 2026-12-22 (D7 additions)">Scope: `sprk_loadedby`. The load-start write is conditional on the column being empty and on the batch's row version; a start with another identity is refused, and a retry with the recorded one leaves the column as it is. Its link to `systemuser` is Restrict on delete if the platform allows it there; if not, the runbook (080) says the user record is never deleted. The RemoveLink to Restrict change on existing lookups goes in this task's script, applied per environment on the owner's go. Tests: column empty, another identity, a resume under a replaced identity, and a batch with rows refusing delete.</constraint>
+    <constraint source="uac-r2, 2026-12-22">Scope: the Restrict change. The lookups to `sprk_importbatch` on organization, contact, matter, project, event, communication, document and invoice (all RemoveLink today). Reuse `Set-LookupDeleteBehavior` and `Get-LookupDeleteGap` in `scripts/ebilling/EbillingSchema.psm1` (ip-module, branch ip-r1/import-batch-restrict, fb06562534; not on master yet, and a fix for publishing after a stopped run is still to come). Do not write a second helper. ip-module changes its own nine lookups.</constraint>
+    <constraint source="owner standing rule">Scope: live changes. No `-Apply` without the owner's go for that environment.</constraint>
+    <constraint source="uac-r2, 2026-12-24, slice 4d-4 PR 3">Check that no mapped field-secured column has a masking rule that applies to the migration identity: `ColumnReadProof` looks at `canread` only.</constraint>
+    <constraint source="uac-r2 2026-12-25">Scope: order in every environment, DEV included. First the BFF with task 042's void route, then the job that refuses to extract a batch with an approval (031), then this task's field security. The migration identity keeps Read only on the approval columns; the missing write right is the second lock. The live step needs the owner's go, given in uac-r2's session.</constraint>
+    <constraint source="uac-r2 2026-12-25, corrects DEF-45 for the reader profile">Scope: the reader profile and the migration identity. Accepted only when it comes through one team only, that team is a default team (`isdefault` true, owner type) of the unit the identity is in now, and the profile, read live, holds no create and no update on any column. Anything else refuses, "could not be read" included. The writer profile is refused on every path. The separate read profile for the job stays.</constraint>
+    <constraint source="uac-r2 2026-12-25">Scope: `-Apply` and `-Verify`. Refuses while a batch is Loading or a stage run is active. Checks first, then per column: secure, grant at once, read back (secured, exact rights, no other profile), revert if a grant fails; if the revert fails, stop, name the column and its state, exit with an error. A second run picks up from any half-done state. Approval columns first, `sprk_approval` first of all. `-Verify` fails if one column is missing.</constraint>
+    <constraint source="uac-r2 2026-12-25">Scope: `sprk_releasedby` and `sprk_rolledbackby`. `-Verify` proves the migration identity cannot write them, before the job loads. Their links to `systemuser` become Restrict on delete with the other Restrict changes (ip-module's helper), or the runbook (080) says the user record is never deleted.</constraint>
+    <constraint source="uac-r2 2026-12-25 (rollback, run person)">Scope: the migration readers profile also reads `sprk_rolledbackby` and `sprk_processingjob.sprk_createdbyperson`, without create or update; it holds no Read on `sprk_releasedby`. `-Verify` requires exactly that.</constraint>
+    <constraint source="uac-r2 2026-12-25 (AGREE on the code at ba08adff0c)">Scope: still binding. (1) `onboarding-script-tests` has run green on GitHub, with the suites really run, before this goes to master. (2) No rollback route before 062 changes the store's rollback write. (3) Restrict on delete for the person lookups, or the runbook rule, before the first release. (4) The masking check by 037. (5) Live step: 042 and 031 live on DEV first; then uac-r2 gets the merged SHA, the dry run's list and the exact members for both `-Apply` runs and asks the owner; afterwards the solution export and the source guard change in one PR, and one real refused write. The output stays out of git.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">Map every BFF path that can write `sprk_importbatch`, and every job write of its status. Record the list in the notes.</step>
+    <step order="2">Add the generic-path refusals and the Decision Record fields, with tests that fail first.</step>
+    <step order="3">Extend the script: dry run by default (also lists the roles that hold Write on the batch, names and depths only, output kept out of git), `-Apply`, `-Verify` (exact members of both profiles, Read for the people who use the screens, one ordinary user's write refused), and `-Rollback`.</step>
+    <step order="4">Send the script and the refusals together to uac-r2.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a BFF or job path needs to write a column this ruling gives to someone else, STOP and ask uac-r2.</trigger>
+  </escalation>
+
+  <acceptance-criteria>
+    <criterion testable="true">Negative: a generic create, a generic update and a field mapping that carry each listed column are refused, one test per column.</criterion>
+    <criterion testable="true">Negative: `ApprovedFieldsMatch` is false when any compared value is empty, on one side or both.</criterion>
+    <criterion testable="true">Negative: the script test fails when the migration identity gains write on an approval column, or when a column `ApprovedFieldsMatch` compares is not secured.</criterion>
+    <criterion testable="true">No job code writes Approved or Released; the guard has a must-fire control.</criterion>
+    <criterion testable="true">The approval's Decision Record holds the two-person setting and both people, with the setting on and off.</criterion>
+  </acceptance-criteria>
+</task>

@@ -204,9 +204,11 @@ public class DecisionRecordContextImmutabilityTests
     /// <c>WriteBillingDecisionAsync</c>, whose public overload is a forwarder: the overload that reaches <see cref="SharedCreate"/> is the
     /// one the check judges (see <see cref="CreateSiteProblems"/>). Completeness of this list is pinned by
     /// <see cref="EveryPublicWriteResultMemberIsAListedEntryPoint"/>. ebilling-r1 task 084h-1 adds <c>WriteRecordProcedureDecisionAsync</c> (the per-record
-    /// Procedure entry, design 084h section 3.2), with the same forwarding public overload as the billing entry.</remarks>
+    /// Procedure entry, design 084h section 3.2), with the same forwarding public overload as the billing entry. spaarke-data-onboarding-r1
+    /// task 036c adds <c>WriteImportBatchDecisionAsync</c> (the import batch approval, keyed, derived record id).</remarks>
     private static readonly string[] CreateEntryPoints =
-        ["WriteAsync", "WriteGateDecisionAsync", "WriteConditionClearedAsync", "WriteBillingDecisionAsync", "WriteRecordProcedureDecisionAsync"];
+        ["WriteAsync", "WriteGateDecisionAsync", "WriteConditionClearedAsync", "WriteBillingDecisionAsync", "WriteRecordProcedureDecisionAsync",
+         "WriteImportBatchDecisionAsync"];
 
     private const string SharedCreate = "CreateAsync";
 
@@ -247,6 +249,11 @@ public class DecisionRecordContextImmutabilityTests
         const string procedureNotReaching = procedureForwarder
             + "    internal async Task<R> WriteRecordProcedureDecisionAsync(P request, Func<Task<Guid>>? deciderContact, CancellationToken ct)\n"
             + "    {\n        return new R();\n    }";
+        // spaarke-data-onboarding-r1 task 036c: WriteImportBatchDecisionAsync is a single public entry (no forwarding overload).
+        const string importBatchReaching = "    public async Task<R> WriteImportBatchDecisionAsync(I request, CancellationToken ct = default)\n"
+            + "    {\n        return await CreateAsync(review, plan, null, ct);\n    }";
+        const string importBatchNotReaching = "    public async Task<R> WriteImportBatchDecisionAsync(I request, CancellationToken ct = default)\n"
+            + "    {\n        return new R();\n    }";
 
         // spaarke-ip-module-r1 task 023 c4 (uac-r2 review item 1): the IP close's ONE CreateRequest, inside CommitIpCloseAsync; task 064: the
         // reinstatement's ONE, inside CommitIpReinstateAsync.
@@ -256,7 +263,7 @@ public class DecisionRecordContextImmutabilityTests
             + "    {\n        await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct);\n    }";
 
         static string Writer(string gateBody, string extra = "", string clearedBody = "        return await CreateAsync(review, plan, null, ct);", string billing = billingReaching,
-            string procedure = procedureReaching, string commit = ipCommit, string reinstate = reinstateCommit) => SourceScan.CodeText(new[]
+            string procedure = procedureReaching, string importBatch = importBatchReaching, string commit = ipCommit, string reinstate = reinstateCommit) => SourceScan.CodeText(new[]
         {
             "public sealed class DecisionRecordWriter",
             "{",
@@ -278,6 +285,8 @@ public class DecisionRecordContextImmutabilityTests
             billing,
             "",
             procedure,
+            "",
+            importBatch,
             "",
             commit,
             "",
@@ -327,6 +336,11 @@ public class DecisionRecordContextImmutabilityTests
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", procedure: procedureNotReaching)));
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
             procedure: procedureReaching.Replace("WriteRecordProcedureDecisionAsync", "WriteProcedureAsync"))));
+
+        // Must fire (036c): the import batch entry never reaches the shared create, or is renamed away.
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", importBatch: importBatchNotReaching)));
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
+            importBatch: importBatchReaching.Replace("WriteImportBatchDecisionAsync", "WriteImportBatchAsync"))));
 
         // Must fire (uac-r2 review item 1): a second CreateRequest (another member builds its own transaction create), the IP close's create
         // moved out of CommitIpCloseAsync, or none at all.

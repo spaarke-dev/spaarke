@@ -26,6 +26,8 @@ This project defines the **Spaarke Data CLI** (`spaarke-data`), a scenario-drive
 
 ### 1.2 Beyond Demo Data — Customer Onboarding
 
+> **Superseded for customer onboarding (owner, 2026-12-07).** Importing a customer's own data at onboarding moved to [`spaarke-data-onboarding-r1`](../spaarke-data-onboarding-r1/design.md). That project is a server-side pipeline using a bulk write path in `Spaarke.Dataverse`, sized for millions of rows. The Data CLI's Phase 3 `onboard` command is not built. The Data CLI keeps demo data and environment refresh, and supplies the synthetic source exports for the onboarding volume test. The "Customer onboarding" row below is historical.
+
 The same architecture supports four distinct use cases with different data sources but identical loading infrastructure:
 
 | Use Case | Data Source | Who Runs It | Environment |

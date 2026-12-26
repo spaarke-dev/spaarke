@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="062" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Release and rollback</title>
+    <phase>4 Cutover</phase>
+    <gate>startable after deps; the rollback identity is decided (D-ON-23, uac-r2 2026-12-08 conditions); an operator assigns the rollback role on the owner's go, never an agent; uac-r2 reviews before merge</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api and auth: two authorized routes, a Decision Record guard, a delete privilege, and a stage that permanently deletes rows.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive and irreversible (plan high-risk item 062): a permanent delete that must never touch rows the batch did not create.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>I</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>036, 038, 041, 042, 044, 045</deps>
+    <tags>bff-api, endpoints, auth, worker, dataverse, unit-test, integration-test, testing</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build release and rollback (FR-05, design §8.5). Release: Verified → Released (ends suppression), then `ImportBatchReleased`. Rollback: permanently delete the rows the batch created, children first; list rows it only updated; a Released batch needs a Decision Record entry first.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in endpoint filters, Dataverse delete semantics and least-privilege roles.</role>
+  <goal>`POST /api/admin/onboarding/batches/{batchId:guid}/release` and `/rollback` exist; the job's `rollback` stage deletes exactly the created rows and lists updated ones; a time-boxed scripted role gives the migration identity Delete on the R1 tables only.</goal>
+
+  <context>
+    <background>Research note §1, §10: `DeleteMultiple` is elastic-only (standard tables: `BulkDelete` or `ExecuteMultiple` of deletes); deleted rows stay in the recycle bin unless deletion is permanent. Design §8.5: updated rows cannot be restored, only listed. The job writes its stage statuses, so the rollback stage writes Rolled back. Decision Record via 036's `WriteImportBatchDecisionAsync`; lineage outcomes (038); `LoadPlan` (033). 021's role has no Delete and left the rollback identity to this task.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs (036: two routes)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingReleaseService.cs and OnboardingRollbackRequestService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionCatalog.cs (code `onboarding.batch.rollback`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OnboardingAdminModule.cs</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStateMachine.cs (Failed → Rolled back only when a load stage run exists)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Rollback/RollbackPlanner.cs (pure: created keys per table, reverse load order, foreign-child check), RollbackStage.cs, RollbackReportWriter.cs, RollbackServiceCollectionExtensions.cs</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (017: `AddOnboardingRollback()`)</file>
+      <file role="new">scripts/onboarding/Set-OnboardingRollbackRole.ps1 (create, assign, remove; dry run by default)</file>
+      <file role="modify">scripts/onboarding/OnboardingMigrationRole.psm1 and tests/scripts/OnboardingMigrationRole.Tests.ps1 (021: a second plan, Delete only)</file>
+      <file role="new">tests/integration/contract/Api/Admin/OnboardingReleaseRollbackContractTests.cs, tests/integration/auth/Admin/OnboardingReleaseRollbackAuthTests.cs, tests/unit/Sprk.Onboarding.Job.Tests/Stages/Rollback/</file>
+      <file role="modify">tests/unit/domain/Dataverse/ImportBatchStateMachineTests.cs (036)</file>
+      <file role="canonical-reference">036's approve route and tests; scripts/onboarding/Deploy-OnboardingMigrationRole.ps1 (021); Stages/Load/LoadStage.cs (037)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="036" status="pending">State machine, store, filter, admin group.</dependency>
+      <dependency task="038" status="pending">Lineage outcomes.</dependency>
+      <dependency task="061" status="pending">`OperateBatch` (earlier wave).</dependency>
+      <dependency task="063" status="pending">Signal senders (earlier wave).</dependency>
+      <dependency task="041" status="pending">D-ON-23: Baselined resolution and `SignalBaseline` (the rollback deletes the batch's Signals, Baselined included).</dependency>
+      <dependency task="042" status="pending">D-ON-23: the stage-start route; the rollback stage is started through it, never by `az containerapp job start`.</dependency>
+      <dependency task="044" status="pending">D-ON-23: the per-batch Don't Monitor Decision Record, written by this task's release path when the flagged count is above zero.</dependency>
+      <dependency task="045" status="pending">D-ON-23: the baseline pass enqueued on release; its stored counts gate the confirm route.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-008">Scope: both routes. `ImportBatchAuthorizationFilter`, fail closed. `OperateBatch` as task 048 built it (uac-r2 2026-12-09, answer b): a member of the configured batch approver team by id AND the batch owned by that team, through `AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch, "batchId")`; a non-member, an unknown batch and a foreign batch are ONE 404 `ONBOARDING_BATCH_NOT_FOUND`; an unresolved caller or team, a fault or a timeout is 403 `ONBOARDING_CAPABILITY_REQUIRED`. Release needs `OperateBatch`; rollback needs `OperateBatch`, plus `ApproveBatch` when the batch is Released.</constraint>
+    <constraint source="project">Scope: release. SUPERSEDED by the D-ON-23 release and confirm constraints below (Verified → Baselining → Released); the idempotency and 409 rules here still apply. Verified → Released through 036's store, then `ImportBatchReleased` through 063's BFF sender. A repeat on Released returns 200, no transition, same idempotency key. Other states → 409 `ONBOARDING_BATCH_WRONG_STATE`.</constraint>
+    <constraint source="project">Scope: rollback request (BFF). Reason required (10–500 characters; stored only in the Decision Record and stage run). Allowed from Loaded, Verified, Released, or Failed with a load stage run. For Released it first writes a Decision Record (`onboarding.batch.rollback`) and returns 409 `ONBOARDING_ROLLBACK_DECISION_REQUIRED` if that fails. Then it records a `rollback-authorized` stage run (with the Decision Record id when Released) and returns 202. It deletes nothing.</constraint>
+    <constraint source="project">Scope: the rollback stage, before any delete. Refuse `ONBOARDING_ROLLBACK_NOT_AUTHORIZED` without a `rollback-authorized` run newer than the last status change; refuse `ONBOARDING_ROLLBACK_DECISION_REQUIRED` for Released without a Decision Record id; a created row with a child this batch did not create is skipped and reported, not a whole-stage refusal (uac-r2 2026-12-08 foreign-children constraint below; `ONBOARDING_ROLLBACK_FOREIGN_CHILD` is retired).</constraint>
+    <constraint source="project">Scope: what is deleted. Exactly the rows lineage records as Created by this batch, children before parents (reverse load plan; second-pass lookups cleared first), by id, permanently (mechanism confirmed in step 2). Updated rows are never deleted or changed; they are listed in staging `rollback/updated-rows.csv` (table, key, pre-update values) and counted on the batch.</constraint>
+    <constraint source="ADR-017">Scope: outcome. When every created row is gone, the job writes Rolled back, then sends `ImportBatchRolledBack` through 063's job sender. A partial run keeps the status, records the stage run, and a re-run resumes (an absent id counts as done).</constraint>
+    <constraint source="ADR-028">Scope: the rollback identity (D-ON-23; replaces "a role assigned to a person"). A separate role "Spaarke Onboarding Rollback": Delete on the R1 tables plus `sprk_signal` and `sprk_processingjob`, and only the Read those deletes need; no bypass, nothing else. It is held by an app identity, the job's migration application user, and assigned by script only for a rollback window, then removed; each assignment and removal needs the owner's OK. `Set-OnboardingMigrationUser.ps1 -Verify` (021) reports the role as a finding when it is still assigned outside a window. The migration role (021) never holds Delete; its Pester plan refuses Delete. No secret, no personal account.</constraint>
+    <constraint source="uac-r2 2026-12-08 (rollback identity conditions)">Scope: the rollback role window. (a) An OPERATOR assigns the role, only for a window and only on the owner's go; agents never assign or remove it (the script refuses to run without `-OperatorConfirm` and prints the command for a person; no task step applies it). Its removal is verified (`Set-OnboardingMigrationUser.ps1 -Verify` shows it absent) and recorded with time and operator in `notes/062-release-rollback.md`. (b) The role's Delete depth stays inside the application user's own business unit; it never reaches the Secure Record unit (NFR-05). Secure rows are reported, never deleted. Pester refuses a plan with a depth above the user's unit. (c) While the role is held, no stage or import run starts on ANY batch except the rollback stage: 042's route and 017's dispatcher both refuse with `ONBOARDING_ROLLBACK_ROLE_HELD`. (d) The import writer's send guard (task 014's `BulkRecordWriter` send guard, `BulkRecordWriterSendGuardTests`) is extended here: it refuses `DeleteRequest` and any delete outside the rollback class (`RollbackStage`'s deleter), with a must-fire seeding proof.</constraint>
+    <constraint source="uac-r2 2026-12-08 (rollback four-eyes)">Scope: confirm. The confirmer's membership of the approver team is read server-side (app-only `teammembership`) at confirm time, never from a token or cache; a read fault refuses. An empty or unknown `sprk_rolledbackby` refuses with 409 `ONBOARDING_ROLLBACK_REQUESTER_UNKNOWN`. The `OnboardingAdminOptions.RequireFourEyes` switch (D-ON-18) covers rollback: OFF → one request starts it, both people are recorded and the Decision Record says four-eyes was off.</constraint>
+    <constraint source="uac-r2 2026-12-08 (MUST: foreign children)">Scope: the rollback stage. A created row that has ANY child row not created by this batch (for example a document filed under an imported matter, a To Do, an access grant) is reported in `rollback/skipped-rows.csv` with reason `foreign-child` and NEVER deleted, together with its ancestors; deletion runs children first, so no parental cascade can remove user data. This replaces the whole-stage refusal `ONBOARDING_ROLLBACK_FOREIGN_CHILD`: the stage skips and reports, it does not stop. The child check reads every relationship of the table whose delete behaviour is cascade or restrict, not only the descriptor's lookups.</constraint>
+    <constraint source="project">Scope: release (D-ON-23, replaces the Verified → Released release above). `POST .../release` moves Verified → Baselining through 036's store, records `sprk_releasedby` (the calling person, field-secured, BFF-written), and enqueues task 045's baseline pass. When `sprk_flaggedrowcount` is above zero, the release path writes task 044's Don't Monitor Decision Record before or at the Baselining transition (idempotent, one per batch). Suppression continues through Baselining. A repeat on Baselining with equal inputs returns 200 and enqueues nothing new.</constraint>
+    <constraint source="project">Scope: confirm (D-ON-23). `POST .../release/confirm` with the N (baselined) and M (will raise) the person saw. Refuse 409 `ONBOARDING_BASELINE_NOT_COMPLETE` while `sprk_baselinepasscompletedon` is empty; refuse 409 `ONBOARDING_BASELINE_COUNTS_CHANGED` when N or M differ from `sprk_baselinedcount` / `sprk_willraisecount`. Otherwise Baselining → Released, then one `ImportBatchReleased`. The confirmer is recorded in the batch's release Decision Record; needs `OperateBatch`.</constraint>
+    <constraint source="project">Scope: rollback as a server-side operation (D-ON-23). The admin route records `sprk_rolledbackby` (the calling person) and starts the job's `rollback` stage through task 042's stage-start route; the operator never starts the job directly. Four-eyes follows `OnboardingAdminOptions.RequireFourEyes`: when ON, a second approver-team member, different from `sprk_rolledbackby`, confirms through `POST .../rollback/confirm` before the stage starts (403 `ONBOARDING_FOUR_EYES_REQUIRED` on the same person); when OFF, one request starts it and the Decision Record says the switch was off. Allowed from Loaded, Verified, Baselining, Released, or Failed with a load stage run.</constraint>
+    <constraint source="project">Scope: what the rollback stage deletes (D-ON-23). Under a code check, only rows whose `sprk_importbatch` is this batch AND that lineage records as Created by this batch, children before parents. Skip and report in `rollback/skipped-rows.csv` (table, key, reason): rows modified since import (`modifiedby` is not the migration identity, or `modifiedon` is after the batch's Loaded time) and rows that are now secure. A skipped parent keeps its children. The stage also deletes the batch's Signals (rows whose subject the batch created, Baselined included) and the batch's stage runs except the rollback's own runs. Baselined Signals on subjects outside the batch are listed in the report, never deleted.</constraint>
+    <constraint source="project">Scope: live checks. DEV only, on a synthetic batch, owner OK each time.</constraint>
+    <constraint source="bff-extensions">Scope: the PR. States the Placement Justification (request in the BFF for the caller's identity; deletion in the job, which holds lineage) and the publish-size delta against a fresh master build (≤ 60 MB). No new package.</constraint>
+    <constraint source="ADR-015">Scope: logs. Ids, keys, counts, codes; never values.</constraint>
+    <constraint source="ADR-038">Scope: tests. Fakes for entity service, staging, senders; module-boundary route tests; Pester for the role.</constraint>
+    <constraint source="uac-r2 2026-12-25 (task 049 review)">Scope: the columns that decide a release. `sprk_baselinedcount`, `sprk_willraisecount` and `sprk_baselinepasscompletedon` are BFF-only and field-secured (`ImportBatchSecuredColumns` and `Setup-OnboardingBatchSecurity.ps1`) before the release route opens.</constraint>
+    <constraint source="uac-r2 2026-12-25 (rollback, run person)">Scope: (1) The route records the person (042), the job sets Rolled back; the job never writes `sprk_rolledbackby`. (2) Only from the batch's current run, of the rollback stage, whose `sprk_createdbyperson` equals `sprk_rolledbackby`; the store refuses the move from any other run and without a stored person. (3) Before the status the job reads again that no row is left which it had to delete; rows kept on purpose are counted and named in the result; cannot tell = no status, a retry. (4) The signal goes out once, after the status is stored, also when the job is repeated. (5) The job reads no `sprk_releasedby`: a Released batch reads as still suppressed there, no job code decides anything else from it, and the job does not log the missing-person code for it. Test: rollback of a Released batch. (6) `ImportBatchStore` writes person and status in one update today and changes here.</constraint>
+    <constraint source="uac-r2 review of PR #4695, 2026-12-25">RecordSyncJob's watermark stands still on a batch whose status cannot be read or whose release has no person: release queues the resync of its rows.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-05, FR-18, FR-29)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§8.3, §8.5, §9.4)</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md (§1, §10)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">(a) The rollback identity is decided (D-ON-23): the separate rollback role on the job's migration application user, for a window only. Ask the owner and record in `notes/decisions.md` only (b): for rows a batch only updated, list only (recommended; they keep the batch id) or also reset `sprk_importbatch`.</step>
+    <step order="2">Confirm the permanent-delete mechanism with the `researcher` agent, then (owner OK) on DEV with a synthetic two-row batch; record evidence.</step>
+    <step order="3">Write the state-machine change, release route and service, and tests.</step>
+    <step order="4">Write the rollback request route and service, the action code, and contract and auth tests.</step>
+    <step order="5">Write `RollbackPlanner`, `RollbackStage`, `RollbackReportWriter` and tests.</step>
+    <step order="6">Seeding proof (rollback after Released needs a Decision Record): make the stage skip that check, confirm the Released-without-record test fails, restore, confirm green; record it.</step>
+    <step order="7">Write the role plan, script and Pester tests; run dry only. The agent never assigns or removes the role (uac-r2 2026-12-08): for a DEV check, hand the printed command to an operator, who applies it on the owner's go, then removes it; record the verified removal.</step>
+    <step order="8">Run the BFF build, tests, ArchTests, Pester, size measurement.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="10">Record answers, mechanism, codes and size delta in `notes/062-release-rollback.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>No supported API deletes without a recycle-bin entry: STOP with evidence; do not change the recycle-bin setting.</trigger>
+    <trigger>The owner declines Delete for the migration identity: STOP; do not move deletion to the BFF identity without a new decision.</trigger>
+    <trigger>Anything would delete a row not Created by this batch: STOP, keep evidence (data loss).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 13 (delete by marker: `RollbackModule.cs:23` is provisioning steps, not rows; "new") and row 11 (admin group, Decision Record: extend). CAPABILITY-INDEX rows 4 and 9.</existing>
+    <extension>Extended: admin group, filter, Decision Record, state machine, 021's role module. New: two services, the stage and planner, the role script: nothing deletes a batch's created rows.</extension>
+    <cost-of-doing-nothing>FR-05 fails: bad batches are removed by hand, deleted rows stay in the recycle bin, nothing ends suppression, and a Released batch could be rolled back unrecorded.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build, tests, size measurement</tool>
+    <tool name="pwsh">Role script and Pester</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingReleaseService.cs, OnboardingRollbackRequestService.cs</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Stages/Rollback/</output>
+    <output type="code">scripts/onboarding/Set-OnboardingRollbackRole.ps1</output>
+    <output type="test">the test files listed above</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/062-release-rollback.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Release (as amended by D-ON-23: Verified → Baselining at release, → Released at confirm, then one `ImportBatchReleased`); a repeat returns 200 with no second transition; other states → 409 `ONBOARDING_BATCH_WRONG_STATE`.</criterion>
+    <criterion testable="true">FR-05: rolling back a batch that only created rows deletes all of them, children first; zero rows carry its `sprk_importbatch`; Rolled back; one `ImportBatchRolledBack` after the status write.</criterion>
+    <criterion testable="true">FR-05: updated rows are not deleted or changed; `rollback/updated-rows.csv` lists each with pre-update values.</criterion>
+    <criterion testable="true">Negative: rollback of a Released batch without `ApproveBatch` → 403; a failed Decision Record write → 409 `ONBOARDING_ROLLBACK_DECISION_REQUIRED`, nothing recorded; the stage refuses a Released batch whose authorization lacks a Decision Record id; the seeding proof is recorded.</criterion>
+    <criterion testable="true">Negative: the stage refuses without a fresh `rollback-authorized` run (`ONBOARDING_ROLLBACK_NOT_AUTHORIZED`) (zero deletes); a foreign child is handled by skip-and-report (uac-r2 2026-12-08 criterion below), not by refusal.</criterion>
+    <criterion testable="true">Negative (routes): no token → 401; non-member → 403 `ONBOARDING_CAPABILITY_REQUIRED`; unknown batch → 404; reason outside 10–500 characters → 400 `ONBOARDING_INVALID_REQUEST`; Draft to Approved → 409.</criterion>
+    <criterion testable="true">A re-run after a partial rollback deletes only the remaining created rows, without error.</criterion>
+    <criterion testable="true">The role plan holds only Delete on R1 tables (Pester refuses others or bypass); step 2's evidence is recorded.</criterion>
+    <criterion testable="true">ArchTests green; the PR states placement and size delta.</criterion>
+    <criterion testable="true">D-ON-23 release: Verified → Baselining, `sprk_releasedby` set to the caller, one baseline-pass job enqueued; the Don't Monitor Decision Record is written exactly once when `sprk_flaggedrowcount` &gt; 0 and not at all when it is 0; no `ImportBatchReleased` is sent at Baselining.</criterion>
+    <criterion testable="true">D-ON-23 confirm: Baselining → Released only when the pass has completed and the supplied N and M equal the stored counts; negative cases: pass not complete → 409 `ONBOARDING_BASELINE_NOT_COMPLETE`, counts differ → 409 `ONBOARDING_BASELINE_COUNTS_CHANGED`, Verified (no Baselining) → 409 `ONBOARDING_BATCH_WRONG_STATE`; no transition and no event in each negative case.</criterion>
+    <criterion testable="true">D-ON-23 rollback four-eyes: with the switch ON, the rollback stage is not started until a second approver-team member confirms; the same person confirming → 403 `ONBOARDING_FOUR_EYES_REQUIRED` and no stage start; with the switch OFF one request starts it and the Decision Record records the switch state. `sprk_rolledbackby` is written by the BFF only, and the stage is started only through 042's route (no `az containerapp job start` in code or scripts).</criterion>
+    <criterion testable="true">D-ON-23 rollback scope: a row Created by this batch but modified since import (by another identity or after Loaded) is skipped and listed with reason; a row that became secure is skipped and listed; a row whose `sprk_importbatch` is another batch is never deleted even if the planner lists it (code check, must-fire test); the batch's Signals, Baselined included, are deleted; a Baselined Signal on a subject outside the batch is listed, not deleted; the batch's stage runs are deleted except the rollback's own runs.</criterion>
+    <criterion testable="true">D-ON-23 role: the rollback role plan holds Delete only on the R1 tables, `sprk_signal` and `sprk_processingjob`, plus the needed Read, and nothing else (Pester refuses other privileges or bypass); the migration role plan (021) holds no Delete (Pester must-fire); `Set-OnboardingMigrationUser.ps1 -Verify` reports the rollback role when it is still assigned (Pester must-fire and must-not-fire).</criterion>
+    <criterion testable="true">uac-r2 2026-12-08, foreign children: Negative, one test each: an imported matter with a document filed under it by a user; with a user-created To Do; with an access grant. Each matter and its ancestors are skipped and listed with reason `foreign-child`, the foreign child is untouched, and the batch's other rows are still deleted children-first. A test asserts no delete is issued for a parent before its batch-created children.</criterion>
+    <criterion testable="true">uac-r2 2026-12-08, identity and guard: the send guard refuses a `DeleteRequest` from any class other than the rollback deleter (must-fire seeding proof recorded); Pester refuses a rollback-role plan whose Delete depth exceeds the application user's business unit; the role script does nothing without `-OperatorConfirm`; with the role held, 042 and 017 refuse non-rollback stages (covered by their tests, referenced here).</criterion>
+    <criterion testable="true">uac-r2 2026-12-08, four-eyes: the confirmer's team membership is read at confirm time (a non-member or a read fault → 403, no start); an unknown `sprk_rolledbackby` → 409 `ONBOARDING_ROLLBACK_REQUESTER_UNKNOWN`; switch OFF records both people and the Decision Record says four-eyes was off.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>D-ON-23 amendment (2026-12-08): release via Baselining and a confirm route; rollback as a server-side operation with four-eyes, `sprk_rolledbackby`, skip-and-report for modified or secure rows, Signal and stage-run deletion, and a separate window-only rollback role on the migration app identity. "Modified since import" is defined conservatively (another `modifiedby`, or `modifiedon` after Loaded); the rollback's own stage runs are kept as the audit trail. Size: with the amendment this task is likely above ~100 steps; task-execute Step 0.5 should split it (suggested: 062a release + confirm; 062b rollback request + four-eyes; 062c rollback stage + role). See `notes/d-on-23-task-changes.md`. Seeding proof requested for the Released-needs-Decision-Record guard (data loss and audit). Suppression ends within `MigrationGuard`'s 60 s cache. M-ON-12 is 066's; the live smoke is 065's. On Released, queue a RecordSyncJob resync of the batch's matters (owner decision E-5, 2026-12-14).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

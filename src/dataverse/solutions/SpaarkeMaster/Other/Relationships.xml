@@ -665,6 +665,7 @@
   <EntityRelationship Name="sprk_communication_AssignedToInternal_contact" />
   <EntityRelationship Name="sprk_communication_billingexport_billingexport" />
   <EntityRelationship Name="sprk_communication_CommunicationThread_sprk_communicationthread" />
+  <EntityRelationship Name="sprk_communication_importbatch_importbatch" />
   <EntityRelationship Name="sprk_communication_RegardingAccount_account" />
   <EntityRelationship Name="sprk_communication_RegardingAnalysis_n1" />
   <EntityRelationship Name="sprk_communication_RegardingBudget_n1" />
@@ -702,6 +703,7 @@
   <EntityRelationship Name="sprk_communicationthread_RegardingServiceRequest_sprk_servicerequest" />
   <EntityRelationship Name="sprk_communicationthread_RegardingWorkAssignment_sprk_workassignment" />
   <EntityRelationship Name="sprk_contact_ContactType_sprk_contacttype_ref" />
+  <EntityRelationship Name="sprk_contact_importbatch_importbatch" />
   <EntityRelationship Name="sprk_contact_Organization_sprk_organization" />
   <EntityRelationship Name="sprk_contact_sprk_assignedaccess_subjectcontact" />
   <EntityRelationship Name="sprk_contact_sprk_communication_createdbycontact" />
@@ -735,6 +737,7 @@
   <EntityRelationship Name="sprk_decisionrecord_regcomm" />
   <EntityRelationship Name="sprk_decisionrecord_regdocument" />
   <EntityRelationship Name="sprk_decisionrecord_regevent" />
+  <EntityRelationship Name="sprk_decisionrecord_regimportbatch" />
   <EntityRelationship Name="sprk_decisionrecord_reginvoice" />
   <EntityRelationship Name="sprk_decisionrecord_reginvoiceline" />
   <EntityRelationship Name="sprk_decisionrecord_regmatter" />
@@ -756,6 +759,7 @@
   <EntityRelationship Name="sprk_document_CurrentVersionId_fileversion" />
   <EntityRelationship Name="sprk_document_Email_email" />
   <EntityRelationship Name="sprk_document_event_sourcedocument" />
+  <EntityRelationship Name="sprk_document_importbatch_importbatch" />
   <EntityRelationship Name="sprk_document_Invoice_n1" />
   <EntityRelationship Name="sprk_document_ipdesignitem_representation" />
   <EntityRelationship Name="sprk_document_ParentDocument" />
@@ -793,6 +797,7 @@
   <EntityRelationship Name="sprk_Event_Contact_Contact_nn" />
   <EntityRelationship Name="sprk_event_EventSet_n1" />
   <EntityRelationship Name="sprk_event_EventType_n1" />
+  <EntityRelationship Name="sprk_event_importbatch_importbatch" />
   <EntityRelationship Name="sprk_event_ReassignedBy_contact_n1" />
   <EntityRelationship Name="sprk_event_RegardingAccount_n1" />
   <EntityRelationship Name="sprk_event_RegardingAgreement_sprk_agreement" />
@@ -853,6 +858,7 @@
   <EntityRelationship Name="sprk_invoice_AssignedToParalegal2_contact" />
   <EntityRelationship Name="sprk_invoice_billingexport_billingexport" />
   <EntityRelationship Name="sprk_Invoice_Contact_1n" />
+  <EntityRelationship Name="sprk_invoice_importbatch_importbatch" />
   <EntityRelationship Name="sprk_invoice_iprenewal_invoice" />
   <EntityRelationship Name="sprk_Invoice_Organization_1n" />
   <EntityRelationship Name="sprk_invoice_RegardingAgreement_sprk_agreement" />
@@ -930,6 +936,7 @@
   <EntityRelationship Name="sprk_matter_document" />
   <EntityRelationship Name="sprk_matter_Email_1n" />
   <EntityRelationship Name="sprk_matter_ExternalAccount_account_n1" />
+  <EntityRelationship Name="sprk_matter_importbatch_importbatch" />
   <EntityRelationship Name="sprk_Matter_Invoice_1n" />
   <EntityRelationship Name="sprk_matter_MatterType_n1" />
   <EntityRelationship Name="sprk_matter_PracticeArea_r1" />
@@ -959,6 +966,7 @@
   <EntityRelationship Name="sprk_memo_ReportCard_n1" />
   <EntityRelationship Name="sprk_organization_billingcontact_contact" />
   <EntityRelationship Name="sprk_organization_countryregion_ref_defaultagent" />
+  <EntityRelationship Name="sprk_organization_importbatch_importbatch" />
   <EntityRelationship Name="sprk_organization_ipownership_organization" />
   <EntityRelationship Name="sprk_organization_OrganizationType_sprk_organizationtype_ref" />
   <EntityRelationship Name="sprk_organization_PrimaryContact1_contact" />
@@ -998,6 +1006,7 @@
   <EntityRelationship Name="sprk_procedureversion_previousversion_procedureversion" />
   <EntityRelationship Name="sprk_procedureversion_procedure_procedure" />
   <EntityRelationship Name="sprk_processingjob_Document_1n" />
+  <EntityRelationship Name="sprk_processingjob_importbatch_importbatch" />
   <EntityRelationship Name="sprk_processingjob_InitiatedBy_1n" />
   <EntityRelationship Name="sprk_processingjob_servicerequest_currentrun" />
   <EntityRelationship Name="sprk_project_AssignedAttorney1_contact_n1" />
@@ -1014,6 +1023,7 @@
   <EntityRelationship Name="sprk_Project_Document_1n" />
   <EntityRelationship Name="sprk_Project_Email_1n" />
   <EntityRelationship Name="sprk_project_ExternalAccount_account_n1" />
+  <EntityRelationship Name="sprk_project_importbatch_importbatch" />
   <EntityRelationship Name="sprk_Project_Matter_nn" />
   <EntityRelationship Name="sprk_project_MatterType_sprk_mattertype_ref_n1" />
   <EntityRelationship Name="sprk_project_PracticeArea_n1" />
@@ -1153,6 +1163,7 @@
   <EntityRelationship Name="sprk_sprk_workassignment_sprk_invoice_sprk_regardingworkassignment" />
   <EntityRelationship Name="sprk_sprk_workassignment_sprk_todo_RegardingWorkAssignment" />
   <EntityRelationship Name="sprk_storedfile_billingexport_billingexport" />
+  <EntityRelationship Name="sprk_storedfile_importbatch_importbatch" />
   <EntityRelationship Name="sprk_storedfile_invoice_invoice" />
   <EntityRelationship Name="sprk_storedfile_procedureversion_procedureversion" />
   <EntityRelationship Name="sprk_storedfile_sourcecommunication_communication" />

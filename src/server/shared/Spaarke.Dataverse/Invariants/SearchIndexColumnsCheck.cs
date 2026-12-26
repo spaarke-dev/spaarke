@@ -64,7 +64,7 @@ public sealed class SearchIndexColumnsCheck : IRowCheck
             if (RecordColumnSets.SearchIndexColumns.Contains(normalized))
             {
                 return CheckResult.Reject(ServerOnlyCode, normalized,
-                    $"Column '{normalized}' of a {_table} is set only by Spaarke's indexing; remove the mapping that targets it.");
+                    $"Column '{normalized}' of a {_table} is set only by Spaarke's indexing; remove the mapping that targets it.", isLasting: true);
             }
         }
 

@@ -25,7 +25,7 @@ foreach ($name in 'Get-FileStoreRoleDifferences', 'Get-FileStoreAssignmentProble
 
 $script:Rg = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-x'
 $script:Account = "$script:Rg/providers/Microsoft.Storage/storageAccounts/sa"
-$script:Containers = @('procedures', 'invoice-files', 'billing-exports' | ForEach-Object { "$script:Account/blobServices/default/containers/$_" })
+$script:Containers = @('procedures', 'invoice-files', 'billing-exports', 'onboarding-reports' | ForEach-Object { "$script:Account/blobServices/default/containers/$_" })
 $script:Principal = '11111111-1111-1111-1111-111111111111'
 $script:Prefix = 'Microsoft.Storage/storageAccounts/blobServices'
 
@@ -103,13 +103,13 @@ Describe 'Get-FileStoreAssignmentProblems (uac-r2 condition 4)' {
     }
 
     It 'must-fire: a container granted to another principal only' {
-        $assignments = @(New-Assignment $script:Containers[0]; New-Assignment $script:Containers[1]; New-Assignment $script:Containers[2] '22222222-2222-2222-2222-222222222222')
+        $assignments = @($script:Containers | Select-Object -Skip 1 | ForEach-Object { New-Assignment $_ }) + (New-Assignment $script:Containers[0] '22222222-2222-2222-2222-222222222222')
         $problems = @(Get-FileStoreAssignmentProblems -Assignments $assignments -ContainerScopes $script:Containers -PrincipalId $script:Principal)
         $problems.Count | Should Be 1
         $problems[0] | Should Match 'has no assignment'
     }
 
     It 'must-fire: no assignment at all' {
-        @(Get-FileStoreAssignmentProblems -Assignments @() -ContainerScopes $script:Containers -PrincipalId $script:Principal).Count | Should Be 3
+        @(Get-FileStoreAssignmentProblems -Assignments @() -ContainerScopes $script:Containers -PrincipalId $script:Principal).Count | Should Be $script:Containers.Count
     }
 }

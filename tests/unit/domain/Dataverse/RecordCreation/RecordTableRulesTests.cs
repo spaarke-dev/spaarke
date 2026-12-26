@@ -322,10 +322,11 @@ public class RecordTableRulesTests
     }
 
     [Fact]
-    public void CreatedOnlyByItsWriter_IsTheThreeOntologyWriterTables_AndTheInvoiceCorrection()
+    public void CreatedOnlyByItsWriter_IsTheThreeOntologyWriterTables_TheInvoiceCorrection_TheImportBatch_TheProcessingJob_AndTheOutbox()
     {
+        // spaarke-data-onboarding-r1 task 036b (uac-r2 gate review): an import batch is created and moved only by its writers.
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob",
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
                 "sprk_ipwizardrun",
                 "sprk_rulesimulation", "sprk_docketreminder", "sprk_notificationoutbox");
@@ -411,7 +412,7 @@ public class RecordTableRulesTests
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
             .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
                 "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
                 "sprk_ipwizardrun",
@@ -455,6 +456,8 @@ public class RecordTableRulesTests
     {
         RecordTableRules.All.Where(r => !r.MappingApplies).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account",
+                // data-onboarding task 015 (Q-F5): registered unmapped (OrganizationIsNotMapped).
+                "sprk_organization",
                 // spaarke-ip-module-r1 task 037b (b1): IpWizardRunIsNotMapped.
                 "sprk_ipwizardrun");
     }

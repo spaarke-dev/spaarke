@@ -92,6 +92,7 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_signal")]
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
+    [InlineData("sprk_importbatch")] // spaarke-data-onboarding-r1 task 036b
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
     [InlineData("sprk_docketreminder")]
@@ -112,10 +113,32 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
         _user.PrivilegeQuestions.Should().BeEmpty();
     }
 
+    public static TheoryData<string> ImportBatchSecured => ImportBatchSecuredColumnCases.All();
+
+    [Theory(DisplayName = "spaarke-data-onboarding-r1 049 (must fire): chat refuses an import batch carrying a secured column, in both legs")]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task CreateRecord_AnImportBatchCarryingASecuredColumn_IsRefused_WithNoCreateCall(string column)
+    {
+        const string table = ImportBatchSecuredColumnCases.Table;
+        _user.Held.UnionWith([$"prvCreate{table}", $"prvAppend{table}"]);
+        var item = ImportBatchSecuredColumnCases.ChatItem(column);
+
+        var validation = Handler().ValidateChat(CreateContext(table, item), BuildAnalysisTool(nameof(DataverseCreateRecordHandler)));
+        var result = await CreateRecord(table, item);
+
+        validation.Errors.Should().ContainSingle().Which.Should().Be(DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(table));
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(table));
+        _appCreates.Should().BeEmpty();
+        _user.Posts.Should().BeEmpty();
+        _reads.Should().BeEmpty("refused before any Dataverse call, metadata included");
+    }
+
     [Theory(DisplayName = "042c fix round 4 (D-204, must fire): chat validate refuses a table only its writer creates, before the confirmation")]
     [InlineData("sprk_signal")]
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
+    [InlineData("sprk_importbatch")] // spaarke-data-onboarding-r1 task 036b
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
     [InlineData("sprk_docketreminder")]

@@ -38,6 +38,8 @@ public sealed class FieldMappingFromFilingParentDerivation : IRowDerivation
 
     /// <summary>What <paramref name="row"/> gets from its filing parent, and what became of each rule target. Pure. The row is one the
     /// stamp and level derivations have run on, or a stored one.</summary>
+    /// <remarks>The check of a finished batch asks with the operation the load used: what may be filled, and which columns may be set at all,
+    /// differ between a Create and an Update.</remarks>
     public FilingParentFill PlanFor(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
         _judgment.Judge(row, context, refs);
 }
