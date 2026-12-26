@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Round 102 is LIVE on dev, watch PASSED (2026-12-26 03:25:55Z): BFF, add-ins, Console, conversation page, Push Updates script, five controls (server and controls at `e25dd1a715b4f7794514083817103c1348a74e50`; see the deploy log). **Left:** browser look at a Matter form and the Console (read only), tell messaging and code-reuse the times, remove `C:\wtbffe-e25dd1a715`. IP told that 102 is live (#4702 may merge under its own gates). Not on dev: #4703, #4705: next build, which needs the IP conditions once #4702 is merged |
-| **Next action** | (1) Finish what is left above. (2) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). (2) Take in ebilling's and mcp-r3's results; log them. (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
+| **Active** | No deploy or watch running. Round 102 is LIVE on dev, watch PASSED (2026-12-26): BFF, add-ins, Console, conversation page, Push Updates script, five controls. IP told that 102 is live (#4702 may merge under its own gates). Not on dev: #4703, #4705: next build, which needs the IP conditions once #4702 is merged |
+| **Next action** | (1) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). (2) Take in ebilling's and mcp-r3's results; log them. (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Rollback copies in `deploy/rollback`: builds 99 and 100 |
@@ -32,19 +32,21 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 101 `421a7378f5` (master), since 2026-12-25 15:16:57Z, 245 settings | Build 100 `437893234b`: snapshot `deploy/rollback/wwwroot-20261225T144827Z`. Let the `CommunicationPostSend` queue run empty first; note the time for messaging; no data step; keep both DirectMessage settings. Never restore the two OpenAI key settings from a settings snapshot older than 2026-12-23 22:05Z |
-| Console `sprk_spaarkeai` | `6c616a3f30`, 2026-12-25 16:16:29Z, sha `9d72446a…` | `sprk_spaarkeai-20261224T182345Z.html` |
+| BFF | Build 102 `e25dd1a715` (master), since 2026-12-26 02:55:55Z, 245 settings | Build 101 `421a7378f5`: snapshot `deploy/rollback/wwwroot-20261226T022915Z`. Let the `CommunicationPostSend` queue run empty first; note the time for messaging; no data step |
+| Console `sprk_spaarkeai` | `6dfc10772c`, 2026-12-26 03:36:43Z, sha `8fc146f1…` | `sprk_spaarkeai-20261225T161629Z.html` |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
 | Control plane (API and Worker) | `8e32dd6d35`, 2026-12-25 15:55Z | Only while no new run has started: swap the API slots back (`fd94b72588`), redeploy the Worker at `b531468657`. After a run, fix forward |
-| `sprk_communicationconversationpage.html` | `2e832e1017` (2026-12-24, see the deploy log) | Restore points |
+| `sprk_communicationconversationpage.html` | `e25dd1a715`, 2026-12-26 03:35:37Z, sha `f23f5785…` | `sprk_communicationconversationpage-20261224T185516Z.html` |
+| `sprk_fieldmapping_push` | `e25dd1a715`, 2026-12-26 03:35:15Z | `sprk_fieldmapping_push-20261207T025301Z.js` |
+| Office add-ins | `e25dd1a715`, 2026-12-26 02:51Z | The same workflow with `95ed14b0dc` |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
-| PCF | 24 controls, own versions; newest CommunicationTimeline 1.0.14 and CommunicationTimelineRegarding 1.0.12 (`45996df8f8`, 15:49Z; browser check passed), CommunicationConversationPanel 1.18.20 (`3a9fd07b69`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
+| PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, CommunicationTimeline 1.0.15, SemanticSearchControl 1.1.103 | Previous solution version; live files `pcf\*-build102-round` |
 
-## Build 101: conditions still running
+## Build 102: conditions still running
 
-- No planned dev restart until intake reports the NDA test or agrees to build 102 first.
+- The owner may submit the Front Door NDA at any time: check for open runs right before any restart. uac-r2's two looks on 102 are open (deploy log).
 - Still unproven: Messages, large files (mcp-r3 tells me first), finance writes, shares, the intake engine on 101. Tell uac-r2 if `NoAccessShareReconciliationJob` times out two runs in a row or clearly more often.
 - rules-engine's condition for an IP build on dev is met by 101 (it holds all three reader commits). Once an IP build has run on dev, 101 is the oldest rollback target.
 
@@ -107,7 +109,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
-1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Holds up BFF build 102 and everything after it, the engine image, intake's Phase 1 close and ai-consolidation 063c.
+1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Holds up the engine image, intake's Phase 1 close and ai-consolidation 063c.
 2. Sign-ins to dev in the session's own browser pane: mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: four decisions wait in its question box; two let work start at once.
 4. rules-engine: (a) at a lapse, keep a later renewal that has a recorded payment (recommend keep); (b) correct wrong engine dates through a checked step (recommend yes).
@@ -118,7 +120,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 9. #4679 is merged (`c0e92d6734`); not approved by the owner, so do nothing: removing the control and its solution from dev, and dropping it from SpaarkeMaster (deletes it at customers; planned release). `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).
 10. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
 11. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
-12. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
+12. Here: open the add-in pane in Outlook or Word on dev and see that it signs in (new add-ins since 2026-12-26 02:51Z); the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: go to add two entries (read on the user's own rows) to the memberless Secure Record Owners role on dev, after IP's probe (recommend yes; needed before the first IP build).

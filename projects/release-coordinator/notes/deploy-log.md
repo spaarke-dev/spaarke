@@ -6,7 +6,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 
 - **Asked by:** messaging (#4643). Built in a clean worktree; all five builds equal the committed bundles (without CR). Imported one at a time, scoped publish, every import job 100 without a failure, every live bundle identical to the build.
 - **Versions, before to after, and bundle time:** CommunicationActions 1.3.34 to 1.3.36 (03:39:41Z), CommunicationConversationPanel 1.18.20 to 1.18.21 (03:40:39Z), CommunicationMessageActions 1.0.14 to 1.0.15 (03:41:34Z), CommunicationTimeline 1.0.14 to 1.0.15 (03:42:49Z), SemanticSearchControl 1.1.101 to 1.1.103 (03:45:17Z).
-- **Browser:** see the lines below; messaging checks its own parts.
+- **Browser, Matter form (03:52Z):** PASS for ConversationPanel (v1.18.21, three conversations) and SemanticSearchControl (v1.1.103, documents listed); no sign-in prompt. Not seen by me: MessageActions, Timeline (Message and Communication Thread forms) and CommunicationActions (on no main form); messaging checks its parts.
 - **Rollback:** the previous solution versions, packed from `421a7378f5`; live files in `C:\code_files\spaarke-restore-points\dev\pcf\*-build102-round`.
 
 ## 2026-12-26 — Console, conversation page and Push Updates script: LIVE
@@ -15,7 +15,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Script `sprk_fieldmapping_push`** (live name without `.js`): 03:35:15Z, 15,798 bytes, sha256 `022e1e5f…9b65ff`, read back identical. The version before was exactly the previous source.
 - **Conversation page:** clean build from `e25dd1a715`, 03:35:37Z, 1,563,818 bytes, sha256 `f23f5785…e04117`, read back identical. The page has no tests of its own.
 - **Console:** run 51891057658 at master `6dfc10772c` (no client difference from `e25dd1a715`), 03:36:43Z, 6,699,458 bytes, sha256 `8fc146f1…8aed02`, identical to the run's build.
-- **Browser, conversation page in the Matter Management app (03:47Z):** PASS, silent sign-in, thread list and a conversation with its attachment loaded.
+- **Browser, conversation page in the Matter Management app (03:47Z):** PASS, silent sign-in, thread list and a conversation with its attachment loaded. **Console (03:50Z):** PASS, silent sign-in, Worklist loaded.
 - **Rollback:** `sprk_fieldmapping_push-20261207T025301Z.js`, `sprk_communicationconversationpage-20261224T185516Z.html`, `sprk_spaarkeai-20261225T161629Z.html`.
 
 ## 2026-12-26 — Dev BFF build 102: `e25dd1a715` (master): LIVE, watch PASSED
