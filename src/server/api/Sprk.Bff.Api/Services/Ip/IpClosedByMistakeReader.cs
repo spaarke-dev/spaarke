@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
@@ -11,9 +12,13 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// that there is none.
 /// </summary>
 /// <remarks>
-/// <para><b>How it answers.</b> One query for the records of all the rights (<see cref="IpPeriodCloseRecords.QueryOf"/>), each judged by the one trust check;
-/// one for the renewal rows they name; one for the reinstatements of the rights with a statement in force (<see cref="IpReinstatementReader"/>). The last two
-/// are left out when no statement needs them. The rule itself is <see cref="IpClosedByMistakeRules"/>.</para>
+/// <para><b>How it answers.</b> One query for the records of all the rights (<see cref="IpPeriodCloseRecords.QueryOf"/>) and one for their renewal rows. Then,
+/// each only when something needs it: one query for the records at the statement ids computed from the closed rows
+/// (<see cref="IpRenewalDecisionRules.StatementIdOf"/>) that the first did not return, whoever wrote them and whatever right they name; one for a row that a
+/// statement names and that is not among the rights' rows; and one for the reinstatements of the rights with a statement in force
+/// (<see cref="IpReinstatementReader"/>). Each record is judged by the one trust check. The rule itself is <see cref="IpClosedByMistakeRules"/>.</para>
+/// <para><b>A record at the id computed from a closed row</b> is the statement about that row and is judged as one of the row's right, whatever it says it is:
+/// trusted, or in force with the code of why it is not.</para>
 /// <para><b>Not trusted.</b> A statement that is not trusted is returned with its code, never left out; one whose facts still give its record's own id and name an
 /// earlier row is returned among <see cref="IpMistakeStatements.OfEarlierRows"/>, as a trusted one is. An answer that is not trusted ends nothing. Each is
 /// one Warning. A statement that ended is settled only when both its records are trusted; else it is listed apart, with the code.</para>
@@ -74,14 +79,31 @@ internal sealed class IpClosedByMistakeReader
 
         var identities = _reinstatements.NewIdentities();
         var records = await RecordsAsync(rights, identities, ct).ConfigureAwait(false);
-        var statements = await JudgedAsync(records, IpPeriodRecordKind.Mistake, rights, identities, ct).ConfigureAwait(false);
+        var rows = await RowsAsync(rights, () => IpRenewalHistorySource.ReadRowsAsync(_entities, rights, IpRenewalDecisionWriter.PersonCloseRowColumns, ct), ct)
+            .ConfigureAwait(false);
+        var rightAtId = RightsByStatementId(rows.Values, rights);
+        var others = await RecordsAtAsync(rights, rightAtId.Keys.Except(records.Select(r => r.Id)).ToList(), ct).ConfigureAwait(false);
+
+        Guid RightOf(Entity record) => rightAtId.TryGetValue(record.Id, out var right) ? right
+            : record.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id ?? Guid.Empty;
+        var statements = await JudgedAsync(
+            records.Concat(others).Where(r => rightAtId.ContainsKey(r.Id) || IpPeriodCloseRecords.KindOf(r) == IpPeriodRecordKind.Mistake),
+            RightOf, rights, identities, ct).ConfigureAwait(false);
         if (statements.Count == 0)
             return new IpMistakeStatements([], []);
-        var judgedAnswers = await JudgedAsync(records, IpPeriodRecordKind.TrueOutcome, rights, identities, ct).ConfigureAwait(false);
+        var judgedAnswers = await JudgedAsync(
+            records.Where(r => !rightAtId.ContainsKey(r.Id) && IpPeriodCloseRecords.KindOf(r) == IpPeriodRecordKind.TrueOutcome),
+            RightOf, rights, identities, ct).ConfigureAwait(false);
         var answers = judgedAnswers.Where(a => a.Code is null && a.Facts is IpTrueOutcomeFacts).Select(a => (a.Row.Id, Facts: (IpTrueOutcomeFacts)a.Facts!)).ToList();
 
-        var rows = await RowsAsync(rights, statements.Select(s => s.Facts?.RenewalId).OfType<Guid>().Concat(answers.Select(a => a.Facts.RenewalId)), ct)
-            .ConfigureAwait(false);
+        var elsewhere = statements.Select(s => s.Facts?.RenewalId).OfType<Guid>().Concat(answers.Select(a => a.Facts.RenewalId))
+            .Distinct().Where(renewal => !rows.ContainsKey(renewal)).ToList();
+        foreach (var (id, row) in await RowsAsync(
+                     rights, () => IpRenewalHistorySource.ReadRowsAtAsync(_entities, elsewhere, IpRenewalDecisionWriter.PersonCloseRowColumns, ct), ct).ConfigureAwait(false))
+        {
+            rows[id] = row;
+        }
+
         DateTime? DecidedOnOf(Guid renewal) => rows.GetValueOrDefault(renewal)?.DecidedOn;
 
         var inForce = new List<(Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code)>();
@@ -167,9 +189,18 @@ internal sealed class IpClosedByMistakeReader
     {
         if (await identities.OntologyWriterAsync(ct).ConfigureAwait(false) is not { } writer)
             throw NotRead(rights, WriterUnknownCode);
+        return await RecordsAsync(rights, IpPeriodCloseRecords.QueryOf(rights, writer), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The records at <paramref name="recordIds"/>, whoever wrote them, in one query; none for no id.</summary>
+    private async Task<IReadOnlyList<Entity>> RecordsAtAsync(IReadOnlyList<Guid> rights, IReadOnlyCollection<Guid> recordIds, CancellationToken ct) =>
+        recordIds.Count == 0 ? [] : await RecordsAsync(rights, IpPeriodCloseRecords.QueryOfRecords(recordIds), ct).ConfigureAwait(false);
+
+    private async Task<IReadOnlyList<Entity>> RecordsAsync(IReadOnlyList<Guid> rights, QueryExpression query, CancellationToken ct)
+    {
         try
         {
-            return await _entities.RetrieveMultipleAsync(IpPeriodCloseRecords.QueryOf(rights, writer), ct).ConfigureAwait(false) switch
+            return await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) switch
             {
                 null => throw NotRead(rights, QueryFailedCode),
                 { MoreRecords: true } => throw NotRead(rights, PageFullCode),
@@ -182,14 +213,28 @@ internal sealed class IpClosedByMistakeReader
         }
     }
 
-    /// <summary>The records of one kind, each with its right, what it states (null: cannot be read) and why it is not trusted (null: it is).</summary>
+    /// <summary>For each row of <paramref name="rights"/> that a person can have closed: the id of a statement about it as it is now, and the row's right.</summary>
+    private static IReadOnlyDictionary<Guid, Guid> RightsByStatementId(IEnumerable<IpRenewalDecisionRow> rows, IReadOnlyList<Guid> rights)
+    {
+        var ids = new Dictionary<Guid, Guid>();
+        foreach (var row in rows)
+        {
+            if (row is { RightId: { } right, PeriodNumber: { } period } && rights.Contains(right) && IpRenewalDecisionRules.StatementIdOf(row, right, period) is { } id)
+                ids[id] = right;
+        }
+
+        return ids;
+    }
+
+    /// <summary>The records, each with its right (<paramref name="rightOf"/>), what it states (null: cannot be read) and why it is not trusted (null: it
+    /// is).</summary>
     private async Task<IReadOnlyList<(Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code)>> JudgedAsync(
-        IReadOnlyList<Entity> records, IpPeriodRecordKind kind, IReadOnlyList<Guid> rights, ApplicationRecordIdentities identities, CancellationToken ct)
+        IEnumerable<Entity> records, Func<Entity, Guid> rightOf, IReadOnlyList<Guid> rights, ApplicationRecordIdentities identities, CancellationToken ct)
     {
         var judged = new List<(Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code)>();
-        foreach (var row in records.Where(r => IpPeriodCloseRecords.KindOf(r) == kind))
+        foreach (var row in records)
         {
-            var right = row.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id ?? Guid.Empty;
+            var right = rightOf(row);
             switch (await IpPeriodCloseRecords.CheckAsync(row, right, identities, ct).ConfigureAwait(false))
             {
                 case IpPeriodRecordTrust.Trusted trusted:
@@ -209,14 +254,12 @@ internal sealed class IpClosedByMistakeReader
         return judged;
     }
 
-    /// <summary>The renewal rows of <paramref name="renewals"/> by id, as the application; one that is not there is left out.</summary>
-    private async Task<IReadOnlyDictionary<Guid, IpRenewalDecisionRow>> RowsAsync(IReadOnlyList<Guid> rights, IEnumerable<Guid> renewals, CancellationToken ct)
+    /// <summary>The renewal rows that <paramref name="read"/> answers, by id.</summary>
+    private async Task<Dictionary<Guid, IpRenewalDecisionRow>> RowsAsync(IReadOnlyList<Guid> rights, Func<Task<IReadOnlyList<Entity>>> read, CancellationToken ct)
     {
         try
         {
-            return (await IpRenewalHistorySource.ReadRowsAtAsync(_entities, renewals.Distinct().ToList(), IpRenewalDecisionWriter.PersonCloseRowColumns, ct)
-                    .ConfigureAwait(false))
-                .ToDictionary(r => r.Id, IpRenewalDecisionWriter.RowOf);
+            return (await read().ConfigureAwait(false)).ToDictionary(r => r.Id, IpRenewalDecisionWriter.RowOf);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

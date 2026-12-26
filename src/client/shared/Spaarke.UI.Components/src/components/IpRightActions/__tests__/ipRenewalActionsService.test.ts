@@ -159,6 +159,36 @@ describe('a text for every code', () => {
   });
 });
 
+describe('a promise', () => {
+  it('nothing here or in the routes says that a daily check does the rest', () => {
+    const here = path.resolve(__dirname, '..');
+    const files = [
+      ...fs
+        .readdirSync(here)
+        .filter(f => /\.tsx?$/.test(f))
+        .map(f => path.join(here, f)),
+      ...fs
+        .readdirSync(IP)
+        .filter(f => /^IpRenewalByHand.*\.cs$/.test(f))
+        .map(f => path.join(IP, f)),
+      path.join(IP, 'Engine/IpPeriodCloseRaise.cs'),
+    ];
+    expect(files.length).toBeGreaterThan(8);
+    expect(files.filter(f => /daily\s+check/i.test(read(f)))).toEqual([]);
+  });
+
+  it('a report that does not fit the period sends an administrator to support, and anyone else to an administrator', () => {
+    const problem = { status: 500, code: 'ip_renewal_mistake_not_trusted' };
+    expect(renewalProblemText(problem).body).toMatch(/Ask an IP administrator/);
+    const own = renewalProblemText(problem, true);
+    expect(`${own.title} ${own.body}`).not.toMatch(/administrator/i);
+    expect(own.body).toMatch(/Contact support/);
+    expect(renewalProblemText({ status: 409, code: 'ip_change_conflict' }, true)).toEqual(
+      renewalProblemText({ status: 409, code: 'ip_change_conflict' })
+    );
+  });
+});
+
 describe('what a refusal says of the change', () => {
   /** The server keeps its record of the change before it writes the period, so a refusal can come when that record is there. */
   it('no text says that nothing was changed, here or in the routes', () => {
@@ -372,10 +402,10 @@ describe('sending', () => {
     [request(), `/api/ip/renewals/${ID}/true-outcome`],
     [request({ asAdministrator: true }), `/api/ip/admin/renewals/${ID}/true-outcome`],
   ])('posts the body to its route: %#', async (given, route) => {
-    const fetch = jest.fn().mockResolvedValue(response(200, { followsWithDailyCheck: true }));
+    const fetch = jest.fn().mockResolvedValue(response(200, { followsWithDailyCheck: true, followUp: 'not_taken' }));
     await expect(sendRenewalRequest(fetch, BASE, ID, given)).resolves.toEqual({
       outcome: 'done',
-      followsWithDailyCheck: true,
+      followUp: 'not_taken',
     });
     const [url, init] = fetch.mock.calls[0];
     expect([url, init.method, init.body]).toEqual([
@@ -383,6 +413,24 @@ describe('sending', () => {
       'POST',
       JSON.stringify(given.body),
     ]);
+  });
+
+  it.each<[unknown, string | null]>([
+    [{ followsWithDailyCheck: false, followUp: null }, null],
+    [{ followsWithDailyCheck: true, followUp: 'never_planned' }, 'never_planned'],
+    [{ followsWithDailyCheck: true, followUp: 'not_confirmed' }, 'not_confirmed'],
+    [{ followsWithDailyCheck: true, followUp: 'something_new' }, 'not_confirmed'],
+    [{ followsWithDailyCheck: true }, 'not_confirmed'],
+    [{}, null],
+    [undefined, null],
+  ])('%j says of the Tasks: %s', async (body, followUp) => {
+    const fetch = jest.fn().mockResolvedValue(response(200, body));
+    await expect(sendRenewalRequest(fetch, BASE, ID, request())).resolves.toEqual({ outcome: 'done', followUp });
+  });
+
+  it("knows every word of the server's for it", () => {
+    const words = [...byHand.matchAll(/internal const string (?:NeverPlanned|NotTaken|NotConfirmed) = "(\w+)"/g)];
+    expect(words.map(m => m[1])).toEqual(['never_planned', 'not_taken', 'not_confirmed']);
   });
 
   const apiError = (status: number, errorCode?: string) =>

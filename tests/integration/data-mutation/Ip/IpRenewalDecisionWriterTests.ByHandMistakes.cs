@@ -131,7 +131,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var stated = Answered<IpRenewalByHand.MistakeStated>(await SendStatement());
 
-        stated.Should().Be(new IpRenewalByHand.MistakeStated(Renewal, stated.StatementId, AlreadyRecorded: false, FollowsWithDailyCheck: false));
+        stated.Should().Be(new IpRenewalByHand.MistakeStated(Renewal, stated.StatementId, AlreadyRecorded: false, FollowUp: null));
         (Row.RowVersion, _transactions.Count).Should().Be((before.RowVersion, writes));
         var record = _recordStore.Created[^1];
         (record.Id, record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id).Should().Be((stated.StatementId, Ben), "whoever closed it, this person says so");
@@ -148,7 +148,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var raises = _engine.Raises.Count;
 
         Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).Should().Be(
-            new IpRenewalByHand.MistakeStated(Renewal, statement, AlreadyRecorded: true, FollowsWithDailyCheck: false));
+            new IpRenewalByHand.MistakeStated(Renewal, statement, AlreadyRecorded: true, FollowUp: null));
         _engine.Raises.Should().HaveCount(raises + 1);
         ((IpClosedByMistakeRaise)_engine.Raises[^1]).RaiseKey.Should().Be(((IpClosedByMistakeRaise)_engine.Raises[^2]).RaiseKey);
 
@@ -537,7 +537,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var recorded = Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, truth));
 
-        recorded.Should().Be(new IpRenewalByHand.TrueOutcomeRecorded(Renewal, truth, AlreadyRecorded: false, FollowsWithDailyCheck: false));
+        recorded.Should().Be(new IpRenewalByHand.TrueOutcomeRecorded(Renewal, truth, AlreadyRecorded: false, FollowUp: null));
         Option(Row, "sprk_outcome").Should().Be(stored);
         Row.GetAttributeValue<DateTime?>("sprk_paidon").Should().Be(truth == Paid ? new DateTime(2026, 5, 1) : null);
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Ben);
@@ -800,7 +800,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, truth), 500, IpErrorCodes.RenewalMistakeNotTrusted);
 
         Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendAdministratorsOutcome(statement, truth, "2")).Should().Be(
-            new IpRenewalByHand.TrueOutcomeRecorded(Renewal, truth, AlreadyRecorded: false, FollowsWithDailyCheck: false));
+            new IpRenewalByHand.TrueOutcomeRecorded(Renewal, truth, AlreadyRecorded: false, FollowUp: null));
 
         IpRenewalDecisionKey.OutcomeText(Option(Row, "sprk_outcome")).Should().Be(truth);
         var answer = _recordStore.Created[^1];
@@ -831,7 +831,6 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("it is trusted", 409, IpErrorCodes.RenewalMistakeTrusted)]
     [InlineData("the row was decided again", 500, IpErrorCodes.RenewalMistakeNotTrusted)]
     [InlineData("the row has another outcome", 500, IpErrorCodes.RenewalMistakeNotTrusted)]
-    [InlineData("the record names another right", 409, IpErrorCodes.RenewalMistakeNotStated)]
     [InlineData("the right is closed", 409, IpErrorCodes.RenewalPeriodNotOpen)]
     [InlineData("another version", 409, IpErrorCodes.ChangeConflict)]
     [InlineData("the statements are not read", 503, IpErrorCodes.RenewalMistakeUnreadable)]
@@ -844,7 +843,6 @@ public sealed partial class IpRenewalDecisionWriterTests
         {
             case "the row was decided again": Row["sprk_decidedon"] = _time.GetUtcNow().UtcDateTime; break;
             case "the row has another outcome": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
-            case "the record names another right": _records[statement]["sprk_regardingipright"] = new EntityReference("sprk_ipright", Guid.NewGuid()); break;
             case "the right is closed": CloseRight("SOLD"); break;
             case "the statements are not read":
                 _records[statement]["modifiedby"] = new EntityReference("systemuser", Me);
@@ -853,6 +851,56 @@ public sealed partial class IpRenewalDecisionWriterTests
         }
 
         await IsRefusedWithNothingWritten(() => SendAdministratorsOutcome(statement, Paid, why == "another version" ? "99" : null), status, code);
+    }
+
+    /// <summary>A statement's record that the right's own query does not find, because of who wrote it or of the right it names: every way in sees it at the id
+    /// computed from the row. The period is not settled, nobody states it again, and an administrator settles it.</summary>
+    [Theory]
+    [InlineData("written by another identity", IpPeriodCloseRecords.NotTheWriterCode)]
+    [InlineData("written on behalf of somebody", IpPeriodCloseRecords.OnBehalfCode)]
+    [InlineData("that names another right", IpPeriodCloseRecords.OtherRightCode)]
+    public async Task AStatementsRecord_FoundOnlyAtItsId_CountsAsInForceOnEveryWay(string how, string why)
+    {
+        var statement = await AStatedMistake();
+        var record = _records[statement];
+        switch (how)
+        {
+            case "written by another identity": record["createdby"] = new EntityReference("systemuser", Person); break;
+            case "written on behalf of somebody": record["createdonbehalfby"] = new EntityReference("systemuser", Person); break;
+            default: record["sprk_regardingipright"] = new EntityReference("sprk_ipright", Guid.NewGuid()); break;
+        }
+
+        var shown = await ShownNow();
+        (shown.Stated!.StatementId, shown.Stated.Trusted, shown.StatementRefusal!.Code).Should().Be((statement, false, IpErrorCodes.RenewalMistakeAlreadyStated));
+        Reasons(shown).Should().Contain(Paid, IpErrorCodes.RenewalMistakeNotTrusted);
+        (await LapsedPeriodShown()).Should().Be(4, "it counts as not settled");
+        await IsRefusedWithNothingWritten(() => SendStatement(), 500, IpErrorCodes.RenewalMistakeNotTrusted);
+        await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, Paid), 500, IpErrorCodes.RenewalMistakeNotTrusted);
+
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendAdministratorsOutcome(statement, Paid, "2")).AlreadyRecorded.Should().BeFalse();
+
+        ((IpTrueOutcomeFacts)IpPeriodCloseRecords.StatedFactsOf(_recordStore.Created[^1])!).StatementNotTrustedCode.Should().Be(why);
+        Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaid);
+        (await ShownNow()).Stated.Should().BeNull();
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendAdministratorsOutcome(statement, Paid, "2")).AlreadyRecorded.Should().BeTrue();
+    }
+
+    /// <summary>A known limit: the statement is not trusted, and neither is the record of its true outcome. An administrator is not sent to an administrator.</summary>
+    [Fact]
+    public async Task AStatementAndItsAnswerThatAreBothNotTrusted_HaveATextForAnAdministratorOfTheirOwn()
+    {
+        var statement = await AStatedMistake();
+        SomebodyChanged(statement);
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendAdministratorsOutcome(statement, Paid));
+        TakeWhatWasRecorded();
+        SomebodyChanged(_recordStore.Created[^1].Id);
+        (await StillInForce()).Should().ContainSingle();
+
+        var toAnAdministrator = await IsRefusedWithNothingWritten(() => SendAdministratorsOutcome(statement, Paid), 500, IpErrorCodes.RenewalMistakeNotTrusted);
+        var toAnyoneElse = await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, Paid), 500, IpErrorCodes.RenewalMistakeNotTrusted);
+
+        toAnAdministrator.Should().Contain("was not changed").And.Contain("Contact support").And.NotContainEquivalentOf("administrator");
+        toAnyoneElse.Should().Contain("Ask an IP administrator");
     }
 
     [Theory]

@@ -272,8 +272,18 @@ function textOfStatus(status: number): IIpRenewalText {
   };
 }
 
+/** To a person who sent it the administrator's way: there is no other administrator's way to point to. */
+const NOT_TRUSTED_BY_ADMINISTRATOR: IIpRenewalText = {
+  title: "The report of this mistake can't be used",
+  body: `${NOTHING} The report does not fit the period as it is now, so its true outcome can't be recorded here. The period counts as not settled. Contact support: the records of this period have to be checked.`,
+};
+
 /** What the person reads for a failure: never a code, and the server's own sentence only where it says more. */
-export function renewalProblemText(problem: Pick<IIpActionProblem, 'status' | 'code' | 'detail'>): IIpRenewalText {
+export function renewalProblemText(
+  problem: Pick<IIpActionProblem, 'status' | 'code' | 'detail'>,
+  asAdministrator = false
+): IIpRenewalText {
+  if (asAdministrator && problem.code === IP_RENEWAL_CODES.notTrusted) return NOT_TRUSTED_BY_ADMINISTRATOR;
   const text = textOfCode(problem.code);
   if (!text) return textOfStatus(problem.status);
   return { title: text.title, body: text.detail && problem.detail ? problem.detail : text.body };
@@ -527,9 +537,22 @@ export function buildRenewalRequest(
 // The change
 // ---------------------------------------------------------------------------
 
+/**
+ * What the server says of the Tasks after a change that is recorded. `never_planned`: there was none, and sending it again changes nothing.
+ * `not_taken`: they were not updated yet. `not_confirmed`: it could not be told. After the last two the same request can be sent again.
+ */
+export type IpRenewalFollowUp = 'never_planned' | 'not_taken' | 'not_confirmed';
+
+/** `null`: nothing is left to say. A flag without a word that is known here says only that something is left. */
+function followUpOf(body: { followUp?: unknown; followsWithDailyCheck?: unknown } | null): IpRenewalFollowUp | null {
+  const given = body?.followUp;
+  if (given === 'never_planned' || given === 'not_taken' || given === 'not_confirmed') return given;
+  return body?.followsWithDailyCheck === true ? 'not_confirmed' : null;
+}
+
 /** What came of a request. `unknown`: no answer that says whether it was recorded. */
 export type IpRenewalAnswer =
-  | { outcome: 'done'; followsWithDailyCheck: boolean }
+  | { outcome: 'done'; followUp: IpRenewalFollowUp | null }
   | { outcome: 'refused'; problem: IIpActionProblem }
   | { outcome: 'unknown'; problem: IIpActionProblem };
 
@@ -570,8 +593,7 @@ export async function sendRenewalRequest(
   try {
     const path = renewalPath(renewalId, ROUTES[request.action], request.asAdministrator);
     const response = await sendIpRequest(authenticatedFetch, bffBaseUrl, 'POST', path, request.body);
-    const body = (await response.json().catch(() => null)) as { followsWithDailyCheck?: unknown } | null;
-    return { outcome: 'done', followsWithDailyCheck: body?.followsWithDailyCheck === true };
+    return { outcome: 'done', followUp: followUpOf(await response.json().catch(() => null)) };
   } catch (err) {
     const problem = problemOfThrown(err);
     return { outcome: isLostAnswer(err, problem) ? 'unknown' : 'refused', problem };

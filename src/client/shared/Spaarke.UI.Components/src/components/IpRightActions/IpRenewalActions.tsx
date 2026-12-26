@@ -46,6 +46,7 @@ import {
   type IIpRenewalForm,
   type IIpRenewalPeriodView,
   type IpRenewalAction,
+  type IpRenewalFollowUp,
   type IpRenewalOutcome,
 } from './ipRenewalActionsService';
 import { useIpRenewalAction, type IIpRenewalActionState } from './useIpRenewalAction';
@@ -109,6 +110,14 @@ const DONE_TITLES: Record<IpRenewalAction, string> = {
   outcome: 'The true outcome is recorded',
 };
 
+/** What is left to say after a change that is recorded. */
+const FOLLOW_UP_TEXTS: Record<IpRenewalFollowUp, string> = {
+  never_planned: 'The rules engine never planned this period, so there was no Task to close.',
+  not_taken: 'The Tasks of this period were not updated yet. Send it again to try once more.',
+  not_confirmed:
+    'Whether the Tasks of this period were updated could not be confirmed. Send it again to try once more.',
+};
+
 /** The question of the confirmation. */
 function question(action: IpRenewalAction, view: IIpRenewalPeriodView, form: IIpRenewalForm): string {
   const label = form.outcome === '' ? '' : IP_RENEWAL_OUTCOME_LABELS[form.outcome];
@@ -157,7 +166,7 @@ const RequestProblem: React.FC<{ renewal: IIpRenewalActionState }> = ({ renewal:
     );
   }
   if (!refused) return null;
-  const { title, body } = renewalProblemText(refused.problem);
+  const { title, body } = renewalProblemText(refused.problem, refused.asAdministrator);
   return (
     <MessageBar ref={bar} intent="error" className={styles.fixed} role="alert">
       <MessageBarBody>
@@ -392,8 +401,8 @@ const RenewalAction: React.FC<IIpRenewalActionsProps> = props => {
   const renewal = useIpRenewalAction(props);
   const { view, refusal, step, busy, lost, done, form, canContinue } = renewal;
 
-  // Nothing is left to say when what follows is on its way: the form behind this dialog shows the new state.
-  const finished = done !== null && !done.followsWithDailyCheck;
+  // Nothing is left to say when the rules engine has the change: the form behind this dialog shows the new state.
+  const finished = done !== null && done.followUp === null;
   const closeRef = React.useRef(onClose);
   closeRef.current = onClose;
   React.useEffect(() => {
@@ -423,9 +432,18 @@ const RenewalAction: React.FC<IIpRenewalActionsProps> = props => {
           <MessageBar intent="success" className={styles.fixed} role="alert">
             <MessageBarBody>
               <MessageBarTitle>{DONE_TITLES[action]}</MessageBarTitle>
-              {done.followsWithDailyCheck &&
-                'What follows from it for the Tasks and the next period comes with the daily check.'}
+              {done.followUp && FOLLOW_UP_TEXTS[done.followUp]}
+              {done.sendingAgainFailed && (
+                <div>Sending it again did not work. What is recorded stays recorded. Try again in a few minutes.</div>
+              )}
             </MessageBarBody>
+            {done.followUp && done.followUp !== 'never_planned' && (
+              <MessageBarActions>
+                <Button onClick={() => void renewal.sendAgain()} disabled={busy}>
+                  Send again
+                </Button>
+              </MessageBarActions>
+            )}
           </MessageBar>
         </div>
         <div className={styles.footer}>

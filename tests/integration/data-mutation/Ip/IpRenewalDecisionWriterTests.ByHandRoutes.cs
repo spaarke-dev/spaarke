@@ -172,7 +172,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var closed = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose());
 
-        closed.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowsWithDailyCheck: false));
+        closed.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: null));
         Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaidOtherChannel);
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Ann);
         var record = _recordStore.Created.Should().ContainSingle().Subject;
@@ -369,19 +369,85 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "ip_engine.scripted");
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowsWithDailyCheck: true), "the period is closed whatever the engine says");
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: IpRenewalByHand.FollowUps.NotTaken), "the period is closed whatever the engine says");
         _handLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.Message.Contains(IpPeriodCloseRaise.FailedCode));
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, "ip_engine.enqueued");
         _time.Advance(TimeSpan.FromMinutes(5));
         var version = Row.RowVersion;
 
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowsWithDailyCheck: false));
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null));
 
         Row.RowVersion.Should().Be(version);
         _recordStore.Created.Should().ContainSingle();
         _engine.Raises.Cast<IpPeriodClosedRaise>().Select(r => r.RaiseKey).Distinct().Should().ContainSingle();
         _engine.Raises.Should().HaveCount(2);
+    }
+
+    /// <summary>A period that is stated as closed by mistake is not settled, so the engine is not told once more that it is.</summary>
+    [Theory]
+    [InlineData("trusted")]
+    [InlineData("not trusted")]
+    [InlineData("with facts that cannot be read")]
+    [InlineData("under another right")]
+    public async Task TheSameRequestAgain_WhileAMistakeIsStated_RaisesNothing(string statementIs)
+    {
+        await SendPeriodClose(seen: "1");
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var statement = Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).StatementId;
+        TakeWhatWasRecorded();
+        switch (statementIs)
+        {
+            case "not trusted": SomebodyChanged(statement); break;
+            case "with facts that cannot be read": _records[statement]["sprk_factsnapshot"] = "{\"facts\":{\"mistakenOutcome\":7}}"; break;
+            case "under another right": _records[statement]["sprk_regardingipright"] = new EntityReference("sprk_ipright", Guid.NewGuid()); break;
+        }
+
+        var (raises, records) = (_engine.Raises.Count, _recordStore.Created.Count);
+
+        Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).Should().Be(
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null));
+
+        (_engine.Raises.Count, _recordStore.Created.Count).Should().Be((raises, records));
+    }
+
+    [Fact]
+    public async Task TheSameRequestAgain_WhenTheStatementsAreNotRead_RaisesNothing_AndSaysThatTheRestIsNotConfirmed()
+    {
+        await SendPeriodClose(seen: "1");
+        // Only the reader of statements asks for all the rows of a right here.
+        _beforeRead = q =>
+        {
+            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
+                throw new TimeoutException("scripted");
+        };
+
+        var again = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1"));
+
+        again.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: IpRenewalByHand.FollowUps.NotConfirmed));
+        again.FollowsWithDailyCheck.Should().BeTrue("something is left to say");
+        _engine.Raises.Should().ContainSingle();
+
+        _beforeRead = null;
+        Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).FollowUp.Should().BeNull();
+        _engine.Raises.Cast<IpPeriodClosedRaise>().Select(r => r.RaiseKey).Should().HaveCount(2).And.OnlyContain(k => k == ((IpPeriodClosedRaise)_engine.Raises[0]).RaiseKey);
+    }
+
+    /// <summary>The first request changed the period: a repeat that cannot look at it says only that the change is not confirmed.</summary>
+    [Theory]
+    [MemberData(nameof(RowWrites))]
+    public async Task ARepeatThatMeetsAHeldLease_IsNotConfirmed_AndNeverSaysThatThePeriodWasNotChanged(string write)
+    {
+        var send = await ReadyToSend(write);
+        (await send()).Should().NotBeOfType<ProblemHttpResult>();
+        var raises = _engine.Raises.Count;
+        var held = await HoldTheLease();
+
+        IsNotConfirmed(RefusalIn(await send()));
+
+        _engine.Raises.Should().HaveCount(raises);
+        await held.ReleaseAsync();
+        (await send()).Should().NotBeOfType<ProblemHttpResult>("the same request again is answered");
     }
 
     [Theory]
@@ -644,8 +710,14 @@ public sealed partial class IpRenewalDecisionWriterTests
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Refused, IpPeriodCloseRaise.PeriodNeverRaisedCode);
 
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose()).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowsWithDailyCheck: true));
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: IpRenewalByHand.FollowUps.NeverPlanned));
         _handLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+
+        // Of a statement or a true outcome it is a refusal as any other: they ask for more than closing a Task.
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var stated = Answered<IpRenewalByHand.MistakeStated>(await SendStatement());
+        var recorded = Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(stated.StatementId, Paid));
+        (stated.FollowUp, recorded.FollowUp).Should().Be((IpRenewalByHand.FollowUps.NotTaken, IpRenewalByHand.FollowUps.NotTaken));
     }
 
     // ── A Task that somebody is closing ───────────────────────────────────────────────────────────────────────────────

@@ -172,7 +172,7 @@ internal abstract record IpRenewalWouldCreate
 /// It is renewed just before each transaction; one no longer held is <see cref="IpRenewalPeriodRules.LeaseLostCode"/>, and nothing is sent.
 /// <b>Known limit:</b> between that renewal and the commit, an update is covered by the row version and a create of the same period by the row id;
 /// two creates of different periods are not. A transaction that hangs for longer than <see cref="LeaseDuration"/> can leave a right with two open
-/// periods. The daily check shows such a right; that is a condition of the renewal switch.
+/// periods. That such a right is shown to a person is a condition of the renewal switch.
 /// The row id is deterministic (<see cref="IpRenewalRowId.RowIdOf"/>) and created with Create, never upserted. One attempt per call: a
 /// create that collides is <see cref="IpRenewalPeriodRules.ChangedCode"/>, and the next delivery judges the row it met (a row the application did
 /// not write is then refused, <see cref="IpRenewalPeriodRules.IdForeignCode"/>, never adopted).</para>

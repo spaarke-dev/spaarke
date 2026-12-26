@@ -7,8 +7,8 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 /// that it was closed by mistake, or recorded its true outcome. It never throws and never changes the caller's answer; it logs one line with ids and codes.
 /// </summary>
 /// <remarks>
-/// <para><b>What is lost.</b> A raise the engine did not take is an Error (<see cref="FailedCode"/>): the next period, or the statement's Task, waits until the
-/// request is sent again, which raises under the same key, or the engine's daily check finds it. Two answers are not lost: <see cref="IpRaiseOutcomeKind.NoEngine"/>
+/// <para><b>What is lost.</b> A raise the engine did not take is an Error (<see cref="FailedCode"/>): the period's Tasks, or the statement's Task, wait until the
+/// request is sent again, which raises under the same key. Two answers are not lost: <see cref="IpRaiseOutcomeKind.NoEngine"/>
 /// (no engine, or one that does not take this raise yet) and, for a close only, the refusal <see cref="PeriodNeverRaisedCode"/>, which is final. Every other
 /// refusal counts as lost, whatever its code.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpReopenRaise"/>, <see cref="IpReinstatementRaise"/> and
@@ -74,9 +74,12 @@ internal static class IpPeriodCloseRaise
     internal static bool IsLost(string kind, IpRaiseOutcome outcome) => outcome.Kind switch
     {
         IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued or IpRaiseOutcomeKind.NoEngine => false,
-        IpRaiseOutcomeKind.Refused => outcome.Code != PeriodNeverRaisedCode || kind is not (IpPeriodClosedRaise.CompletedKind or IpPeriodClosedRaise.NotPayableKind),
+        IpRaiseOutcomeKind.Refused => !IsPeriodNeverRaised(outcome) || kind is not (IpPeriodClosedRaise.CompletedKind or IpPeriodClosedRaise.NotPayableKind),
         _ => true,
     };
+
+    /// <summary>Whether the engine answered a close with <see cref="PeriodNeverRaisedCode"/>.</summary>
+    internal static bool IsPeriodNeverRaised(IpRaiseOutcome outcome) => outcome is { Kind: IpRaiseOutcomeKind.Refused, Code: PeriodNeverRaisedCode };
 
     private static Task<IpRaiseOutcome> RaiseMistakeAsync(
         Func<IIpRulesEngineGateway?>? resolveGateway, IpClosedByMistakeRaise raise, Guid actingUserId, ILogger logger) =>

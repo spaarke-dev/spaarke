@@ -165,6 +165,7 @@ public partial class IpEndpointsContractTests
                 ["outcome"] = IpRenewalDecisionKey.OutcomePaidOtherChannel,
                 ["alreadyRecorded"] = "False",
                 ["followsWithDailyCheck"] = "False",
+                ["followUp"] = string.Empty,
             });
         world.Row().GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpFactCodes.OutcomePaidOtherChannel);
         world.Written.Should().ContainSingle();
@@ -190,7 +191,7 @@ public partial class IpEndpointsContractTests
 
         await Ok(("POST", $"{renewal}/close-period", new { outcome = IpRenewalDecisionKey.OutcomePaidOtherChannel, reason = "why", rowVersion = world.Row().RowVersion }));
         var stated = await Ok(("POST", $"{renewal}/closed-by-mistake", new { reason = "wrong", rowVersion = world.Row().RowVersion }));
-        stated.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("renewalId", "statementId", "alreadyRecorded", "followsWithDailyCheck");
+        stated.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("renewalId", "statementId", "alreadyRecorded", "followsWithDailyCheck", "followUp");
         var statementId = stated.GetProperty("statementId").GetGuid();
         if (administrator)
         {
@@ -219,7 +220,7 @@ public partial class IpEndpointsContractTests
 
         var recorded = await Ok(("POST", administrator ? $"/api/ip/admin/renewals/{world.RenewalId:D}/true-outcome" : $"{renewal}/true-outcome", answer));
 
-        recorded.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("renewalId", "outcome", "alreadyRecorded", "followsWithDailyCheck");
+        recorded.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("renewalId", "outcome", "alreadyRecorded", "followsWithDailyCheck", "followUp");
         world.Row().GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpFactCodes.OutcomePaid);
         world.Written.Should().HaveCount(3);
         world.Engine.Raises.Should().HaveCount(3);

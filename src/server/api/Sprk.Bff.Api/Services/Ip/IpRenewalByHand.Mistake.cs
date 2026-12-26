@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpClosedByMistakeReader"/>). Its record's id is computed from the row, so a row has one statement for each time it was closed by hand.</para>
 /// <para><b>The true outcome</b> writes a Decision Record, then the row through W5, then raises. It needs a trusted statement in force.</para>
 /// <para><b>When the statement is not trusted</b> the ordinary route takes no answer. The administrator's way takes one, by an entry of its own in W5, and uses
-/// nothing that the damaged record says: its id must be the one computed from the row. That record stays as it is.</para>
+/// nothing that the damaged record says: its id must be the one computed from the row. That record stays as it is. Known limit: when the row already holds the
+/// true outcome and that outcome's own record cannot be trusted either, neither way takes an answer, and an administrator is told so in a text of their own.</para>
 /// </remarks>
 internal sealed partial class IpRenewalByHand
 {
@@ -33,10 +34,20 @@ internal sealed partial class IpRenewalByHand
         IReadOnlyList<CorrectionOption> Answers);
 
     /// <summary>The mistake is stated.</summary>
-    internal sealed record MistakeStated(Guid RenewalId, Guid StatementId, bool AlreadyRecorded, bool FollowsWithDailyCheck);
+    /// <param name="FollowUp">One of <see cref="FollowUps"/>, or null.</param>
+    internal sealed record MistakeStated(Guid RenewalId, Guid StatementId, bool AlreadyRecorded, string? FollowUp)
+    {
+        /// <summary>As <see cref="PeriodClosed.FollowsWithDailyCheck"/>.</summary>
+        public bool FollowsWithDailyCheck => FollowUp is not null;
+    }
 
     /// <summary>The true outcome is recorded.</summary>
-    internal sealed record TrueOutcomeRecorded(Guid RenewalId, string Outcome, bool AlreadyRecorded, bool FollowsWithDailyCheck);
+    /// <param name="FollowUp">One of <see cref="FollowUps"/>, or null.</param>
+    internal sealed record TrueOutcomeRecorded(Guid RenewalId, string Outcome, bool AlreadyRecorded, string? FollowUp)
+    {
+        /// <summary>As <see cref="PeriodClosed.FollowsWithDailyCheck"/>.</summary>
+        public bool FollowsWithDailyCheck => FollowUp is not null;
+    }
 
     private sealed record StatementRequest(string Reason, string RowVersion);
 
@@ -203,7 +214,7 @@ internal sealed partial class IpRenewalByHand
 
             var raised = await IpPeriodCloseRaise.AfterStatementAsync(
                 () => _gateway, facts, row.DueDate!.Value, row.GraceEnd ?? row.DueDate.Value, _time.GetUtcNow(), caller.Person, _logger).ConfigureAwait(false);
-            return (Results.Ok(new MistakeStated(renewalId, facts.RecordId, written.AlreadyRecorded, FollowsLater(raised))), null);
+            return (Results.Ok(new MistakeStated(renewalId, facts.RecordId, written.AlreadyRecorded, FollowUpOf(raised))), null);
         }).ConfigureAwait(false);
     }, ct);
 
@@ -283,7 +294,7 @@ internal sealed partial class IpRenewalByHand
         if (ofUntrusted)
         {
             if (IpRenewalDecisionRules.UntrustedStatementProblem(statements, facts = facts with { StatementNotTrustedCode = stated.NotTrustedCode }, row, look.Period) is { } damaged)
-                return (null, RefusalOf(damaged));
+                return (null, RefusalOf(damaged, facts));
         }
         else if (IpRenewalDecisionRules.StatementProblem(statements, request.StatementId, row) is { } problem)
         {
@@ -317,13 +328,16 @@ internal sealed partial class IpRenewalByHand
                 IpRenewalDecisionInput.ForUntrustedStatement(facts.RenewalId, facts.TrueOutcome, facts.StatementId, facts.RecordId, request.Reason, request.RowVersion),
                 CancellationToken.None).ConfigureAwait(false);
         if (written.Outcome is not (IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.AlreadyWritten))
-            return (null, await AfterARefusalAsync(written.Code, facts, look.Row!, caller).ConfigureAwait(false));
+        {
+            return (null, repeat && SaysNothingOfARepeat(written.Code) ? NotConfirmed
+                : await AfterARefusalAsync(written.Code, facts, look.Row!, caller).ConfigureAwait(false));
+        }
 
         var due = look.Row!.DueDate!.Value;
         var raised = await IpPeriodCloseRaise.AfterTrueOutcomeAsync(
             () => _gateway, facts, due, look.Row.GraceEnd ?? due, _time.GetUtcNow(), _logger).ConfigureAwait(false);
         return (Results.Ok(new TrueOutcomeRecorded(
-            facts.RenewalId, facts.TrueOutcome, repeat || written.Outcome == IpRenewalWriteOutcome.AlreadyWritten, FollowsLater(raised))), null);
+            facts.RenewalId, facts.TrueOutcome, repeat || written.Outcome == IpRenewalWriteOutcome.AlreadyWritten, FollowUpOf(raised))), null);
     }
 
     /// <summary>
@@ -359,7 +373,7 @@ internal sealed partial class IpRenewalByHand
     /// </summary>
     private async Task<Refusal> AfterARefusalAsync(string code, IpTrueOutcomeFacts facts, IpRenewalDecisionRow before, Caller caller)
     {
-        var refusal = code == IpRenewalDecisionRules.RecordOfEarlierRowCode ? StatementOfEarlierRow : RefusalOf(code);
+        var refusal = code == IpRenewalDecisionRules.RecordOfEarlierRowCode ? StatementOfEarlierRow : RefusalOf(code, facts);
         if (code == IpRenewalDecisionRules.UnavailableCode)
             return refusal;
         try
@@ -412,6 +426,17 @@ internal sealed partial class IpRenewalByHand
 
     private static Refusal MistakeNotTrusted { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalMistakeNotTrusted,
         "The Decision Record of this mistake cannot be used, so the period was not changed and counts as not settled. Ask an IP administrator to look at it.");
+
+    /// <summary>To an administrator, whose way it is that takes an answer to a statement that is not trusted: this one cannot be matched to the row.</summary>
+    private static Refusal MistakeNotTrustedByAdministrator { get; } = MistakeNotTrusted with
+    {
+        Detail = "The Decision Record of this mistake cannot be used, and it does not fit the period as it is now, so the period was not changed and counts as not "
+                 + "settled. The true outcome cannot be recorded here. Contact support: the Decision Records of this period have to be checked.",
+    };
+
+    /// <summary><see cref="RefusalOf(string)"/> for a true outcome, whose facts say whether it was sent the administrator's way.</summary>
+    private static Refusal RefusalOf(string code, IpTrueOutcomeFacts facts) =>
+        code == IpRenewalDecisionRules.StatementNotTrustedCode && facts.StatementNotTrustedCode is not null ? MistakeNotTrustedByAdministrator : RefusalOf(code);
 
     private static Refusal MistakeUnreadable { get; } = new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalMistakeUnreadable,
         "Whether this period is stated as closed by mistake could not be read. Send the same request again in a few minutes: it is never recorded twice.");

@@ -411,6 +411,15 @@ internal static class IpPeriodCloseRecords
         return query;
     }
 
+    /// <summary>The Decision Records at <paramref name="recordIds"/>, as <see cref="QueryOfRecord"/> reads one.</summary>
+    internal static QueryExpression QueryOfRecords(IReadOnlyCollection<Guid> recordIds)
+    {
+        ArgumentNullException.ThrowIfNull(recordIds);
+        var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns() };
+        query.Criteria.AddCondition(IpRenewalDecisionWriter.RecordIdColumn, ConditionOperator.In, recordIds.Cast<object>().ToArray());
+        return query;
+    }
+
     /// <summary>The columns <see cref="CheckAsync"/> judges a record by.</summary>
     private static ColumnSet CheckedColumns() =>
         new([ActionColumn, IpReinstatementRecord.RightColumn, ConfirmedByColumn, SnapshotColumn, CreatedOnColumn, .. ApplicationDecisionRecord.Columns]);

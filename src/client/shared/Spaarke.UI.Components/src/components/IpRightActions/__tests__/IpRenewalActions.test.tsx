@@ -200,18 +200,64 @@ describe('Close period', () => {
     expect(posts).toHaveLength(0);
   });
 
-  it('says so when what follows comes with the daily check, and closes on the person', async () => {
-    const { onClose } = renderPage({
+  it('a period that was never planned: says that there was no Task, and nothing of a next period or another try', async () => {
+    const { posts, onClose } = renderPage({
       action: 'close',
       previews: [response(200, closeBody())],
-      changes: [response(200, { followsWithDailyCheck: true })],
+      changes: [response(200, { followsWithDailyCheck: true, followUp: 'never_planned' })],
     });
     await confirmClose();
     await press('Close period');
-    expect((await screen.findByRole('alert')).textContent).toMatch(/The period is closed.*with the daily check/);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The period is closedThe rules engine never planned this period, so there was no Task to close.'
+    );
+    expect(button('Send again')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     await press('Close');
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(posts).toHaveLength(1);
+  });
+
+  it('Tasks that were not updated: "Send again" sends the identical request, and the period stays closed when that fails', async () => {
+    const notTaken = { followsWithDailyCheck: true, followUp: 'not_taken' };
+    const { posts, gets, onClose } = renderPage({
+      action: 'close',
+      previews: [response(200, closeBody())],
+      changes: [
+        response(200, notTaken),
+        refused(500, 'ip_renewal_close_not_confirmed'),
+        response(200, notTaken),
+        response(200, { followsWithDailyCheck: false, followUp: null }),
+      ],
+    });
+    await confirmClose();
+    await press('Close period');
+    const said = () => screen.getByRole('alert').textContent;
+    expect(said()).toMatch(/The period is closed.*were not updated yet\. Send it again to try once more\./);
+    expect(said()).not.toMatch(/did not work/);
+
+    await press('Send again');
+    expect(said()).toMatch(/The period is closed.*Sending it again did not work\. What is recorded stays recorded\./);
+    await press('Send again');
+    expect(said()).not.toMatch(/did not work/);
+    expect(onClose).not.toHaveBeenCalled();
+    await press('Send again');
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(posts).toHaveLength(4);
+    expect(new Set(posts.map(p => p.url + p.raw)).size).toBe(1);
+    expect(gets).toHaveLength(1);
+  });
+
+  it('a rest that is not confirmed is said so, without a promise', async () => {
+    renderPage({
+      action: 'close',
+      previews: [response(200, closeBody())],
+      changes: [response(200, { followsWithDailyCheck: true, followUp: 'not_confirmed' })],
+    });
+    await confirmClose();
+    await press('Close period');
+    expect((await screen.findByRole('alert')).textContent).toMatch(/The period is closed.*could not be confirmed\./);
+    expect(button('Send again')).toBeTruthy();
   });
 
   it.each<[string, Response | Error, RegExp]>([
@@ -504,6 +550,24 @@ describe("a report that can't be used", () => {
       expect(screen.getByLabelText(/^Reason/)).toHaveProperty('value', 'Checked with the office');
     }
   );
+
+  it('an administrator whose own way is refused is not sent to an administrator', async () => {
+    renderPage({
+      action: 'outcome',
+      previews: [response(200, untrustedBody())],
+      changes: [refused(500, 'ip_renewal_mistake_not_trusted')],
+      administrator: YES,
+    });
+    await screen.findByRole('button', { name: 'Record as IP administrator' });
+    await press('Record as IP administrator');
+    choose('Abandoned');
+    type(/^Reason/, 'x');
+    await press('Continue');
+    await press('Record true outcome');
+    const said = (await screen.findByRole('alert')).textContent;
+    expect(said).toMatch(/The period was not changed\..*Contact support/);
+    expect(said).not.toMatch(/administrator/i);
+  });
 
   it('a report that turns out to be in order takes the ordinary way again', async () => {
     const { posts } = renderPage({

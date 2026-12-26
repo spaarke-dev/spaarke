@@ -27,8 +27,12 @@ internal sealed partial class IpRenewalByHand
 
     /// <summary>The period is closed.</summary>
     /// <param name="AlreadyRecorded">This same request had closed it before.</param>
-    /// <param name="FollowsWithDailyCheck">What follows from the close comes with the daily check.</param>
-    internal sealed record PeriodClosed(Guid RenewalId, string Outcome, bool AlreadyRecorded, bool FollowsWithDailyCheck);
+    /// <param name="FollowUp">One of <see cref="FollowUps"/>, or null.</param>
+    internal sealed record PeriodClosed(Guid RenewalId, string Outcome, bool AlreadyRecorded, string? FollowUp)
+    {
+        /// <summary>Whether <paramref name="FollowUp"/> says something. The name is the contract's and promises nothing.</summary>
+        public bool FollowsWithDailyCheck => FollowUp is not null;
+    }
 
     private sealed record CloseRequest(string Outcome, string Reason, string RowVersion);
 
@@ -88,7 +92,7 @@ internal sealed partial class IpRenewalByHand
         if (NotClosableAtAll(row) is { } never)
             return (null, never);
 
-        // This request again, after it closed the period: nothing is recorded, and the engine is told again.
+        // This request again, after it closed the period: nothing is recorded, and the engine is told again (CloseRecordedAsync).
         if (IsClosedByHand(row))
         {
             return await CloseOfAsync(row, caller, request, ct).ConfigureAwait(false) is { } earlier
@@ -112,17 +116,34 @@ internal sealed partial class IpRenewalByHand
         }).ConfigureAwait(false);
     }, ct);
 
-    /// <summary>Steps (6) and (7): W5 writes the row with the close that <paramref name="facts"/> record, or says that it already holds it; then the raise.</summary>
+    /// <summary>Steps (6) and (7): W5 writes the row with the close that <paramref name="facts"/> record, or says that it already holds it; then the raise. A
+    /// close that was there already is raised again only when it is certain that nobody stated it as a mistake since.</summary>
     private async Task<(IResult? Result, Refusal? Refusal)> CloseRecordedAsync(IpPeriodCloseFacts facts, CloseRequest request, bool repeat)
     {
         var written = await _decisions.RecordPersonCloseAsync(
             IpRenewalDecisionInput.ForPersonClose(facts.RenewalId, request.Outcome, facts.RecordId, request.RowVersion), CancellationToken.None).ConfigureAwait(false);
         if (written.Outcome is not (IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.AlreadyWritten))
-            return (null, RefusalOf(written.Code));
+            return (null, repeat && SaysNothingOfARepeat(written.Code) ? NotConfirmed : RefusalOf(written.Code));
+
+        var alreadyRecorded = repeat || written.Outcome == IpRenewalWriteOutcome.AlreadyWritten;
+        (IResult?, Refusal?) Closed(string? followUp) => (Results.Ok(new PeriodClosed(facts.RenewalId, facts.Outcome, alreadyRecorded, followUp)), null);
+        if (alreadyRecorded)
+        {
+            // The caller whose close this is: CloseAsync confirmed their rights and made or matched these facts. Nothing is asked as them here, so there is no token.
+            var closedBy = new Caller(facts.RenewalId, facts.RightId, facts.ClosedBy, Token: null);
+            if (await StatementsAsync(closedBy, CancellationToken.None).ConfigureAwait(false) is not { } statements)
+                return Closed(FollowUps.NotConfirmed);
+            var statementId = new IpMistakeStatementFacts(
+                facts.RenewalId, facts.RightId, facts.DesignItemId, facts.PeriodNumber, facts.RowCreatedOn, facts.Outcome, facts.DecidedOnToWrite).RecordId;
+            if (statements.InForce.Any(s => s.RenewalId == facts.RenewalId || s.StatementId == statementId))
+            {
+                _logger.LogInformation("{Tag} not raised again, a mistake is stated | RenewalId: {RenewalId} | RecordId: {RecordId}", Tag, facts.RenewalId, facts.RecordId);
+                return Closed(followUp: null);
+            }
+        }
 
         var raised = await IpPeriodCloseRaise.AfterCloseAsync(() => _gateway, facts, _time.GetUtcNow(), _logger).ConfigureAwait(false);
-        return (Results.Ok(new PeriodClosed(
-            facts.RenewalId, facts.Outcome, repeat || written.Outcome == IpRenewalWriteOutcome.AlreadyWritten, FollowsLater(raised))), null);
+        return Closed(IpPeriodCloseRaise.IsPeriodNeverRaised(raised) ? FollowUps.NeverPlanned : FollowUpOf(raised));
     }
 
     /// <summary>What no version of the row changes: a design item's renewal, and one without a due date.</summary>

@@ -8,6 +8,8 @@
  *   - One request at a time: a second press sends nothing.
  *   - After a lost answer the only thing to send is that same request ({@link IIpRenewalActionState.retry}); the form is locked until an
  *     answer settles it.
+ *   - A change that is recorded stays "done". While the server says that its Tasks are not updated, the same request can be sent again; what
+ *     comes of that never takes the "done" back.
  *   - Whether the person is an IP administrator is asked only when the server says that the report can't be used. When that can't be told,
  *     the administrator's way is open and the server decides.
  *
@@ -35,6 +37,7 @@ import {
   type IIpRenewalRefusal,
   type IIpRenewalRequest,
   type IpRenewalAction,
+  type IpRenewalFollowUp,
 } from './ipRenewalActionsService';
 
 export type IpRenewalViewState =
@@ -73,13 +76,16 @@ export interface IIpRenewalActionState {
   toConfirm: () => void;
   back: () => void;
   busy: boolean;
-  /** The server's refusal of the last request, and whether that request was a repeat. */
-  refused: { problem: IIpActionProblem; repeated: boolean } | null;
+  /** The server's refusal of the last request, whether that request was a repeat, and whether it went the administrator's way. */
+  refused: { problem: IIpActionProblem; repeated: boolean; asAdministrator: boolean } | null;
   /** Set while it is not known whether the last request was recorded. */
   lost: IIpActionProblem | null;
-  done: { followsWithDailyCheck: boolean } | null;
+  /** The change is recorded. `sendingAgainFailed`: the last {@link sendAgain} had another answer. */
+  done: { followUp: IpRenewalFollowUp | null; sendingAgainFailed: boolean } | null;
   submit: () => Promise<void>;
   retry: () => Promise<void>;
+  /** Sends the recorded request once more. */
+  sendAgain: () => Promise<void>;
 }
 
 interface IUseIpRenewalActionOptions {
@@ -104,7 +110,9 @@ export function useIpRenewalAction({
   const [busy, setBusy] = React.useState(false);
   const [refused, setRefused] = React.useState<IIpRenewalActionState['refused']>(null);
   const [lost, setLost] = React.useState<{ request: IIpRenewalRequest; problem: IIpActionProblem } | null>(null);
-  const [done, setDone] = React.useState<IIpRenewalActionState['done']>(null);
+  const [done, setDone] = React.useState<
+    (NonNullable<IIpRenewalActionState['done']> & { request: IIpRenewalRequest }) | null
+  >(null);
   // Two presses can come before the first one is rendered as busy.
   const sending = React.useRef(false);
 
@@ -170,7 +178,11 @@ export function useIpRenewalAction({
     setBusy(false);
     if (answer.outcome === 'done') {
       setLost(null);
-      setDone({ followsWithDailyCheck: answer.followsWithDailyCheck });
+      setDone({ request: toSend, followUp: answer.followUp, sendingAgainFailed: false });
+      return;
+    }
+    if (done !== null) {
+      setDone({ ...done, sendingAgainFailed: true });
       return;
     }
     if (answer.outcome === 'unknown' || (repeated && !settlesRenewalRequest(answer.problem))) {
@@ -178,7 +190,7 @@ export function useIpRenewalAction({
       return;
     }
     setLost(null);
-    setRefused({ problem: answer.problem, repeated });
+    setRefused({ problem: answer.problem, repeated, asAdministrator: toSend.asAdministrator });
     setStep('form');
     // A refusal of the answers themselves says nothing about the period; every other one may mean that what is shown is old.
     if (answer.problem.status !== 400 || repeated) askAgain();
@@ -216,6 +228,9 @@ export function useIpRenewalAction({
     },
     retry: async () => {
       if (lost !== null) await send(lost.request, true);
+    },
+    sendAgain: async () => {
+      if (done !== null) await send(done.request, true);
     },
   };
 }

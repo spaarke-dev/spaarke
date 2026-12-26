@@ -242,6 +242,24 @@ public sealed class IpReinstatementRulesTests
     public void WithoutAStatement_TheRowAnswers(long? outcome, long? decision, long? pipeline, bool lapses) =>
         IpClosedByMistakeRules.LapseAnswer(Row(5, outcome, "2026-03-31", pipeline, decision), []).Should().Be(lapses ? IpLapseAnswer.Lapse : IpLapseAnswer.DoNotLapse);
 
+    /// <summary>An outcome that this code does not know says nothing of the lapse, whatever else the row holds.</summary>
+    [Theory]
+    [InlineData(IpFactCodes.OutcomeNotPaid)]
+    [InlineData(100000999L)]
+    [InlineData(0L)]
+    public void AnOutcomeThatIsNotKnown_IsNotKnownYet(long outcome)
+    {
+        IpFactCodes.IsKnownOutcome(outcome).Should().BeFalse();
+        foreach (var row in new[]
+                 {
+                     Row(5, outcome, "2026-03-31"), Row(5, outcome, "2026-03-31", PipelineLapsed),
+                     Row(5, outcome, "2026-03-31", decision: IpRenewalDecisionRules.DecisionAbandon),
+                 })
+        {
+            IpClosedByMistakeRules.LapseAnswer(row, []).Should().Be(IpLapseAnswer.NotKnownYet);
+        }
+    }
+
     /// <summary>Whether it is stated as a mistake is not asked there: the row's own abandonment or lapse is what the stage route goes by.</summary>
     [Theory]
     [InlineData(IpFactCodes.OutcomePaidOtherChannel)]

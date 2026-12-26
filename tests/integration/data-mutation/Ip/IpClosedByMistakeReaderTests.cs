@@ -457,21 +457,66 @@ public sealed class IpClosedByMistakeReaderTests
             (OtherRight, 3, true), (OtherRight, 7, false), (Right, 4, false));
         read.InForce[^1].DueDate.Should().Be(new DateOnly(2020, 6, 1));
         read.Settled.Select(s => (s.RightId, s.PeriodNumber)).Should().Equal((OtherRight, 9));
-        _world.Queried.Should().Equal("sprk_decisionrecord", "sprk_iprenewal", "sprk_decisionrecord");
+        // The records, the rows, the records at the rows' own ids (period 9 was written since) and the reinstatements: one query each.
+        _world.Queried.Should().Equal("sprk_decisionrecord", "sprk_iprenewal", "sprk_decisionrecord", "sprk_decisionrecord");
     }
 
+    /// <summary>No closed row costs a query of its own.</summary>
     [Fact]
-    public async Task ARightWithoutAStatement_TakesOneQuery_AndNoRightTakesNone()
+    public async Task ARightWithoutAStatement_TakesThreeQueries_AndTwoWithoutAClosedRow_AndNoRightTakesNone()
     {
-        Row();
+        var rows = new[] { Row(), Row(period: 5), Row(period: 6) };
         Store(Record(Close(toWrite: ClosedAt)));
         Store(IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Right, 4)));
         (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []));
-        _world.Queried.Should().Equal("sprk_decisionrecord");
+        _world.Queried.Should().Equal("sprk_decisionrecord", "sprk_iprenewal", "sprk_decisionrecord");
 
+        _world.Queried.Clear();
+        foreach (var row in rows)
+            row["sprk_outcome"] = null;
+        (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []));
+        _world.Queried.Should().Equal("sprk_decisionrecord", "sprk_iprenewal");
+
+        _world.Queried.Clear();
         (await Reader().ReadInForceAsync([], default)).Should().BeEmpty();
-        _world.Queried.Should().HaveCount(1);
+        _world.Queried.Should().BeEmpty();
         Lines().Should().BeEmpty();
+    }
+
+    /// <summary>The record at the id computed from a closed row is the statement about that row, whoever wrote it, whatever right it names and whatever it says it
+    /// is. Not trusted, it is in force on its own row, also when the right it names is read with it.</summary>
+    [Theory]
+    [InlineData("written by another identity", IpPeriodCloseRecords.NotTheWriterCode)]
+    [InlineData("written on behalf of somebody", IpPeriodCloseRecords.OnBehalfCode)]
+    [InlineData("that names another right", IpPeriodCloseRecords.OtherRightCode)]
+    [InlineData("that names no right", IpPeriodCloseRecords.OtherRightCode)]
+    [InlineData("that is another decision", IpPeriodCloseRecords.OtherActionCode)]
+    [InlineData("that says it is a true outcome", IpPeriodCloseRecords.UnreadableFactsCode)]
+    public async Task ARecordAtTheIdOfAClosedRow_ThatIsNotTrusted_IsInForceOnThatRow(string how, string code)
+    {
+        Row();
+        var record = Store(Record(Mistake()));
+        switch (how)
+        {
+            case "written by another identity": record["createdby"] = new EntityReference("systemuser", OtherPerson); break;
+            case "written on behalf of somebody": record["createdonbehalfby"] = new EntityReference("systemuser", OtherPerson); break;
+            case "that names another right": record["sprk_regardingipright"] = new EntityReference("sprk_ipright", OtherRight); break;
+            case "that names no right": record.Attributes.Remove("sprk_regardingipright"); break;
+            case "that is another decision": (record["sprk_actioncode"], record["sprk_factsnapshot"]) = ("ip-renewal-pay", "{}"); break;
+            default: (record["sprk_actioncode"], record["sprk_factsnapshot"]) = (TrueOutcome().ActionCode, "{\"facts\":{\"statementId\":7}}"); break;
+        }
+
+        foreach (var rights in new[] { new[] { Right }, [Right, OtherRight] })
+        {
+            var read = await ReadAsync(rights);
+
+            var statement = read.InForce.Should().ContainSingle().Subject;
+            (statement.RightId, statement.StatementId, statement.Trusted, statement.NotTrustedCode).Should().Be((Right, record.Id, false, code));
+            IpClosedByMistakeRules.IsAbout(statement, IpRenewalDecisionWriter.RowOf(_world.Row("sprk_iprenewal", RenewalOf(Right)))).Should().BeTrue();
+            (read.Settled.Count, read.SettledNotTrusted.Count, read.OfEarlierRows.Count, read.Clashes.Count).Should().Be((0, 0, 0, 0));
+        }
+
+        Lines().Should().OnlyContain(l => l.Level == LogLevel.Warning && l.Text.Contains(code));
     }
 
     [Fact]
@@ -501,6 +546,9 @@ public sealed class IpClosedByMistakeReaderTests
         { "the records fail", IpClosedByMistakeReader.QueryFailedCode },
         { "the records are not answered", IpClosedByMistakeReader.QueryFailedCode },
         { "the records fill a page", IpClosedByMistakeReader.PageFullCode },
+        { "the records at the rows' own ids fail", IpClosedByMistakeReader.QueryFailedCode },
+        { "the records at the rows' own ids are not answered", IpClosedByMistakeReader.QueryFailedCode },
+        { "the records at the rows' own ids fill a page", IpClosedByMistakeReader.PageFullCode },
         { "the rows fail", IpClosedByMistakeReader.RowsNotReadCode },
         { "the rows fill a page", IpClosedByMistakeReader.RowsNotReadCode },
         { "a statement cannot be checked", ApplicationDecisionRecord.NoBffIdentityCode },
@@ -529,6 +577,13 @@ public sealed class IpClosedByMistakeReaderTests
             case "the records fail": Table("sprk_decisionrecord", _ => throw new TimeoutException("the fault's own text")); break;
             case "the records are not answered": Table("sprk_decisionrecord", _ => null); break;
             case "the records fill a page": Table("sprk_decisionrecord", _ => new EntityCollection { MoreRecords = true }); break;
+            case "the records at the rows' own ids fail":
+                Table("sprk_decisionrecord", n => n == 0 ? new EntityCollection() : throw new TimeoutException("the fault's own text"));
+                break;
+            case "the records at the rows' own ids are not answered": Table("sprk_decisionrecord", n => n == 0 ? new EntityCollection() : null); break;
+            case "the records at the rows' own ids fill a page":
+                Table("sprk_decisionrecord", n => new EntityCollection { MoreRecords = n > 0 });
+                break;
             case "the rows fail": Table("sprk_iprenewal", _ => throw new TimeoutException("the fault's own text")); break;
             case "the rows fill a page": Table("sprk_iprenewal", _ => new EntityCollection { MoreRecords = true }); break;
             case "a statement cannot be checked": statement["modifiedby"] = stranger; break;

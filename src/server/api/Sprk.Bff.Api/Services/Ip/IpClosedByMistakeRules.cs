@@ -104,7 +104,8 @@ internal enum IpLapseAnswer
     /// <summary>The period is abandoned, or already recorded as lapsed.</summary>
     Lapse,
 
-    /// <summary>The period is stated as closed by mistake, so nobody has said yet how it ended. It is told to a person, and the right does not lapse for it.</summary>
+    /// <summary>The period is stated as closed by mistake, so nobody has said yet how it ended; or its outcome is one that this code does not know. It is told to a
+    /// person, and the right does not lapse for it.</summary>
     NotKnownYet,
 }
 
@@ -155,8 +156,8 @@ internal static class IpClosedByMistakeRules
 
     /// <summary>
     /// THE answer to whether a right lapses for a period, for the reinstatement (<see cref="IpReinstatementRules.LapsedPeriod"/>) and for the lapse job of task
-    /// 064f. A statement in force comes before everything the row holds, and one that is not trusted counts as one that is. It answers from the row and the
-    /// statements alone: whether the period's last payable date has passed is for the caller to ask as well, before the answer counts.
+    /// 064f. A statement in force comes before everything the row holds, and one that is not trusted counts as one that is. An outcome that
+    /// <see cref="IpFactCodes.IsKnownOutcome"/> does not know comes next: nothing else of the row is used then. It answers from the row and the statements alone: whether the period's last payable date has passed is for the caller to ask as well, before the answer counts.
     /// </summary>
     /// <param name="row">The period's row, read with its <c>createdon</c>.</param>
     /// <param name="inForce">The right's statements in force, from <see cref="IpClosedByMistakeReader"/>. When it throws, there is no answer.</param>
@@ -164,7 +165,7 @@ internal static class IpClosedByMistakeRules
     {
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(inForce);
-        return inForce.Any(s => IsAbout(s, row)) ? IpLapseAnswer.NotKnownYet
+        return inForce.Any(s => IsAbout(s, row)) || !IpFactCodes.IsKnownOutcome(row.Outcome) ? IpLapseAnswer.NotKnownYet
             : row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || IpReinstatementRules.IsAbandoned(row) ? IpLapseAnswer.Lapse
             : IpLapseAnswer.DoNotLapse;
     }

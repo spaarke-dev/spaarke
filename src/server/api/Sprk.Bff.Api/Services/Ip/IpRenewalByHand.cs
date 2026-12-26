@@ -21,7 +21,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it. And from
 /// there a fault is never answered with "the period was not changed" (<see cref="FromTheWriteOnAsync"/>). A refusal by W5 is: its Decision Record exists then, and
 /// the row is as it was.</para>
-/// <para><b>A repeat</b> of a request that was carried out writes nothing and raises again: that is how a raise that was lost is repaired.</para>
+/// <para><b>A repeat</b> of a request that was carried out writes nothing and raises again under the same key: that is how a raise that was lost is repaired. A
+/// repeated close does not raise while the period is stated as closed by mistake, or while that cannot be read. When W5 is busy or loses its lease on a repeat,
+/// the answer is that the change is not confirmed, never that the period was not changed.</para>
 /// <para><b>Answers</b> are ProblemDetails with a stable code and a text for the person, which has no internal code of the server's checks. <b>Logs</b> carry ids and codes only; a
 /// reason, a reference and a Task's name are never logged (ADR-015).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpStageChange"/>, whose pattern this follows. Extension: that one writes
@@ -218,8 +220,25 @@ internal sealed partial class IpRenewalByHand
         }
     }
 
-    /// <summary>Whether the engine did not take the raise now, so what follows from the change comes with the daily check.</summary>
-    private static bool FollowsLater(IpRaiseOutcome outcome) => outcome.Kind is not (IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued);
+    /// <summary>What an answer says of the Tasks after a change that is recorded, in its <c>followUp</c>; null: the engine has the change, so nothing is left to
+    /// say. None of them promises that something follows without the person.</summary>
+    internal static class FollowUps
+    {
+        /// <summary>A close of a period that the engine never planned: there was no Task to close, and a repeat changes nothing.</summary>
+        internal const string NeverPlanned = "never_planned";
+
+        /// <summary>The engine did not take the change, so the Tasks were not updated yet. The same request again raises again.</summary>
+        internal const string NotTaken = "not_taken";
+
+        /// <summary>The change is recorded, and nothing was raised because a check before that could not be made.</summary>
+        internal const string NotConfirmed = "not_confirmed";
+    }
+
+    private static string? FollowUpOf(IpRaiseOutcome outcome) =>
+        outcome.Kind is IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued ? null : FollowUps.NotTaken;
+
+    /// <summary>Whether W5 stopped before it looked at the row. Of a repeat that says nothing: the first request may have changed the period.</summary>
+    private static bool SaysNothingOfARepeat(string code) => code is IpRenewalDecisionRules.BusyCode or IpRenewalDecisionRules.LeaseLostCode;
 
     /// <summary>
     /// The properties of a JSON object, by name: each of <paramref name="required"/> once, each of <paramref name="optional"/> at most once, and no other. Else

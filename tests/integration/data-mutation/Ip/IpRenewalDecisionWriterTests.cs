@@ -544,6 +544,10 @@ public sealed partial class IpRenewalDecisionWriterTests
             return _recordSearchFault is { } fault ? throw fault : Matching(_records.Values.Select(Copy), q);
         }
 
+        // The records at a set of ids, whoever wrote them.
+        if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions[0].Operator == ConditionOperator.In)
+            return new EntityCollection(_records.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
+
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
         if (q.EntityName == "systemuser" && condition.AttributeName == "applicationid" && value == BffApplication)
