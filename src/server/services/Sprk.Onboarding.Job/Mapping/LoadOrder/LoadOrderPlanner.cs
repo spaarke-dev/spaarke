@@ -36,12 +36,17 @@ public sealed class LoadOrderPlanner(TableDescriptorRegistry tables)
         return new LoadPlan([.. first, .. first.Where(step => step.DeferredColumns.Count > 0).Select(step => step with { Pass = 2 })]);
     }
 
-    /// <summary>The deferred lookups that the entity fills, by a field or a relationship.</summary>
+    /// <summary>The deferred lookups that the entity fills: by a field, by a relationship, or as its table's default person field.</summary>
     private List<string> Deferred(MappingDefinition definition, MappingEntity entity)
     {
         var filled = entity.Fields.Select(field => field.Column)
             .Concat(definition.Relationships.Where(relationship => relationship.Entity == entity.Name).Select(relationship => relationship.Lookup))
             .ToHashSet(StringComparer.Ordinal);
+        if (definition.Users?.DefaultPersonFields.TryGetValue(entity.Table, out var person) == true)
+        {
+            filled.Add(person);
+        }
+
         return [.. tables.Find(entity.Table)!.ParentLookups
             .Where(lookup => lookup.Deferred && filled.Contains(lookup.Column))
             .Select(lookup => lookup.Column)

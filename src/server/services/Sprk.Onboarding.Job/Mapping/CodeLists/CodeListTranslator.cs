@@ -101,7 +101,9 @@ public sealed class CodeListTranslator(IGenericEntityService dataverse, ILogger<
             }
             else
             {
-                errors.Add(new CodeListError(list.Name, target, $"A target of the list is no option of '{list.Target.Table}.{list.Target.Column}'."));
+                errors.Add(new CodeListError(list.Name, target, target is long
+                    ? $"A target of the list is no option of '{list.Target.Table}.{list.Target.Column}'."
+                    : "A target of a choice list must be a whole number without quotes."));
             }
         }
 

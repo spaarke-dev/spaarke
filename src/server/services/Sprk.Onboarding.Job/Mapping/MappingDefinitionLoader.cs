@@ -314,6 +314,11 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             foreach (var (source, value) in node.Get("values").MembersOrNone)
             {
                 CheckTrimmed(value, source);
+                if (source.Length == 0)
+                {
+                    Error(value, "A code list has no entry for the empty text: a row without a value gets no code and no default.");
+                }
+
                 if (!lines.TryAdd(source, value.Line))
                 {
                     Error(value, $"This source value is the one on line {lines[source]} in another case, and the list has 'ignoreCase: true'.");

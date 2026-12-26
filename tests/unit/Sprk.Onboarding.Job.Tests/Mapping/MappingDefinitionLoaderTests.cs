@@ -142,6 +142,7 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"\\u00A0DONE\": 3,", "DONE", "This source value has white space around it")]
     [InlineData("values: { PAT: Patent,", "values: { PAT: Patent,\n        pat: Patent,", "pat: Patent", "in another case, and the list has 'ignoreCase: true'.")]
     [InlineData("values: { PAT: Patent,", "values: { \u00C9T: Patent,\n        \u00E9t: Patent,", "\u00E9t: Patent", "in another case, and the list has 'ignoreCase: true'.")]
+    [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"\": 3,", "\"\": 3", "A code list has no entry for the empty text")]
     [InlineData("in: [TM]", "in: [TM,\n          ' SM']", "' SM'", "This source value has white space around it")]
     [InlineData("notIn: [DELETED, 9]", "notIn: [DELETED,\n          \"9\\t\"]", "\"9", "This source value has white space around it")]
     // Code lists: the list exists, fits the column it fills, and names no parent.
@@ -180,7 +181,7 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [Fact]
     public void Load_CodeListKeys_AreFoundByTheListsOwnComparison()
     {
-        var yaml = MappingFixture.With("values: { PEND: 1,", "values: { PEND: 1, pend: 3, 1.0: 4, \"\": 5,");
+        var yaml = MappingFixture.With("values: { PEND: 1,", "values: { PEND: 1, pend: 3, 1.0: 4,");
 
         var result = _fixture.Loader.Load(yaml);
 

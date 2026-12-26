@@ -172,6 +172,8 @@ public sealed class CodeListTests : IDisposable
         {
             ("status", 3L), ("status", "2"), ("status", 1.5m), ("matter_type", "Patent"), ("matter_type", "Design"),
         });
+        errors.Single(error => Equals(error.Target, 3L)).Reason.Should().Contain("is no option of");
+        errors.Single(error => Equals(error.Target, "2")).Reason.Should().Contain("without quotes");
         errors.Single(error => Equals(error.Target, "Patent")).Reason.Should().StartWith("More than one row");
         errors.Single(error => Equals(error.Target, "Design")).Reason.Should().StartWith("No row");
         errors.Should().OnlyContain(error => !error.Reason.Contains("Patent", StringComparison.Ordinal) && !error.Reason.Contains("Design", StringComparison.Ordinal));
@@ -202,7 +204,7 @@ public sealed class CodeListTests : IDisposable
     public async Task CheckAsync_UnmappedValues_ListsEachWithItsCountAndBlocks()
     {
         await PrepareAsync();
-        foreach (var value in new[] { "lost", "gone", "lost " })
+        foreach (var value in new[] { "lost", "gone", "lost ", "LOST" })
         {
             Apply("status", value);
         }
@@ -215,7 +217,7 @@ public sealed class CodeListTests : IDisposable
         result.Blocks.Should().BeTrue();
         result.Content.ToJsonString().Should().Be(
             """{"matter_type":{"unmapped":[],"defaulted":[{"value":"Widget","count":2}]}"""
-            + ""","status":{"unmapped":[{"value":"gone","count":1},{"value":"lost","count":2}],"defaulted":[]}}""");
+            + ""","status":{"unmapped":[{"value":"LOST","count":1},{"value":"gone","count":1},{"value":"lost","count":2}],"defaulted":[]}}""");
         _fixture.Logs.Lines.Should().NotContain(line => line.Contains("lost", StringComparison.Ordinal) || line.Contains("Widget", StringComparison.OrdinalIgnoreCase));
     }
 
