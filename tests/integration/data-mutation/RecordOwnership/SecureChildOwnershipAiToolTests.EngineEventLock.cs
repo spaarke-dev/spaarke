@@ -25,6 +25,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// <item>F1-a: a row the lock's read does not find gets the writer's usual not-found answer (the route's 404, the chat tool's
 /// caller-read error), the same answer as a missing id naming no locked column; never the retryable 503.</item>
 /// <item>F1-b: the chat tool words a lock refusal as what it is: "The update was NOT written: {reason} ({code})."</item>
+/// <item>Task 405ag, an Action deadlines were made from, and the type on the filing route: <c>SecureChildOwnershipAiToolTests.EngineEventDeadlines.cs</c>.</item>
 /// </list>
 /// </summary>
 public sealed partial class SecureChildOwnershipAiToolTests
@@ -49,24 +50,37 @@ public sealed partial class SecureChildOwnershipAiToolTests
         app.Setup(a => a.RetrieveMultipleAsync(
                 It.Is<QueryExpression>(q => q.EntityName == EngineEventColumns.Table && q.ColumnSet.Columns.Contains(EngineEventColumns.Source)),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression query, CancellationToken _) =>
+            .Returns((QueryExpression query, CancellationToken _) =>
             {
-                var id = (Guid)query.Criteria.Conditions.First(c => c.AttributeName == EngineEventColumns.Table + "id").Values[0];
-                if (_eventsTheAppDoesNotFind.Contains(id))
-                    return new EntityCollection();
-                var row = new Entity(EngineEventColumns.Table, id);
-                if (_eventOrigins.TryGetValue(id, out var origin))
-                    row[EngineEventColumns.Source] = new OptionSetValue(origin);
-                return new EntityCollection(new List<Entity> { row });
+                if (_actions.Events.Count > 0 && TestInfrastructure.ActionLockReads.IsOne(query))
+                    return _actions.Answer(query);
+                return Task.FromResult(Origin(query));
             });
+        app.Setup(a => a.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => _actions.Events.Count > 0 && !q.ColumnSet.Columns.Contains(EngineEventColumns.Source)
+                    && TestInfrastructure.ActionLockReads.IsOne(q)),
+                It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) => _actions.Answer(query));
+        app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestInfrastructure.ActionLockReads.App);
         _renewalTasks.On(app);
         return app.Object;
+
+        EntityCollection Origin(QueryExpression query)
+        {
+            var id = (Guid)query.Criteria.Conditions.First(c => c.AttributeName == EngineEventColumns.Table + "id").Values[0];
+            if (_eventsTheAppDoesNotFind.Contains(id))
+                return new EntityCollection();
+            var row = new Entity(EngineEventColumns.Table, id);
+            if (_eventOrigins.TryGetValue(id, out var origin))
+                row[EngineEventColumns.Source] = new OptionSetValue(origin);
+            return new EntityCollection(new List<Entity> { row });
+        }
     }
 
-    private Task<IResult> RefileEventWithTheLock(Guid id, Dictionary<string, object?> payload) =>
+    private Task<IResult> RefileEventWithTheLock(Guid id, Dictionary<string, object?> payload, Microsoft.Extensions.Logging.ILogger<Program>? logger = null) =>
         Sprk.Bff.Api.Api.Events.EventEndpoints.RefileEventAsync(
             id, Payload(payload), _user, _world.Resolver(), Restamper(), Children(), HttpContextOfCaller(),
-            NullLogger<Program>.Instance, CancellationToken.None, appOnlyEntities: EngineEventLockReader());
+            logger ?? NullLogger<Program>.Instance, CancellationToken.None, appOnlyEntities: EngineEventLockReader());
 
     private static Dictionary<string, object?> ToAnIpRight() => new()
     {
@@ -151,10 +165,11 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     // ── The chat update tool (F1-a, F1-b) ───────────────────────────────────────────────────────────────────────
 
-    private Task<ToolResult> ChatUpdateOfAnEvent(Guid id, string column, string value) =>
+    private Task<ToolResult> ChatUpdateOfAnEvent(
+        Guid id, string column, object value, Microsoft.Extensions.Logging.ILogger<DataverseUpdateRecordHandler>? logger = null) =>
         new DataverseUpdateRecordHandler(
                 _user, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
-                CreateLogger<DataverseUpdateRecordHandler>(), _world.Resolver(),
+                logger ?? CreateLogger<DataverseUpdateRecordHandler>(), _world.Resolver(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
                 scopes: Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
                     .GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(LockedWriteServices()),
@@ -164,7 +179,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
                 {
                     tablename = "sprk_event",
                     recordId = id,
-                    item = new Dictionary<string, string> { [column] = value },
+                    item = new Dictionary<string, object> { [column] = value },
                 })) with
                 { UserId = Guid.NewGuid().ToString() },
                 BuildAnalysisTool(nameof(DataverseUpdateRecordHandler)), CancellationToken.None);

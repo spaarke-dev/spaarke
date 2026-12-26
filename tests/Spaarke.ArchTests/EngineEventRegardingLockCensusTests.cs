@@ -11,7 +11,10 @@ namespace Spaarke.ArchTests;
 /// <c>EngineEventRegardingLock.RefuseUpdateAsync</c> (the row check: on an event whose stored origin is System or Engine, the right, family
 /// and type are fixed after create), or is listed below: as create-only, as never writing a <c>sprk_event</c>, as a predicate whose writer
 /// asks the lock, or as a writer that reads no row and asks the shape-only refusal instead (<c>RefuseLockedColumns</c>), with a written
-/// reason and an ADR citation.
+/// reason and an ADR citation. Task 405ag: whoever asks the lock gives it what the update writes, column and value: whether an Action that deadlines were made
+/// from may take the update depends on the values (<see cref="AskedWithoutValues"/>). And whoever asks it hands over the change the lock let through once the
+/// write is done, so that the Action's engine rows are read once more (<see cref="WithoutTheSignal"/>); so do the two callers that write what the re-file core
+/// answers as no re-file (<see cref="PlainWriters"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>Why a census.</b> The column rules read no row, so they cannot know an event's stored origin; the lock reads it. A new generic
@@ -30,6 +33,9 @@ namespace Spaarke.ArchTests;
 /// <see cref="Guarded"/>. Only if it is create-only, never writes a <c>sprk_event</c>, is a predicate whose writer asks the lock, or reads no
 /// row (then it asks <c>RefuseLockedColumns</c>), list it with the reason and the ADR. Do not list a method to make the test pass.</item>
 /// <item>A listed or guarded entry is no longer found: the method was renamed, moved or no longer asks a column rule. Update the entry.</item>
+/// <item>A method asks the lock with the names of the columns only: give it the payload itself (names and values).</item>
+/// <item>A method asks the lock and gives no signal after its write: give the lock an <c>EngineEventAcceptedChange</c>, and give that to
+/// <c>EngineEventRegardingLock.SignalAfterWrite</c> directly after the write succeeded (not after a refused, failed or unknown one).</item>
 /// <item>A guarded method no longer asks the lock: put the call back; <c>EngineEventRegardingLockPathTests</c> says why.</item>
 /// </list>
 /// <para>Enforced by: this census (ArchTests in CI and the Stop hook) and the behaviour tests (<c>EngineEventRegardingLockPathTests</c>,
@@ -39,6 +45,8 @@ public class EngineEventRegardingLockCensusTests
 {
     private const string Guard = "EngineEventRegardingLock.RefuseUpdateAsync(";
     private const string ShapeOnly = "EngineEventRegardingLock.RefuseLockedColumns(";
+    private const string Signal = "EngineEventRegardingLock.SignalAfterWrite(";
+    private const string AcceptedChange = "EngineEventAcceptedChange()";
     private static readonly string[] ColumnRules = ["RefuseAppOnlyWrite", "RefuseFixedAfterCreateColumns"];
 
     private const string FieldMappingEndpoints = "src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs";
@@ -46,6 +54,7 @@ public class EngineEventRegardingLockCensusTests
     private const string RecordCreationMapping = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Mapping.cs";
     private const string RecordCreationRepair = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs";
     private const string OwnedChildWrite = "src/server/api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs";
+    private const string ChildRoutes = "src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs";
     private const string UpdateTool = "src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs";
 
     /// <summary>A member of a source file: the repository-relative path (forward slashes) and the member name.</summary>
@@ -78,6 +87,16 @@ public class EngineEventRegardingLockCensusTests
         // The ONE re-file core: the browser child routes (event filing included) and the chat update tool.
         new Member(OwnedChildWrite, "RefileAsync"),
     };
+
+    /// <summary>The callers of the re-file core that write an update it answered as no re-file (a type alone): the signal is theirs to give.</summary>
+    private static readonly IReadOnlyList<Member> PlainWriters = new[]
+    {
+        new Member(ChildRoutes, "UpdateAsync"),
+        new Member(UpdateTool, "ApplyAsync"),
+    };
+
+    /// <summary>The one method that asks the lock and can change no right, family or type: it refuses those columns on every event, and asks for the base date alone.</summary>
+    private static readonly Member BaseDateOnly = new("src/server/api/Sprk.Bff.Api/Services/Ai/WorkProductRecordPersister.cs", "PersistAsync");
 
     private const string RefileCoreReason =
         "covered by the ONE re-file core: every update it sends goes through OwnedChildWrite.RefileAsync, which asks the lock first "
@@ -151,6 +170,11 @@ public class EngineEventRegardingLockCensusTests
         }
 
         var problems = Violations(callers, ListedCallers, members).ToList();
+        var asked = members.Where(m => FieldsGiven(m.Value).Count > 0).ToList();
+        problems.AddRange(asked.SelectMany(m => AskedWithoutValues(m.Key, m.Value)));
+        problems.AddRange(asked.Where(m => m.Key != BaseDateOnly).SelectMany(m => WithoutTheSignal(m.Key, m.Value)));
+        problems.AddRange(PlainWriters.Where(w => !members.GetValueOrDefault(w, string.Empty).Contains(Signal, StringComparison.Ordinal))
+            .Select(w => $"{w}: writes what the re-file core answers as no re-file, and does not call {Signal}."));
 
         foreach (var expected in Guarded)
         {
@@ -168,6 +192,9 @@ public class EngineEventRegardingLockCensusTests
             "An engine or system event's right, family and type are fixed after create (task 408b). A generic writer that asks a shared "
             + $"column rule asks {Guard} in the same method before it writes, or is listed in this file with a reason and an ADR "
             + "(see the maintenance procedure in the file header):\n" + string.Join("\n", problems));
+
+        // Non-vacuity: every guarded writer's ask was read with what it gives, and the work-product persister's base-date ask.
+        Assert.Equal(Guarded.Count + 1, asked.Count);
 
         // Non-vacuity: the census found exactly the callers it names.
         Assert.Equal(Guarded.Count + ListedCallers.Count, callers.Select(c => c.Member).Distinct().Count());
@@ -190,7 +217,7 @@ public class EngineEventRegardingLockCensusTests
             "",
             "    internal async Task OtherAsync(IGenericEntityService entities, Guid id, CancellationToken ct)",
             "    {",
-            "        await EngineEventRegardingLock.RefuseUpdateAsync(entities, \"sprk_event\", id, [], NullLogger.Instance, ct);",
+            "        await EngineEventRegardingLock.RefuseUpdateAsync(entities, \"sprk_event\", id, [], null, NullLogger.Instance, ct);",
             "    }");
         var fired = Violations(FindCallers(file, unguarded), Array.Empty<Listed>(), Texts(file, unguarded)).ToList();
         Assert.Single(fired);
@@ -250,7 +277,7 @@ public class EngineEventRegardingLockCensusTests
             "        if (RecordTableRules.RefuseFixedAfterCreateColumns(table, payload.Keys) is { } refusal)",
             "            throw new InvalidOperationException(refusal.Reason);",
             "        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(",
-            "                _entities, table, id, payload.Keys, _logger, ct) is { } lockRefusal)",
+            "                _entities, table, id, payload, null, _logger, ct) is { } lockRefusal)",
             "            throw EngineEventRegardingLock.UpdateRefused(table, lockRefusal);",
             "        await _entities.UpdateAsync(table, id, payload, ct);",
             "    }");
@@ -258,6 +285,26 @@ public class EngineEventRegardingLockCensusTests
         Assert.Single(guardedCallers);
         Assert.True(guardedCallers[0].AsksGuard);
         Assert.Empty(Violations(guardedCallers, Array.Empty<Listed>(), Texts(file, guarded)));
+
+        Assert.Empty(Texts(file, guarded).SelectMany(m => AskedWithoutValues(m.Key, m.Value)));
+
+        // Must fire (task 405ag): the same method giving the lock the column names without the values, in each form.
+        foreach (var names in new[] { "payload.Keys", "item.Columns", "payload.Keys.Select(k => KeyValuePair.Create(k, (object?)null))" })
+        {
+            var namesOnly = guarded.Select(line => line.Replace("id, payload, null,", $"id, {names}, null,", StringComparison.Ordinal)).ToArray();
+            Assert.Contains("UpdateAsync", Assert.Single(Texts(file, namesOnly).SelectMany(m => AskedWithoutValues(m.Key, m.Value))), StringComparison.Ordinal);
+        }
+
+        // Must fire (task 405ag): the same method, which gives no signal after its write; giving one of the two halves alone is none either.
+        Assert.Single(Texts(file, guarded).SelectMany(m => WithoutTheSignal(m.Key, m.Value)));
+        var signals = guarded.Select(line => line
+            .Replace("null, _logger, ct)", "null, _logger, ct, accepted: accepted)", StringComparison.Ordinal)
+            .Replace("payload, ct);", "payload, ct); EngineEventRegardingLock.SignalAfterWrite(accepted, _logger);", StringComparison.Ordinal)).ToList();
+        Assert.Single(Texts(file, signals).SelectMany(m => WithoutTheSignal(m.Key, m.Value)));
+
+        // Must not fire: it hands the accepted change over after the write.
+        signals.Insert(4, "        var accepted = new EngineEventAcceptedChange();");
+        Assert.Empty(Texts(file, signals).SelectMany(m => WithoutTheSignal(m.Key, m.Value)));
 
         // Must not fire: the definitions of the column rules themselves.
         var definitions = Source(
@@ -345,6 +392,42 @@ public class EngineEventRegardingLockCensusTests
         }
 
         return callers;
+    }
+
+    private static readonly Regex NamesOnly = new(@"\.(?:Keys|Columns)\b", RegexOptions.Compiled);
+
+    /// <summary>Task 405ag: a member that gives the lock the names of the columns it writes without their values.</summary>
+    internal static IEnumerable<string> AskedWithoutValues(Member member, string text) =>
+        FieldsGiven(text).Where(fields => NamesOnly.IsMatch(fields)).Select(fields => $"{member}: asks {Guard} with the column names only ({fields}).");
+
+    /// <summary>Task 405ag: a member that asks the lock and does not hand the change it let through over after the write.</summary>
+    internal static IEnumerable<string> WithoutTheSignal(Member member, string text) =>
+        text.Contains(Guard, StringComparison.Ordinal)
+        && !(text.Contains(AcceptedChange, StringComparison.Ordinal) && text.Contains(Signal, StringComparison.Ordinal))
+            ? [$"{member}: asks {Guard} and does not give its accepted change to {Signal} after the write."]
+            : [];
+
+    /// <summary>What each ask of the lock in a member gives as the update's fields: the fourth argument of the call.</summary>
+    private static List<string> FieldsGiven(string text)
+    {
+        var given = new List<string>();
+        for (var at = text.IndexOf(Guard, StringComparison.Ordinal); at >= 0; at = text.IndexOf(Guard, at + 1, StringComparison.Ordinal))
+        {
+            var arguments = new List<string> { string.Empty };
+            var depth = 1;
+            for (var i = at + Guard.Length; i < text.Length && depth > 0; i++)
+            {
+                depth += text[i] switch { '(' or '[' or '{' => 1, ')' or ']' or '}' => -1, _ => 0 };
+                if (depth == 1 && text[i] == ',')
+                    arguments.Add(string.Empty);
+                else if (depth > 0)
+                    arguments[^1] += text[i];
+            }
+
+            given.Add(arguments.Count > 3 ? arguments[3].Trim() : "(too few arguments).Keys");
+        }
+
+        return given;
     }
 
     /// <summary>

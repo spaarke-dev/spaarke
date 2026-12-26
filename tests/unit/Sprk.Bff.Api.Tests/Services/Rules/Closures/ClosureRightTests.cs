@@ -7,8 +7,12 @@ using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -350,4 +354,232 @@ public sealed class ClosureRightTests
         (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((StatusCodes.Status409Conflict, ClosureCodes.RowChanged));
         _rig.Writes.Should().BeEmpty();
     }
+
+    // ── The Action names another right, or none any more (task 405ag) ──
+
+    private static readonly Guid IpsAction = Guid.Parse("405e0000-0000-8000-8000-000000000003");
+
+    [Theory(DisplayName = "405ag must-fire: the close of a Task whose Action is about another right now is refused in the words of the review entry of a run, open and closed, for a person's Action and for one of IP's own; nothing is written, whatever right the request names")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ACloseOfAMovedActionsTask_SaysWhatTheReviewEntrySays(bool ips, bool closed)
+    {
+        var world = new RenewalWorld();
+        var action = ActionOf(world, ips);
+        var task = await MakeAsync(world, action, held: false, closed);
+        world.Events[action][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
+        var before = task.RowVersion;
+        var entry = (await RunAsync(world, held: false)).Reviews!.Single();
+        entry.RowIds.Should().Equal(task.Id);
+
+        foreach (var named in new[] { RenewalWorld.RightId, RenewalWorld.OtherRight })
+        {
+            var refusal = (await CloseAsync(world, task, named)).Refusal!;
+
+            (refusal.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch));
+            (entry.Code, refusal.Detail).Should().Be(ExecutorCodes.ActionMovedShown(item: false, ips, mayReadAction: true));
+            refusal.Detail.Should().Be("The Action this Task was made from is about another right now. Move the Action back"
+                + (ips ? "." : ", and record a new Action on the right it belongs to."));
+        }
+
+        task.RowVersion.Should().Be(before);
+    }
+
+    [Theory(DisplayName = "405ag must-fire: the confirmation of an item whose Action is about another right now is refused in the words of the review entry; the item is as it was")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConfirmOfAMovedActionsItem_SaysWhatTheReviewEntrySays(bool ips)
+    {
+        var world = new RenewalWorld();
+        var action = ActionOf(world, ips);
+        var item = await MakeAsync(world, action, held: true);
+        world.Events[action][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
+        var before = item.RowVersion;
+        var entry = (await RunAsync(world, held: true)).Reviews!.Single();
+        entry.RowIds.Should().Equal(item.Id);
+
+        var refusal = (await ConfirmAsync(world, item)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch));
+        (entry.Code, refusal.Detail).Should().Be(ExecutorCodes.ActionMovedShown(item: true, ips, mayReadAction: true));
+        refusal.Detail.Should().StartWith("The Action this item was made from is now about another right, so this item was not updated and can't be confirmed. Move the Action back");
+        item.RowVersion.Should().Be(before);
+    }
+
+    [Theory(DisplayName = "405ag must-fire: the close of a Task, and the confirmation of an item, whose Action has no right any more says so, as the review entry does, and nothing about moving it back; for a person's Action, one of IP's own and an engine Action")]
+    [InlineData("a person's", false)]
+    [InlineData("a person's", true)]
+    [InlineData("IP's", false)]
+    [InlineData("IP's", true)]
+    public async Task ACloseOfATaskWhoseActionHasNoRight_SaysSo(string whose, bool confirm)
+    {
+        var world = new RenewalWorld();
+        var action = ActionOf(world, whose == "IP's");
+        var row = await MakeAsync(world, action, held: confirm);
+        world.Events[action].Attributes.Remove(EngineEventRegardingLock.RightColumn);
+        var before = row.RowVersion;
+        var entry = (await RunAsync(world, held: confirm)).Reviews!.Single();
+
+        var refusal = confirm ? (await ConfirmAsync(world, row)).Refusal! : (await CloseAsync(world, row, RenewalWorld.RightId)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch));
+        (entry.Code, refusal.Detail).Should().Be(("rules.exec.action_without_right",
+            "This Action has no right any more. Its Tasks were left as they are. Check whether they are still needed."));
+        row.RowVersion.Should().Be(before);
+    }
+
+    [Theory(DisplayName = "405ag must-fire: an engine Action whose own right was emptied has no right any more, sealed again or not; one that is not verified and still names a right keeps the general words, which advise nothing")]
+    [InlineData("emptied", false)]
+    [InlineData("emptied", true)]
+    [InlineData("emptied and sealed again", false)]
+    [InlineData("not verified", false)]
+    [InlineData("not verified", true)]
+    public async Task AnEngineAction_WithoutARight_IsToldFromOneThatIsNotVerified(string how, bool confirm)
+    {
+        if (how == "not verified")
+            SourceAction[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+        else
+            SourceAction.Attributes.Remove(EngineEventColumns.EngineRight);
+        if (how == "emptied and sealed again")
+            SourceAction.Sealed();
+
+        var refusal = (await RefusalAsync(confirm))!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch));
+        if (how == "not verified")
+            refusal.Detail.Should().Contain("do not agree on what they are about").And.NotContain("Move the Action back").And.NotContainEquivalentOf("delete");
+        else
+            refusal.Detail.Should().StartWith("This Action has no right any more.");
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "405ag must-fire: a held item beside the period's Task whose Action moved is not confirmed: the period has its Task, in both positions of the renewal switch; also when that Task is of another type")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AConfirmBesideAMovedActionsTask_IsPeriodTaskExists(bool switchedOn, bool anotherType)
+    {
+        var world = new RenewalWorld { SwitchedOn = switchedOn };
+        var task = await MakeAsync(world, RenewalWorld.OtherAction, held: false);
+        if (anotherType)
+        {
+            task[EngineEventRegardingLock.TypeCodeColumn] = "PAT.ANOTHER";
+            task.Sealed();
+        }
+
+        world.Events.Remove(task.Id);
+        var item = await MakeAsync(world, RenewalWorld.ActionId, held: true);
+        world.Events.Add(task.Id, task);
+        world.Events[RenewalWorld.OtherAction][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
+        var before = item.RowVersion;
+
+        var refusal = (await ConfirmAsync(world, item)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.Detail).Should().Be((StatusCodes.Status409Conflict, RenewalItemCodes.PeriodTaskExists, RenewalItemCodes.PeriodTaskExistsText));
+        item.RowVersion.Should().Be(before);
+    }
+
+    [Theory(DisplayName = "405ag must-fire: the right of a Task's or an item's Action cannot be read: try again, never moved and never without a right; nothing written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnreadableAction_IsTryAgain_NeverMoved(bool confirm)
+    {
+        _rig.PersonsAction(OtherRight);
+        var production = ClosureRight.Over(_rig.Dataverse.Object, NullLogger.Instance);
+        ClosureRightSource faulting = (row, action, right, app, ct) =>
+        {
+            _rig.FaultingReads.Add(action);
+            return production(row, action, right, app, ct);
+        };
+
+        var refusal = confirm
+            ? (await _rig.Service(faulting).ConfirmAsync(ClosureTestRig.HeldItem, new TaskConfirmRequest(ClosureTestRig.Right), _rig.Caller(), CancellationToken.None)).Refusal!
+            : (await CloseAsync(source: faulting)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable));
+        refusal.Detail.Should().Contain("Try again").And.NotContain("another right").And.NotContain("no right");
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "405ag: a group close leaves a sibling that is about another right open and counts it as today; when the group's Action is about another right, nothing of the group is closed")]
+    public async Task AGroupClose_LeavesAMovedSiblingOpen_AndCountsIt()
+    {
+        _rig.PersonsAction(OtherRight);
+        (await CloseAsync()).Refusal!.Detail.Should().StartWith("The Action this Task was made from is about another right now.");
+        NothingWritten();
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
+
+        _rig.PersonsAction(ClosureTestRig.Right);
+        Stamp(_rig.Rows[ClosureTestRig.SiblingB], OtherRight);
+        var result = await CloseAsync();
+
+        result.Refusal.Should().BeNull();
+        (result.Value!.SiblingsClosed, result.Value.SiblingsNotClosed, result.Value.SiblingsNotClosedCode).Should().Be((0, 1, ClosureCodes.SiblingRightMismatch));
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
+    }
+
+    [Theory(DisplayName = "405ag must-fire: a caller who may not read or change the Action gets the usual answer, the same whether the Action is about the row's right, about another one or about none")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACallerWhoMayNotReadTheAction_GetsTheNeutralText(bool confirm)
+    {
+        var answers = new List<ClosureRefusal>();
+        foreach (var right in new Guid?[] { ClosureTestRig.Right, OtherRight, null })
+        {
+            var action = _rig.PersonsAction(right);
+            if (right is null)
+                action.Attributes.Remove(EngineEventRegardingLock.RightColumn);
+            var caller = _rig.Caller() with { CanWrite = (id, _) => Task.FromResult(id != ClosureTestRig.SourceAction) };
+            answers.Add(confirm
+                ? (await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, new TaskConfirmRequest(ClosureTestRig.Right), caller, CancellationToken.None)).Refusal!
+                : (await CloseAsync(caller: caller)).Refusal!);
+        }
+
+        answers.Should().AllSatisfy(a => a.Should().BeEquivalentTo(answers[0]));
+        (answers[0].Status, answers[0].ErrorCode).Should().Be((StatusCodes.Status403Forbidden, ClosureCodes.SourceActionNotWritable));
+        answers[0].Detail.Should().NotContain("right");
+        NothingWritten();
+    }
+
+    /// <summary>The Action the rows are made from: <see cref="RenewalWorld.OtherAction"/>, which a person recorded, or one of IP's own.</summary>
+    private static Guid ActionOf(RenewalWorld world, bool ips)
+    {
+        if (!ips)
+            return RenewalWorld.OtherAction;
+        var action = new Entity(EngineEventColumns.Table, IpsAction) { RowVersion = "1" };
+        action.Attributes.AddRange(world.Events[RenewalWorld.OtherAction].Attributes);
+        action["createdby"] = new EntityReference("systemuser", RenewalWorld.App);
+        world.Events[IpsAction] = action;
+        return IpsAction;
+    }
+
+    /// <summary>The due Task of period 4 that a run of <paramref name="action"/> made, or its held item.</summary>
+    private static async Task<Entity> MakeAsync(RenewalWorld world, Guid action, bool held, bool closed = false)
+    {
+        var there = world.Events.Keys.ToHashSet();
+        (await RunAsync(world, held, action)).State.Should().Be(PlanExecutionState.Executed, "the test's premise");
+        var row = world.Events.Values.Single(r => !there.Contains(r.Id));
+        if (closed)
+            world.Write(row, EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Completed), RenewalWorld.Person);
+        return row;
+    }
+
+    private static Task<PlanExecutionResult> RunAsync(RenewalWorld world, bool held, Guid? action = null)
+    {
+        var plan = world.Make(action: action).Only("period:4/due");
+        if (held)
+            plan = plan with { Plan = plan.Plan with { Intents = plan.Plan.Intents.Select(i => (PlanIntent)((CreateTaskIntent)i with { Gate = ContentGate.Confirm })).ToList() } };
+        return world.RunAsync(plan, world.Store(plan, "405ag"));
+    }
+
+    private static readonly ClosureCaller WorldCaller = new(RenewalWorld.Person, new DateOnly(2026, 1, 1), (_, _) => Task.FromResult(true));
+
+    private static Task<ClosureResult> CloseAsync(RenewalWorld world, Entity task, Guid right) =>
+        world.Closures().CloseAsync(task.Id, new TaskCloseRequest("Completed", right, null), WorldCaller, bulk: false, "corr-405ag", CancellationToken.None);
+
+    private static Task<ConfirmResult> ConfirmAsync(RenewalWorld world, Entity item) =>
+        world.Closures().ConfirmAsync(item.Id, new TaskConfirmRequest(RenewalWorld.RightId, item.RowVersion), WorldCaller, CancellationToken.None);
 }

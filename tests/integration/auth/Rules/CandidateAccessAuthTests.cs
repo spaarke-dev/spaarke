@@ -93,6 +93,33 @@ public sealed class CandidateAccessAuthTests
     }
 
     [Fact]
+    public async Task TheAccessQuestion_NamesTheRightAlone_AndAFamilyThatCannotBeRead_IsNoAnswer()
+    {
+        var facts = new RecordingFacts();
+        var access = new FactResolverCandidateAccess(new ServiceCollection().AddSingleton<IFactResolver>(facts).BuildServiceProvider(), TimeProvider.System);
+
+        (await access.CanCallerReadAsync(Open, Cand.User(), CancellationToken.None)).Should().BeFalse("the test's premise: this resolver finds nothing");
+        facts.Requests.Should().ContainSingle().Which.Should().Match<FactRequest>(r => r.RightId == Open && r.FamilyId == null);
+
+        facts.Fault = new IpFamilyUnreadException();
+        var ask = () => access.CanCallerReadAsync(Open, Cand.User(), CancellationToken.None);
+        await ask.Should().ThrowAsync<IpFamilyUnreadException>("an unreadable family is neither \"may read\" nor \"may not\"");
+    }
+
+    private sealed class RecordingFacts : IFactResolver
+    {
+        public List<FactRequest> Requests { get; } = [];
+
+        public Exception? Fault { get; set; }
+
+        public Task<FactResolution> ResolveAsync(FactRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Fault is { } fault ? Task.FromException<FactResolution>(fault) : Task.FromResult(FactResolution.NotFound);
+        }
+    }
+
+    [Fact]
     public async Task Reassign_ToAUserWhoseAccessCannotBeProven_IsRefused_ForNow()
     {
         var visible = await Seed(Open);

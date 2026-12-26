@@ -284,6 +284,9 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>What a test changes about the request the executor gets.</summary>
         public Func<PlanExecutionRequest, PlanExecutionRequest> Request { get; set; } = r => r;
 
+        /// <summary>What a test leaves of the plan the executor gets, the other rule's intents included.</summary>
+        public Func<PlanIntent, bool> Keeps { get; set; } = _ => true;
+
         public RulesRunState State => _rig.StoredState(EvaluationRig.RunId(_payload));
 
         public int RunStatus => _rig.Rows.Runs.Single().GetAttributeValue<OptionSetValue>(RunRecorder.StatusColumn).Value;
@@ -291,9 +294,10 @@ public sealed partial class DoNotRenewExecutionTests
         public string? RunErrorCode => _rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ErrorCodeColumn);
 
         /// <param name="source">Reads the facts, of the evaluation and of the guard alike, in place of this path's own; <see cref="ChangeFacts"/> then changes nothing.</param>
+        /// <param name="family">The family the job's payload names.</param>
         public static async Task<JobPath> CreateAsync(
             DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false, bool switchedOn = true, (byte[] Bundle, byte[] Manifest)? release = null,
-            Sprk.Bff.Api.Services.Rules.Facts.IFactResolver? source = null)
+            Sprk.Bff.Api.Services.Rules.Facts.IFactResolver? source = null, Guid? family = null)
         {
             var rig = await EvaluationRig.CreateAsync(release: release);
             rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(Grant.Year, Grant.Month, Grant.Day));
@@ -315,7 +319,9 @@ public sealed partial class DoNotRenewExecutionTests
             }));
             if (!doNotRenew)
                 test._world.SetInstruction(Ask);
-            return path = new JobPath(rig, test._world, facts, realInputs, switchedOn, source);
+            path = new JobPath(rig, test._world, facts, realInputs, switchedOn, source);
+            path._payload = path._payload with { FamilyId = family };
+            return path;
 
             Dictionary<string, FactValue> Changed(int read)
             {
@@ -380,7 +386,8 @@ public sealed partial class DoNotRenewExecutionTests
                 Trace = trace,
                 Alternative = null,
             };
-            Executed = request.Plan with { Intents = [Notice("notice-before"), .. request.Plan.Intents, task, Notice("notice-after")] };
+            IReadOnlyList<PlanIntent> all = [Notice("notice-before"), .. request.Plan.Intents, task, Notice("notice-after")];
+            Executed = request.Plan with { Intents = all.Where(Keeps).ToList() };
             return _executor.ExecuteAsync(request with { Plan = Executed }, ct);
         }
     }

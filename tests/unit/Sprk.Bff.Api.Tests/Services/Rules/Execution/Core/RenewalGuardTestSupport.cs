@@ -57,7 +57,10 @@ internal sealed class RenewalInputsDouble : RenewalInputsReader
 
     public int Reads { get; private set; }
 
-    protected override async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, CancellationToken ct)
+    /// <summary>The run's Action is about the run's right: what the real reader makes of an Action is <see cref="RenewalWorld"/>'s and <see cref="MovedActionTests"/>' subject.</summary>
+    public override Task<RunActionNow> ReadRunActionAsync(PlanExecutionRequest request, CancellationToken ct) => Task.FromResult(new RunActionNow(null, request.RightId, null));
+
+    protected override async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, RunActionNow? action, CancellationToken ct)
     {
         Reads++;
         BeforeRead?.Invoke();

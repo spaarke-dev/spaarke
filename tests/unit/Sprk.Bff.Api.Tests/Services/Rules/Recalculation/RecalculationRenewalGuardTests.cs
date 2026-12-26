@@ -219,6 +219,25 @@ public class RecalculationRenewalGuardTests
         Dates(world, Member, After);
     }
 
+    [Theory(DisplayName = "405ag: the right's family cannot be read when an apply compares a renewal date: whichever way the renewal switch stands the date waits, the item and the retry carry the family's own code, and the run that reads it writes the date")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Apply_WhenTheFamilyCannotBeRead(bool switchedOn)
+    {
+        var (world, set) = await ComputedAsync(switchedOn);
+        world.BeforeFacts = () => throw new IpFamilyUnreadException();
+
+        var first = await ApplyAsync(world, set);
+
+        Left(first, world, "rules.facts.family_unreadable", RecalculationItemState.Unavailable);
+        first.RetryCode.Should().Be("rules.facts.family_unreadable");
+        Dates(world, Member, Before);
+
+        world.BeforeFacts = null;
+        (await ApplyAsync(world, set)).RetryCode.Should().BeNull();
+        Dates(world, Member, After);
+    }
+
     [Theory(DisplayName = "405n must-fire: the right's lease is another run's, or ends before the write: no renewal date is written in either position of the switch, and the run is tried again")]
     [InlineData(true, true)]
     [InlineData(true, false)]

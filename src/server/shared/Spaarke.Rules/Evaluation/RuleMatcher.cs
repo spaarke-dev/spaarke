@@ -67,9 +67,9 @@ internal static class RuleMatcher
         return decisions;
     }
 
-    /// <summary>True when the rule's trigger is the Action type code (FR-06: codes only).</summary>
+    /// <summary>True when the Action type code is the rule's trigger, or one of them (FR-06: codes only).</summary>
     internal static bool Triggers(RuleDocument rule, string actionTypeCode) =>
-        rule.Match.Trigger is ActionTypeTrigger trigger && string.Equals(trigger.Code, actionTypeCode, StringComparison.Ordinal);
+        rule.Match.Trigger is ActionTypeTrigger trigger && trigger.Answers(actionTypeCode);
 
     private static RuleDecision DecideKey(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions)
     {

@@ -28,11 +28,12 @@ namespace Spaarke.ArchTests;
 /// <item><c>IpRenewalRowReader.cs</c> (rules-engine task 405b): reads <c>sprk_outcome</c>, <c>sprk_paidon</c> and <c>sprk_decidedon</c> of one period's own row, never writes them.
 /// Task 405n: also <c>sprk_decision</c>, <c>sprk_decisionactor</c> and <c>sprk_pipeline</c>, to tell which outcome a row holds and who decided it (a
 /// standing abandonment, a person's, a lapse) when a renewal plan is compared with what it was made from and just before a Task of the period is created.
+/// Task 405ad: also <c>sprk_decidedbyid</c>, beside <c>sprk_decidedon</c>, to tell a period a person closed as paid by another channel from one created that way.
 /// Held to that (<see cref="ReadOnlyFiles"/>): a column may stand only in a <c>ColumnSet</c> or a <c>GetAttributeValue</c>. Who may call the reader, and who
 /// may take more than the state and the outcome from it, is pinned below from the compiled IL.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
-/// W5 column; the engine's reader naming a seventh column, or one of its six in anything but a read; a type outside its listed callers that reads the row, or takes
+/// W5 column; the engine's reader naming an eighth column, or one of its seven in anything but a read; a type outside its listed callers that reads the row, or takes
 /// one of its dates or its zone) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
 /// are in the renewal's <c>WriterOnlyColumns</c> and <c>MappingProtectedColumns</c> (uac-r2 U5).
 /// </remarks>
@@ -54,9 +55,10 @@ public sealed class IpRenewalW5ColumnGuardTests
         // Rules-engine task 405b (uac-r2 rulings of 2026-12-22, items 3 and 6): how one period ended and when it was paid or decided, from IP's own row of that right
         // and period, for the close of a renewal Task, for IP's completion raise and for a period the plan says is paid by another channel. A read; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
         // Task 405n: the decision, its actor and the pipeline too, read only, for the comparison before a renewal write and the last look before a Task.
+        // Task 405ad: who decided it, for the same comparison, which now reads the day of the decision too.
         ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs"] = new HashSet<string>(StringComparer.Ordinal)
         {
-            "sprk_outcome", "sprk_paidon", "sprk_decidedon", "sprk_decision", "sprk_decisionactor", "sprk_pipeline",
+            "sprk_outcome", "sprk_paidon", "sprk_decidedon", "sprk_decision", "sprk_decisionactor", "sprk_pipeline", "sprk_decidedbyid",
         },
         // Close a renewal period by hand, slice S4: asks the metadata whether each of the eight is field-secured and readable, and reads and writes no row
         // (TheAvailabilityCheck_TouchesNoRow).
@@ -203,6 +205,8 @@ public sealed class IpRenewalW5ColumnGuardTests
     [InlineData("row[IpRenewalDecisionRules.DecisionColumn] = abandon;", true, "sprk_decision")]
     [InlineData("row[IpRenewalDecisionRules.DecisionActorColumn] = standing;", true, "sprk_decisionactor")]
     [InlineData("row[IpRenewalDecisionRules.PipelineColumn] = lapsed;", true, "sprk_pipeline")]
+    [InlineData("row[IpRenewalDecisionRules.DecidedByColumn] = person;", true, "sprk_decidedbyid")]
+    [InlineData("var person = row.GetAttributeValue<EntityReference>(IpRenewalDecisionRules.DecidedByColumn)?.Id;", false)]
     [InlineData("var who = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionActorColumn)?.Value;", false)]
     [InlineData("var day = row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.PaidOnColumn);", false)]
     [InlineData("var moment = row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.DecidedOnColumn);", false)]

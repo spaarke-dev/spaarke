@@ -5,7 +5,8 @@
  * Pinned:
  *  - each call posts the contract's body to the contract's route (task 409);
  *  - every documented errorCode of the closure routes (read from the server's `ClosureCodes`, a source scan so a new server code fails here)
- *    and every filter reason code has its own plain sentence, and the server's `detail` is never shown;
+ *    and every filter reason code has its own plain sentence, and the server's `detail` is shown only for
+ *    `right_link_mismatch`, which the server words per case (task 405ag);
  *  - a failure arrives both ways: a thrown ApiError / AuthError and a returned non-2xx Response; a network fault is its own sentence;
  *  - a 200 that is not the contract's shape is never a success;
  *  - "Missed" is never user wording;
@@ -265,6 +266,64 @@ describe('docketClosingService failures', () => {
   });
 });
 
+describe('docketClosingService: a code the server words per case', () => {
+  beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  const MISMATCH = 'rules.closure.right_link_mismatch';
+  const GENERAL =
+    "This item and the Action it came from don't agree on what they are about, so nothing was changed. Ask an administrator to check them.";
+  const MOVED =
+    'The Action this Task was made from is about another right right now. Move the Action back, and record a new Action on the right it belongs to.';
+  const NO_RIGHT =
+    'This Action has no right any more. Its Tasks were left as they are. Check whether they are still needed.';
+
+  const service = (fetchFn: jest.Mock) => createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
+  const returned = (body: unknown) => jest.fn().mockResolvedValue(json(422, body));
+  const thrownWith = (body: Record<string, unknown>) =>
+    jest.fn().mockRejectedValue(thrown('ApiError', { status: 422, problemDetails: body }));
+  const close = (fetchFn: jest.Mock) => service(fetchFn).close({ taskId: TASK, outcome: 'Completed', rightId: RIGHT });
+  const confirm = (fetchFn: jest.Mock) => service(fetchFn).confirm({ itemId: TASK, rightId: RIGHT });
+
+  it.each([MOVED, NO_RIGHT])('a close and a confirmation show the sentence the server sent: %s', async detail => {
+    const body = { errorCode: MISMATCH, detail };
+    for (const answer of [
+      await close(returned(body)),
+      await close(thrownWith(body)),
+      await confirm(returned(body)),
+      await confirm(thrownWith(body)),
+    ]) {
+      expect(answer).toMatchObject({ ok: false, status: 422, errorCode: MISMATCH, message: detail });
+    }
+  });
+
+  it.each([
+    ['no detail', {}],
+    ['an empty detail', { detail: '' }],
+    ['a blank detail', { detail: '   ' }],
+    ['a detail that is not text', { detail: { text: 'x' } }],
+  ])('with %s the general sentence is shown', async (_what, extra) => {
+    const body = { errorCode: MISMATCH, ...extra };
+    for (const answer of [await close(returned(body)), await close(thrownWith(body))]) {
+      expect(answer).toMatchObject({ errorCode: MISMATCH, message: GENERAL });
+    }
+  });
+
+  it.each([
+    'rules.closure.stamp_mismatch',
+    'rules.closure.source_action_unproven',
+    'rules.renewal.period_task_unproven',
+  ])('%s shows its own sentence, never the server detail', async code => {
+    const answer = await close(returned({ errorCode: code, detail: MOVED }));
+    expect(answer).toMatchObject({ message: messageForFailure(422, code, null) });
+    expect(JSON.stringify(answer)).not.toContain(MOVED);
+  });
+
+  it('a bulk row carries no sentence, so it shows the general one', () => {
+    expect(messageForBulkItem({ taskId: TASK, result: 'failed', status: 422, errorCode: MISMATCH })).toBe(GENERAL);
+  });
+});
+
 describe('documented codes', () => {
   const closuresDir = path.resolve(__dirname, '../../../../../../../server/api/Sprk.Bff.Api/Services/Rules/Closures');
   const serverFile = path.join(closuresDir, 'ClosureModels.cs');
@@ -440,11 +499,16 @@ describe('documented codes', () => {
     );
   });
 
-  it.each([
-    [422, 'rules.closure.no_source_action'],
-    [409, 'rules.renewal.period_task_unproven'],
-  ])('%s %s says that an item still waiting to be confirmed can be deleted', (status, code) => {
-    expect(messageForFailure(status, code, null)).toMatch(/If it still waits to be confirmed, delete it[;,]/);
+  it('422 rules.closure.no_source_action says to record the Action again, and advises no delete', () => {
+    expect(messageForFailure(422, 'rules.closure.no_source_action', null)).toBe(
+      "This item doesn't name the Action it came from, so it can't be closed or confirmed here. If its date still matters, record the Action again."
+    );
+  });
+
+  it('a period with something unverified beside it says to ask an administrator', () => {
+    expect(messageForFailure(409, 'rules.renewal.period_task_unproven', null)).toBe(
+      'This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.'
+    );
   });
 
   it('a period that ended without a payment, and a missing date, each say what the person can do', () => {

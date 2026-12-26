@@ -44,6 +44,20 @@ public sealed class TimelineProjectionTests
                 .Where(i => i.Kind == ProjectedItemKind.RenewalPeriod).OrderBy(i => i.Date).Select(i => i.MemberKey).Take(2).ToList();
     }
 
+    [Fact(DisplayName = "405ad: the timeline does not show a period that is not payable: the fact stays in every later step, so the one after it follows")]
+    public void NotPayablePeriod_IsNotShown()
+    {
+        // Annuities on 20 February. Period 6 (2024) is paid and period 7 (2025) is open.
+        var facts = InForce("2020-02-18", 6, 6, 7);
+        Assert.Equal(["period:8", "period:9"], Periods(facts));
+        Assert.Equal(["period:9", "period:10"], Periods(With(facts, "asset.renewal.lastNotPayablePeriod", FactValue.OfInteger(8))));
+        Assert.Equal(["period:8", "period:9"], Periods(With(facts, "asset.renewal.lastNotPayablePeriod", FactValue.OfInteger(5))));
+
+        static List<string> Periods(FactSnapshot facts) =>
+            TimelineProjector.Project(Context(facts, [Annuity()], [RecordedGrant("2020-02-18")]), Settings("P2Y", 50)).Items
+                .Where(i => i.Kind == ProjectedItemKind.RenewalPeriod).OrderBy(i => i.Date).Select(i => i.MemberKey).Take(2).ToList();
+    }
+
     // ── AC-1: a filed US utility application ────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "AC-1: a filed US utility application projects its first office action window and later fee cycles up to the horizon")]

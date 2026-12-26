@@ -42,7 +42,7 @@ public sealed record RenewalPeriodInput(
 /// things a run has beside them that a later comparison needs. In the change set's report, never in a plan, its hash or a log.
 /// </summary>
 /// <param name="ActionId">The source Action the plan was made for.</param>
-/// <param name="FamilyId">The family the facts were read with (the Action's trusted run's); null when that run named none.</param>
+/// <param name="FamilyId">The right's family in the facts the plan was made from; null when they give none. A record: a later comparison reads the facts of the right alone.</param>
 /// <param name="ReleaseContentHash">The content hash of the release the plan was evaluated under: the one the fingerprints were made with.</param>
 /// <param name="Inputs">The plan's own inputs.</param>
 internal sealed record ActionRenewalInputs(Guid ActionId, Guid? FamilyId, string ReleaseContentHash, RenewalInputs Inputs)

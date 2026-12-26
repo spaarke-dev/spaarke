@@ -178,7 +178,8 @@ public record PushPreviewChange
     public string? From { get; init; }
 
     /// <summary>What the column would hold, as text; null when it would be cleared. Never a value the caller can't see: on a right that is a
-    /// <see cref="PushConfirmItem"/>.</summary>
+    /// <see cref="PushConfirmItem"/>; on every other table, when a later rule reads a field the person may not see, a fixed text follows the
+    /// value.</summary>
     public string? To { get; init; }
 
     /// <summary>

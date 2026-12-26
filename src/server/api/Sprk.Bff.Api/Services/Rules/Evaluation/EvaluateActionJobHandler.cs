@@ -29,7 +29,7 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// </summary>
 /// <param name="ActionEventId">The source Action's <c>sprk_event</c> row.</param>
 /// <param name="RightId">The right the Action is about.</param>
-/// <param name="FamilyId">The family the Action names, when it names one (a right outside it is not found, never widened).</param>
+/// <param name="FamilyId">The family the Action names, when it names one: a record of the run, which decides nothing. The right's family is the one in its facts.</param>
 /// <param name="PassKey">What distinguishes this evaluation of the Action from another of the same Action (a recalculation id, a docket-build id); 1 to 48 of letters, digits and <c>_ . : -</c>. Null: <see cref="EvaluateActionJobHandler.DefaultPassKey"/>.</param>
 /// <param name="AsOfDate">The run's as-of date, <c>yyyy-MM-dd</c> (a docket build evaluates as of its cutover). Null: the UTC date the first delivery ran.</param>
 public sealed record EvaluateActionPayload(Guid ActionEventId, Guid RightId, Guid? FamilyId = null, string? PassKey = null, string? AsOfDate = null);
@@ -184,6 +184,15 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
     /// <summary>The run error code when the docketing settings cannot be read or used (task 418; retried).</summary>
     internal const string SettingsUnavailableCode = "rules.settings.unavailable";
+
+    /// <summary>
+    /// Task 405ag: the right names a family that cannot be read now. Retried; the last delivery leaves the run Failed with it. The one code of it for every run:
+    /// an evaluation, the comparison before a renewal write and a recalculation. Never "no family", and never "facts unavailable".
+    /// </summary>
+    internal const string FamilyUnreadableCode = "rules.facts.family_unreadable";
+
+    /// <summary>What <see cref="FamilyUnreadableCode"/> says to a person.</summary>
+    internal const string FamilyUnreadableText = "The right's family could not be read. Run the check again.";
 
     /// <summary>
     /// The final code of a job whose pass key is reserved for another caller (issue #4402): <see cref="InteractiveRulesService.PassKey"/>
@@ -581,6 +590,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             state.Diagnostics = [RunDiagnostics.SyntheticFacts()];
         }
 
+        // Task 405ag: for the right alone. The payload's family is a record; the right's family is the one in its facts.
         FactResolution facts;
         try
         {
@@ -589,13 +599,16 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 RightId = rightId,
                 AsOf = evaluatedAt,
                 Caller = FactCaller.ForBackgroundRun(),
-                FamilyId = payload.FamilyId,
                 ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture),
             }, ct).ConfigureAwait(false);
         }
         catch (FactContractVersionException)
         {
             return await FailAsync(job, recorder, state, "rules.facts.contract_version", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+        catch (IpFamilyUnreadException)
+        {
+            return await FailAsync(job, recorder, state, FamilyUnreadableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
@@ -646,7 +659,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             {
                 RuleStoreLoadState.NoRelease => "rules.release.none",
                 RuleStoreLoadState.Pending => "rules.release.pending",
-                _ => "rules.release.unavailable",
+                _ => load.ErrorCode ?? "rules.release.unavailable",
             };
             return await FailAsync(job, recorder, state, code, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }

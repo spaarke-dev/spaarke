@@ -358,12 +358,13 @@ internal sealed class RenewalWorld : IEngineEventCreator
         return rows;
     }
 
-    /// <summary>The inputs as they are now, from the world: the real rows, and the fact these tests change.</summary>
+    /// <summary>The inputs as they are now, from the world: the run's Action by the real reader, the real rows, and the fact these tests change.</summary>
     private sealed class Inputs(RenewalWorld world) : RenewalInputsReader(
         world.Entities.Object, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(world.SwitchedOn), NullLogger<RenewalInputsReader>.Instance)
     {
-        protected override async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, Sprk.Bff.Api.Services.Rules.Facts.FactCaller caller, CancellationToken ct)
+        protected override async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, Sprk.Bff.Api.Services.Rules.Facts.FactCaller caller, RunActionNow? action, CancellationToken ct)
         {
+            _ = action ?? await ReadRunActionAsync(request, ct); // As the real reader: read here only when the caller has not just read it.
             world.Log.Add("facts");
             if (world.InputsFault is { } fault)
                 throw fault;

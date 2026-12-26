@@ -37,6 +37,7 @@ public sealed class ReinstatedRightPlanTests
 
     private static ActionRegarding Abandoned(string member) => new() { BlockId = "block", MemberKey = member, Outcome = ContentCompletionOutcome.Abandoned };
 
+    /// <summary>The plan of the right under the rule. A rule that answers several Actions gives the same one after each (task 405ad).</summary>
     private static OutcomePlan Run(
         Dictionary<string, FactValue> facts, Action<JsonObject>? cycle = null, string rule = Fee, ActionRegarding? regarding = null, LocalDate? asOf = null,
         CalendarSet? calendars = null)
@@ -44,9 +45,8 @@ public sealed class ReinstatedRightPlanTests
         var json = ContentRule(rule);
         cycle?.Invoke(json["cycle"]!.AsObject());
         var right = Right(facts, [json], asOf);
-        var trigger = ((ActionTypeTrigger)right.Rules[0].Document.Match.Trigger).Code;
         var start = facts["asset.dates.registration"].Date ?? (facts.TryGetValue("asset.dates.grant", out var grant) ? grant.Date : null) ?? Date(Grant);
-        return Evaluator.Evaluate(new EvaluationContext
+        var plans = ((ActionTypeTrigger)right.Rules[0].Document.Match.Trigger).Codes.Select(trigger => Evaluator.Evaluate(new EvaluationContext
         {
             Action = Action(trigger, start, "reinstated-right", regarding: regarding),
             Facts = right.Facts,
@@ -57,7 +57,9 @@ public sealed class ReinstatedRightPlanTests
             AsOf = right.AsOf,
             CalendarKnownAt = right.CalendarKnownAt,
             OpenBlocks = [],
-        });
+        })).ToList();
+        Assert.All(plans, plan => Assert.Equal(PlanJson.Canonical(plans[0]), PlanJson.Canonical(plan)));
+        return plans[0];
     }
 
     private static int PeriodOf(OutcomePlan plan)

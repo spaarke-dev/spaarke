@@ -219,6 +219,32 @@ public class RecalculationJobHandlerTests
         rig.Store.NothingStored.Should().BeTrue();
     }
 
+    [Fact(DisplayName = "405ag: a recalculation that meets a right whose family stays unreadable is retried, the last delivery fails with the family's own code, and nothing is stored; once the family is read it stores")]
+    public async Task AFamilyThatStaysUnreadable_FailsWithItsOwnCode_NothingStored()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        await rig.EvaluatedForAsync(W.Action, W.Right);
+        var readable = rig.Facts;
+        var reads = 0;
+        rig.Facts = () => new StubFactResolver(_ => { reads++; throw new IpFamilyUnreadException(); });
+
+        for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount; delivery++)
+        {
+            var job = RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr-405ag");
+            job.DeliveryCount = delivery;
+
+            var outcome = await rig.Handler(production: true).ProcessAsync(job, CancellationToken.None);
+
+            (outcome.Status, outcome.ErrorMessage, reads).Should().Be((JobStatus.Failed, "rules.facts.family_unreadable", delivery));
+            rig.Store.NothingStored.Should().BeTrue();
+        }
+
+        rig.Facts = readable;
+        (await rig.RunAsync(production: true)).Status.Should().Be(JobStatus.Completed);
+        rig.Store.NothingStored.Should().BeFalse();
+    }
+
     [Fact(DisplayName = "F1-3 (must-fire): a fact resolver that cannot be built here is Poisoned rules.facts.not_configured, with nothing stored")]
     public async Task AnUnbuildableFactResolver_IsPoisoned()
     {

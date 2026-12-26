@@ -70,7 +70,8 @@ internal static class FieldMappingPushFamilyValues
 
     private const string BindSuffix = "@odata.bind";
 
-    /// <summary>The column a payload key writes: a bind key without its suffix, lower case.</summary>
+    /// <summary>The column a payload key writes: a bind key without its suffix, lower case. Every lookup of a right names one table, so its bind key is
+    /// its column. A lookup that can name several has a key per table: then a right's payload is to be keyed by the rule's target column.</summary>
     internal static string ColumnOfKey(string key) =>
         (key.EndsWith(BindSuffix, StringComparison.Ordinal) ? key[..^BindSuffix.Length] : key).ToLowerInvariant();
 
@@ -306,7 +307,7 @@ internal static class FieldMappingPushFamilyValues
         /// <param name="updated">The push's counts and the number of its errors, before this right.</param>
         internal UnseenWrite(
             IReadOnlySet<string> keys, IReadOnlyDictionary<string, object?> payload, Gate gate, Dictionary<string, object?> alreadyTheSame,
-            List<FieldMappingResultDto> results, List<FieldMappingRuleDto> rules, int updated, int failed, int errors)
+            List<FieldMappingResultDto> results, List<(FieldMappingRuleDto Rule, string Key)> rules, int updated, int failed, int errors)
         {
             _keys = keys;
             Columns = [.. keys.Select(ColumnOfKey)];
@@ -327,7 +328,7 @@ internal static class FieldMappingPushFamilyValues
 
         internal List<FieldMappingResultDto> Results { get; }
 
-        internal List<FieldMappingRuleDto> Rules { get; }
+        internal List<(FieldMappingRuleDto Rule, string Key)> Rules { get; }
 
         internal int Updated { get; }
 
@@ -342,7 +343,7 @@ internal static class FieldMappingPushFamilyValues
         internal bool NamesARecord => _keys.Any(IsBind);
 
         internal IEnumerable<Guid> RuleIds =>
-            Rules.Where(r => Columns.Contains(ColumnOfKey(r.TargetField), StringComparer.Ordinal)).Select(r => r.Id);
+            Rules.Where(r => Columns.Contains(ColumnOfKey(r.Rule.TargetField), StringComparer.Ordinal)).Select(r => r.Rule.Id);
 
         /// <summary>The application marked the right's columns already.</summary>
         internal bool IsMarked { get; set; }

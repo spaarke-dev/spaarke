@@ -3,14 +3,15 @@
 # The unit-test gate: scripts/ci/classify-and-retry.ps1 (which methods to re-run),
 # scripts/ci/unit-test-verdict.ps1 (one shard: pass | fail) and
 # scripts/ci/aggregate-unit-test-verdicts.ps1 (all shards: pass | fail | no-verdict | cancelled).
-# A result of `fail` fails the required `CI / Router` check. Synthetic TRX files, no dotnet.
+# Every result but `pass` fails the required `CI / Router` check when tests were due (the last Describe runs
+# that step of ci-router.yml). Synthetic TRX files, no dotnet.
 #
 # Must-fire controls (the gate blocks): a method failing both passes; a pass-1 failure that did
 # not re-run; no test run; an aborted host; an unparsable TRX; a malformed known-failures list;
 # a `fail` shard beside a timed-out one; a verdict file missing with no shard cancelled.
 # Must-not-fire controls: a flaky failure that passes on retry, including a test with a display
-# name containing quotes; a neighbour that fails only in pass 2; a known failure; a timed-out
-# shard with every other shard passing.
+# name containing quotes; a neighbour that fails only in pass 2; a known failure; tests
+# that were not due.
 #
 # Pester 5+:  Invoke-Pester tests/scripts/Unit-Test-Verdict.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -168,6 +169,61 @@ Describe 'aggregate-unit-test-verdicts (all shards)' {
     It 'FAILS on an empty or unknown verdict value' {
         Get-Aggregate @{ a = 'pass'; b = ''; c = 'pass' } | Should -Be 'fail'
         Get-Aggregate @{ a = 'pass'; b = 'PASS '; c = 'passed' } | Should -Be 'fail'
+    }
+}
+
+Describe 'ci-router.yml: Unit-test verdict step' {
+    BeforeAll {
+        # The step's own script, read from the workflow, so the controls test what CI runs.
+        $lines = (Get-Content -Raw (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'ci-router.yml')) -replace "`r" -split "`n"
+        $at = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match '^      - name: Unit-test verdict' })
+        $run = [array]::FindIndex($lines, $at, [Predicate[string]] { param($l) $l -eq '        run: |' })
+        $script:Step = @(foreach ($l in $lines[($run + 1)..($lines.Count - 1)]) { if ($l -and $l -notmatch '^ {10}') { break }; $l -replace '^ {10}' }) -join "`n"
+        # On Windows the first `bash` on PATH can be WSL; Git's own is next to git.
+        $script:Bash = if ($IsWindows) { Join-Path (git --exec-path) '..' '..' '..' 'bin' 'bash.exe' } else { 'bash' }
+        function Get-RouterStep([string]$Verdict, [string]$Expected, [string]$Tier2, [string]$EventName = 'pull_request') {
+            $saved = $env:GITHUB_STEP_SUMMARY
+            $script:StepSummary = (Join-Path $TestDrive 'router-summary.md') -replace '\\', '/'
+            Set-Content -LiteralPath $StepSummary -Value '' -NoNewline
+            $env:UNIT_TESTS = $Verdict; $env:TESTS_EXPECTED = $Expected; $env:TIER2_RESULT = $Tier2; $env:EVENT_NAME = $EventName
+            $env:COMMIT_URL = 'https://example.test/commit/abc'; $env:GITHUB_STEP_SUMMARY = $StepSummary
+            try { $Step | & $Bash -e -s *>$null; $LASTEXITCODE }
+            finally {
+                Remove-Item Env:UNIT_TESTS, Env:TESTS_EXPECTED, Env:TIER2_RESULT, Env:EVENT_NAME, Env:COMMIT_URL -ErrorAction SilentlyContinue
+                $env:GITHUB_STEP_SUMMARY = $saved
+            }
+        }
+    }
+    It 'BLOCKS: <why>' -ForEach @(
+        @{ why = 'a failed test'; v = 'fail'; due = 'true'; t = 'success' }
+        @{ why = 'one shard cancelled or timed out'; v = 'no-verdict'; due = 'true'; t = 'success' }
+        @{ why = 'every shard cancelled or timed out'; v = 'cancelled'; due = 'true'; t = 'success' }
+        @{ why = 'tests due, Tier 2 cancelled, no result'; v = ''; due = 'true'; t = 'cancelled' }
+        @{ why = 'tests due, no result'; v = ''; due = 'true'; t = 'success' }
+        @{ why = 'an unknown verdict'; v = 'passed'; due = 'true'; t = 'success' }
+    ) { Get-RouterStep $v $due $t | Should -Be 1 }
+    It 'does not block: <why>' -ForEach @(
+        @{ why = 'every shard passed'; v = 'pass'; due = 'true'; t = 'success' }
+        @{ why = 'tests passed, another advisory job was cancelled'; v = 'pass'; due = 'true'; t = 'cancelled' }
+        @{ why = 'no tests due'; v = ''; due = 'false'; t = 'success' }
+        @{ why = 'no tests due, Tier 2 cancelled'; v = ''; due = 'false'; t = 'cancelled' }
+        @{ why = 'Tier 2 skipped (documentation only, or a draft)'; v = ''; due = 'true'; t = 'skipped' }
+    ) { Get-RouterStep $v $due $t | Should -Be 0 }
+    It 'says on a push that the tests were not run, and where the result is' {
+        Get-RouterStep '' 'false' 'success' 'push' | Should -Be 0
+        $text = Get-Content -Raw $StepSummary
+        $text | Should -Match 'NOT RUN for this commit'
+        $text | Should -Match '`master-full-unit-tests` on \[this commit\]\(https://example.test/commit/abc\)'
+    }
+    It 'does not say so when a push ran them (CI_MASTER_TESTS_EVERY_PUSH), and blocks when they did not pass' {
+        Get-RouterStep 'pass' 'true' 'success' 'push' | Should -Be 0
+        "$(Get-Content -Raw $StepSummary)" | Should -Not -Match 'NOT RUN'
+        Get-RouterStep 'fail' 'true' 'success' 'push' | Should -Be 1
+        Get-RouterStep '' 'true' 'success' 'push' | Should -Be 1
+    }
+    It 'does not say so on a pull request without unit tests' {
+        Get-RouterStep '' 'false' 'success' | Should -Be 0
+        "$(Get-Content -Raw $StepSummary)" | Should -Not -Match 'NOT RUN'
     }
 }
 

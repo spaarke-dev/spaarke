@@ -23,7 +23,8 @@ namespace Spaarke.Rules.Timeline;
 /// <para><b>Later periods.</b> The cycle's own period selection is the one place that knows which period comes next
 /// (<c>CyclePlanner</c>, over the series <c>CycleSeries</c> builds), so a later period is found by evaluating the start Action again
 /// with the renewal state a recorded period leaves: <c>lastRecordedPeriod</c> and <c>lastPaidPeriod</c> are the last period's last term,
-/// no period is open. Each term therefore counts from the base date (Q-109-1), the window opening is not rolled, and a series that was
+/// no period is open. What else the right's state says stays as it is, so a period that is not payable is not shown. Each term
+/// therefore counts from the base date (Q-109-1), the window opening is not rolled, and a series that was
 /// abandoned or has ended plans nothing, with no second period calculator. Only the cycle rules of the slot and the field derivations
 /// run for a later period.</para>
 /// <para><b>Bounds.</b> A step is taken only while the step count is below the limit; a cycle advances only while its last period's due

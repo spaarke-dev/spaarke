@@ -2,8 +2,9 @@
  * partialSaveOutcome — which of the pane's dirty fields a FAILED save actually persisted.
  *
  * unified-access-control-r2 decision round 51 item 2 (task 147, integration): `saveEvent` writes the event's FILING first,
- * through the BFF, then every other field as the caller's own update. When the filing lands and the other fields then
- * fail, the save answers `success: false` with `savedFields` = the filing's payload keys. The rollback must revert ONLY
+ * through the BFF (with a changed event type, rules-engine task 405ag), then every other field as the caller's own update.
+ * When the first write lands and the other fields then fail, the save answers `success: false` with `savedFields` = that
+ * write's payload keys. The rollback must revert ONLY
  * the fields that failed — never the persisted filing, which the server has already re-filed (owner re-derived, F3
  * applied). Before this, the pane handed EVERY dirty field to the rollback, so "Discard" restored the old filing in the
  * form while the record stayed filed under the new one.

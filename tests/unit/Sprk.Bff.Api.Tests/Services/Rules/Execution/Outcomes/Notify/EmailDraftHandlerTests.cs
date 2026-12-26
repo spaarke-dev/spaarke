@@ -417,6 +417,24 @@ public sealed class EmailDraftHandlerTests
         Columns(world.Creates.Single().Request)["sprk_RegardingEvent@odata.bind"].GetString().Should().Be($"/sprk_events({Action:D})");
     }
 
+    [Theory(DisplayName = "405ag: who gets a draft is judged on the record the source Action names now; the family the run names is asked about nowhere")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecureStateAndRecipients_FollowTheRecordTheActionNamesNow(bool allowed)
+    {
+        var world = new World
+        {
+            RunFamily = Guid.Parse("40700000-0000-4000-8000-0000000000f9"),
+            Access = allowed ? NotificationRecipientDecision.Allowed : NotificationRecipientDecision.Refused,
+        };
+
+        var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Draft, CancellationToken.None);
+
+        (result == OutcomeApplyResult.Done).Should().Be(allowed);
+        world.AccessAsked.Should().Equal((User, "sprk_matter", Matter));
+        world.Reads.Should().OnlyContain(table => table == "sprk_event" || table == "sprk_matter");
+    }
+
     // ── The create's answers ───────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "407b: a create that faults is retried (thrown); on the final delivery it is the coded drop")]
@@ -506,6 +524,10 @@ public sealed class EmailDraftHandlerTests
         public string Role { get; init; } = "assignedAttorney1";
         public string Column { get; init; } = "sprk_assignedattorney1";
         public bool CoreRecord { get; init; } = true;
+
+        /// <summary>The family the run names.</summary>
+        public Guid? RunFamily { get; init; }
+
         public bool ExternalIntended { get; init; }
         public bool External { get; set; }
         public NotificationRecipientDecision Access { get; set; } = NotificationRecipientDecision.Allowed;
@@ -604,7 +626,7 @@ public sealed class EmailDraftHandlerTests
                 Intents = [intent],
                 Diagnostics = [],
             };
-            var request = new PlanExecutionRequest(Run, action ?? Action, Guid.NewGuid(), null, "2027.Q1-full-draft", "settings-1", "corr-1", plan, FinalDelivery);
+            var request = new PlanExecutionRequest(Run, action ?? Action, Guid.NewGuid(), RunFamily, "2027.Q1-full-draft", "settings-1", "corr-1", plan, FinalDelivery);
             return new OutcomeContext(request, intent, ContentGate.Draft, new EngineRunRoute(EngineRunKind.Evaluation, Run));
         }
 

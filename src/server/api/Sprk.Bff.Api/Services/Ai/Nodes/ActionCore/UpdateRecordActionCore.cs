@@ -322,6 +322,9 @@ internal sealed class UpdateRecordActionCore
             updatePayload = familyFields.Payload;
         }
 
+        // Rules-engine task 405ag: a change of an Action that the lock below lets through; once written, the Action's engine rows are read once more.
+        var acceptedChange = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
+
         async Task Patch(CancellationToken ct)
         {
             // ebilling-r1 #2081: an invoice or line is written UPDATE-ONLY (If-Match: *, impersonation kept). The guard above
@@ -365,6 +368,8 @@ internal sealed class UpdateRecordActionCore
                 throw DataverseUpdateHandler.RecordNotFoundRefusal(
                     input.EntityLogicalName, input.ImpersonateSystemUserId, DataverseUpdateHandler.CarriesLookupBind(updatePayload.Keys));
             }
+
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, _logger);
         }
 
         // Task 146: a lookup that FILES a child table under a record (a document onto a matter, an event onto a
@@ -415,12 +420,18 @@ internal sealed class UpdateRecordActionCore
         // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create,
         // by any payload source (a confirmed proposal written as its person included), asked on the columns this PATCH sends, before
         // anything is written (app-only read; a fault, or no app-only reader, refuses). The scope is made only for an update it reads for.
+        // Task 405ag: and an Action deadlines were made from keeps them too. On a person's run a row they cannot read gets no such answer: Dataverse
+        // answers the write. This node writes on no row version, so it gives no way back.
         if (Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.Triggers(input.EntityLogicalName, updatePayload.Keys))
         {
             using var lockScope = _scopeFactory.CreateScope();
+            var lockEntities = lockScope.ServiceProvider.GetService<IGenericEntityService>();
             if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                    lockScope.ServiceProvider.GetService<IGenericEntityService>(), input.EntityLogicalName, input.RecordId,
-                    updatePayload.Keys, _logger, cancellationToken).ConfigureAwait(false) is { } lockRefusal)
+                    lockEntities, input.EntityLogicalName, input.RecordId, updatePayload,
+                    Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                        lockScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery>(),
+                        lockEntities, input.ImpersonateSystemUserId, input.EntityLogicalName, input.RecordId),
+                    _logger, cancellationToken, accepted: acceptedChange).ConfigureAwait(false) is { } lockRefusal)
             {
                 // uac-r2 pass 1 (F1-a): a row the lock's read did not find is answered as this node's update-only write answers one.
                 throw lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound

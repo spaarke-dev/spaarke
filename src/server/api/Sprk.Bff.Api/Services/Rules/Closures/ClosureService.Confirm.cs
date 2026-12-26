@@ -87,7 +87,7 @@ internal sealed partial class ClosureService
     private const string ConfirmNotVerifiedText = "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item.";
 
     internal const string NoSourceActionText =
-        "This item no longer names the Action it came from (deleted or removed), so it can't be confirmed. Delete it; if it is still needed, the next calculation makes a new one.";
+        "This item no longer names the Action it came from (deleted or removed), so it can't be confirmed. If its date still matters, record the Action again.";
 
     private const string RowChangedText = "The item changed while it was confirmed. Try again.";
 
@@ -151,11 +151,11 @@ internal sealed partial class ClosureService
         {
             case ClosureRightCheck.Matches:
                 break;
-            case ClosureRightCheck.LinkMismatch:
-                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its right and its source Action {ActionId}'s are not the same ({Code}); nothing written.",
-                    itemId, action, ActionEvaluationCodes.RightLinkMismatch);
-                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
-                    "The item and the Action it was raised by do not agree on what they are about, so the item cannot be confirmed here.");
+            case (ClosureRightCheck.LinkMismatch or ClosureRightCheck.ActionMoved or ClosureRightCheck.ActionMovedMoveBackOnly or ClosureRightCheck.ActionWithoutRight) and var apart:
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its right and its source Action {ActionId}'s are not the same ({Code}, {Check}); nothing written.",
+                    itemId, action, ActionEvaluationCodes.RightLinkMismatch, apart);
+                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch, RightApartText(apart, own)
+                    ?? "The item and the Action it was raised by do not agree on what they are about, so the item cannot be confirmed here.");
             case ClosureRightCheck.SourceActionUnproven:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its source Action {ActionId} names no source Action and is not verified ({Code}); nothing written.",
                     itemId, action, ClosureCodes.SourceActionUnproven);

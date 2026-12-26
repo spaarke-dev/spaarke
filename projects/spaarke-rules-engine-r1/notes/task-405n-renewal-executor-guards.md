@@ -826,7 +826,7 @@ With the renewal switch off the comparison refuses and delays nothing, as in sli
 | `rules.exec.held_item_updated` | Confirm the item |
 | `rules.exec.held_item_not_updated` | "This item may be out of date and was not updated. Check it. To replace it, delete it; the next calculation of the renewal period makes a new one if the period still needs it." (task 405ae) |
 | `rules.exec.held_item_text_full` | "This item is out of date and was not updated, because its description has no room for the new dates. Shorten the description; the item is updated the next time the renewal period is planned." |
-| `rules.exec.period_blocked_by_closed_item` | "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned. If you may not delete it, ask someone who may." |
+| `rules.exec.period_blocked_by_closed_item` | "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Check the period's dates; if it still needs a Task, create one yourself." |
 | `rules.exec.held_item_newer_version` | "This item was planned by a later version of its rule than the one in use, so it was not updated. To replace it, delete it, or have a rules administrator plan the renewal period again once that is available." |
 | `engine_write.held_plan_route`, `engine_write.description_full` | The write's own refusals, for the log |
 

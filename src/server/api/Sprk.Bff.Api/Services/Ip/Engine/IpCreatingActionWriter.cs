@@ -178,6 +178,18 @@ internal sealed class IpCreatingActionWriter
         WrittenByApplication(held, me)
         && held.GetAttributeValue<EntityReference>(RightColumn)?.Id == rightId;
 
+    /// <summary>
+    /// Task 405ag (uac-r2, 2026-12-25): whether <paramref name="held"/> is one of IP's own Actions, whatever right it names now or whether it
+    /// names one: its id is a version 8 id (<see cref="ActionIdOf"/>) and the application <paramref name="me"/> created it, not on a user's
+    /// behalf. The type code decides nothing here. The row must carry <see cref="CreatedByColumn"/> and <see cref="CreatedOnBehalfByColumn"/>.
+    /// </summary>
+    internal static bool IsIpAction(Entity held, Guid me) => held.Id.Version == 8 && WrittenByApplication(held, me);
+
+    /// <summary>Task 405ag: whether <paramref name="rightId"/> is the right the Action <paramref name="actionId"/> was made for.</summary>
+    internal static bool IsActionOfRight(Guid actionId, Guid rightId) =>
+        rightId != Guid.Empty
+        && (actionId == ActionIdOf(rightId, IpCreatingTrigger.Created) || actionId == ActionIdOf(rightId, IpCreatingTrigger.Confirmed));
+
     private static bool WrittenByApplication(Entity held, Guid me) =>
         me != Guid.Empty
         && held.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id == me

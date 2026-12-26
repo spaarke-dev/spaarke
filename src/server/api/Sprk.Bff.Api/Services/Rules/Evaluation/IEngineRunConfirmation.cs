@@ -18,13 +18,16 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// (<c>Spaarke.ArchTests.IpWizardRunBindingGuardTests</c>).</para>
 /// <para><b>One answer for every "no".</b> An unknown run, a decided intent, another intent of the run, another family's run and a fault are
 /// all <see cref="EngineRunConfirmationResult.NotKnown"/>, with no reason, so the answer is not an existence oracle.</para>
+/// <para><b>The family is the right's own, now</b> (task 405ag). The family the commit names is compared with the family the intent's right has when it is
+/// asked, read then, and the confirmer is judged from that same family. The family a run or its job stored is a record: it is never compared, never
+/// answered as <see cref="EngineRunConfirmationResult.Known.FamilyId"/> and never decides who confirms. A family that cannot be read is never a match.</para>
 /// </remarks>
 public interface IEngineRunConfirmation
 {
     /// <summary>
     /// <see cref="EngineRunConfirmationResult.Known"/> when <paramref name="runId"/> is a recorded engine run whose open Confirm-gated
-    /// intent <paramref name="intentId"/> regards a right or family of <paramref name="familyId"/> AND <paramref name="callerSystemUserId"/>
-    /// is that intent's confirmer (the user who confirms it on the intent row); otherwise <see cref="EngineRunConfirmationResult.NotKnown"/>.
+    /// intent <paramref name="intentId"/> regards a right or family of <paramref name="familyId"/>, a right by the family it has now, AND
+    /// <paramref name="callerSystemUserId"/> is that intent's confirmer (the user who confirms it on the intent row); otherwise <see cref="EngineRunConfirmationResult.NotKnown"/>.
     /// </summary>
     /// <param name="runId">The engine run.</param>
     /// <param name="familyId">The family the commit is about.</param>
@@ -50,7 +53,7 @@ public abstract record EngineRunConfirmationResult
     /// <param name="RunId">The engine run.</param>
     /// <param name="ActionEventId">The Action event the run evaluated.</param>
     /// <param name="RightId">The right the intent regards.</param>
-    /// <param name="FamilyId">The right's family.</param>
+    /// <param name="FamilyId">The right's family now, never the one a run stored.</param>
     /// <param name="IntentId">The open intent.</param>
     /// <param name="WizardAction">The family wizard action code the intent proposes (e.g. <c>pct-national-phase</c>), derived by the engine
     /// from the intent itself, never from the request; the commit composes the run under it (uac-r2 b2a pass 2, F4).</param>

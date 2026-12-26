@@ -71,9 +71,13 @@ export const LapsedChoice: React.FC<{
 // The server's answer to the last request
 // ---------------------------------------------------------------------------
 
-/** The right is not closed as lapsed any more: what the dialog shows of it is old. */
+/** What the dialog shows is old: the right is not closed as lapsed any more, or it cannot be reinstated here now. */
 function needsReload(code: string | undefined): boolean {
-  return code === IP_REINSTATEMENT_CODES.alreadyReinstated || code === IP_REINSTATEMENT_CODES.notLapsed;
+  return (
+    code === IP_REINSTATEMENT_CODES.alreadyReinstated ||
+    code === IP_REINSTATEMENT_CODES.notLapsed ||
+    code === IP_REINSTATEMENT_CODES.notAvailable
+  );
 }
 
 export interface IReinstatementProblemProps {

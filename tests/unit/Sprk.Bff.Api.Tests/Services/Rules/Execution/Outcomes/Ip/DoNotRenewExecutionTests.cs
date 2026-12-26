@@ -210,6 +210,68 @@ public sealed partial class DoNotRenewExecutionTests
         task.Attributes.Should().BeEquivalentTo(before);
     }
 
+    [Theory(DisplayName = "405ag must-fire: the open side's Tasks were made by the same Action for another right, and the Action is about the run's right now: IP confirms, the do-not-pay record is made for the run's right, and the other right's Tasks are as they were")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOpenSideOfAnotherRight_DoesNotKeepTheOpenSide(bool withGrace)
+    {
+        var plan = Plan(await ContentAsync());
+        plan = withGrace ? WithGrace(plan) : plan;
+        var tasks = await OpenSideOfAnotherRightAsync(plan);
+        Members().Should().BeEquivalentTo(withGrace ? new[] { DueMember, GraceMember } : [DueMember], "the test's premise");
+        var before = tasks.Select(t => t.Attributes.ToList()).ToList();
+        var (asked, log) = (Confirming(), new ChoiceLog());
+
+        var result = await ExecuteAsync(plan, LaterRun, asked, log);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        asked.Calls.Should().Be(1);
+        log.Entries.Where(e => e.Event == RulesExecutionEvents.RenewalPeriodAlternative.Id).Should().ContainSingle().Which.Code.Should().Be(ExecutorCodes.PeriodAbandoned);
+        result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Applied) && i.Code == null && i.EventId == _world.Record().Id);
+        result.Intents.Skip(2).Should().HaveCount(tasks.Count).And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodAbandoned && i.EventId == null);
+        result.Reviews.Should().BeNull("the open side is not chosen, so the key of the other right's Task is not asked for");
+        var record = _world.Record();
+        record.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id.Should().Be(Right);
+        EngineTaskRow.IsDoNotPayRecord(record.Verified(App), Action).Should().BeTrue();
+        Members().Should().BeEquivalentTo(tasks.Select(MemberOf).Append(RecordMember));
+        tasks.Select(t => t.Attributes.ToList()).Should().BeEquivalentTo(before);
+    }
+
+    [Fact(DisplayName = "405ag must-not-fire: one Task of the open side is the run's right's own and one is another right's: the open side stays, the other right's Task is shown, and no record is made")]
+    public async Task AnOpenSideWithATaskOfTheRunsRight_Stays()
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        var others = await OpenSideOfAnotherRightAsync(plan, DueMember);
+        var log = new ChoiceLog();
+
+        var result = await ExecuteAsync(plan, LaterRun, Confirming(), log);
+
+        log.Entries.Where(e => e.Event == RulesExecutionEvents.RenewalPeriodAlternative.Id).Should().ContainSingle().Which.Code.Should().Be(ExecutorCodes.PeriodOpenSideKept);
+        result.Intents!.Skip(1).Select(i => (i.State, i.Code, i.EventId)).Should().Equal(
+            (nameof(IntentState.NotChosen), ExecutorCodes.PeriodOpenSideKept, null),
+            (nameof(IntentState.NotChosen), ExecutorCodes.ClaimOfAnotherRight, others.Single().Id),
+            (nameof(IntentState.AlreadyApplied), null, _world.Row(GraceMember).Id));
+        result.Reviews!.Select(r => (r.Code, r.MemberKey, r.RowIds!.Single())).Should().Equal((ExecutorCodes.ClaimOfAnotherRight, DueMember, others.Single().Id));
+        Members().Should().BeEquivalentTo([DueMember, GraceMember]);
+    }
+
+    /// <summary>
+    /// The open side's Tasks as a run of the same Action left them, with the period not raised; then all of them, or <paramref name="only"/> one, sealed to another right:
+    /// the Action was about that right when they were made.
+    /// </summary>
+    private async Task<List<Entity>> OpenSideOfAnotherRightAsync(OutcomePlan plan, string? only = null)
+    {
+        await ExecuteAsync(plan, Run, switchedOn: false);
+        var tasks = _world.Rows.Values.Where(t => only is null || MemberOf(t) == only).ToList();
+        foreach (var task in tasks)
+        {
+            task[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+            task.Sealed();
+        }
+
+        return tasks;
+    }
+
     public static TheoryData<string, string, string, string, bool> Table()
     {
         const string both = DueMember + "," + GraceMember, all = RecordMember + "," + both;
@@ -427,7 +489,7 @@ public sealed partial class DoNotRenewExecutionTests
         Members().Should().Equal(changed ? DueMember : RecordMember);
     }
 
-    [Theory(DisplayName = "405c must-fire (uac-r2 2026-12-22): IP is asked again under another run's claim only when the claim is about this run's right; a claim about another right, or about none, is no confirmation")]
+    [Theory(DisplayName = "405c must-fire (uac-r2 2026-12-22): IP is asked again under another run's claim only when the claim is about this run's right; a claim about another right, or about none, is no confirmation, and one about another right is not this run's (task 405ag)")]
     [InlineData("same")]
     [InlineData("other")]
     [InlineData("none")]
@@ -447,7 +509,9 @@ public sealed partial class DoNotRenewExecutionTests
         var result = await ExecuteAsync(plan, LaterRun, asked);
 
         asked.Calls.Should().Be(claimed == "same" ? 1 : 0);
-        result.Intents![0].State.Should().Be(nameof(IntentState.AlreadyApplied));
+        (result.Intents![0].State, result.Intents[0].Code).Should().Be(claimed == "other"
+            ? (nameof(IntentState.NotChosen), ExecutorCodes.ClaimOfAnotherRight)
+            : (nameof(IntentState.AlreadyApplied), null));
         Members().Should().Equal(claimed == "same" ? RecordMember : DueMember);
     }
 
@@ -866,6 +930,9 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>The member key whose create faults (a crash before that Task).</summary>
         public string? FaultCreateOf { get; set; }
 
+        /// <summary>What happens while the row of this member key is created, once.</summary>
+        public (string Member, Action Happens)? WhileCreating { get; set; }
+
         /// <summary>The intent key whose claim lookup faults.</summary>
         public string? FaultFindOf { get; set; }
 
@@ -910,6 +977,12 @@ public sealed partial class DoNotRenewExecutionTests
             var body = EngineEventCreator.BodyOf(route, create, App);
             if (FaultCreateOf is { } fault && body.TryGetValue(EngineEventColumns.MemberKey, out var member) && Equals(member, fault))
                 throw new TimeoutException("dataverse");
+            if (WhileCreating is { } during && body.TryGetValue(EngineEventColumns.MemberKey, out var created) && Equals(created, during.Member))
+            {
+                WhileCreating = null;
+                during.Happens();
+            }
+
             if (Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == create.IntentKey) is { } holder)
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, holder.Id));
 

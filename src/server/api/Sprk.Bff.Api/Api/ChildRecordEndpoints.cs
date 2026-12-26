@@ -186,16 +186,28 @@ public static class ChildRecordEndpoints
         column.StartsWith(FilingColumnPrefix, StringComparison.OrdinalIgnoreCase) && column.Length > FilingColumnPrefix.Length;
 
     /// <summary>
+    /// rules-engine task 405ag: the two type columns an EVENT's filing route takes beside the filing columns or alone, so that a changed type is saved
+    /// with what the event is filed under. Navigation properties carry the schema-name casing, so the comparison ignores case.
+    /// </summary>
+    private static readonly IReadOnlySet<string> EventTypeColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.TypeCodeColumn,
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.TypeLookupColumn,
+    };
+
+    /// <summary>
     /// The request-shape rule of a filing route (no I/O — it runs before the authorization filter, so a 400 never becomes a
     /// 403 and discloses nothing about a record): a JSON object naming at least one property, every one a filing column or
-    /// its <c>@odata.bind</c>. <c>null</c> when the body may proceed.
+    /// its <c>@odata.bind</c>, or (task 405ag) one of an event's two type columns. <c>null</c> when the body may proceed.
     /// </summary>
     internal static IResult? FilingShapeProblem(JsonElement body, string entity)
     {
+        var isEvent = string.Equals(entity, "sprk_event", StringComparison.Ordinal);
         if (body.ValueKind != JsonValueKind.Object || !body.EnumerateObject().Any())
         {
-            return Problem(StatusCodes.Status400BadRequest, NotFilingCode,
-                $"Name what the {Noun(entity)} is filed under (its regarding lookups and regarding fields). Nothing was saved.");
+            return Problem(StatusCodes.Status400BadRequest, NotFilingCode, isEvent
+                ? "Name what the event is filed under (its regarding lookups and regarding fields), or its type. Nothing was saved."
+                : $"Name what the {Noun(entity)} is filed under (its regarding lookups and regarding fields). Nothing was saved.");
         }
 
         foreach (var property in body.EnumerateObject())
@@ -203,11 +215,13 @@ public static class ChildRecordEndpoints
             var name = property.Name.EndsWith(BindSuffix, StringComparison.Ordinal)
                 ? property.Name[..^BindSuffix.Length]
                 : property.Name;
-            if (!IsFilingColumn(name))
+            if (!IsFilingColumn(name) && !(isEvent && EventTypeColumns.Contains(name)))
             {
-                return Problem(StatusCodes.Status400BadRequest, NotFilingCode,
-                    $"Only what the {Noun(entity)} is filed under can be changed here: '{property.Name}' is not one of its " +
-                    "regarding lookups or regarding fields. Nothing was saved.");
+                return Problem(StatusCodes.Status400BadRequest, NotFilingCode, isEvent
+                    ? $"Only what the event is filed under and its type can be changed here: '{property.Name}' is not one of its " +
+                      "regarding lookups, regarding fields or type fields. Nothing was saved."
+                    : $"Only what the {Noun(entity)} is filed under can be changed here: '{property.Name}' is not one of its " +
+                      "regarding lookups or regarding fields. Nothing was saved.");
             }
         }
 
@@ -1192,6 +1206,7 @@ public static class ChildRecordEndpoints
                 // unfinished result are answered below exactly as a re-file's are.
                 // Task 035, uac-r2 review F1: this PATCH is the caller's item plus the server's marks, added here after the core's refusals.
                 var item = OwnedChildWrite.WithServerMarks(entity, mapped.Item!, serverMarks);
+                var acceptedChange = outcome.ActionChange;
                 outcome = await OwnedChildWrite.PlainUpdateAsync(
                         user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
                         entity, id, item,
@@ -1199,6 +1214,11 @@ public static class ChildRecordEndpoints
                             user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
                         ct, ownerLookups, parallelFamilyProbes, deferredWalks)
                     .ConfigureAwait(false);
+
+                // Rules-engine task 405ag: written (PlainUpdateAsync answers NotARefile for that alone), so the engine rows of an Action this update
+                // changed are read once more.
+                if (outcome.NotARefile)
+                    Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, logger);
             }
         }
         catch (RecordOwnerUnsettledException)

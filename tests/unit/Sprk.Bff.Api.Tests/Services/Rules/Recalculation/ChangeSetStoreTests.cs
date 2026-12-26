@@ -208,7 +208,7 @@ public class ChangeSetStoreTests
 
         foreach (var text in rig.BlobTexts().Concat(rig.Files.Dataverse.Rows.Values.SelectMany(r => r.Attributes.Values).Select(v => v?.ToString() ?? "")))
         {
-            text.Should().NotContain("4093").And.NotContain("7919").And.NotContainEquivalentOf("secure").And.NotContainEquivalentOf("waiting");
+            text.Should().NotMatchRegex("(?<![0-9a-fA-F-])4093(?![0-9a-fA-F])").And.NotMatchRegex("(?<![0-9a-fA-F-])7919(?![0-9a-fA-F])").And.NotContainEquivalentOf("secure").And.NotContainEquivalentOf("waiting");
         }
 
         // And the bytes are exactly those of the same change set with no secure partition: nothing of it reached the report.

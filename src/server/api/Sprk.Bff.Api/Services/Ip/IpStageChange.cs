@@ -169,7 +169,8 @@ internal static partial class IpStageChange
     /// Moves right <paramref name="id"/> to the stage the body names: shape, the caller's read, the caller's Write and Append, the checks on the
     /// right as it will be, the caller's AppendTo on every row the write binds, then one version-conditional application write. The HTTP result
     /// (204, or ProblemDetails with an <c>ip_</c> code). <paramref name="access"/> or <paramref name="closeRecords"/> not wired fails closed.
-    /// <paramref name="resolveGateway"/> takes the signal of a reopen (<see cref="Engine.IpReopenRaise"/>); not wired is logged as an Error.
+    /// <paramref name="resolveGateway"/> takes the signal of a reopen (<see cref="Engine.IpReopenRaise"/>); not wired is logged as an Error. It also says whether a
+    /// lapsed right can be reinstated, for the words of that refusal.
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access, ILogger logger,
@@ -208,7 +209,7 @@ internal static partial class IpStageChange
 
         // ── Task 064: a right closed as lapsed goes back to an active stage through the reinstatement only, which records the decision ──────
         var (correctsLapsed, reinstatementRequired) = await ReinstatementRequiredAsync(
-            id, stored!, derived, status.ClosedReason, user, entities, logger, traceId, now, ct).ConfigureAwait(false);
+            id, stored!, derived, status.ClosedReason, user, entities, resolveGateway, logger, traceId, now, ct).ConfigureAwait(false);
         if (reinstatementRequired is not null)
             return reinstatementRequired;
 

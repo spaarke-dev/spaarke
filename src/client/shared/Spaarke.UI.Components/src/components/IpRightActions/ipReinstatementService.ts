@@ -13,6 +13,9 @@
  * The server recognises the same request sent again and answers success when the first one did land. So a request whose answer was
  * lost is sent again unchanged ({@link IpReinstateAnswer} `unknown`).
  *
+ * A server can know the routes and answer that reinstating is not available yet (`ip_reinstatement.not_available`). The dialog asks before
+ * it offers a reinstatement ({@link canReinstate}).
+ *
  * Pure rules and calls only; the state is in `useIpReinstatement.ts`. Nothing here logs or writes through `Xrm.WebApi`.
  *
  * @see src/server/api/Sprk.Bff.Api/Services/Ip/IpStageChange.Reinstatement.cs
@@ -47,6 +50,7 @@ export const IP_WILL_LAPSE_STAGE_CODE = 'WILL_LAPSE';
 /** The server's stable codes this dialog acts on (`IpRefusalCodes.cs`). */
 export const IP_REINSTATEMENT_CODES = {
   required: 'ip_stage.reinstatement_required',
+  notAvailable: 'ip_reinstatement.not_available',
   notLapsed: 'ip_reinstatement.not_lapsed',
   periodChanged: 'ip_reinstatement.period_changed',
   alreadyReinstated: 'ip_reinstatement.already_reinstated',
@@ -57,6 +61,16 @@ export const IP_REINSTATEMENT_CODES = {
 
 /** The one text for a server that does not have the two routes yet. */
 export const REINSTATEMENT_NOT_AVAILABLE = "Reinstating isn't available on this server yet. Ask an administrator.";
+
+/** The one text for a server that says reinstating is not available yet. */
+export const REINSTATEMENT_NOT_YET = 'Reinstating a right is not available yet.';
+
+/** The problem as it is shown: the "not available yet" answer in one plain sentence, anything else as sent. */
+function plainProblem(problem: IIpActionProblem): IIpActionProblem {
+  return problem.code === IP_REINSTATEMENT_CODES.notAvailable
+    ? { status: problem.status, title: REINSTATEMENT_NOT_YET, code: problem.code }
+    : problem;
+}
 
 // ---------------------------------------------------------------------------
 // Which right, which stages
@@ -179,7 +193,7 @@ export async function previewReinstatement(
     if ((problem.status === 404 || problem.status === 405) && problem.code === undefined) {
       throw new IpRightActionError({ status: problem.status, title: REINSTATEMENT_NOT_AVAILABLE });
     }
-    throw err;
+    throw problem.code === IP_REINSTATEMENT_CODES.notAvailable ? new IpRightActionError(plainProblem(problem)) : err;
   }
   const preview = parsePreview(reinstatedOn, await response.json().catch(() => null));
   if (!preview) {
@@ -190,6 +204,26 @@ export async function previewReinstatement(
     });
   }
   return preview;
+}
+
+/**
+ * Whether a reinstatement of this right may be offered: the answer of the preview for `today`. A preview is a yes, and so is a refusal by
+ * the reinstatement's own rules, which the server gives only when reinstating is available. Everything else is a no: "not available yet",
+ * an older server, no permission, no answer, or one that cannot be read. Never rejects.
+ */
+export async function canReinstate(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  rightId: string,
+  today: string
+): Promise<boolean> {
+  try {
+    await previewReinstatement(authenticatedFetch, bffBaseUrl, rightId, today);
+    return true;
+  } catch (err) {
+    const { code } = problemOfThrown(err);
+    return code !== IP_REINSTATEMENT_CODES.notAvailable && code?.startsWith('ip_reinstatement.') === true;
+  }
 }
 
 /** What the person reads about the lapse, one sentence each. */
@@ -289,6 +323,6 @@ export async function reinstateRight(
     return { outcome: 'done' };
   } catch (err) {
     const problem = problemOfThrown(err);
-    return { outcome: isLostAnswer(err, problem) ? 'unknown' : 'refused', problem };
+    return { outcome: isLostAnswer(err, problem) ? 'unknown' : 'refused', problem: plainProblem(problem) };
   }
 }

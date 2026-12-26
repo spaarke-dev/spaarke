@@ -17,7 +17,9 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 
@@ -457,6 +459,15 @@ public class CompletionRegardingEvaluationTests
         CompletionRegarding.IsCompletionCode(catalog, TaskMissedAction.TypeCode).Should().BeFalse();
         CompletionRegarding.IsCompletionCode(catalog, "SYS.COMPLETION").Should().BeFalse();
         CompletionRegarding.IsCompletionCode(catalog, null).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "405ad: the notPayableAction of a Task type is a completion Action code too, and only where the catalog has it")]
+    public void ANotPayableCode_IsACompletionCode()
+    {
+        CompletionRegarding.IsCompletionCode(RenewalReleaseTestData.CatalogWithNotPayable(), RenewalReleaseTestData.NotPayableAction).Should().BeTrue();
+        CompletionRegarding.IsCompletionCode(RenewalReleaseTestData.CatalogWithNotPayable(), RenewalReleaseTestData.PaidAction).Should().BeTrue();
+        CompletionRegarding.IsCompletionCode(RenewalReleaseTestData.CatalogWithNotPayable(), TaskMissedAction.TypeCode).Should().BeFalse();
+        CompletionRegarding.IsCompletionCode(MissWorld.Release.Value.Catalog, RenewalReleaseTestData.NotPayableAction).Should().BeFalse();
     }
 
     [Fact(DisplayName = "H-4: every code fits sprk_errorcode (50) and is distinct; the Task-side codes are the final codes about the Task, never the Action's or the fault's")]

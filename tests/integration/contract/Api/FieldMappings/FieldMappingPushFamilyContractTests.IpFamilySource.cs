@@ -508,7 +508,12 @@ public partial class FieldMappingPushFamilyContractTests
                         .ThrowsAsync(new HttpRequestException("x"));
                 }
             },
-            (world, holds) => world.Writes.Should().HaveCount(holds && written ? 3 : 0),
+            (world, holds) =>
+            {
+                world.Writes.Should().HaveCount(holds && written ? 3 : 0);
+                if (written)
+                    world.Logged.Should().NotContain(l => l.Contains("could not copy"), "the preview plans the lookup as the apply does");
+            },
             column,
             rules: lookup ? RuleOf(Applicant, Applicant, type: 1) : RuleOf(Column, Column, targetType: 3));
 

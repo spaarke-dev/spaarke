@@ -17,8 +17,17 @@ internal enum ClosureRightCheck
     /// <summary>The row has no right of its own that can be trusted: 503 with its own code, because the same request again gets the same answer.</summary>
     NoTrustedRight,
 
-    /// <summary>The row's right and its source Action's are not the same one, or the Action has none: 422, whatever right the request names.</summary>
+    /// <summary>The source Action cannot be verified as being about the row's right, and nobody can say that it moved: 422, whatever right the request names.</summary>
     LinkMismatch,
+
+    /// <summary>Task 405ag: the source Action is about another right now, and it is not one of IP's own: 422, whatever right the request names.</summary>
+    ActionMoved,
+
+    /// <summary>Task 405ag: the source Action is about another right now, and it is one of IP's own, or that cannot be told: the same 422, with its own words.</summary>
+    ActionMovedMoveBackOnly,
+
+    /// <summary>Task 405ag: the source Action has no right any more: 422, whatever right the request names.</summary>
+    ActionWithoutRight,
 
     /// <summary>The source Action is not verified, names no source Action itself and does not say which one it had: 422, whatever right the request names.</summary>
     SourceActionUnproven,
@@ -46,6 +55,8 @@ internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid so
 /// <para><b>Not the interactive commit's seam.</b> <c>ActionRightSource</c> takes only an Action and a right, and an Action's
 /// <c>sprk_regardingipright</c> can be written by a person. A closable row always carries the engine's own stamp, so this one takes the row. The
 /// Action's link never decides alone: it can only disagree. Reads app-only, after the caller's own checks; writes nothing and evaluates no facts.</para>
+/// <para><b>What the Action says now</b> (task 405ag; uac-r2, 2026-12-25). Whether it moved or has no right any more is <see cref="SourceActionNow"/>'s to say, as in a run,
+/// so the close, the confirmation and a run's review entry give one answer. An Action that cannot be read is a fault, and never one of the two.</para>
 /// <para><b>A source Action whose own source Action was deleted</b> (task 405h; uac-r2, 2026-12-23). A completion Action, of any rule, or an Action that
 /// records that a Task's date has passed (task 405af), is then refused by <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>, and only then is
 /// <see cref="SourceDeletedAction.AskToCompareRightsAsync"/> asked, on each request (<see cref="SourceDeletedProblemAsync"/>). Its right is compared with the row's
@@ -84,6 +95,12 @@ internal static class ClosureRight
             return ClosureRightCheck.Unavailable; // deleted since the origin check found it; the same request again gets that check's own answer
 
         var actionRight = await EvaluateActionJobHandler.ActionRightOfAsync(dataverse, action, ct).ConfigureAwait(false);
+        var says = SourceActionNow.Of(action, actionRight, own);
+        if (says == SourceActionRight.AnotherRight)
+            return SourceActionNow.IsIpAction(action, app) is false ? ClosureRightCheck.ActionMoved : ClosureRightCheck.ActionMovedMoveBackOnly;
+        if (says == SourceActionRight.NoRight)
+            return ClosureRightCheck.ActionWithoutRight;
+
         if (actionRight.Code == ExecutorCodes.SealRefused)
         {
             if (await SourceDeletedProblemAsync(dataverse, action, own, ct).ConfigureAwait(false) is { } problem)
@@ -92,7 +109,7 @@ internal static class ClosureRight
                 return problem;
             }
         }
-        else if (actionRight.RightId != own)
+        else if (says != SourceActionRight.RowsRight)
         {
             return ClosureRightCheck.LinkMismatch;
         }

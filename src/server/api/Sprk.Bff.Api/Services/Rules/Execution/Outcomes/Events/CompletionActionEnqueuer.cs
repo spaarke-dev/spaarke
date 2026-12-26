@@ -502,12 +502,15 @@ internal static class CompletionRegarding
     private static readonly string[] TaskColumns = EngineRowSeal.With(
         EventStateColumns.StatusCode, EngineEventColumns.CompletionOutcome, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance);
 
-    /// <summary>Whether <paramref name="typeCode"/> is a completion Action code of <paramref name="catalog"/> (some Task type's outcome records it).</summary>
+    /// <summary>
+    /// Whether <paramref name="typeCode"/> is a completion Action code of <paramref name="catalog"/>: some Task type records it, by an outcome or as
+    /// its notPayableAction (task 405ad).
+    /// </summary>
     internal static bool IsCompletionCode(CatalogSet catalog, string? typeCode)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         return !string.IsNullOrWhiteSpace(typeCode)
-               && catalog.TaskTypes.Any(t => t.CompletionOutcomes.Any(o => string.Equals(o.CompletionActionCode, typeCode, StringComparison.Ordinal)));
+               && catalog.TaskTypes.Any(t => t.RecordedActionCodes.Contains(typeCode, StringComparer.Ordinal));
     }
 
     /// <summary>
@@ -978,8 +981,21 @@ internal sealed class CompletionActionEnqueuer
     /// read now is <see cref="RenewalPeriodCodes.ReleaseUnavailable"/> with <see cref="RenewalPeriodAction.Retry"/>; anything the release does not name is
     /// <see cref="RenewalPeriodCodes.ActionUnresolved"/>. Only the caller's own cancellation is thrown.
     /// </summary>
-    internal async Task<RenewalPeriodAction> ResolvePeriodActionAsync(
-        string releaseId, string ruleKey, int ruleVersion, ContentCompletionOutcome outcome, CancellationToken ct)
+    internal Task<RenewalPeriodAction> ResolvePeriodActionAsync(
+        string releaseId, string ruleKey, int ruleVersion, ContentCompletionOutcome outcome, CancellationToken ct) =>
+        ResolveDueTaskActionAsync(releaseId, ruleKey, ruleVersion, type => type.FindOutcome(outcome)?.CompletionActionCode, ct);
+
+    /// <summary>
+    /// Task 405ad (rules 4 and 19): the Action a renewal period records when it is closed as Not payable: the due Task type's own member
+    /// (<see cref="CatalogTaskType.NotPayableActionCode"/>), which is no outcome's Action. Read and answered as <see cref="ResolvePeriodActionAsync"/>, which gives
+    /// none for Not applicable, so a close of a Task as Not applicable records no Action. Its one caller is the completion intake, for that raise alone.
+    /// </summary>
+    internal Task<RenewalPeriodAction> ResolveNotPayableActionAsync(string releaseId, string ruleKey, int ruleVersion, CancellationToken ct) =>
+        ResolveDueTaskActionAsync(releaseId, ruleKey, ruleVersion, type => type.NotPayableActionCode, ct);
+
+    /// <summary>The Action <paramref name="actionOf"/> takes from the due Task type of the rule's cycle, in the release that holds the rule.</summary>
+    private async Task<RenewalPeriodAction> ResolveDueTaskActionAsync(
+        string releaseId, string ruleKey, int ruleVersion, Func<CatalogTaskType, string?> actionOf, CancellationToken ct)
     {
         ReleaseContentRead read;
         try
@@ -1001,7 +1017,7 @@ internal sealed class CompletionActionEnqueuer
                 .FirstOrDefault(r => string.Equals(r.Document.RuleKey, ruleKey, StringComparison.Ordinal) && r.Document.Version == ruleVersion)
                 ?.Document.Cycle?.DueTaskType)
             : null;
-        return taskType?.FindOutcome(outcome)?.CompletionActionCode is { } code && !string.IsNullOrWhiteSpace(code)
+        return taskType is not null && actionOf(taskType) is { } code && !string.IsNullOrWhiteSpace(code)
             ? new RenewalPeriodAction(code, null, Retry: false)
             : new RenewalPeriodAction(null, RenewalPeriodCodes.ActionUnresolved, Retry: false);
     }

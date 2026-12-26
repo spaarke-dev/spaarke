@@ -160,6 +160,48 @@
         "asset.renewal.openPeriodNumber": null
       },
       "expect": { "tasks": [], "renewals": [] }
+    },
+    {
+      "key": "p2-after-p1-not-payable",
+      "title": "Registered 2017-03-14, the first renewal (due Sunday 2027-03-14, rolled to 2027-03-15) closed as not payable on 2027-10-01, after its grace end 2027-09-14: the second renewal is next, with the dates it has after a filed one (completed-renewal-next-from-new-expiry): due Saturday 2037-03-14, rolled to Monday 2037-03-16; window opens 2036-03-14; grace end 2037-09-14",
+      "source": "15 U.S.C. 1058(a)(2), 1059(a) (each successive ten-year period from the end of the expiring period); 37 CFR 2.160(a)(2), 2.182, 2.183; 37 CFR 2.196; TMEP 1606.03",
+      "action": {
+        "typeCode": "US.TM.RENEWAL.NOT_PAYABLE",
+        "baseDate": "2027-03-15"
+      },
+      "asOf": "2027-10-01",
+      "facts": {
+        "asset.dates.registration": "2017-03-14",
+        "asset.renewal.lastRecordedPeriod": null,
+        "asset.renewal.lastPaidPeriod": null,
+        "asset.renewal.lastNotPayablePeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "TM.RENEWAL.S8S9",
+            "class": "Mandatory",
+            "computed": "2037-03-14",
+            "due": "2037-03-16",
+            "finalDue": "2037-09-14"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "RENEWAL_TERM",
+            "basisDate": "2017-03-14",
+            "basisDateKind": "REGISTRATION",
+            "due": "2037-03-16",
+            "graceEnd": "2037-09-14",
+            "windowOpen": "2036-03-14",
+            "nextRenewal": "2037-03-16"
+          }
+        ]
+      }
     }
   ]
 }

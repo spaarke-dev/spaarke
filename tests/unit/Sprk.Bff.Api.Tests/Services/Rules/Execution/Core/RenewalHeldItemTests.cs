@@ -1212,16 +1212,16 @@ public sealed class RenewalHeldItemTests
         Items().Should().HaveCount(kind == "closed" ? 2 : 1);
     }
 
-    [Theory(DisplayName = "405ae: what a person is shown for an item of a moved Action: a reader of the Action gets the code and both ways out; any other reader gets those of an item that was not updated, with no word of an Action")]
+    [Theory(DisplayName = "405ae: what a person is shown for an item of a moved Action: a reader of the Action gets the code and the way out (task 405ag); any other reader gets those of an item that was not updated, with no word of an Action")]
     [InlineData(true)]
     [InlineData(false)]
     public void WhatAReaderOfAMovedItemIsShown(bool mayReadAction)
     {
-        var (code, text) = ExecutorCodes.ActionMovedShown(mayReadAction);
+        var (code, text) = ExecutorCodes.ActionMovedShown(item: true, ipAction: false, mayReadAction);
 
         code.Should().Be(mayReadAction ? "rules.exec.held_item_action_moved" : ExecutorCodes.HeldItemNotUpdated);
-        text.Should().ContainEquivalentOf("delete");
-        text.Contains("move it back", StringComparison.Ordinal).Should().Be(mayReadAction);
+        text.Should().NotContainEquivalentOf("delete");
+        text.Contains("Move the Action back", StringComparison.Ordinal).Should().Be(mayReadAction);
         text.Contains("Action", StringComparison.OrdinalIgnoreCase).Should().Be(mayReadAction);
     }
 
@@ -1329,7 +1329,7 @@ public sealed class RenewalHeldItemTests
             text.Should().Be(ExecutorCodes.HeldItemNotUpdatedText);
     }
 
-    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): the plan of an item is believed only when its own source Action and its run's Action are both read as Actions of its right and the run row is that run: otherwise the item is left and shown, no second one is made, and a confirmation is refused")]
+    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): the plan of an item is believed only when its own source Action and its run's Action are both read as Actions of its right and the run row is that run: otherwise the item is left and shown, no second one is made, and a confirmation is refused. An item whose Action has no right any more says so (task 405ag)")]
     [InlineData("the item's Action is gone")]
     [InlineData("the item's Action names no right")]
     [InlineData("the run's Action is gone")]
@@ -1360,8 +1360,9 @@ public sealed class RenewalHeldItemTests
 
         var (result, _) = await PassAsync(Held(_world.Make(version: 4).Only(Due)), "C", ordinary: true);
 
-        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.HeldItemNotUpdated && i.EventId == item.Id);
-        Shown(result).Should().Equal((ExecutorCodes.HeldItemNotUpdated, item.Id));
+        var code = kind == "the item's Action names no right" ? ExecutorCodes.ActionWithoutRight : ExecutorCodes.HeldItemNotUpdated;
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == code && i.EventId == item.Id);
+        Shown(result).Should().Equal((code, item.Id));
         Untouched(before, item);
         Items().Should().ContainSingle();
         if (kind.StartsWith("the item's", StringComparison.Ordinal))
@@ -1370,15 +1371,16 @@ public sealed class RenewalHeldItemTests
         Untouched(before, item);
     }
 
-    [Theory(DisplayName = "405n (uac-r2 2026-12-24): whether the item's own Action is in force cannot be read, when the items are looked up or when the item is judged: that is never taken for not in force, nothing is written or made, and it is retried; for an ordinary run and a check pass")]
+    [Theory(DisplayName = "405n (uac-r2 2026-12-24): whether the item's own Action is in force cannot be read, when the items are looked up, when the item is judged or when its own inputs are compared: that is never taken for not in force, nothing is written or made, and it is retried; for an ordinary run and a check pass")]
     [InlineData(false, 1, true)]
     [InlineData(true, 1, true)]
     [InlineData(false, 2, true)]
     [InlineData(true, 2, true)]
     [InlineData(false, 1, false)]
     [InlineData(false, 2, false)]
-    [InlineData(false, 3, false)]
-    public async Task AnOwnActionThatCannotBeRead_IsRetried(bool finalDelivery, int read, bool ordinary)
+    [InlineData(false, 3, false, ExecutorCodes.RenewalInputsUnavailable)]
+    [InlineData(false, 4, false)]
+    public async Task AnOwnActionThatCannotBeRead_IsRetried(bool finalDelivery, int read, bool ordinary, string code = ExecutorCodes.PeriodTasksUnread)
     {
         var item = await HoldAsync(action: RenewalWorld.OtherAction);
         _world.Grant = RenewalWorld.NewGrant;
@@ -1390,7 +1392,7 @@ public sealed class RenewalHeldItemTests
         var (result, _) = await PassAsync(plan, finalDelivery: finalDelivery, ordinary: ordinary);
 
         asked.Should().BeGreaterThanOrEqualTo(read, "the test's premise");
-        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.PeriodTasksUnread));
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, code));
         Untouched(before, item);
         Items().Should().ContainSingle();
     }
@@ -1600,7 +1602,8 @@ public sealed class RenewalHeldItemTests
             (Items().Count, _world.Members.Count).Should().Be((1, 0));
         }
 
-        ExecutorCodes.PeriodBlockedByClosedItemText.Should().Contain("Delete the closed Task").And.Contain("ask someone who may");
+        ExecutorCodes.PeriodBlockedByClosedItemText.Should().Be(
+            "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Check the period's dates; if it still needs a Task, create one yourself.");
         var copy = Copy(item);
         await PassAsync(Held(_world.Make(version: 4).Only(Due)), "check-4", ordinary: ordinary);
         Items().Should().HaveCount(2, "another rule version has its own key");
@@ -2516,17 +2519,20 @@ public sealed class RenewalHeldItemTests
         HeldItemDates.Above(null, [New, Lines], 2000).Should().Be(New + Environment.NewLine + Lines);
     }
 
-    [Fact(DisplayName = "405n (uac-r2 2026-12-24): only the text for a settled period says to close the item, because closing frees no key; the others say to delete it, or to shorten its description")]
+    [Fact(DisplayName = "405n (uac-r2 2026-12-24): only the text for a settled period says to close the item, because closing frees no key; the others say to delete it, or to shorten its description. One that was not updated, whose Action is gone or about another right, or whose closed Task keeps the key, says neither. One whose rules marking could not be verified is for an administrator, with no word of a delete (task 405ag)")]
     public void TheTexts_SayWhatHelps()
     {
         RenewalItemCodes.NotNeededText.Should().Contain("Close it");
-        string[] others = [ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.HeldItemOtherActionText, ExecutorCodes.HeldItemActionMovedText, ExecutorCodes.PeriodTaskUnprovenText,
-            RenewalItemCodes.PeriodTaskUnprovenText, ClosureService.NoSourceActionText, ExecutorCodes.HeldItemNewerVersionText, ExecutorCodes.PeriodBlockedByClosedItemText, RenewalItemCodes.NotPlannedText];
+        string[] others = [ExecutorCodes.HeldItemOtherActionText,
+            ExecutorCodes.HeldItemNewerVersionText, RenewalItemCodes.NotPlannedText];
         others.Should().OnlyContain(t => t.Contains("delete", StringComparison.OrdinalIgnoreCase));
         ExecutorCodes.HeldItemTextFullText.Should().Contain("Shorten the description");
-        string[] nextCalculation = [ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.PeriodTaskUnprovenText, ClosureService.NoSourceActionText];
-        nextCalculation.Should().OnlyContain(t => t.Contains("the next calculation", StringComparison.Ordinal) && !t.Contains("administrator", StringComparison.Ordinal));
-        others.Append(ExecutorCodes.HeldItemTextFullText).Should().OnlyContain(t => !t.Contains("close it", StringComparison.OrdinalIgnoreCase) && !t.Contains("or close", StringComparison.OrdinalIgnoreCase));
+        ClosureService.NoSourceActionText.Should().Be(
+            "This item no longer names the Action it came from (deleted or removed), so it can't be confirmed. If its date still matters, record the Action again.");
+        ExecutorCodes.HeldItemNotUpdatedText.Should().Be("This item may be out of date and was not updated. Check it.");
+        string[] unverified = [ExecutorCodes.PeriodTaskUnprovenText, RenewalItemCodes.PeriodTaskUnprovenText];
+        unverified.Should().OnlyContain(t => t.EndsWith(" Ask an administrator to check it.", StringComparison.Ordinal) && !t.Contains("delete", StringComparison.OrdinalIgnoreCase));
+        others.Concat(unverified).Concat([ExecutorCodes.HeldItemTextFullText, ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.HeldItemActionMovedText, ClosureService.NoSourceActionText, ExecutorCodes.PeriodBlockedByClosedItemText]).Should().OnlyContain(t => !t.Contains("close it", StringComparison.OrdinalIgnoreCase) && !t.Contains("or close", StringComparison.OrdinalIgnoreCase));
     }
 
     // ── Helpers ──

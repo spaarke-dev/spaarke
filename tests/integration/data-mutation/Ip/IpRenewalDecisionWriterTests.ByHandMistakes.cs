@@ -86,10 +86,12 @@ public sealed partial class IpRenewalDecisionWriterTests
         user.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false };
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_entities, user, Right);
         TakeWhatWasRecorded();
+        var takesReinstatement = new RecordingGateway { Capabilities = new(false, false, false, TakesReinstatement: true) };
 
         return Answered<IpStageChange.ReinstatementPreview>(await IpStageChange.PreviewReinstatementAsync(
             Right, "2026-07-01", user, _entities.Object, new IpBaseDateChange.WriteAccess(_caller, "caller-token"), OverTheStoredRecords().Mistakes, _handLog,
-            "t", default, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 7, 2, 9, 0, 0, TimeSpan.Zero)))).LapsedPeriod;
+            "t", default, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 7, 2, 9, 0, 0, TimeSpan.Zero)),
+            () => takesReinstatement)).LapsedPeriod;
     }
 
     /// <summary>The next period of the right.</summary>

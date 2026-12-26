@@ -19,6 +19,7 @@
 import {
   EMPTY_REINSTATE_FORM,
   REINSTATEMENT_NOT_AVAILABLE,
+  REINSTATEMENT_NOT_YET,
   buildReinstatement,
   describePreview,
   feeDateProblem,
@@ -255,6 +256,12 @@ describe('the preview', () => {
     const err = (await ask(jest.fn(async () => failed(status, body))).catch(e => e)) as IpRightActionError;
     expect(err.problem.title).toBe(title);
     expect(err.problem.detail).toBe(body?.detail);
+  });
+
+  it('a server that says reinstating is not available yet: one plain sentence, and its code', async () => {
+    const body = { title: 'Conflict', detail: 'As sent.', errorCode: 'ip_reinstatement.not_available' };
+    const err = (await ask(jest.fn(async () => failed(409, body))).catch(e => e)) as IpRightActionError;
+    expect(err.problem).toEqual({ status: 409, title: REINSTATEMENT_NOT_YET, code: 'ip_reinstatement.not_available' });
   });
 
   it('must not fire: no connection is not an older server', async () => {

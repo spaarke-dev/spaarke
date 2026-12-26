@@ -11,7 +11,8 @@
  *
  * A right that is closed as lapsed (by the closed reason's code) has "Reinstate" as its first section instead of "Change stage"
  * (task 064 slice R2): reinstate it -> `POST /api/ip/rights/{id}/reinstate` (`useIpReinstatement.ts`, `ReinstateSection.tsx`), or
- * correct its closed reason, which is the stage change limited to another closing reason.
+ * correct its closed reason, which is the stage change limited to another closing reason. The reinstatement is offered only when the
+ * server's preview says that it is available (`canReinstate`); otherwise that right has the correction alone, under "Change stage".
  *
  * The BFF is the judge: a refusal (400/403/404/409/500) is shown verbatim (ProblemDetails title and detail) in the dialog's error
  * area and the dialog stays open; a 409 offers to reload the right. A success closes the dialog; the launcher refreshes the form
@@ -44,6 +45,7 @@ import { FormModal } from '../SprkModal/presets/FormModal';
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
+import { formatDateOnly } from '../../utils/dateLocal';
 import {
   IP_LIFECYCLE,
   fetchIpAllowedParents,
@@ -79,7 +81,7 @@ import {
   type IIpStageForm,
 } from './ipRightActionsService';
 import { DatesSection, KeyFieldsSection, StageSection, type IIpList } from './IpRightActionsSections';
-import { IP_LAPSED_REASON_CODE, IP_REINSTATEMENT_CODES, isLapsedRight } from './ipReinstatementService';
+import { IP_LAPSED_REASON_CODE, IP_REINSTATEMENT_CODES, canReinstate, isLapsedRight } from './ipReinstatementService';
 import { LapsedChoice, ReinstateSection, ReinstatementProblem, type IpLapsedChoice } from './ReinstateSection';
 import { useIpReinstatement } from './useIpReinstatement';
 
@@ -118,7 +120,7 @@ const APPLY_LABELS: Record<IpRightActionsTab, string> = {
   dates: 'Save dates',
   keys: 'Save key fields',
 };
-/** The first section's words for a right that is closed as lapsed. */
+/** The first section's words for a right that is closed as lapsed and can be reinstated. */
 const LAPSED_TAB_LABEL = 'Reinstate';
 const LAPSED_APPLY_LABELS: Record<IpLapsedChoice, string> = { reinstate: 'Reinstate', correct: 'Save closed reason' };
 
@@ -212,20 +214,31 @@ interface ILoaded {
   stagesError: string | null;
   reasons: IIpClosedReasonChoice[];
   reasonsError: string | null;
+  /** The right is closed as lapsed, and the server says that it can be reinstated. */
+  reinstatable: boolean;
 }
 
-/** Reads the right, its stages and the closed reasons, as the caller. Rejects only when the right cannot be read. */
-async function loadRight(dataService: IDataService, id: string): Promise<ILoaded> {
+/**
+ * Reads the right, its stages and the closed reasons, as the caller, and for a right closed as lapsed whether it can be reinstated.
+ * Rejects only when the right cannot be read.
+ */
+async function loadRight(
+  dataService: IDataService,
+  id: string,
+  askReinstatable: (id: string) => Promise<boolean>
+): Promise<ILoaded> {
   const current = await readIpRightForActions(dataService, id);
   const [stages, reasons] = await Promise.allSettled([
     current.ipType === null ? Promise.resolve([]) : fetchIpRightStageChoices(dataService, current.ipType),
     fetchIpClosedReasonChoices(dataService),
   ]);
+  const reasonRows = reasons.status === 'fulfilled' ? reasons.value : [];
   return {
     current,
+    reinstatable: isLapsedRight(current, reasonRows) && (await askReinstatable(current.id)),
     stages: stages.status === 'fulfilled' ? stages.value : [],
     stagesError: stages.status === 'rejected' ? messageOf(stages.reason, 'The stages could not be loaded') : null,
-    reasons: reasons.status === 'fulfilled' ? reasons.value : [],
+    reasons: reasonRows,
     reasonsError:
       reasons.status === 'rejected' ? messageOf(reasons.reason, 'The closed reasons could not be loaded') : null,
   };
@@ -266,6 +279,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     bffBaseUrl,
   });
   const resetReinstatement = reinstatement.reset;
+  // A ref: a host that passes a new fetch on each render must not make the right load again.
+  const askRef = React.useRef<(id: string) => Promise<boolean>>(async () => false);
+  askRef.current = id => canReinstate(authenticatedFetch, bffBaseUrl, id, formatDateOnly(new Date()));
 
   /** Shows a right as it was just read: every section starts from its values. */
   const show = React.useCallback(
@@ -279,7 +295,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
       });
       setDatesForm(currentDates(right));
       setKeysForm(currentKeyFields(right));
-      setLapsedChoice('reinstate');
+      setLapsedChoice(next.reinstatable ? 'reinstate' : 'correct');
       resetReinstatement();
     },
     [resetReinstatement]
@@ -302,7 +318,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     void (async () => {
       let next: ILoaded;
       try {
-        next = await loadRight(dataService, id);
+        next = await loadRight(dataService, id, askRef.current);
       } catch (err) {
         if (run.live) setLoadError(messageOf(err, 'The right could not be read'));
         return;
@@ -316,14 +332,16 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
 
   const current = loaded?.current ?? null;
 
-  // ── A right closed as lapsed: its first section reinstates it, or corrects its closed reason ───────────────────────────
+  // ── A right closed as lapsed: its first section reinstates it when that is available, or corrects its closed reason ─────
   const lapsed = current !== null && loaded !== null && isLapsedRight(current, loaded.reasons);
-  const reinstating = lapsed && tab === 'stage' && lapsedChoice === 'reinstate';
+  const reinstatable = loaded?.reinstatable === true;
+  const reinstating = reinstatable && tab === 'stage' && lapsedChoice === 'reinstate';
   const stageChoices = lapsed
     ? loaded.stages.filter(s => s.lifecycle === IP_LIFECYCLE.Closed)
     : (loaded?.stages ?? NO_STAGES);
 
-  // The stage change was refused because the right is closed as lapsed: read it again, and offer the reinstatement when it is.
+  // The stage change was refused because the right is closed as lapsed: read it again, and offer the reinstatement when it is
+  // and that is available.
   const [lapsedNow, setLapsedNow] = React.useState<ILoaded | null>(null);
   const refusedAsLapsed = problem?.code === IP_REINSTATEMENT_CODES.required;
   const currentId = current?.id ?? '';
@@ -331,9 +349,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     setLapsedNow(null);
     if (!refusedAsLapsed || !currentId) return undefined;
     let live = true;
-    loadRight(dataService, currentId).then(
+    loadRight(dataService, currentId, askRef.current).then(
       next => {
-        if (live && isLapsedRight(next.current, next.reasons)) setLapsedNow(next);
+        if (live && next.reinstatable) setLapsedNow(next);
       },
       // Not read: the refusal stays on screen without the offer.
       () => undefined
@@ -488,7 +506,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         >
           {(Object.keys(TAB_LABELS) as IpRightActionsTab[]).map(t => (
             <Tab key={t} value={t}>
-              {t === 'stage' && lapsed ? LAPSED_TAB_LABEL : TAB_LABELS[t]}
+              {t === 'stage' && reinstatable ? LAPSED_TAB_LABEL : TAB_LABELS[t]}
             </Tab>
           ))}
         </TabList>
@@ -503,7 +521,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         ) : (
           errorArea
         )}
-        {tab === 'stage' && lapsed && (
+        {tab === 'stage' && reinstatable && (
           <LapsedChoice
             value={lapsedChoice}
             onChange={next => {

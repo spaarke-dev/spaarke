@@ -16,7 +16,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 405b part 2 (ruling R4): the engine writer's close by Action. It reuses the close's write for a renewal period's open
-/// Task: Completed or Abandoned, the application as the system actor, on the row version its caller read. Only
+/// Task: Completed, Abandoned or (task 405ad) Not applicable, the application as the system actor, on the row version its caller read. Only
 /// <see cref="EngineEventWriter.CloseByActionAsync"/> takes the route; every other route method refuses it, and it refuses every other route.
 /// </summary>
 public sealed class EngineEventWriterActionCloseTests
@@ -41,6 +41,8 @@ public sealed class EngineEventWriterActionCloseTests
     [InlineData("period:3/due", ContentCompletionOutcome.Completed)]
     [InlineData("period:3/grace", ContentCompletionOutcome.Completed)]
     [InlineData("period:3/due", ContentCompletionOutcome.Abandoned)]
+    [InlineData("period:3/instruction", ContentCompletionOutcome.NotApplicable)]
+    [InlineData("period:3/due", ContentCompletionOutcome.NotApplicable)]
     public async Task ACloseByAction_WritesTheOutcome_AsTheSystemActor(string member, ContentCompletionOutcome outcome)
     {
         var task = _world.AddTask(Due, member: member);
@@ -120,7 +122,7 @@ public sealed class EngineEventWriterActionCloseTests
         foreach (var close in new[]
                  {
                      Close(Guid.Empty), Close(task.Id) with { SourceActionId = Guid.Empty }, Close(task.Id) with { ClosedOn = default },
-                     Close(task.Id, ContentCompletionOutcome.Missed), Close(task.Id, ContentCompletionOutcome.NotApplicable),
+                     Close(task.Id, ContentCompletionOutcome.Missed), Close(task.Id, ContentCompletionOutcome.Waived), Close(task.Id, ContentCompletionOutcome.Extended),
                  })
             (await CloseAsync(close)).ReasonCode.Should().Be(EngineEventWriter.CloseShapeCode);
         _world.AppIdentity = Guid.Empty;

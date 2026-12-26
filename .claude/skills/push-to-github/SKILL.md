@@ -453,7 +453,7 @@ After pushing, CI runs automatically. The CI Router runs Tier 1 and Tier 2; `Cli
 | Workflow | Role | Blocking? |
 |---|---|---|
 | **`CI` (Router)** → `ci-tier1-blocking.yml` | Compile, Arch Tests (MUST-NOT subset), auth/tenant/eval/fidelity gates, format of changed C# files. Target p95 ≤3 min. | **Yes** — this is the verdict that matters |
-| **`CI` (Router)** → `ci-tier2-advisory.yml` | Full unit tests, format, lint, ADR NetArchTest, markdown links, plugin size | **No — advisory by design**, except the unit-test verdict: `fail` fails the Router (since 2026-12-23) |
+| **`CI` (Router)** → `ci-tier2-advisory.yml` | Full unit tests, format, lint, ADR NetArchTest, markdown links, plugin size | **No — advisory by design**, except the unit tests: `fail`, or a cancelled, timed-out or missing result, fails the Router |
 | **`Client lint (type-aware ratchet)`** (`client-lint.yml`) | Typed ESLint ratchet on client packages | **Yes — required** |
 | **`CI Standalone Checks`** (`ci-standalone-checks.yml`) | Dependency audit, Release build + BFF publish, Compose client gate, client typecheck, PCF ESLint | **No — advisory** (red jobs on master raise quality alerts). `sdap-ci.yml` was retired 2026-10-14 (CICD-077) |
 
@@ -645,7 +645,7 @@ gh pr create                            # Create PR (if gh installed)
   infrastructure step (Checkout, setup-dotnet) failing is not a code defect
 - **Never judge a result while checks are `pending`.** "0 failures so far" is not "passing";
   confirm `gh pr checks {N} | grep -c pending` is `0` first
-- Merge on a green **Router**. **Tier 2 does not block, except a unit-test verdict of `fail`** — report a red Tier 2, judge
+- Merge on a green **Router**. **Tier 2 does not block, except the unit tests (`fail`, or a cancelled, timed-out or missing result)** — report a red Tier 2, judge
   whether it is real, but do not treat it as a merge blocker (that is the design, per north star
   "CI must not hold up high-frequency pushes")
 - `ci-router.yml` / `ci-tier1-blocking.yml` / `ci-tier2-advisory.yml` were frozen during the CI shadow

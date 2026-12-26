@@ -473,6 +473,10 @@ internal sealed class RecordUpdateService
 
                 if (response.Kind != InvoiceFamilyLockedWrite.CallerPatchKind.Written)
                     return LockedWriteError(response.Kind);
+
+                // Rules-engine task 405ag: written, so the engine rows of an Action this update changed are read once more. A versioned update is
+                // refused for an event (VersionedUpdateUnsupported), so only this write can change one.
+                Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(refile.ActionChange, _logger);
             }
         }
 
@@ -833,10 +837,10 @@ internal sealed class RecordUpdateService
     // ── re-file (task 146 r2, verifier item 2) ─────────────────────────────────
 
     /// <summary>What the re-file step decided: a finished refusal (<c>Result</c>), or <c>Written</c> when the caller's PATCH already
-    /// ran inside the re-file. Neither = an ordinary update.</summary>
+    /// ran inside the re-file. Neither = an ordinary update, with the change of an event the engine-event lock let through (<c>ActionChange</c>).</summary>
     private readonly record struct RefileStep(
         RecordUpdateOutcome? Result, bool Written, Sprk.Bff.Api.Services.Access.SecureRemovalCaller? SecureExitCaller = null,
-        RecordOwnerResolution? Resolution = null);
+        RecordOwnerResolution? Resolution = null, Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange? ActionChange = null);
 
     /// <summary>
     /// Task 146 r2 (verifier item 2). The re-file itself is <see cref="OwnedChildWrite.RefileAsync"/> — since task 147 r1
@@ -868,7 +872,7 @@ internal sealed class RecordUpdateService
 
         return outcome switch
         {
-            { NotARefile: true } => default,
+            { NotARefile: true } => new RefileStep(null, false, ActionChange: outcome.ActionChange),
             { Written: true } => new RefileStep(null, true, outcome.SecureExitCaller, outcome.Resolution),
             _ => new RefileStep(RefileRefusal(tablename, outcome), false),
         };

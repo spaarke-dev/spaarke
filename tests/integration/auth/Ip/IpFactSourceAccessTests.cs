@@ -292,6 +292,90 @@ public class IpFactSourceAccessTests
     }
 
     // =====================================================================================
+    // The family is the right's own, now; one that cannot be read is neither "none" nor "not found" (rules engine task 405ag, slice 6)
+    // =====================================================================================
+
+    /// <summary>The family's row does not come back, or the query for it fails.</summary>
+    private static IpFactsScenario WithUnreadableFamily(bool faults)
+    {
+        var scenario = new IpFactsScenario();
+        if (faults)
+        {
+            scenario.World.Entities.Setup(e => e.RetrieveMultipleAsync(Moq.It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_ipfamily"), Moq.It.IsAny<CancellationToken>()))
+                .Returns((Microsoft.Xrm.Sdk.Query.QueryExpression _, CancellationToken ct) => Task.FromException<Microsoft.Xrm.Sdk.EntityCollection>(
+                    ct.IsCancellationRequested ? new OperationCanceledException(ct) : new TimeoutException("dataverse")));
+        }
+        else
+        {
+            scenario.World.Remove("sprk_ipfamily", IpFactsScenario.FamilyId);
+        }
+
+        return scenario;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnreadableFamily_IsThrown_ToABackgroundRun_AndToAPersonWhoMayReadTheRightAndTheFamily(bool faults)
+    {
+        var scenario = WithUnreadableFamily(faults);
+        var (source, _) = SourceFor(scenario, s => s.Insider());
+
+        var reads = new Func<Task>[]
+        {
+            () => source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun()),
+            () => source.ReadAsync(IpFactsScenario.Open, Now, UserCaller()),
+            () => source.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, IpFactHarness.RouteContext(IpFactsScenario.Open), CancellationToken.None),
+            () => source.ReadManyAsync([IpFactsScenario.Open], Now, FactCaller.ForBackgroundRun()),
+        };
+
+        foreach (var read in reads)
+            (await read.Should().ThrowAsync<IpFamilyUnreadException>()).Which.Message.Should().NotContain(IpFactsScenario.FamilyId.ToString("D"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnreadableFamily_IsTheSameForbidden_ToAPersonWhoMayNotReadTheRightOrTheFamily(bool faults)
+    {
+        foreach (var answer in new AccessRights?[] { AccessRights.None, null })
+        {
+            foreach (var (set, id) in new[] { ("sprk_iprights", IpFactsScenario.Open), ("sprk_ipfamilies", IpFactsScenario.FamilyId) })
+            {
+                var (source, _) = SourceFor(WithUnreadableFamily(faults), s => s.Insider().AnswerAppOnly(IpFactsScenario.CallerSystemUser, set, id, answer));
+
+                (await source.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Should().BeSameAs(IpFactReadResult.Forbidden, "{0}, {1}", set, answer);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AReadTheCallerCancels_IsCancelled_NotAnUnreadableFamily()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        var (source, _) = SourceFor(WithUnreadableFamily(faults: true), s => s.Insider());
+
+        var read = () => source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun(), cancelled.Token);
+
+        await read.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task User_IsAskedAboutTheRightsFamilyNow_NotTheOneItWasIn()
+    {
+        var scenario = new IpFactsScenario();
+        scenario.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_familyid"] = InMemoryEntityWorld.Ref("sprk_ipfamily", IpFactsScenario.OtherFamilyId);
+        CallerRecordAccessProbeDouble Without(Guid family) =>
+            scenario.Insider().AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", family, AccessRights.None);
+
+        (await SourceFor(scenario, _ => Without(IpFactsScenario.OtherFamilyId)).Source.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Forbidden);
+        var read = await SourceFor(scenario, _ => Without(IpFactsScenario.FamilyId)).Source.ReadAsync(IpFactsScenario.Open, Now, UserCaller());
+        read.Status.Should().Be(IpFactReadStatus.Found);
+        read.Document!.Value.GetProperty("family").GetProperty("id").GetString().Should().Be(IpFactsScenario.OtherFamilyId.ToString("D"));
+    }
+
+    // =====================================================================================
     // Helpers
     // =====================================================================================
 

@@ -73,7 +73,8 @@ internal static class ClosureCodes
 
     /// <summary>
     /// Task 408b B1 (uac-r2, 2026-12-22): the right stamped on the Task or item is not its source Action's, or that Action has none. One answer for both; no
-    /// right and no side is named, and it does not depend on the right the request names. Nothing is written.
+    /// right and no side is named, and it does not depend on the right the request names. Nothing is written. Task 405ag: the words are those of a run's review entry for
+    /// the same case (<see cref="Execution.Core.ExecutorCodes.ActionMovedShown"/>, <see cref="Execution.Core.ExecutorCodes.ActionWithoutRightShown"/>); an Action that cannot be verified keeps general ones.
     /// </summary>
     internal const string RightLinkMismatch = "rules.closure.right_link_mismatch";
 

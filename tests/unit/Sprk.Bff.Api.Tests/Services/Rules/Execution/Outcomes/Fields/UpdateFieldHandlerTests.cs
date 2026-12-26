@@ -601,6 +601,37 @@ public sealed partial class UpdateFieldHandlerTests
         world.Creator.Creates.Single().SourceActionId.Should().Be(Action);
     }
 
+    [Theory(DisplayName = "405ag: whether a target is secure follows its right and that right's family now, whichever family the target stored when it was created")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecureStateAndRecipients_FollowTheRightsFamilyNow(bool secureNow)
+    {
+        var (familyThen, familyNow) = (Guid.Parse("40400000-0000-4000-8000-0000000f0f01"), Guid.Parse("40400000-0000-4000-8000-0000000f0f02"));
+        var row = Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human);
+        row["owningteam"] = new EntityReference("team", OrdinaryTeam);
+        row["sprk_regardingipright"] = new EntityReference("sprk_ipright", TaskRight);
+        row["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", familyThen);
+        var world = new World(row.Sealed());
+        world.Roots[TaskRight] = new Entity("sprk_ipright", TaskRight)
+        {
+            ["owninguser"] = new EntityReference("systemuser", Person),
+            ["sprk_familyid"] = new EntityReference("sprk_ipfamily", familyNow),
+        };
+        world.Roots[familyThen] = new Entity("sprk_ipfamily", familyThen) { ["owningteam"] = new EntityReference("team", OrdinaryTeam), ["sprk_issecure"] = false };
+        world.Roots[familyNow] = new Entity("sprk_ipfamily", familyNow)
+        {
+            ["owningteam"] = new EntityReference("team", secureNow ? SecureTeam : OrdinaryTeam),
+            ["sprk_issecure"] = secureNow,
+        };
+
+        var result = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+
+        (result.Outcome, result.Code).Should().Be(secureNow
+            ? (FieldWriteOutcome.Refused, UpdateFieldHandler.HeldSecureWaitingCode)
+            : (FieldWriteOutcome.Held, FieldTrustOrder.ManualValueCode));
+        world.Creator.Creates.Should().HaveCount(secureNow ? 0 : 1);
+    }
+
     [Fact]
     public async Task AFault_ReadingTheTargetForTheCheck_RaisesNothing_AndPropagates_SoTheRunIsRetried()
     {
@@ -796,7 +827,7 @@ public sealed partial class UpdateFieldHandlerTests
                         case "team":
                             return Task.FromResult(new EntityCollection(Enumerable.Range(0, SecureTeams)
                                 .Select(i => new Entity("team", i == 0 ? SecureTeam : Guid.Parse("40400000-0000-4000-8000-0000000f0c99"))).ToList()));
-                        case "sprk_matter":
+                        case "sprk_matter" or "sprk_ipright" or "sprk_ipfamily":
                             var matter = (Guid)query.Criteria.Conditions.Single().Values.Single();
                             return Task.FromResult(Roots.TryGetValue(matter, out var root) ? new EntityCollection([root]) : new EntityCollection());
                     }
@@ -839,7 +870,7 @@ public sealed partial class UpdateFieldHandlerTests
         /// <summary>How many owner teams carry the Secure Record name (none: missing; two: ambiguous).</summary>
         public int SecureTeams { get; set; } = 1;
 
-        /// <summary>The matters (secure roots) by id.</summary>
+        /// <summary>The matters (secure roots), IP rights and IP families by id.</summary>
         public Dictionary<Guid, Entity> Roots { get; } = new();
 
         /// <summary>The K3 check's read of the target finds no row.</summary>

@@ -39,6 +39,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Rules;
 public sealed class NoticeGroupSeamTests
 {
     private static readonly Guid Action = Guid.Parse("4070c000-0000-4000-8000-0000000051a1");
+    private static readonly Guid Right = Guid.Parse("4070c000-0000-4000-8000-0000000051b1");
     private static readonly Guid Matter = Guid.Parse("4070c000-0000-4000-8000-0000000051d1");
     private static readonly Guid Team = Guid.Parse("4070c000-0000-4000-8000-0000000051b2");
     private static readonly Guid Run = Guid.Parse("4070c000-0000-4000-8000-0000000051f1");
@@ -157,7 +158,7 @@ public sealed class NoticeGroupSeamTests
     };
 
     private static PlanExecutionRequest Request(bool finalDelivery, params PlanIntent[] intents) =>
-        new(Run, Action, Guid.Parse("4070c000-0000-4000-8000-0000000051b1"), null, "2027.Q1-full-draft", "settings-1", "corr-407c-seam", new OutcomePlan
+        new(Run, Action, Right, null, "2027.Q1-full-draft", "settings-1", "corr-407c-seam", new OutcomePlan
         {
             SchemaVersion = OutcomePlan.SupportedSchemaVersion,
             Source = new PlanSource { ActionId = Action.ToString("D"), ActionTypeCode = "US.PAT.MAINT.DUE" },
@@ -197,6 +198,8 @@ public sealed class NoticeGroupSeamTests
                     var row = new Entity(table, id);
                     if (table == "sprk_event")
                         row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+                    if (id == Action)
+                        row["sprk_regardingipright"] = new EntityReference("sprk_ipright", Right); // The run's Action is about the run's right (task 405ag).
                     if (table == "sprk_matter")
                     {
                         if (columns.Contains("sprk_assignedattorney1"))

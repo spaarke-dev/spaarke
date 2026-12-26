@@ -150,7 +150,7 @@ public sealed class RenewalInputsFingerprintTests
         Assert.NotEqual(first, Value(Compute(Right1, ReissueSlot, outcome: RenewalPeriodOutcome.Cancelled)));
     }
 
-    [Fact(DisplayName = "The trusted history of the other periods counts: recorded or paid, through the last period covered, and the lowest open period; a not payable or cancelled row counts for nothing")]
+    [Fact(DisplayName = "The trusted history of the other periods counts: recorded or paid, through the last period covered, and the lowest open period; a cancelled row counts for nothing")]
     public void HistoryOfOtherPeriods_Counts()
     {
         string With(params RenewalHistoryEntry[] history) => Value(Compute(Right1, ReissueSlot, history: history));
@@ -163,10 +163,7 @@ public sealed class RenewalInputsFingerprintTests
         // On another period it does not matter who decided it.
         Assert.Equal(abandoned, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.StandingAbandoned)));
         Assert.Equal(paid, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.PaidOtherChannelAtCreation)));
-        foreach (var outcome in new[] { RenewalPeriodOutcome.NotPayable, RenewalPeriodOutcome.Cancelled })
-        {
-            Assert.Equal(none, With(new RenewalHistoryEntry(1, 1, outcome)));
-        }
+        Assert.Equal(none, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Cancelled)));
 
         // An earlier period that is open is planned before this one, so it counts, on hold the same; once it is cancelled the first value is back.
         var open = With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.NoOutcome));
@@ -226,6 +223,98 @@ public sealed class RenewalInputsFingerprintTests
         Assert.Equal(stored, Value(Compute(Patent("2023-08-15"), recorded: grant)));
         Assert.NotEqual(stored, Value(Compute(Patent("2023-08-15"), recorded: new RenewalMilestoneDate("asset.dates.grant", Date("2023-08-22")))));
         Assert.Equal("asset.dates.expiry", Compute(Patent("2023-08-15"), recorded: new RenewalMilestoneDate("asset.dates.expiry", Date("2040-01-01"))).NotReadable);
+    }
+
+    // ── a period that is not payable (task 405ad, slice 1) ──────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "405ad: a right without a not payable period keeps its value, whatever else its history holds; so do the ones whose only not payable period is the fingerprint's own, and an unreadable history")]
+    public void NoNotPayablePeriod_FingerprintIsUnchanged()
+    {
+        static string With(params RenewalHistoryEntry[] history) => Value(Compute(Right1, ReissueSlot, history: history));
+
+        // The values of planner number 3.
+        Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", With());
+        Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Cancelled)));
+        Assert.Equal("c84c33555d20a0edb592585938b1d7da", With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid)));
+        Assert.Equal("bd5f6ec7e9da11bdb4a7d7900fbe1c4f", With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Abandoned)));
+        Assert.Equal("b8efd51ae0659794966f1729f65347d1", With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid), new RenewalHistoryEntry(3, 3, RenewalPeriodOutcome.NoOutcome)));
+        Assert.Equal("6fa278eb090d3c52388174e3c994446d", Value(Compute(Right1, ReissueSlot, outcome: RenewalPeriodOutcome.NotPayable, history: new RenewalHistoryEntry(2, 2, RenewalPeriodOutcome.NotPayable))));
+        Assert.Equal("381789f8c9d969e52545806fe532175d", Value(RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+        {
+            Slot = ReissueSlot,
+            ReleaseContentHash = Release,
+            Facts = Snapshot(Right1),
+            RecordedDate = null,
+            Period = 2,
+            PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+            History = RenewalHistory.Unreadable,
+            ParentHistoryUnreadable = false,
+        })));
+    }
+
+    [Fact(DisplayName = "405ad: the last not payable period of the other rows counts, through the last period covered; the document's fact, which would include the period's own row, does not")]
+    public void NotPayableOfOtherPeriods_Counts()
+    {
+        static string With(params RenewalHistoryEntry[] history) => Value(Compute(Right1, ReissueSlot, period: 9, history: history));
+        static RenewalHistoryEntry NotPayable(int period, int through) => new(period, through, RenewalPeriodOutcome.NotPayable);
+        var (none, first, second) = (With(), With(NotPayable(1, 1)), With(NotPayable(2, 2)));
+        Assert.Equal(3, new HashSet<string> { none, first, second }.Count);
+        Assert.DoesNotContain(first, new[] { With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid)), With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Abandoned)) });
+
+        // The highest one, in any order, and a payment for several periods through its last.
+        Assert.Equal(second, With(NotPayable(2, 2), NotPayable(1, 1)));
+        Assert.Equal(second, With(NotPayable(1, 1), NotPayable(2, 2)));
+        Assert.Equal(second, With(NotPayable(1, 2)));
+
+        // Its own row is left out; the row's change to another outcome takes the line away.
+        Assert.Equal(first, With(NotPayable(1, 1), NotPayable(9, 9)));
+        Assert.Equal(none, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Cancelled)));
+
+        const string fact = "asset.renewal.lastNotPayablePeriod";
+        Assert.Equal(Value(Compute(Right1, ReissueSlot)), Value(Compute(Right1.With(fact, Whole(2)), ReissueSlot)));
+        Assert.True(RenewalInputsFingerprint.Facts.TryGetValue(fact, out var decision) && decision is { IsInput: false, PlannerMayRead: true });
+    }
+
+    [Fact(DisplayName = "405ad: compared with the value of an earlier planner, a right with a not payable period has the value that planner gave it; everything else still counts")]
+    public void ComparedWithAnEarlierPlanner_NotPayableHasNoLine()
+    {
+        static string Of(int? planner, params RenewalHistoryEntry[] history)
+        {
+            var input = new RenewalFingerprintInput
+            {
+                Slot = ReissueSlot,
+                ReleaseContentHash = Release,
+                Facts = Snapshot(Right1),
+                RecordedDate = null,
+                Period = 2,
+                PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+                History = RenewalHistory.Of(history),
+                ParentHistoryUnreadable = false,
+            };
+            return Value(RenewalInputsFingerprint.Compute(planner is { } number ? With(input, number) : input));
+        }
+
+        static RenewalFingerprintInput With(RenewalFingerprintInput input, int planner) => new()
+        {
+            Slot = input.Slot,
+            ReleaseContentHash = input.ReleaseContentHash,
+            Facts = input.Facts,
+            RecordedDate = input.RecordedDate,
+            Period = input.Period,
+            PeriodOutcome = input.PeriodOutcome,
+            History = input.History,
+            ParentHistoryUnreadable = input.ParentHistoryUnreadable,
+            PlannerNumber = planner,
+        };
+
+        var (notPayable, paid) = (new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.NotPayable), new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid));
+        Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", Of(3, notPayable));
+        Assert.Equal(Of(null, paid), Of(3, paid));
+        Assert.NotEqual(Of(3, notPayable), Of(3, paid));
+
+        Assert.Equal(Of(null, notPayable), Of(4, notPayable));
+        Assert.NotEqual(Of(3, notPayable), Of(4, notPayable));
+        Assert.Equal(Of(4, notPayable), Of(5, notPayable)); // a later planner's value: this build says what it knows
     }
 
     // ── a reinstated right (task 405d) ───────────────────────────────────────────────────────────────────────────────

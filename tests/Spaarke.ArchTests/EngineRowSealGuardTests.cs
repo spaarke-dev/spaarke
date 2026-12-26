@@ -109,6 +109,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader..cctor"] = "another table: IP's renewal row",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.MayConcern"] = "refuses only: a row the check refused keeps a second Task from being created, and is never the period's Task",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.Names"] = "display only: the id of a row the check refused is shown as a look-alike; the Task is created",
+        [Rules + "Execution.Core.SourceActionNow.Of"] = "display and refusal only (task 405ag): EvaluateActionJobHandler.ActionRightOfAsync checked the Action and found no right to trust; an emptied right is told from one that is not verified, and neither gives a right",
         [Rules + "Execution.EngineRowSeal.ForCreate"] = "the check itself: seals a row that does not exist yet",
         [Rules + "Execution.EngineRowSeal.HasSeal"] = "the check itself",
         [Rules + "Execution.EngineRowSeal.IsSealOf"] = "the check itself: compares the stored seal, as text",
@@ -136,6 +137,9 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.EngineEventRegardingLock.LockedNamed"] = "refuses only: the names in a payload",
         [Rules + "Execution.EngineEventRegardingLock.NamesBaseDate"] = "refuses only: the names in a payload",
         [Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync"] = "refuses only: any origin or seal the engine gives locks the row",
+        [Rules + "Execution.EngineEventRegardingLock.RealChanges"] = "narrows only: whether the update changes a column of an Action; the seal decides nothing here",
+        [Rules + "Execution.EngineEventRegardingLock.HasEngineRowAsync"] = "refuses only: any row that names the Action as its source, verified or not",
+        [Rules + "Execution.EngineEventRegardingLock.ActionRefusalAsync"] = "an Action the seal says nothing of; the rows made from it are checked in EveryRowIsOfRightAsync",
         [Rules + "Execution.RenewalTaskCloseGuard.RefuseCompletionAsync"] = "refuses only: a completion outside the closure service",
         [Rules + "Execution.RenewalTaskMember.IsDueOrGraceTask"] = "refuses only: read by the renewal close guard",
         [Bff + "Services.RecordCreation.RecordCreationService.EngineClaimHeldAsync"] = "refuses only: whether any row holds the intent key",
@@ -149,6 +153,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Closures.ClosureService.ReadBlockAsync"] = "a query's filter; the close verifies every row it answers",
         [Rules + "Evaluation.EngineOpenBlockReader.ReadRowsAsync"] = "a query's filter; Classify verifies every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.ReadPeriodRowsAsync"] = "a query's filter; Verified checks every row it answers",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.WasNeverRaised"] = "refuses only: a row the check refused is a doubt too, and keeps a period from being answered as never raised",
         [Rules + "Recalculation.RecalculationJobHandler.AffectedActionsAsync"] = "narrows only: which Actions to look at; the service verifies their Tasks",
         [Rules + "Recalculation.RecalculationService.ReadTasksAsync"] = "a query's filter; the service verifies every row it answers",
         [Rules + "Recalculation.RecalculationService.DateOf"] = "takes only a VerifiedEngineRow; reads one of its dates",
@@ -216,7 +221,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync"] = [Rules + "Closures.ClosureRight.CheckAsync"],
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync"],
         [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"] =
-            [Rules + "Evaluation.EvaluateActionJobHandler.RunAsync", Rules + "Evaluation.RenewalInputsReader.ReadAsAsync"],
+            [Rules + "Evaluation.EvaluateActionJobHandler.RunAsync", Rules + "Evaluation.RenewalInputsReader.ReadRunActionAsync"],
 
         // Its candidate id: asked for by the completion enqueuer's two creates (a completion Action, and task 405af's Action of a passed date), written by the creator from the value it seals, kept by later writes.
         [Rules + "Execution.EngineEventCreate.set_KeepsSourceActionId"] =
@@ -243,7 +248,7 @@ public sealed class EngineRowSealGuardTests
         [
             Rules + "Execution.EngineEventColumns..cctor", Rules + "Execution.EngineRowSeal..cctor", Rules + "Execution.EngineRowSeal.HasSeal",
             Rules + "Execution.EngineRowSeal.IsSealOf", Rules + "Execution.EngineEventCreator.CreateAsync", Rules + "Execution.EngineEventWriter.UpdateAsync",
-            Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync",
+            Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventRegardingLock..cctor",
             Rules + "Execution.EngineEventWriter.HeldChangeRefreshed", // task 405n: a held change that takes the stamp of the run that proposed its date again
             Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: a held renewal Task that an evaluation plans again
         ],
@@ -284,6 +289,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.ActionPlanEvaluator..cctor",
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync",
             Rules + "Execution.EngineEventColumns.EngineRightReadColumns",
+            Rules + "Execution.EngineEventRegardingLock.EveryRowIsOfRightAsync", // task 405ag: the rows made from an Action, for the way back
             Rules + "Execution.EngineRowSeal..cctor",
             Rules + "Execution.EngineRowSeal.With",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",

@@ -116,6 +116,8 @@ AC-5 coverage: DeadlineFamily, Watch, CycleSchedule, FieldDerivation, Notice; Un
 | `catalog.invalid.not-applicable-with-action.json` | invalid | `not` @ `/taskTypes/0/completionOutcomes/3` | FR-07 |
 | `catalog.invalid.maintenance-without-completion-action.json` | invalid | `contains` @ `/taskTypes/1/completionOutcomes` | FR-07 |
 | `catalog.invalid.milestone-without-fact.json` | invalid | `required` @ `/actionTypes/3` | FR-04 |
+| `catalog.valid.us-pat-not-payable.json` | valid | — | a `notPayableAction` on a maintenance Task type (task 405ad) |
+| `catalog.invalid.not-payable-on-a-response.json` | invalid | `not` @ `/taskTypes/0` | `notPayableAction` on renewal, annuity and maintenance only |
 | `signal-map.valid.us-pat.json` | valid | — | CTNF, CTFR, NOA, a title phrase `[to verify]` against the USPTO code list |
 | `signal-map.invalid.unknown-precedence.json` | invalid | `enum` @ `/entries/0/precedence` | closed precedence |
 | `signal-map.invalid.title-phrase-green.json` | invalid | `enum` @ `/entries/3/maxTrust` | title phrase ≤ yellow |

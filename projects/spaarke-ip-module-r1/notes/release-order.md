@@ -54,3 +54,19 @@ Notes:
 
 ## Before the IP branch goes to master
 - #4663 and #4666 are on the branch, with uac-r2's review. field-mapping-r1 gets the head of the PR and its difference from 3be5bbe089.
+
+## Added 2026-12-25
+
+- **Field mapping from an IP right.** Before an environment gets the first BFF build with this branch: a read-only look that no active field-mapping profile runs from `sprk_ipright` there. Profiles from a right are added only once the build with `AccessModelSourceColumns.NeverCopied` for `sprk_ipright` is live in that environment. (DEV, 2026-12-25: none.)
+- **Closing a renewal period by hand.** `Set-IpFieldSecurity.ps1 -Verify` passes in an environment before the routes for it open there.
+- **Contract 1.10.0** is a condition for `Rules:IpRenewals:Enabled`.
+- **Reinstatement and rules task 405d.** The reinstatement routes answer "not available" until 405d is complete in the same build. Until then a right closed as lapsed by mistake is not reopened in the app, while its closed reason can be corrected when its renewals show no lapse.
+- **Before an environment's first build with the IP branch:**
+  - The count of reinstatement Decision Records there is 0 (DEV: 0 on 2026-12-25). Another count stops that build, and it is settled with uac-r2 first.
+  - The Ontology writer's identity resolves.
+  - The held renewal items made by planner 2 and 3 are counted, and counted again after they have been calculated again (DEV: 0 on 2026-12-25).
+  - `sprk_fieldmappingprofile.sprk_purposekey` exists, as `sprk_ipright.sprk_familyvalues` does: the BFF filters on it when it reads the mapping of a pair.
+- **Control plane.** It deploys apart from the BFF. The build whose seeder looks a pair up with `sprk_purposekey eq null` needs SpaarkeMaster 1.3.7.0 or later in the environment first. In a provisioning run H6 brings the published SpaarkeMaster before H7b, H7c, H9 (the BFF) and H12b (provisioning-r1, 2026-12-25). A run whose H6 completed before this control plane was deployed is not resumed: start a new run.
+- **Rules releases.** One with a list of triggers or a notPayableAction is published in an environment only when every instance there runs a build with 5546d40522, and the new rules browser is live there.
+- **A BFF deployed outside a provisioning run, as on DEV:** the columns named here are in the environment before that BFF goes live (`sprk_purposekey` is on DEV, read 2026-12-25).
+- **The preparatory builds on DEV:** #4487, #4490 and #4660 are live there since build 101 (421a7378f5, 2026-12-25; Release coordinator). Once a build with the IP branch has written plan content on DEV, build 101 is the oldest server to roll back to. The Release coordinator reads the live commit again at the gate of the first IP build.

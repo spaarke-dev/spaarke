@@ -91,10 +91,22 @@ internal sealed record ReferenceData(
 /// </summary>
 internal static class ReferenceFixtures
 {
-    internal static ReferenceData For(JsonNode rule, (string Action, string Name, string Type)[] facts, string[]? integerParams = null)
+    /// <summary>In the place of an outcome of <c>completions</c>: the Action is the Task type's notPayableAction.</summary>
+    internal const string NotPayable = "notPayableAction";
+
+    /// <param name="rule">The rule the data fits.</param>
+    /// <param name="facts">The facts an Action type declares.</param>
+    /// <param name="integerParams">Integer parameters to add.</param>
+    /// <param name="completions">
+    /// The Action a Task type records when it closes with an outcome; an Action or outcome named here is added. <see cref="NotPayable"/> in the
+    /// place of the outcome makes the Action the Task type's notPayableAction (task 405ad), and the Task type a maintenance one.
+    /// </param>
+    internal static ReferenceData For(
+        JsonNode rule, (string Action, string Name, string Type)[] facts, string[]? integerParams = null, (string Task, string Outcome, string Action)[]? completions = null)
     {
         var refs = new Refs();
         Walk(rule, null, refs);
+        refs.Actions.UnionWith((completions ?? []).Select(c => c.Action));
 
         var actionTypes = new JsonArray();
         foreach (var code in refs.Actions.Order(StringComparer.Ordinal))
@@ -118,13 +130,31 @@ internal static class ReferenceFixtures
         var taskTypes = new JsonArray();
         foreach (var code in refs.Tasks.Order(StringComparer.Ordinal))
         {
-            taskTypes.Add(new JsonObject
+            var outcomes = new JsonArray();
+            var notPayable = (completions ?? []).Where(c => c.Task == code && c.Outcome == NotPayable).Select(c => c.Action).SingleOrDefault();
+            foreach (var (_, outcome, action) in (completions ?? []).Where(c => c.Task == code && c.Outcome != NotPayable))
+            {
+                outcomes.Add(new JsonObject { ["outcome"] = outcome, ["completionAction"] = action });
+            }
+
+            if (!outcomes.Any(o => o!["outcome"]!.GetValue<string>() == "Completed"))
+            {
+                outcomes.Insert(0, new JsonObject { ["outcome"] = "Completed" });
+            }
+
+            var taskType = new JsonObject
             {
                 ["code"] = code,
                 ["label"] = "Test task " + code,
-                ["category"] = "other",
-                ["completionOutcomes"] = new JsonArray(new JsonObject { ["outcome"] = "Completed" }),
-            });
+                ["category"] = notPayable is null ? "other" : "maintenance",
+                ["completionOutcomes"] = outcomes,
+            };
+            if (notPayable is not null)
+            {
+                taskType["notPayableAction"] = notPayable;
+            }
+
+            taskTypes.Add(taskType);
         }
 
         var catalogJson = new JsonObject

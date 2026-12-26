@@ -466,6 +466,7 @@ public class EngineRightStampGuardTests
         typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService),
         typeof(EngineEventCreator), // a claim holder's own right, for the caller to compare
         typeof(EngineEventWriter), // in the read a close's or a confirm's conditional write is bound to
+        typeof(EngineEventRegardingLock), // task 405ag: an Action may go back only to the right all its verified rows are sealed to
         typeof(CompletionActionEnqueuer), typeof(CompletionRegarding), typeof(TaskMissedRegarding),
         typeof(EngineRenewalTaskConfirmation), typeof(IpRenewalCompletionIntake),
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.EngineOpenBlockReader),

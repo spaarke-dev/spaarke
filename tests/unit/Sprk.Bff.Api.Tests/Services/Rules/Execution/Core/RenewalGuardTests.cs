@@ -131,6 +131,8 @@ public sealed class RenewalGuardTests
     [InlineData("paid", false)]
     [InlineData("a person's Abandon", false)]
     [InlineData("paid by another channel, decided", false)]
+    [InlineData("paid by another channel, the day it was decided", false)]
+    [InlineData("paid by another channel, who decided it", false)]
     [InlineData("an outcome this build does not know", null)]
     public async Task TheRunsOwnWrites_AreNoChange(string row, bool? equal)
     {
@@ -141,7 +143,8 @@ public sealed class RenewalGuardTests
         {
             "open" => (null, null, null),
             "standing abandonment" => (IpFactCodes.OutcomeAbandoned, IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding),
-            "paid by another channel at creation" => (IpFactCodes.OutcomePaidOtherChannel, null, null),
+            "paid by another channel at creation" or "paid by another channel, the day it was decided" or "paid by another channel, who decided it" =>
+                (IpFactCodes.OutcomePaidOtherChannel, null, null),
             "paid" => (IpFactCodes.OutcomePaid, IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser),
             "a person's Abandon" => (IpFactCodes.OutcomeAbandoned, IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorUser),
             "paid by another channel, decided" => (IpFactCodes.OutcomePaidOtherChannel, IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser),
@@ -150,6 +153,10 @@ public sealed class RenewalGuardTests
         _world.Write(renewal, IpRenewalDecisionRules.OutcomeColumn, Option(outcome));
         _world.Write(renewal, IpRenewalDecisionRules.DecisionColumn, Option(decision));
         _world.Write(renewal, IpRenewalDecisionRules.DecisionActorColumn, Option(actor));
+        if (row.EndsWith("the day it was decided", StringComparison.Ordinal))
+            _world.Write(renewal, IpRenewalDecisionRules.DecidedOnColumn, new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc));
+        if (row.EndsWith("who decided it", StringComparison.Ordinal))
+            _world.Write(renewal, IpRenewalDecisionRules.DecidedByColumn, new EntityReference("systemuser", RenewalWorld.Person));
 
         foreach (var state in new[] { 0, 1 })
         {
@@ -207,6 +214,26 @@ public sealed class RenewalGuardTests
             RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
     }
 
+    [Fact(DisplayName = "405ad: a not payable period beside the planned one counts for a plan of this planner; a plan of planner 3, which was made without it, is not told as a right that changed but as an earlier planner's")]
+    public void ANotPayableNeighbour_IsComparedAsThePlannerCountedIt()
+    {
+        var plan = _world.Make();
+        var none = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        IpRenewalDecisionRow Row(long? outcome) => new() { Id = Guid.NewGuid(), RightId = RenewalWorld.RightId, PeriodNumber = RenewalWorld.Period - 1, Outcome = outcome };
+        var (notPayable, paid) = (none with { Rows = [(RenewalWorld.Period - 1, Row(IpRenewalDecisionRules.OutcomeNotPayable))] }, none with { Rows = [(RenewalWorld.Period - 1, Row(IpFactCodes.OutcomePaid))] });
+
+        var before = RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId)!;
+        Ask(before, notPayable).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Same));
+        Ask(RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId, _ => notPayable)!, notPayable).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Same));
+
+        // Planner 3 gave the same value with and without the not payable row.
+        Ask(before with { PlannerNumber = 3 }, notPayable).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Earlier));
+        Ask(before with { PlannerNumber = 3 }, paid).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Earlier));
+
+        static RenewalPlanComparison Ask(RenewalInputs stored, RenewalInputsRead now) =>
+            RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
+    }
+
     // ── The look-up ──
 
     [Theory(DisplayName = "405n G1 must-fire: each member of a period, open, closed or inactive under an older rule version, is the period's Task; a must-not-fire: it is no other member's")]
@@ -234,7 +261,7 @@ public sealed class RenewalGuardTests
         }
     }
 
-    [Theory(DisplayName = "405n G1 must-fire: the same rule's Task for the member with another Task type is told apart, whatever its state, version and Action; must-not-fire: another rule's, another member's, a row with no Task type, one whose key is not a Task's, one under another right's Action, and one beside the period's own Task")]
+    [Theory(DisplayName = "405n G1 must-fire: the same rule's Task for the member with another Task type is told apart, whatever its state, version and Action, also when its Action is about another right now (task 405ag); must-not-fire: another rule's, another member's, a row with no Task type, one whose key is not a Task's, and one beside the period's own Task")]
     [InlineData("an older version's", true)]
     [InlineData("closed", true)]
     [InlineData("inactive", true)]
@@ -243,7 +270,7 @@ public sealed class RenewalGuardTests
     [InlineData("another member's", false)]
     [InlineData("it has no Task type", false)]
     [InlineData("its key is not a Task's", false)]
-    [InlineData("its Action is about another right", false)]
+    [InlineData("its Action is about another right", true)]
     [InlineData("beside the period's Task", false)]
     public async Task ATaskOfAnotherType_IsToldApart(string what, bool found)
     {

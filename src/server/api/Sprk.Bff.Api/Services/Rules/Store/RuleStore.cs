@@ -90,8 +90,12 @@ public enum RuleStoreLoadState
     Unavailable,
 }
 
-/// <summary>The outcome of loading the applied release.</summary>
-public sealed record RuleStoreLoad(RuleStoreLoadState State, CompiledRuleIndex? Index = null, ReleaseRow? Release = null, string? Reason = null);
+/// <summary>
+/// The outcome of loading the applied release. <c>ErrorCode</c> is the refusal's own stable code when it has one
+/// (<see cref="ReleaseImportErrors.UnknownMarker"/>), and <c>Detail</c> then says why: rule keys, kinds and pointers only.
+/// </summary>
+public sealed record RuleStoreLoad(
+    RuleStoreLoadState State, CompiledRuleIndex? Index = null, ReleaseRow? Release = null, string? Reason = null, string? ErrorCode = null, string? Detail = null);
 
 /// <summary>What reading and verifying one release's stored files found.</summary>
 public enum VerifiedBundleOutcome
@@ -113,6 +117,9 @@ public enum VerifiedBundleOutcome
 
     /// <summary>The bundle matches its manifest but the engine cannot load it.</summary>
     Unloadable,
+
+    /// <summary>A rule holds a domain or a trigger this build does not know, or a reserved name (<see cref="ReleaseImportErrors.UnknownMarker"/>): the whole release is refused.</summary>
+    UnknownMarker,
 }
 
 /// <summary>One release's stored files, read and verified (<see cref="RuleStore.ReadVerifiedBundleAsync"/>).</summary>
@@ -245,10 +252,18 @@ public sealed class RuleStore
         }
         catch (RuleStoreLoadFailure failure)
         {
-            _logger.LogWarning("Rules release {RuleSetId} is not loadable: {Outcome}", row.RuleSetId, failure.Verified.Outcome);
-            return failure.Verified.Outcome == VerifiedBundleOutcome.Pending
+            var verified = failure.Verified;
+            if (verified.Outcome == VerifiedBundleOutcome.UnknownMarker)
+            {
+                _logger.LogWarning("Rules release {RuleSetId} is not loadable: {ErrorCode} {Detail}", row.RuleSetId, ReleaseImportErrors.UnknownMarker, verified.Detail);
+                return new RuleStoreLoad(
+                    RuleStoreLoadState.Unavailable, Release: row, Reason: verified.Outcome.ToString(), ErrorCode: ReleaseImportErrors.UnknownMarker, Detail: verified.Detail);
+            }
+
+            _logger.LogWarning("Rules release {RuleSetId} is not loadable: {Outcome}", row.RuleSetId, verified.Outcome);
+            return verified.Outcome == VerifiedBundleOutcome.Pending
                 ? new RuleStoreLoad(RuleStoreLoadState.Pending, Release: row, Reason: "scan-pending")
-                : new RuleStoreLoad(RuleStoreLoadState.Unavailable, Release: row, Reason: failure.Verified.Outcome.ToString());
+                : new RuleStoreLoad(RuleStoreLoadState.Unavailable, Release: row, Reason: verified.Outcome.ToString());
         }
     }
 
@@ -311,7 +326,7 @@ public sealed class RuleStore
         var load = ReleaseBundleReader.Read(bundleBytes);
         return load.Content is { } content
             ? new VerifiedBundle(VerifiedBundleOutcome.Ok, content)
-            : new VerifiedBundle(VerifiedBundleOutcome.Unloadable, Detail: string.Join(" | ", load.Problems));
+            : new VerifiedBundle(load.HoldsMarker ? VerifiedBundleOutcome.UnknownMarker : VerifiedBundleOutcome.Unloadable, Detail: string.Join(" | ", load.Problems));
     }
 
     private static QueryExpression NewReleaseQuery(int topCount)

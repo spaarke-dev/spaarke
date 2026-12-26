@@ -295,6 +295,49 @@ public sealed partial class DoNotRenewExecutionTests
         (_world.Rows.Count, _world.Renewal.RowVersion).Should().Be((rows, version));
     }
 
+    [Theory(DisplayName = "405ad: a plan whose facts name another last not payable period than the rows give is not executed and the delivery is retried; a fact that is left out is none; when both say the same the period after it is planned and written")]
+    [InlineData("the row is not payable", null, false)]
+    [InlineData("the row is not payable", 0, false)]
+    [InlineData("the row is not payable", 2, false)]
+    [InlineData("the row is not payable", 1, true)]
+    [InlineData("the row is not payable, for two periods", 1, false)]
+    [InlineData("there is no row", 1, false)]
+    [InlineData("there is no row", null, true)]
+    [InlineData("there is no row", 0, true)]
+    public async Task Agrees_DifferentLastNotPayable_IsNotTheSame(string rows, int? fact, bool same)
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
+        var notPayable = rows != "there is no row";
+        if (notPayable)
+        {
+            await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
+            Finish("not payable");
+            if (rows.EndsWith("for two periods", StringComparison.Ordinal))
+                _world.Renewal[IpRenewalPeriodWriter.PeriodsCoveredColumn] = 2;
+        }
+
+        path.ChangeFacts = (_, facts) =>
+        {
+            NoRenewalYet(facts);
+            if (fact is { } period)
+                facts["asset.renewal.lastNotPayablePeriod"] = period == 0 ? FactValue.Null : FactValue.OfInteger(period);
+        };
+        var before = _world.Rows.Count;
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(same ? JobStatus.Completed : JobStatus.Failed);
+
+        if (same)
+        {
+            path.State.Status.Should().Be(RulesRunStatus.Completed);
+            _world.Rows.Values.Select(r => MemberOf(r)!).Where(m => m.EndsWith("/due", StringComparison.Ordinal)).Should().Equal(notPayable ? SecondDueMember : DueMember);
+            return;
+        }
+
+        path.State.ErrorCode.Should().Be(ExecutorCodes.RenewalInputsUnavailable);
+        path.Executed.Should().BeNull();
+        _world.Rows.Should().HaveCount(before, "nothing of the plan ran");
+    }
+
     [Theory(DisplayName = "405n with 405b: the completion Action of a paid period plans and writes the next one, also when its source Action was deleted; when the completion Action itself is gone, nothing of the period is written")]
     [InlineData("the source Action is there")]
     [InlineData("the source Action was deleted")]

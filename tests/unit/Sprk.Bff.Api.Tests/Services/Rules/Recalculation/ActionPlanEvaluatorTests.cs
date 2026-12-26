@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -451,6 +452,40 @@ public class ActionPlanEvaluatorTests
         (Compare(2018), Compare(2019)).Should().Be((RenewalInputsAnswer.Equal, RenewalInputsAnswer.Changed));
     }
 
+    [Theory(DisplayName = "405ag: a recalculation of an Action whose right is in another family than its trusted run names reads the right's facts, and what it keeps of the renewal names the family of now")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARunWhoseRightChangedFamily_ReadsItsFacts(bool switchedOn)
+    {
+        var newFamily = Guid.Parse("405a6000-0000-4000-8000-0000000000f2");
+        var rig = await RenewalRigAsync(switchedOn);
+        var unchanged = await rig.EvaluateAsync();
+        var facts = new StubFactResolver(request => request.FamilyId is { } named && named != newFamily ? FactResolution.NotFound : FactResolution.Found(RenewalFacts(newFamily)));
+        rig.Eval.Facts = facts;
+
+        var evaluated = await rig.EvaluateAsync();
+
+        evaluated.Code.Should().BeNull();
+        facts.Requests.Should().ContainSingle().Which.Should().Match<FactRequest>(r => r.RightId == Right && r.FamilyId == null);
+        PlanJson.Hash(evaluated.Plan!).Should().Be(PlanJson.Hash(unchanged.Plan!));
+        (unchanged.Renewal!.FamilyId, evaluated.Renewal!.FamilyId).Should().Be((RenewalWorld.Family, newFamily));
+        (await rig.Evaluator.TrustedRightAsync(EvaluationRig.ActionId, CancellationToken.None)).FamilyId.Should().Be(RenewalWorld.Family, "the trusted run keeps the family it named, as a record");
+    }
+
+    [Theory(DisplayName = "405ag: a recalculation whose right's family cannot be read now is not evaluated: it answers the family's own code, which the job tries again on and never stores, whichever way the renewal switch stands")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnreadableFamily_IsRetried(bool switchedOn)
+    {
+        var rig = await RenewalRigAsync(switchedOn);
+        rig.Eval.Facts = new StubFactResolver(_ => throw new IpFamilyUnreadException());
+
+        var evaluated = await rig.EvaluateAsync();
+
+        (evaluated.Plan, evaluated.Code).Should().Be((null, "rules.facts.family_unreadable"));
+        ActionEvaluationCodes.Final.Should().NotContain(evaluated.Code!);
+    }
+
     [Theory(DisplayName = "405n must-fire: the renewal rows cannot be read when the plan is made: with the renewal switch on the Action is not evaluated now (a passing code, so the job stores nothing); off, the plan goes on without its inputs")]
     [InlineData(true)]
     [InlineData(false)]
@@ -484,6 +519,20 @@ public class ActionPlanEvaluatorTests
 
     private const string Registered = "ASSET.REGISTRATION.RECORDED";
 
+    /// <summary>The right's facts, with <paramref name="family"/> as its family.</summary>
+    private static Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot RenewalFacts(Guid family) => new()
+    {
+        RightId = Right,
+        FamilyId = family,
+        ContractVersion = "1.6.0",
+        ReferenceRelease = "test",
+        AsOf = Instant.FromUtc(2026, 1, 1, 0, 0),
+        ActionId = null,
+        Source = FactSource.Ip,
+        Facts = RenewalInputsExecutionTests.FilingFacts(new LocalDate(2018, 3, 1)),
+        NullFacts = [],
+    };
+
     /// <summary>The committed full release, a registration Action whose trusted run is there, and the real reader of the renewal inputs; the right has no renewal row yet.</summary>
     private static async Task<Rig> RenewalRigAsync(bool switchedOn = true)
     {
@@ -493,18 +542,7 @@ public class ActionPlanEvaluatorTests
         action["sprk_eventtypecode"] = Registered;
         action["sprk_basedate"] = new DateTime(2026, 1, 1);
         action["createdby"] = new EntityReference("systemuser", RunRowsFake.Person);
-        rig.Eval.Facts = new StubFactResolver(_ => FactResolution.Found(new Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot
-        {
-            RightId = Right,
-            FamilyId = RenewalWorld.Family,
-            ContractVersion = "1.6.0",
-            ReferenceRelease = "test",
-            AsOf = Instant.FromUtc(2026, 1, 1, 0, 0),
-            ActionId = null,
-            Source = FactSource.Ip,
-            Facts = RenewalInputsExecutionTests.FilingFacts(new LocalDate(2018, 3, 1)),
-            NullFacts = [],
-        }));
+        rig.Eval.Facts = new StubFactResolver(_ => FactResolution.Found(RenewalFacts(RenewalWorld.Family)));
         rig.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection());
         rig.Renewals = new RenewalInputsReader(rig.Rows.Service, new ServiceCollection().BuildServiceProvider(), rig.Eval.Time,

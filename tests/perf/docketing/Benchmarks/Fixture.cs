@@ -102,7 +102,8 @@ internal sealed class Fixture
     internal KeyScenario Scenario(string office, ContentIpType ipType, List<CompiledRule> candidates)
     {
         var triggers = candidates
-            .GroupBy(r => ((ActionTypeTrigger)r.Document.Match.Trigger).Code, StringComparer.Ordinal)
+            .SelectMany(r => ((ActionTypeTrigger)r.Document.Match.Trigger).Codes)
+            .GroupBy(code => code, StringComparer.Ordinal)
             .Select(g => (Trigger: g.Key, Rules: g.Count()))
             .OrderByDescending(t => t.Rules).ThenBy(t => t.Trigger, StringComparer.Ordinal)
             .ToList();

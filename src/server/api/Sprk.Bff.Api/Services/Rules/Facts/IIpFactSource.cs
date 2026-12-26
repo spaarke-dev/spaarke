@@ -25,6 +25,22 @@ public interface IIpFactSource
     Task<IpFactReadResult> ReadAsync(Guid rightId, Instant asOf, FactCaller caller, CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// The right names a family and that family cannot be read now: its row does not come back, or the read faults (spaarke-rules-engine-r1 task 405ag, slice 6).
+/// It is "try again", so it is thrown: never a document that says the right has no family, and never <see cref="IpFactReadStatus.NotFound"/>. A user gets it
+/// only after the checks that the person may read the right and that family, so it says nothing about a record the person may not read.
+/// </summary>
+/// <remarks>Component justification (CLAUDE.md section 11): (1) Existing: any other fault of the read is thrown as it is. (2) Extension: a plain fault cannot be
+/// told from a defect, so the preview, the timeline and the renewal check could not answer "try again" for this one alone. (3) Cost of doing nothing:
+/// "try again" could be told neither from "no family" nor from a defect.</remarks>
+internal sealed class IpFamilyUnreadException : Exception
+{
+    public IpFamilyUnreadException(Exception? cause = null)
+        : base("The right's family cannot be read now.", cause)
+    {
+    }
+}
+
 /// <summary>How a read ended.</summary>
 public enum IpFactReadStatus
 {

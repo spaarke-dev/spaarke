@@ -386,7 +386,7 @@ internal sealed class EvaluationRig
         return load.Index!.Content.Rules
             .Select(r => r.Document.Match.Trigger)
             .OfType<ActionTypeTrigger>()
-            .Select(t => t.Code)
+            .SelectMany(t => t.Codes)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();

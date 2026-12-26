@@ -30,7 +30,7 @@ public static class ReleaseRulesErrors
 /// <param name="Jurisdiction">An office code the rule's scope lists (exact code, case ignored; <c>ANY</c> matches the rules scoped to ANY only).</param>
 /// <param name="IpType">An IP type the rule's scope lists, in its schema spelling (<c>PATENT</c>, <c>UTILITY_MODEL</c>, <c>DESIGN</c>, <c>TRADEMARK</c>; case ignored).</param>
 /// <param name="RuleType">The rule type (<c>DeadlineFamily</c>, <c>Watch</c>, <c>CycleSchedule</c>, <c>FieldDerivation</c>, <c>Notice</c>; case ignored).</param>
-/// <param name="Trigger">The Action type code the rule triggers on (case ignored): the rule family, for example <c>US.PAT.OA.NONFINAL.MAILED</c>.</param>
+/// <param name="Trigger">An Action type code the rule triggers on (case ignored; a rule with a list is found by each of its codes): the rule family, for example <c>US.PAT.OA.NONFINAL.MAILED</c>.</param>
 /// <param name="Stage">A stage in its schema spelling (<c>FILING</c>, <c>PROSECUTION</c>, <c>GRANT</c>, <c>MAINTENANCE</c>, <c>APPEALS</c>, <c>FORMALITIES</c>; case ignored), or
 /// <see cref="ReleaseRulesQuery.UnsetStage"/> for the rules that declare no stage. The endpoint refuses any other value (400); this reader matches it as given.</param>
 /// <param name="Text">A substring of the rule key or the title (case ignored).</param>
@@ -65,7 +65,7 @@ public enum ReleaseRulesOutcome
 }
 
 /// <summary>The answer of a rules browser read, or why there is none.</summary>
-public sealed record ReleaseRulesResult<T>(ReleaseRulesOutcome Outcome, T? Value = null, string? ErrorCode = null)
+public sealed record ReleaseRulesResult<T>(ReleaseRulesOutcome Outcome, T? Value = null, string? ErrorCode = null, string? Detail = null)
     where T : class;
 
 /// <summary>Where <see cref="ReleaseRulesReader.ReadReleaseContentAsync"/> found a release's content.</summary>
@@ -84,8 +84,12 @@ public enum ReleaseContentState
     Broken,
 }
 
-/// <summary>One applied release's verified content and its row, or why there is none.</summary>
-public sealed record ReleaseContentRead(ReleaseContentState State, ReleaseBundleContent? Content = null, ReleaseRow? Release = null);
+/// <summary>
+/// One applied release's verified content and its row, or why there is none. A <see cref="ReleaseContentState.Broken"/> release that is refused
+/// with a code of its own (<see cref="ReleaseImportErrors.UnknownMarker"/>) carries it, with a detail that names the rule and the kind.
+/// </summary>
+public sealed record ReleaseContentRead(
+    ReleaseContentState State, ReleaseBundleContent? Content = null, ReleaseRow? Release = null, string? ErrorCode = null, string? Detail = null);
 
 /// <summary>
 /// Reads the rules of an applied release for the rules browser (spaarke-rules-engine-r1 task 606a, FR-39), and resolves any applied release's
@@ -168,6 +172,8 @@ public sealed class ReleaseRulesReader
                     break;
                 case VerifiedBundleOutcome.Pending:
                     return new ReleaseContentRead(ReleaseContentState.Pending, Release: release);
+                case VerifiedBundleOutcome.UnknownMarker:
+                    return new ReleaseContentRead(ReleaseContentState.Broken, Release: release, ErrorCode: ReleaseImportErrors.UnknownMarker, Detail: verified.Detail);
                 default:
                     // Missing, quarantined, changed or unloadable: never cached, never answered from.
                     return new ReleaseContentRead(ReleaseContentState.Broken, Release: release);
@@ -188,7 +194,7 @@ public sealed class ReleaseRulesReader
         {
             RuleStoreLoadState.NoRelease => new ReleaseContentRead(ReleaseContentState.NotFound),
             RuleStoreLoadState.Loaded when load.Index is { } index => new ReleaseContentRead(ReleaseContentState.Found, index.Content, load.Release),
-            _ => new ReleaseContentRead(ReleaseContentState.Broken, Release: load.Release),
+            _ => new ReleaseContentRead(ReleaseContentState.Broken, Release: load.Release, ErrorCode: load.ErrorCode, Detail: load.Detail),
         };
     }
 
@@ -205,7 +211,7 @@ public sealed class ReleaseRulesReader
                 break;
             default:
                 _logger.LogWarning("Rules browser list: the applied release is not loadable ({State}, {Reason})", load.State, load.Reason);
-                return new(ReleaseRulesOutcome.Unavailable, ErrorCode: ReleaseImportErrors.StoreUnavailable);
+                return new(ReleaseRulesOutcome.Unavailable, ErrorCode: load.ErrorCode ?? ReleaseImportErrors.StoreUnavailable, Detail: load.Detail);
         }
 
         var row = load.Release!;
@@ -235,7 +241,7 @@ public sealed class ReleaseRulesReader
                 return new(ReleaseRulesOutcome.NotFound, ErrorCode: ReleaseRulesErrors.ReleaseNotFound);
             default:
                 _logger.LogWarning("Rules browser read: release {ReleaseId} is not readable ({State})", releaseId, read.State);
-                return new(ReleaseRulesOutcome.Unavailable, ErrorCode: ReleaseImportErrors.StoreUnavailable);
+                return new(ReleaseRulesOutcome.Unavailable, ErrorCode: read.ErrorCode ?? ReleaseImportErrors.StoreUnavailable, Detail: read.Detail);
         }
 
         var rule = read.Content!.Rules
@@ -271,6 +277,7 @@ public sealed class ReleaseRulesReader
             document.Scope.Offices,
             document.Scope.IpTypes.Select(ContentEnumNames.ToSchemaName).ToList(),
             TriggerOf(document),
+            TriggersOf(document),
             StageOf(document),
             ContentEnumNames.ToSchemaName(document.Assurance),
             label,
@@ -289,6 +296,7 @@ public sealed class ReleaseRulesReader
         document.Scope.Offices,
         document.Scope.IpTypes.Select(ContentEnumNames.ToSchemaName).ToList(),
         TriggerOf(document),
+        TriggersOf(document),
         StageOf(document),
         ContentEnumNames.ToSchemaName(document.Assurance),
         LabelOf(document.Assurance),
@@ -300,7 +308,7 @@ public sealed class ReleaseRulesReader
         (q.Jurisdiction is null || s.Jurisdictions.Contains(q.Jurisdiction, StringComparer.OrdinalIgnoreCase))
         && (q.IpType is null || s.IpTypes.Contains(q.IpType, StringComparer.OrdinalIgnoreCase))
         && (q.RuleType is null || string.Equals(s.RuleType, q.RuleType, StringComparison.OrdinalIgnoreCase))
-        && (q.Trigger is null || string.Equals(s.Trigger, q.Trigger, StringComparison.OrdinalIgnoreCase))
+        && (q.Trigger is null || s.Triggers.Contains(q.Trigger, StringComparer.OrdinalIgnoreCase))
         && (q.Stage is null || string.Equals(s.Stage ?? ReleaseRulesQuery.UnsetStage, q.Stage, StringComparison.OrdinalIgnoreCase))
         && (q.Text is null
             || s.RuleKey.Contains(q.Text, StringComparison.OrdinalIgnoreCase)
@@ -310,7 +318,7 @@ public sealed class ReleaseRulesReader
         Count(all.SelectMany(s => s.Jurisdictions)),
         Count(all.SelectMany(s => s.IpTypes)),
         Count(all.Select(s => s.RuleType)),
-        Count(all.Where(s => s.Trigger is not null).Select(s => s.Trigger!)),
+        Count(all.SelectMany(s => s.Triggers)),
         Count(all.Select(s => s.Stage ?? ReleaseRulesQuery.UnsetStage)));
 
     private static IReadOnlyList<ReleaseRuleFacet> Count(IEnumerable<string> values) => values
@@ -319,8 +327,11 @@ public sealed class ReleaseRulesReader
         .OrderBy(f => f.Value, StringComparer.Ordinal)
         .ToList();
 
-    /// <summary>The Action type code the rule triggers on; null for a trigger this build does not know (it is never indexed either).</summary>
-    private static string? TriggerOf(RuleDocument document) => document.Match.Trigger is ActionTypeTrigger trigger ? trigger.Code : null;
+    /// <summary>The code of a rule with one trigger; null for a list, so no reader takes the first code for the whole trigger.</summary>
+    private static string? TriggerOf(RuleDocument document) => TriggersOf(document) is [var only] ? only : null;
+
+    /// <summary>Every Action type code the rule triggers on, in its order.</summary>
+    private static IReadOnlyList<string> TriggersOf(RuleDocument document) => (document.Match.Trigger as ActionTypeTrigger)?.Codes ?? [];
 
     /// <summary>The rule's stage in its schema spelling; null when it declares none.</summary>
     private static string? StageOf(RuleDocument document) => document.Stage is { } stage ? RuleStageNames.ToSchemaName(stage) : null;

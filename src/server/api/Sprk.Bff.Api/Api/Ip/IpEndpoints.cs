@@ -106,7 +106,7 @@ public static class IpEndpoints
                 "and nothing written, unless it is a close or the filing type's creating Action code is NONE) and a filing type (400 ip_filing_type_required). The right is read as the caller, and their Write and Append on it are confirmed as the caller before any rule, and its stored status is confirmed (500 ip_check_failed when it cannot be); the classification and status checks run on the right as it will be. " +
                 "A close without a reason is 400 ip_close_without_reason. A close for a non-routine reason (abandoned, withdrawn, " +
                 "surrendered, stop prosecution) is written with its Decision Record in one transaction. A right that is closed as lapsed is moved to an " +
-                "active stage by a reinstatement (400 ip_stage.reinstatement_required), and so is one given another closed reason although its renewals " +
+                "active stage only by a reinstatement, once that is available (400 ip_stage.reinstatement_required), and so is one given another closed reason although its renewals " +
                 "show a lapse (503 ip_reinstatement.history_unreadable when they cannot be read). Before any write the caller's AppendTo on " +
                 "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
                 "record_creation.denied, one answer for both; an approver who is not found or not available to the caller is 404 " +
@@ -129,7 +129,8 @@ public static class IpEndpoints
                 "office's decision (yyyy-MM-dd; not in the future, not before the right's filing date or national-phase entry date, and not before the " +
                 "due date of the lapsed period: 400 ip_reinstatement.invalid). Answers the lapsed renewal period (null when none is found), its due date, " +
                 "whether it is still open, whether the right has renewal rows for design items, and the right's row version. Writes nothing. The " +
-                "caller's Write and Append on the right are confirmed as the caller first (403 record_creation.denied). A renewal history that " +
+                "caller's Write and Append on the right are confirmed as the caller first (403 record_creation.denied); then 409 ip_reinstatement.not_available, " +
+                "before anything else is read, until the rules engine takes a reinstatement. A renewal history that " +
                 "cannot be read is 503 ip_reinstatement.history_unreadable.")
             .Produces<IpStageChange.ReinstatementPreview>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -147,7 +148,8 @@ public static class IpEndpoints
                 "stageId (an active stage, not Will lapse), reinstatedOn (as for the preview), fee (PAID, NOT_PAID or NOT_APPLICABLE), feeDate (the paid date with PAID; " +
                 "the date to pay by or follow up with NOT_PAID), feeDateKind (PAY_BY or FOLLOW_UP, with NOT_PAID only), shownLapsedPeriod (the " +
                 "period the preview answered, null when none was found) and rowVersion (the version the preview answered). Every check of the stage " +
-                "change runs first, as the caller. A lapsed period that is no longer the one shown is 409 ip_reinstatement.period_changed, and a right " +
+                "change runs first, as the caller. Until the rules engine takes a reinstatement the answer after the caller's access is 409 " +
+                "ip_reinstatement.not_available, for a repeat too, and nothing is read of the right's renewals or records. A lapsed period that is no longer the one shown is 409 ip_reinstatement.period_changed, and a right " +
                 "that changed is 409 ip_change_conflict. The same request sent again by the same person answers 204 and writes nothing; any other " +
                 "request for the same version is 409 ip_reinstatement.already_reinstated. 500 ip_reinstatement.not_confirmed: the right may already be " +
                 "reinstated; send the same request again, which never records it twice. 503 ip_reinstatement.record_unreadable: whether it is already " +
@@ -333,7 +335,8 @@ public static class IpEndpoints
         CancellationToken ct) =>
         IpStageChange.PreviewReinstatementAsync(id, reinstatedOn, user, entities,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            mistakes, logger, httpContext.TraceIdentifier, ct);
+            mistakes, logger, httpContext.TraceIdentifier, ct,
+            resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>());
 
     internal static Task<IResult> ReinstateAsync(
         Guid id,

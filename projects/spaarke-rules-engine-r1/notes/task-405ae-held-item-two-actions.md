@@ -54,7 +54,7 @@ An Action's status (`statuscode`) is set by people for any Event, is not sealed,
 | `rules.exec.held_item_not_updated` | every place that gives it | "To replace it, delete it; the next calculation of the renewal period makes a new one if the period still needs it." |
 | `rules.exec.period_task_unproven` | the Task's outcome | Has a text now: an item that still waits is deleted; for a Task the advice is as before |
 | `rules.renewal.period_task_unproven` | a confirmation; the client's words too | The same two cases |
-| `rules.closure.no_source_action` | a confirmation of an item that still waits; the client's words, which a close shows too | "Delete it; if it is still needed, the next calculation makes a new one." A row that does not wait keeps the earlier text |
+| `rules.closure.no_source_action` | a confirmation of an item that still waits; the client's words, which a close shows too | "If its date still matters, record the Action again." |
 
 ## Binding for later tasks
 

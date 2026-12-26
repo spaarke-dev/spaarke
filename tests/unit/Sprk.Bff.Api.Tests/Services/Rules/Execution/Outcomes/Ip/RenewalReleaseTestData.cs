@@ -24,6 +24,20 @@ internal static class RenewalReleaseTestData
     internal const string PaidAction = "US.PAT.MAINT.FEE.PAID";
     internal const string LapseAction = "US.PAT.MAINT.FEE.LAPSE_INSTRUCTED";
 
+    internal const string NotPayableAction = "US.PAT.MAINT.FEE.NOT_PAYABLE";
+
+    /// <summary>The committed catalogs where each Task type that records <see cref="PaidAction"/> has the notPayableAction <see cref="NotPayableAction"/> (task 405ad, rule 19).</summary>
+    internal static CatalogSet CatalogWithNotPayable()
+    {
+        var documents = MissWorld.Release.Value.Catalog.Documents.Select(d => new KeyValuePair<string, CatalogDocument>(d.CatalogId, d with
+        {
+            ActionTypes = [.. d.ActionTypes, .. d.ActionTypes.Where(a => a.Code == PaidAction).Select(a => a with { Code = NotPayableAction })],
+            TaskTypes = [.. d.TaskTypes.Select(t => t.RecordedActionCodes.Contains(PaidAction) ? t with { NotPayableActionCode = NotPayableAction } : t)],
+        })).ToList();
+        var result = CatalogSet.Create(documents);
+        return result.Value ?? throw new InvalidOperationException("The test catalog did not load: " + string.Join("; ", result.Errors));
+    }
+
     internal static ReleaseContentRead Holding(string ruleKey, int version, CatalogSet? catalog = null, string? dueTaskType = null)
     {
         var committed = MissWorld.Release.Value;

@@ -86,6 +86,77 @@ public sealed partial class DoNotRenewExecutionTests
         OtherTasks().Should().Be(1);
     }
 
+    [Theory(DisplayName = "405ag: a run whose right moves to another family after its plan was stored reads the right's facts again before the renewal write, and finishes, whichever way the renewal switch stands")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARunWhoseRightChangedFamily_ReadsItsFacts(bool switchedOn)
+    {
+        var facts = new IpFacts(_world);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: switchedOn, source: facts.Resolver, family: Family);
+        facts.FailTheRead(2);
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Failed, "the test's premise: the plan is stored and its renewal not written");
+        facts.MoveTheRight();
+
+        (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.FamilyId.Should().Be(Family, "the stored family is a record");
+        path.State.Execution!.Intents!.Should().NotContain(i => i.Code == ExecutorCodes.RenewalSuperseded || i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        (path.State.Diagnostics ?? []).Should().NotContain(d => d.Kind == RunDiagnostics.RenewalInputsReviewKind, "the comparison could be made, and nothing had changed");
+        Members().Should().Equal(DueMember);
+    }
+
+    [Theory(DisplayName = "405ag: a family that cannot be read when the facts are read again before the renewal write is retried, whichever way the renewal switch stands, and the retry finishes the period once")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AnUnreadableFamily_IsRetried(bool switchedOn, bool faults)
+    {
+        var facts = new IpFacts(_world);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: switchedOn, source: facts.Resolver, family: Family);
+        facts.LoseTheFamily(2, faults);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Failed);
+
+        facts.FamilyReads.Should().Be(2, "the test's premise: the evaluation read the family, and the second read is the one before the write");
+        path.State.Execution!.Code.Should().Be("rules.facts.family_unreadable");
+        path.RunStatus.Should().NotBe((int)ProcessingJobStatus.Failed, "a retry follows").And.NotBe((int)ProcessingJobStatus.Completed);
+        Members().Should().BeEmpty();
+
+        (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Completed);
+        Members().Should().Equal(DueMember);
+    }
+
+    [Theory(DisplayName = "405ag: a family that stays unreadable before the renewal write is retried until the last delivery, which leaves the run Failed with the family's own code, whichever way the renewal switch stands; the rest of the plan is done, and a repeat makes the period's Task once")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AFamilyThatStaysUnreadable_FailsTheRunWithItsOwnCode(bool switchedOn, bool faults)
+    {
+        var facts = new IpFacts(_world);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: switchedOn, source: facts.Resolver, family: Family);
+        facts.LoseTheFamily(2, faults, stays: true);
+
+        for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount; delivery++)
+        {
+            var (outcome, final) = await path.DeliverAsync(delivery);
+
+            (outcome.Status, outcome.ErrorMessage, final).Should().Be((JobStatus.Failed, "rules.facts.family_unreadable", delivery == JobContract.MaxDeliveryCount));
+            (path.State.ErrorCode, path.State.Execution!.Code).Should().Be(("rules.facts.family_unreadable", "rules.facts.family_unreadable"));
+            (path.RunStatus == (int)ProcessingJobStatus.Failed).Should().Be(final, "a retry follows every other one");
+            Members().Should().BeEmpty();
+        }
+
+        path.State.Status.Should().Be(RulesRunStatus.Failed);
+        OtherTasks().Should().Be(1, "the rest of the plan ran");
+
+        facts.LoseTheFamily(0, faults: false);
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+        Members().Should().Equal(DueMember);
+        OtherTasks().Should().Be(1);
+    }
+
     private async Task FinishesAsync(JobPath path)
     {
         (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Completed);
@@ -99,11 +170,15 @@ public sealed partial class DoNotRenewExecutionTests
     {
         private int _failing;
         private int _failingFrom = int.MaxValue;
+        private readonly InMemoryEntityWorld _rows;
+        private int _familyLost;
+        private bool _familyStaysLost;
+        private bool _familyFaults;
 
         public IpFacts(World world)
         {
             var scenario = new IpFactsScenario();
-            var rows = scenario.World;
+            var rows = _rows = scenario.World;
             var filingType = Guid.NewGuid();
             var stage = Guid.NewGuid();
             rows.Add("sprk_ipfilingtype_ref", filingType, ("sprk_code", "US-PAT-UTIL"), ("sprk_route", InMemoryEntityWorld.Opt(659490000)),
@@ -125,6 +200,8 @@ public sealed partial class DoNotRenewExecutionTests
                 .Returns((QueryExpression _, CancellationToken _) => ++Reads == _failing || Reads >= _failingFrom
                     ? Task.FromException<EntityCollection>(new TimeoutException("dataverse"))
                     : Task.FromResult(new EntityCollection()));
+            entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily" && ReadsTheFamily()), It.IsAny<CancellationToken>()))
+                .Returns(() => _familyFaults ? Task.FromException<EntityCollection>(new TimeoutException("dataverse")) : Task.FromResult(new EntityCollection()));
             var runs = new IpWizardRunWriter(entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
             Resolver = new IpFactResolver(
                 new IpFactSource(entities.Object, new CallerRecordAccessProbeDouble(), runs, IpReinstatementSamples.Reader(entities.Object), NullLogger<IpFactSource>.Instance),
@@ -138,6 +215,22 @@ public sealed partial class DoNotRenewExecutionTests
 
         /// <summary>The query for the Decision Records fails the given time it is sent, and only then.</summary>
         public void FailTheRead(int which) => _failing = which;
+
+        /// <summary>How often the right's family was asked for.</summary>
+        public int FamilyReads { get; private set; }
+
+        /// <summary>The family cannot be read the given time it is asked for, and only then, or with <paramref name="stays"/> from then on: the query fails, or its row does not come back.</summary>
+        public void LoseTheFamily(int which, bool faults, bool stays = false) => (_familyLost, _familyFaults, _familyStaysLost) = (which, faults, stays);
+
+        private bool ReadsTheFamily() => ++FamilyReads == _familyLost || (_familyStaysLost && FamilyReads > _familyLost);
+
+        /// <summary>The right is in another family from now on.</summary>
+        public void MoveTheRight()
+        {
+            var family = Guid.NewGuid();
+            _rows.Add("sprk_ipfamily", family, ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)));
+            _rows.Row("sprk_ipright", Right)["sprk_familyid"] = InMemoryEntityWorld.Ref("sprk_ipfamily", family);
+        }
 
         /// <summary>The query fails from the given time it is sent on.</summary>
         public void FailFrom(int which) => _failingFrom = which;

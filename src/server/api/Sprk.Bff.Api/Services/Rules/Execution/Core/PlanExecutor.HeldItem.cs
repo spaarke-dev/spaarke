@@ -67,6 +67,9 @@ internal sealed partial class PlanExecutor
     /// second item. When the plan is of now and the period has its Task, the Task answers and the item is shown for that.</para>
     /// <para><b>An item whose own Action is about another right now</b> (<see cref="HeldPeriodItem.ActionMoved"/>) is no item of this right's Actions: it decides
     /// nothing here, so the period's Task is made. It is shown in every run that reads it, with <see cref="ExecutorCodes.HeldItemActionMoved"/>.</para>
+    /// <para><b>An item whose own Action has no right any more</b> (<see cref="HeldPeriodItem.ActionWithoutRight"/>; task 405ag) is shown in every run that reads it, with
+    /// <see cref="ExecutorCodes.ActionWithoutRight"/>, before anything else about the item is judged. It decides nothing about another item. When the period has no other open
+    /// item and no Task, that code is the answer and nothing is made.</para>
     /// <para><b>An item that is up to date</b>, this run's own or another's, is left as it is and answers for its Task, unless the period has its Task: then that Task
     /// answers, and a person is shown the item (<see cref="ItemThatStaysAsync"/>; slice 2i).</para>
     /// <para><b>An item that a person closed</b> without confirming it is no outcome of the period, but it keeps its key. When it has the plan's own key, no Task can be
@@ -80,8 +83,8 @@ internal sealed partial class PlanExecutor
         RenewalInputsNow now, PeriodChoice? choice, List<RunDiagnostic> reviews, CancellationToken ct)
     {
         List<JudgedItem> open = [];
-        List<HeldPeriodItem> moved = [];
-        HeldPeriodItem? closed = null;
+        List<HeldPeriodItem> elsewhere = [];
+        HeldPeriodItem? closed = null, withoutRight = null;
         PeriodTaskLookup there = default;
         try
         {
@@ -89,16 +92,17 @@ internal sealed partial class PlanExecutor
             {
                 if (!string.Equals(item.Own.MemberKey, task.MemberKey, StringComparison.Ordinal) || HasItsOwnTurn(request, task, item.Own))
                     continue;
-                if (item.ActionMoved)
-                    moved.Add(item);
+                if (item.ActionMoved || item.ActionWithoutRight)
+                    elsewhere.Add(item);
                 else if (item.IsOpen)
                     open.Add(await JudgeAsync(request, renewals, task, period, item, now, ct).ConfigureAwait(false));
                 else if (string.Equals(item.Own.IntentKey, task.IntentId, StringComparison.Ordinal))
                     closed = item;
             }
 
-            if (open.Count == 0 && closed is not null)
-                there = await _periodTasks.FindAsync(request, task, closed.Value.Own.EventId, ct).ConfigureAwait(false);
+            withoutRight = elsewhere.Where(i => i is { ActionWithoutRight: true, IsOpen: true }).Select(i => (HeldPeriodItem?)i).FirstOrDefault();
+            if (open.Count == 0 && (withoutRight ?? closed) is { } beside)
+                there = await _periodTasks.FindAsync(request, task, beside.Own.EventId, ct).ConfigureAwait(false);
         }
         catch (RenewalGuardUnavailableException unavailable)
         {
@@ -111,15 +115,20 @@ internal sealed partial class PlanExecutor
             return NotNow(request, task, gate, ExecutorCodes.PeriodTasksUnread);
         }
 
-        moved.ForEach(i => ShowMoved(request, i, reviews));
-        if (open.Count == 0 && closed is null)
+        elsewhere.ForEach(i => ShowActionElsewhere(request, i, reviews));
+        if (open.Count == 0 && closed is null && withoutRight is null)
             return null;
         // The pass's row, then the one of each later read that judged an item: a period that ended in between is ended for its items too.
         if (open.Select(i => i.Row).OfType<IpRenewalPeriodRowState>().Prepend(now.Row)
                 .Select(row => EndedForHeldItem(request, task.Rule.RuleKey, PeriodOf(task.MemberKey)!, choice, row)).FirstOrDefault(code => code is not null) is { } ended)
             return (false, Outcome(task, gate, IntentState.NotChosen, ended));
         if (open.Count == 0)
-            return EndOf(request, task, gate, (null, null, there)) ?? Left(request, task, gate, closed!.Value, ExecutorCodes.PeriodBlockedByClosedItem, reviews);
+        {
+            return EndOf(request, task, gate, (null, null, there), reviews)
+                   ?? (withoutRight is { } left
+                       ? (false, Outcome(task, gate, IntentState.NotChosen, ExecutorCodes.ActionWithoutRight, left.Own.EventId))
+                       : Left(request, task, gate, closed!.Value, ExecutorCodes.PeriodBlockedByClosedItem, reviews));
+        }
 
         var newer = open.Where(i => i.Verdict == HeldItemVerdict.OfANewerVersion).ToList();
         if (newer.Count > 0)
@@ -168,11 +177,11 @@ internal sealed partial class PlanExecutor
     /// <see cref="EndOf"/> for a Task that has an open held item. When it ends because of a Task of the period, the item stays beside that Task (uac-r2, 2026-12-24)
     /// and a person is shown the item, with the code a confirmation of it would answer.
     /// </summary>
-    private static IntentRun? EndBesideItem(
+    private IntentRun? EndBesideItem(
         PlanExecutionRequest request, CreateTaskIntent task, ContentGate gate, HeldPeriodItem item, (string? Code, string? NotCreated, PeriodTaskLookup Found) before,
         List<RunDiagnostic> reviews)
     {
-        if (EndOf(request, task, gate, before) is not { } done)
+        if (EndOf(request, task, gate, before, reviews) is not { } done)
             return null;
         if ((before.Found.ExistingId ?? before.Found.OtherTypeId) is not null)
             reviews.Add(Shown(item.Own, RenewalItemCodes.PeriodTaskExists));
@@ -330,6 +339,9 @@ internal sealed partial class PlanExecutor
             return NotNow(request, task, gate, unavailable.Code);
         }
 
+        if (pass.Now.ActionCode is { } notOfTheRight)
+            return ActionNotAboutTheRight(request, task, gate, notOfTheRight, reviews, id);
+
         if (EndedForHeldItem(request, task.Rule.RuleKey, PeriodOf(task.MemberKey)!, choice, pass.Row) is { } ended)
             return (false, Outcome(task, gate, IntentState.NotChosen, ended));
         var notOfNow = NotOfNow(request, pass.Inputs);
@@ -365,7 +377,7 @@ internal sealed partial class PlanExecutor
     /// After a check pass that owes nothing: shows every held item whose Task the pass did not plan. The period has an outcome: the item is not needed. The plan does
     /// not hold the period, which has none: it is not planned now. Nothing is written. An item whose Task alone is gone from the period, whose rules did not finish
     /// planning (a diagnostic a person must look at), or whose period's row does not say what became of it, is shown as not updated, because then nobody can say
-    /// either. An item whose own Action is about another right now is shown with <see cref="ExecutorCodes.HeldItemActionMoved"/>, whatever became of the period.
+    /// either. An item whose own Action is about another right now, or about none, is shown for that (<see cref="ShowActionElsewhere"/>), whatever became of the period.
     /// Returns the code when the items or that row could not be read: the run is retried. While the renewal switch is off a row that cannot be read says nothing
     /// about the period. In both positions (task 405d) a period the right's reinstatements leave behind has an outcome without its row, and reinstatements that
     /// cannot be read are a retry.
@@ -391,9 +403,9 @@ internal sealed partial class PlanExecutor
         IpRenewalPeriodRowState? row = null;
         foreach (var item in items.Where(i => i.IsOpen))
         {
-            if (item.ActionMoved)
+            if (item.ActionMoved || item.ActionWithoutRight)
             {
-                ShowMoved(request, item, reviews);
+                ShowActionElsewhere(request, item, reviews);
                 continue;
             }
 
@@ -435,14 +447,34 @@ internal sealed partial class PlanExecutor
         return (false, Outcome(task, gate, IntentState.NotChosen, code, item.Own.EventId));
     }
 
-    /// <summary>Shows an open item whose own Action is about another right now, once in a run. Nothing is written.</summary>
-    private void ShowMoved(PlanExecutionRequest request, HeldPeriodItem item, List<RunDiagnostic> reviews)
+    /// <summary>Shows an open item whose own Action is about another right now, or about none, once in a run. Nothing is written.</summary>
+    private void ShowActionElsewhere(PlanExecutionRequest request, HeldPeriodItem item, List<RunDiagnostic> reviews)
     {
-        if (!item.IsOpen || reviews.Exists(r => r.Code == ExecutorCodes.HeldItemActionMoved && r.RowIds?.Contains(item.Own.EventId) == true))
+        if (item.IsOpen)
+            ShowOnce(request, item.Own, item.ActionWithoutRight ? ExecutorCodes.ActionWithoutRight : ExecutorCodes.HeldItemActionMoved, reviews);
+    }
+
+    /// <summary>Shows a row for what its own source Action says now, once in a run. Nothing is written.</summary>
+    private void ShowOnce(PlanExecutionRequest request, VerifiedEngineRow row, string code, List<RunDiagnostic> reviews)
+    {
+        if (reviews.Exists(r => r.Code == code && r.RowIds?.Contains(row.EventId) == true))
             return;
-        _logger.LogInformation("[RULES-EXEC] run {RunId}: held item {EventId}: its own Action is about another right now ({Code}); nothing written.",
-            request.RunId, item.Own.EventId, ExecutorCodes.HeldItemActionMoved);
-        reviews.Add(Shown(item.Own, ExecutorCodes.HeldItemActionMoved));
+        _logger.LogInformation("[RULES-EXEC] run {RunId}: row {EventId}: its own Action is not about its right now ({Code}); nothing written.", request.RunId, row.EventId, code);
+        reviews.Add(Shown(row, code));
+    }
+
+    /// <summary>
+    /// The answer for an intent when just before its write the run's own Action is not about the run's right (task 405ag; <paramref name="code"/> says why): nothing is
+    /// written, the intent is still owed and the plan stops, because the answer is the same for every later write of the run. The Action is shown once in a run, and a
+    /// person finds it by its id. <paramref name="item"/>: the held item that was to be planned again.
+    /// </summary>
+    private IntentRun ActionNotAboutTheRight(
+        PlanExecutionRequest request, PlanIntent intent, ContentGate gate, string code, List<RunDiagnostic> reviews, Guid? item = null)
+    {
+        _logger.LogWarning("[RULES-EXEC] run {RunId}: Action {ActionEventId} is not about right {RightId} just before a write ({Code}); nothing written.",
+            request.RunId, request.ActionEventId, request.RightId, code);
+        reviews.Add(new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, Code: code, RowIds: [request.ActionEventId]));
+        return new IntentRun(true, Outcome(intent, gate, IntentState.Failed, code, item), null, OwedCode: code);
     }
 
     private static RunDiagnostic Shown(VerifiedEngineRow item, string code) =>

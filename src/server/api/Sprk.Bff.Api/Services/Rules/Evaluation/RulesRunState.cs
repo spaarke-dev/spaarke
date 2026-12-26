@@ -160,7 +160,7 @@ public sealed class RulesRunState
     /// <summary>The right the Action is about.</summary>
     public Guid RightId { get; init; }
 
-    /// <summary>The family the Action names, when it names one.</summary>
+    /// <summary>The family the Action named when the run was made, when it named one: a record, which decides nothing (task 405ag).</summary>
     public Guid? FamilyId { get; init; }
 
     /// <summary>The pass key (what distinguishes this evaluation of the Action from another).</summary>

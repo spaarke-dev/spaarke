@@ -16,7 +16,9 @@ internal sealed partial class RuleChecker
     private readonly HashSet<string> _memberKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _groupCodes = new(StringComparer.Ordinal);
     private readonly bool _docketing;
-    private CatalogActionType? _triggerAction;
+
+    /// <summary>The trigger Action types the catalog defines, in the order the trigger names them.</summary>
+    private readonly List<CatalogActionType> _triggerActions = [];
 
     internal RuleChecker(RuleDocument doc, RuleValidationContext ctx)
     {

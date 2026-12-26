@@ -763,6 +763,16 @@ public static class FieldMappingEndpoints
             // Lookup-aware (2026-10-06): which rule fields are lookups — and which exist at all — is read from the
             // source's metadata, so a lookup is selected as `_x_value` and an unknown field never poisons the read.
             var sourceFields = rules.Select(r => r.SourceField).Distinct().ToArray();
+            // #4671: a preview on a Filing edge also needs each source column's IsSecured (step 2a, which reads it, is not run there).
+            if (request.Preview && sourceAttributeRows is null)
+            {
+                sourceAttributeRows = await impersonatedQuery.QueryAsync(
+                    FieldMappingPushLookups.AttributeMetadataPath(request.SourceEntity),
+                    FieldMappingPushLookups.SourceAttributeMetadataQuery,
+                    callerSystemUserId.Value,
+                    ct);
+            }
+
             var callerRead = await RetrieveSourceRecordValuesAsCallerAsync(
                 impersonatedQuery,
                 entityService,
@@ -802,6 +812,10 @@ public static class FieldMappingEndpoints
                     .Where(v => v.Value is null && !callerRead.NotSecured.Contains(v.Key) && !AccessModelSourceColumns.Contains(v.Key))
                     .Select(v => v.Key)
                     .ToHashSet(StringComparer.Ordinal)
+                : null;
+            // #4671: on a preview into every other table, the fields the person may not be able to see. A right has the rule above.
+            var unseenFields = request.Preview && filedUnderTheSource && !IpFamilyValues.Tracks(request.TargetEntity)
+                ? FieldMappingPushFamily.UnseenSourceFields(callerValues, FieldMappingPushLookups.SecuredColumns(sourceAttributeRows!))
                 : null;
             if (filedUnderTheSource)
             {
@@ -901,9 +915,16 @@ public static class FieldMappingEndpoints
             // Step 3b (2026-10-06): a rule whose TARGET is a lookup is written as `{nav}@odata.bind` — decided once here,
             // since the source value is the same for every child. A rule whose referent cannot be resolved is refused
             // on its own (an Error field result); it never fails the push or the other rules.
+            // A preview plans only from the caller's own read; a field they may not see is planned with a stand-in (#4671), so a rule
+            // that could never be bound is known from the metadata, whatever the field holds. Into an IP right (DEF-31) the preview plans
+            // from the values the apply plans from: what the person can't see is a Confirm item with a fixed text there.
             var lookupBinds = await FieldMappingPushLookups.PlanLookupWritesAsync(
                 rules,
-                sourceValues,
+                !request.Preview || IpFamilyValues.Tracks(request.TargetEntity)
+                    ? sourceValues
+                    : unseenFields is null
+                        ? callerValues
+                        : FieldMappingPushFamily.WithStandIns(callerValues, unseenFields, callerRead.Attributes, callerRead.Referents),
                 FieldMappingPushLookups.TargetLookups(targetRelationships),
                 request.TargetEntity,
                 entityService,
@@ -922,7 +943,7 @@ public static class FieldMappingEndpoints
                         // DEF-31: into an IP right what the caller can't see is a Confirm item with a fixed text, as in the apply.
                         IpFamilyValues.Tracks(request.TargetEntity) ? sourceValues : callerValues, lookupBinds,
                         skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds,
-                        HiddenSourceFields: hiddenFields),
+                        HiddenSourceFields: hiddenFields, UnseenSourceFields: unseenFields),
                     TokenHelper.ExtractBearerTokenOrNull(httpContext),
                     callerSystemUserId.Value,
                     probe,
@@ -1250,7 +1271,8 @@ public static class FieldMappingEndpoints
         bool withFieldSecurity)
     {
         // DI-051: when step 2a read the catalog as the caller (with IsSecured) to split the rules, it is not read twice. A push
-        // that lifts the field-secured-source rule (task 065) skips step 2a, so the catalog is read here, as the caller.
+        // that lifts the field-secured-source rule (task 065) skips step 2a, so the catalog is read here, as the caller (a preview
+        // of one read it just before, with IsSecured: #4671).
         sourceAttributeRows ??= await impersonatedQuery.QueryAsync(
             FieldMappingPushLookups.AttributeMetadataPath(sourceEntity),
             withFieldSecurity ? FieldMappingPushLookups.SourceAttributeMetadataQuery : FieldMappingPushLookups.AttributeMetadataQuery,
@@ -1674,8 +1696,8 @@ public static class FieldMappingEndpoints
     /// column (InternalsVisibleTo).
     /// <para>Task 022 fix round 4: <paramref name="sourceGate"/> is the mapping-source rule for the push's source. It is a
     /// required, non-nullable parameter, so the compiler holds every caller to pass one.</para>
-    /// <para>Task 067 (C7): when <paramref name="writtenRules"/> is given, the id of each rule that a WRITTEN child's
-    /// write carried is added to it (a rule mapped on a child that was refused, or whose key was dropped, is not).</para>
+    /// <para>Task 067 (C7): when <paramref name="writtenRules"/> is given, the id of each rule whose value a WRITTEN child's write carried
+    /// is added to it (a rule mapped on a child that was refused, whose key was dropped, or that a later rule replaced, is not).</para>
     /// <para>DI-045 (#2098): when <paramref name="budget"/> says it is spent before a child other than the first, no child from that
     /// one on is started; their ids are added to <see cref="PushChildBudget.NotAttempted"/> and are in none of the counts. With no
     /// <paramref name="budget"/> every child is attempted, as before.</para>
@@ -1932,24 +1954,45 @@ public static class FieldMappingEndpoints
                         continue;
                     }
 
+                    var isRight = IpFamilyValues.Tracks(targetEntity);
                     FieldMappingResultDto fieldResult;
-                    var gaveNothing = false;
-                    if (IpFamilyValues.Tracks(targetEntity))
+                    string? key;
+                    object? value;
+                    var hidden = false;
+                    if (isRight)
                     {
-                        (fieldResult, var key, var wire, var hidden) =
+                        (fieldResult, key, value, hidden) =
                             FieldMappingPushFamilyValues.ApplyRule(rule, sourceValues, hiddenSourceFields, lookupBinds, logger);
-                        if (key is not null)
-                            FieldMappingPushFamilyValues.Put(updatePayload, hiddenKeys, key, wire, hidden);
-                        gaveNothing = FieldMappingPushFamilyValues.IsNothing(wire);
                     }
                     else
                     {
-                        fieldResult = ApplyMappingRule(rule, sourceValues, updatePayload, lookupBinds, logger);
+                        var ruleValues = new Dictionary<string, object?>();
+                        fieldResult = ApplyMappingRule(rule, sourceValues, ruleValues, lookupBinds, logger);
+                        (key, value) = fieldResult.Status == FieldMappingStatus.Mapped ? ruleValues.Single() : default;
                     }
 
                     recordFieldResults.Add(fieldResult);
-                    if (fieldResult.Status == FieldMappingStatus.Mapped && !gaveNothing)
-                        mappedRules.Add(rule);
+
+                    // On a right a rule can have a key and nothing to write: an earlier rule's value stays there, and so does that rule.
+                    if (isRight && key is not null)
+                        FieldMappingPushFamilyValues.Put(updatePayload, hiddenKeys, key, value, hidden);
+
+                    if (fieldResult.Status == FieldMappingStatus.Mapped && key is not null
+                        && !(isRight && FieldMappingPushFamilyValues.IsNothing(value)))
+                    {
+                        // #4671: one entry per column, the last rule's, as the preview lists it. Two rules can write one column under
+                        // two keys: a lookup that can name two tables has a bind key for each. On a right, Put has done that already.
+                        foreach (var earlier in FieldMappingPushFamily.TakeEarlier(mappedRules, m => m.Rule, rule))
+                        {
+                            // A key that a rule on another column also wrote stays.
+                            if (!isRight && !mappedRules.Any(m => m.Key == earlier.Key))
+                                updatePayload.Remove(earlier.Key);
+                        }
+
+                        if (!isRight)
+                            updatePayload[key] = value;
+                        mappedRules.Add((rule, key));
+                    }
                 }
 
                 // Task 039 (FR-38) safety net: the bind plans (lookupBinds) are built from the target's metadata, apart from the rule's
@@ -2192,8 +2235,14 @@ public static class FieldMappingEndpoints
                     // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after
                     // create, asked on the columns this child's write sends, before anything is written (app-only read of the stored
                     // origin; a fault, or no app-only reader, refuses). A refused child is not written; the push goes on to the next child.
+                    // Task 405ag: and an Action deadlines were made from keeps them too. A child the caller cannot read gets no such answer: Dataverse
+                    // answers the write. The push writes on no row version, so it gives no way back.
+                    var acceptedChange = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
                     if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                            appOnlyEntities, targetEntity, childRecordId, updatePayload.Keys, logger, ct) is { } lockRefusal)
+                            appOnlyEntities, targetEntity, childRecordId, updatePayload,
+                            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                                callerQuery, appOnlyEntities, callerSystemUserId, targetEntity, childRecordId),
+                            logger, ct, accepted: acceptedChange) is { } lockRefusal)
                     {
                         LogRefileRefusal(logger, "engine-event lock", targetEntity, childRecordId, lockRefusal);
                         failed++;
@@ -2215,7 +2264,7 @@ public static class FieldMappingEndpoints
                         errors.Add(new PushFieldMappingsError
                         {
                             RecordId = childRecordId,
-                            Error = EngineEventLockRefusedMessage(lockRefusal.RefusalCode),
+                            Error = EngineEventLockRefusedMessage(lockRefusal),
                             ReasonCode = lockRefusal.RefusalCode,
                         });
                         continue;
@@ -2286,6 +2335,9 @@ public static class FieldMappingEndpoints
                             recordNotFound = true;
                             throw;
                         }
+
+                        // Task 405ag: this child is written, so the engine rows of an Action the push changed are read once more.
+                        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, logger);
                     }
 
                     Func<Task<bool>>? wasIsolated = null;
@@ -2505,10 +2557,9 @@ public static class FieldMappingEndpoints
 
                     if (writtenRules is not null)
                     {
-                        foreach (var mapped in mappedRules.GroupBy(m => m.TargetField, StringComparer.Ordinal).Select(g => g.Last())) // the last rule on a column is the one that wrote it
+                        foreach (var (mapped, key) in mappedRules)
                         {
-                            var bindKey = lookupBinds is not null && lookupBinds.TryGetValue(mapped, out var plan) ? plan.BindKey : null;
-                            if (updatePayload.ContainsKey(mapped.TargetField) || (bindKey is not null && updatePayload.ContainsKey(bindKey)))
+                            if (updatePayload.ContainsKey(key))
                                 writtenRules.Add(mapped.Id);
                         }
                     }
@@ -2674,14 +2725,17 @@ public static class FieldMappingEndpoints
             : $"Not written: this record is a private message, which is never filed, so nothing was written for it ({refusalCode}).";
 
     /// <summary>rules-engine task 408b: the push's words for a child the engine-event lock refused (<see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock"/>).</summary>
-    internal static string EngineEventLockRefusedMessage(string? refusalCode) =>
-        refusalCode switch
+    internal static string EngineEventLockRefusedMessage(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution refusal) =>
+        refusal.RefusalCode switch
         {
+            // Task 405ag: the lock's own words, which name no record.
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.HasDeadlinesReasonCode =>
+                $"Not written: {refusal.Reason} ({refusal.RefusalCode}).",
             Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable =>
-                $"Not written: whether this event's right, family, type and base date may change could not be checked now, so nothing was written for it; try again ({refusalCode}).",
+                $"Not written: whether this event's right, family, type and base date may change could not be checked now, so nothing was written for it; try again ({refusal.RefusalCode}).",
             Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReasonCode =>
-                $"Not written: {Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReason}, so nothing was written for it ({refusalCode}).",
-            _ => $"Not written: this is an engine or system event, whose right, family and type are fixed when it is created, so nothing was written for it ({refusalCode}).",
+                $"Not written: {Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReason}, so nothing was written for it ({refusal.RefusalCode}).",
+            _ => $"Not written: this is an engine or system event, whose right, family and type are fixed when it is created, so nothing was written for it ({refusal.RefusalCode}).",
         };
 
     /// <summary>Logs a refused re-file's reason with a correlation id; the response carries the code only.</summary>

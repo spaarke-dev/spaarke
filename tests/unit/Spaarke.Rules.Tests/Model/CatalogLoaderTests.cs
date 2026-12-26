@@ -72,7 +72,7 @@ public class CatalogLoaderTests
     {
         var names = CatalogExampleFiles.Names("catalog", "invalid");
 
-        Assert.Equal(3, names.Count);
+        Assert.Equal(4, names.Count);
         foreach (var name in names)
         {
             var result = CatalogLoader.Load(CatalogExampleFiles.Read(name), name);
@@ -85,6 +85,7 @@ public class CatalogLoaderTests
     [InlineData("catalog.invalid.not-applicable-with-action.json", "CATALOG-OUTCOME-ACTION-FORBIDDEN", "/taskTypes/0/completionOutcomes/3")]
     [InlineData("catalog.invalid.maintenance-without-completion-action.json", "CATALOG-COMPLETION-ACTION-REQUIRED", "/taskTypes/1/completionOutcomes")]
     [InlineData("catalog.invalid.milestone-without-fact.json", "CATALOG-MILESTONE-FACT", "/actionTypes/3")]
+    [InlineData("catalog.invalid.not-payable-on-a-response.json", "CATALOG-NOT-PAYABLE-CATEGORY", "/taskTypes/0/notPayableAction")]
     public void InvalidExampleIsRejectedForItsReason(string file, string id, string pointer)
     {
         var result = CatalogLoader.Load(CatalogExampleFiles.Read(file), file);
@@ -157,6 +158,140 @@ public class CatalogLoaderTests
         Assert.Equal("CATALOG-DUPLICATE-OUTCOME", duplicate.Id);
         Assert.Equal("/taskTypes/2/completionOutcomes/1/outcome", duplicate.Pointer);
         Assert.Contains(missing, e => e.Id == "CATALOG-MISSING-COMPLETED" && e.Pointer == "/taskTypes/2/completionOutcomes");
+    }
+
+    // ── The Not payable Action of a Task type (task 405ad, rule 19) ──────────────────────────────────────────────────────
+
+    private const string NotPayable = "US.PAT.MAINT_FEE.NOT_PAYABLE";
+
+    /// <summary>The index of the maintenance fee Task type of the example. Its Completed records US.PAT.MAINT_FEE.PAID.</summary>
+    private const int MaintenanceFee = 1;
+
+    /// <summary>The example with notPayableAction <paramref name="code"/> on Task type <paramref name="task"/>, and what <paramref name="edit"/> adds.</summary>
+    internal static string WithNotPayable(string code, int task = MaintenanceFee, Action<JsonObject>? edit = null) =>
+        CatalogExampleFiles.Edit(
+            CatalogExampleFiles.Read(UsPat),
+            root =>
+            {
+                root["taskTypes"]![task]!["notPayableAction"] = code;
+                edit?.Invoke(root);
+            });
+
+    [Fact(DisplayName = "405ad: notPayableAction is read; it is one of the Actions the Task type can record, and no outcome records it")]
+    public void NotPayableAction_IsRead()
+    {
+        var result = CatalogLoader.Load(WithNotPayable(NotPayable));
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Diagnostics));
+        var fee = result.Value!.TaskTypes[MaintenanceFee];
+        Assert.Equal(NotPayable, fee.NotPayableActionCode);
+        Assert.Equal(["US.PAT.MAINT_FEE.PAID", NotPayable], fee.RecordedActionCodes);
+        Assert.DoesNotContain(fee.CompletionOutcomes, o => o.CompletionActionCode == NotPayable);
+    }
+
+    [Fact(DisplayName = "405ad: a Task type without notPayableAction is valid, and records what its outcomes record, each Action once")]
+    public void NotPayableAction_LeftOut_IsValid()
+    {
+        var json = CatalogExampleFiles.Edit(
+            CatalogExampleFiles.Read(UsPat),
+            root => root["taskTypes"]![0]!["completionOutcomes"]![1]!["completionAction"] = "US.PAT.OA.RESPONSE.FILED");
+
+        var result = CatalogLoader.Load(json);
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Diagnostics));
+        Assert.All(result.Value!.TaskTypes, t => Assert.Null(t.NotPayableActionCode));
+        Assert.Equal(["US.PAT.MAINT_FEE.PAID"], result.Value.TaskTypes[MaintenanceFee].RecordedActionCodes);
+        Assert.Equal(["US.PAT.OA.RESPONSE.FILED"], result.Value.TaskTypes[0].RecordedActionCodes);
+    }
+
+    [Theory(DisplayName = "405ad: notPayableAction is an Action type code")]
+    [InlineData("\"fee not payable\"", "PATTERN")]
+    [InlineData("true", "TYPE-MISMATCH")]
+    public void NotPayableAction_OfAnotherShape_IsRefused(string value, string id)
+    {
+        var json = CatalogExampleFiles.Edit(CatalogExampleFiles.Read(UsPat), root => root["taskTypes"]![MaintenanceFee]!["notPayableAction"] = JsonNode.Parse(value));
+
+        var error = Assert.Single(CatalogLoader.Load(json).Errors);
+
+        Assert.Equal(id, error.Id);
+        Assert.Equal("/taskTypes/1/notPayableAction", error.Pointer);
+    }
+
+    [Fact(DisplayName = "405ad: the Not payable Action is not the one Completed records")]
+    public void NotPayableAction_SameAsPaid_IsRefused() => AssertSameAction(WithNotPayable("US.PAT.MAINT_FEE.PAID"), "Completed", "US.PAT.MAINT_FEE.PAID");
+
+    [Fact(DisplayName = "405ad: the Not payable Action is not the one Abandoned records")]
+    public void NotPayableAction_SameAsLapse_IsRefused()
+    {
+        const string lapse = "US.PAT.MAINT_FEE.LAPSE_INSTRUCTED";
+        static void AddLapse(JsonObject root) =>
+            root["taskTypes"]![MaintenanceFee]!["completionOutcomes"] = JsonNode.Parse(
+                "[{ \"outcome\": \"Completed\", \"completionAction\": \"US.PAT.MAINT_FEE.PAID\" }, { \"outcome\": \"Abandoned\", \"completionAction\": \"" + lapse + "\" }]");
+
+        AssertSameAction(WithNotPayable(lapse, edit: AddLapse), "Abandoned", lapse);
+        Assert.True(CatalogLoader.Load(WithNotPayable(NotPayable, edit: AddLapse)).Succeeded);
+    }
+
+    [Theory(DisplayName = "405ad: the Not payable Action is not the one any other outcome records")]
+    [InlineData("Extended")]
+    [InlineData("Waived")]
+    public void NotPayableAction_SameAsAnotherOutcome_IsRefused(string outcome)
+    {
+        const string other = "US.PAT.OA.RESPONSE.FILED";
+        void AddOutcome(JsonObject root) =>
+            root["taskTypes"]![MaintenanceFee]!["completionOutcomes"] = JsonNode.Parse(
+                "[{ \"outcome\": \"Completed\", \"completionAction\": \"US.PAT.MAINT_FEE.PAID\" }, { \"outcome\": \"" + outcome + "\", \"completionAction\": \"" + other + "\" }]");
+
+        AssertSameAction(WithNotPayable(other, edit: AddOutcome), outcome, other);
+        Assert.True(CatalogLoader.Load(WithNotPayable(NotPayable, edit: AddOutcome)).Succeeded);
+    }
+
+    private static void AssertSameAction(string json, string outcome, string action)
+    {
+        var error = Assert.Single(CatalogLoader.Load(json).Errors);
+
+        Assert.Equal("CATALOG-NOT-PAYABLE-ACTION", error.Id);
+        Assert.Equal("/taskTypes/1/notPayableAction", error.Pointer);
+        Assert.Equal(action, error.Code);
+        Assert.Contains(outcome, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "405ad: notPayableAction is for a renewal, annuity or maintenance Task type only")]
+    [InlineData("renewal", true)]
+    [InlineData("annuity", true)]
+    [InlineData("maintenance", true)]
+    [InlineData("response", false)]
+    [InlineData("filing", false)]
+    [InlineData("fee", false)]
+    [InlineData("report", false)]
+    [InlineData("review", false)]
+    [InlineData("watch", false)]
+    [InlineData("decision", false)]
+    [InlineData("other", false)]
+    public void NotPayableAction_OnAnotherCategory_IsRefused(string category, bool allowed)
+    {
+        var errors = CatalogLoader.Load(WithNotPayable(NotPayable, edit: root => root["taskTypes"]![MaintenanceFee]!["category"] = category)).Errors.ToList();
+
+        if (allowed)
+        {
+            Assert.Empty(errors);
+            return;
+        }
+
+        var error = Assert.Single(errors);
+        Assert.Equal("CATALOG-NOT-PAYABLE-CATEGORY", error.Id);
+        Assert.Equal("/taskTypes/1/notPayableAction", error.Pointer);
+        Assert.Equal("PAT.MAINT.FEE", error.Code);
+    }
+
+    [Fact(DisplayName = "405ad: Not applicable still records no completion Action, also on a Task type with a notPayableAction")]
+    public void NotApplicableWithAnAction_IsStillRefused()
+    {
+        var json = WithNotPayable(NotPayable, edit: root => root["taskTypes"]![MaintenanceFee]!["completionOutcomes"]![2]!["completionAction"] = NotPayable);
+
+        Assert.Equal(
+            [("CATALOG-OUTCOME-ACTION-FORBIDDEN", "/taskTypes/1/completionOutcomes/2"), ("CATALOG-NOT-PAYABLE-ACTION", "/taskTypes/1/notPayableAction")],
+            CatalogLoader.Load(json).Errors.Select(e => (e.Id, e.Pointer)));
     }
 
     [Fact(DisplayName = "FR-04: a non-milestone Action type may not declare recordsFact")]
@@ -374,6 +509,34 @@ public class CatalogSetTests
         Assert.Equal("CATALOG-UNKNOWN-ACTION", error.Id);
         Assert.Equal("US.PAT.NOT.DEFINED", error.Code);
         Assert.Equal("catalog/US-PAT.json#/taskTypes/0/completionOutcomes/0/completionAction", error.Location);
+    }
+
+    [Fact(DisplayName = "405ad: a notPayableAction that no catalog of the release defines is a load error; one that another file defines is not")]
+    public void NotPayableAction_UnknownCode_IsRefused()
+    {
+        const string notPayable = "US.PAT.MAINT_FEE.NOT_PAYABLE";
+        var usPat = new CatalogSource("catalog/US-PAT.json", CatalogLoaderTests.WithNotPayable(notPayable));
+        var generic = CatalogExampleFiles.Edit(
+            CatalogExampleFiles.Read(UsPat),
+            root =>
+            {
+                root["catalogId"] = "GENERIC";
+                root["taskTypes"] = new JsonArray();
+                var action = root["actionTypes"]!.AsArray().Single(a => a!["code"]!.GetValue<string>() == "US.PAT.MAINT_FEE.PAID")!.DeepClone();
+                action["code"] = notPayable;
+                root["actionTypes"] = new JsonArray(action);
+            });
+
+        var alone = CatalogSet.Load([usPat]);
+        var both = CatalogSet.Load([usPat, new CatalogSource("catalog/GENERIC.json", generic)]);
+
+        Assert.Null(alone.Value);
+        var error = Assert.Single(alone.Errors);
+        Assert.Equal("CATALOG-UNKNOWN-ACTION", error.Id);
+        Assert.Equal(notPayable, error.Code);
+        Assert.Equal("catalog/US-PAT.json#/taskTypes/1/notPayableAction", error.Location);
+        Assert.True(both.Succeeded, string.Join("; ", both.Diagnostics));
+        Assert.Equal(notPayable, both.Value!.FindTaskType("PAT.MAINT.FEE")!.NotPayableActionCode);
     }
 
     [Fact(DisplayName = "A file that does not load stops the cross-check, so its errors are not buried in noise")]

@@ -246,8 +246,14 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create,
         // asked on the columns this write sends, for both paths, before anything is written (app-only read; a fault refuses). uac-r2
         // pass 1 (F1-a): a row the lock's read did not find is answered as this handler's update-only write answers one (RecordMissing).
+        // Task 405ag: and an Action deadlines were made from keeps them too. On a person's write a row they cannot read gets no such answer: Dataverse
+        // answers the write. This handler writes on no row version, so it gives no way back.
+        var accepted = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
         if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                _genericEntityService, entityLogicalName, recordId, fields.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
+                _genericEntityService, entityLogicalName, recordId, fields,
+                Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                    _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId),
+                _logger, ct, accepted: accepted).ConfigureAwait(false) is { } lockRefusal)
         {
             throw lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound
                 ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, CarriesLookupBind(fields.Keys))
@@ -263,6 +269,13 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 _logger, ct).ConfigureAwait(false) is { } renewalRefusal)
         {
             throw Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UpdateRefused(entityLogicalName, renewalRefusal);
+        }
+
+        // The one write of the plain update and of the re-file. Task 405ag: once it is done, the engine rows of an Action it changed are read once more.
+        async Task Write(CancellationToken token)
+        {
+            await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId).ConfigureAwait(false);
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(accepted, _logger);
         }
 
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
@@ -310,7 +323,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                     current: null,
                     async token =>
                     {
-                        await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId);
+                        await Write(token).ConfigureAwait(false);
                         return true;
                     },
                     ct).ConfigureAwait(false);
@@ -324,7 +337,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             }
             else
             {
-                await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, ct, impersonateSystemUserId);
+                await Write(ct).ConfigureAwait(false);
             }
         }
         else
@@ -357,7 +370,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
                         : null,
                 },
-                token => WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId),
+                Write,
                 ct);
             if (reparent.IsRefused)
             {

@@ -66,6 +66,10 @@ public sealed partial class IpReinstatementTests
     private readonly Mock<CallerRecordAccessProbe> _probe = new(
         MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
     private readonly Mock<IIpRulesEngineGateway> _gateway = new(MockBehavior.Strict);
+
+    /// <summary>Whether the rules engine takes a reinstatement: true for the routes as they are once it does (<c>IpReinstatementTests.Availability.cs</c> has the other
+    /// half).</summary>
+    private bool _engineTakesIt = true;
     private readonly List<ExecuteTransactionRequest> _transactions = [];
     private readonly List<(Guid Record, Guid Right, Guid Person)> _raises = [];
     private readonly List<Dictionary<string, object>> _routineWrites = [];
@@ -137,6 +141,9 @@ public sealed partial class IpReinstatementTests
         _gateway.Setup(g => g.RaiseReinstatementAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Callback<Guid, Guid, Guid, CancellationToken>((record, right, person, _) => _raises.Add((record, right, person)))
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
+        _gateway.Setup(g => g.RaiseReopenedAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IpRaiseOutcome.NoEngine);
+        _gateway.SetupGet(g => g.Capabilities).Returns(() => new IpRulesEngineCapabilities(false, false, false, _engineTakesIt));
     }
 
     // ── The world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -330,13 +337,13 @@ public sealed partial class IpReinstatementTests
     private Task<IResult> Preview(string? reinstatedOn = "2026-12-01") =>
         IpStageChange.PreviewReinstatementAsync(RightId, reinstatedOn, _caller, _appOnly.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), Mistakes, NullLogger.Instance, "trace-064", CancellationToken.None,
-            new FakeTimeProvider(Now));
+            new FakeTimeProvider(Now), () => _gateway.Object);
 
     private Task<IResult> ChangeStage(Guid stage, Guid? closedReason = null) =>
         IpStageChange.ApplyAsync(RightId,
             JsonSerializer.SerializeToElement(new { sprk_stageid = stage.ToString("D"), sprk_closedreasonid = closedReason?.ToString("D") }),
             _caller, _appOnly.Object, new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064",
-            CancellationToken.None, new FakeTimeProvider(Now), _writer, Confirmed);
+            CancellationToken.None, new FakeTimeProvider(Now), _writer, Confirmed, () => _gateway.Object);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
     {

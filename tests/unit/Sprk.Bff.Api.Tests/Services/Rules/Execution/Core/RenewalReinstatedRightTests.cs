@@ -41,6 +41,7 @@ public sealed class RenewalReinstatedRightTests
     [InlineData(7, true, false, false)]
     [InlineData(3, true, false, true)]
     [InlineData(null, true, false, true)]
+    [InlineData(null, false, false, true)]
     public async Task AReplay_MakesNoTaskForASkippedPeriod(int? lapsedPeriod, bool switchedOn, bool alternatives, bool created)
     {
         await RaisedAsync();
