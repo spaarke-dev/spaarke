@@ -8,7 +8,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Contents since `8e32dd6d35`:** #4559 (H7b version 19), #4670, #4693, #4694, #4700, the IP seeders. The customer template was already published from `9aad3e9ac4` (unchanged since).
 - **Checks before:** full master tests green on the commit (15 passed lines, 0 failed); no new setting, permission or sidecar image (provisioning); 4 environment rows without a current run; queue `sprk-provisioning-jobs` 0 active, 0 scheduled, 10 dead letters (left).
 - **Deploy:** `Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap`, finished 16:54:33Z, exit 0, all the script's checks OK.
-- **Read-back ~16:57Z:** the shared Core file on both services and the Worker file carry the commit and equal the build byte for byte; `/healthz` and `/ping` 200 on both; still no current run, queue unchanged. The API's own host file carries the commit too (17:05Z). No provisioning run has used it yet.
+- **Read-back ~16:57Z:** the shared Core file on both services and the Worker file carry the commit and equal the build byte for byte; `/healthz` and `/ping` 200 on both; still no current run, queue unchanged. The API's own host file carries the commit too (17:05Z). provisioning's after-checks, 16:52Z to 17:14Z (its report): clean, one start each, two canceled operations during the swap, none after. No provisioning run has used it yet.
 - **Way back, only while no run has started with it:** swap the API slots back, redeploy the Worker from `8e32dd6d35`. After a run, fix forward.
 
 ## 2026-12-26 — Control CommunicationTimelineRegarding removed from dev
