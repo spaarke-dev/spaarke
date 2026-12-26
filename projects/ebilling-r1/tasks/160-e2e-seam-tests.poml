@@ -4,7 +4,7 @@
     <title>End-to-end integration and Action seam tests</title>
     <phase>7 Evaluation and rollout (WP7) — wave W7-1</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies tests/** (root CLAUDE.md section 8: code-review and adr-check regardless) and proves the project's security and all-or-nothing guarantees end to end.</rigor-reason>
     <model-tier>sonnet</model-tier>

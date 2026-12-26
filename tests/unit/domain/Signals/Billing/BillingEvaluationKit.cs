@@ -102,8 +102,9 @@ internal static class BillingEvaluationKit
     /// <summary>The evaluator over a loader that fails the test if it is called (the in-memory evaluation reads nothing).</summary>
     internal static InvoiceComplianceEvaluator Evaluator(
         ILogger<InvoiceComplianceEvaluator>? logger = null,
-        Func<BillingRuleDefinition, BillingRuleOrigin, BillingFactSet, IReadOnlyList<BillingFinding>>? handlers = null)
-        => new(UnusedLoader(), Gate(), logger ?? NullLogger<InvoiceComplianceEvaluator>.Instance, handlers ?? BillingRuleHandlers.Evaluate);
+        Func<BillingRuleDefinition, BillingRuleOrigin, BillingFactSet, IReadOnlyList<BillingFinding>>? handlers = null,
+        PolicyVersionValidator? gate = null)
+        => new(UnusedLoader(), gate ?? Gate(), logger ?? NullLogger<InvoiceComplianceEvaluator>.Instance, handlers ?? BillingRuleHandlers.Evaluate);
 
     private static BillingFactLoader UnusedLoader()
     {

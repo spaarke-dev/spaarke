@@ -541,6 +541,35 @@ public sealed class InvoiceSubmissionProcessingFlowTests
         flow.RecordCreates.Should().Be(0);
     }
 
+    [Theory(DisplayName = "160 D1 (FR-24), end to end: a published Reject rule whose raw type is unknown never rejects - the SPA submission is Accepted, the invoice In Review with its approval, its line flagged rules.not_checked, no Signal for it, no Decision Record")]
+    [InlineData("Bogus")]
+    [InlineData("100000099")]
+    public async Task AnUnknownRuleTypeWithReject_NeverRejects_TheLineIsFlaggedNotChecked_EndToEnd(string rawType)
+    {
+        // Must-not-fire control: RejectedSpa_InvoiceCreatedRejected_NoApproval runs this same row with its real type and is AutoRejected.
+        var unknown = InvoiceSubmissionProcessorTests.InvoiceAgeReject() with { Consequence = (int)BillingConsequence.Reject, RuleType = rawType };
+        var harness = new ProcessorHarness { Rules = [unknown] };
+        harness.Lines = [InvoiceSubmissionProcessorTests.FeeLine(date: new DateOnly(2026, 1, 20))];
+        var flow = new Flow(harness);
+
+        var outcome = await flow.BuildHandler().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        flow.LastOutcome!.Kind.Should().NotBe(SubmissionEvaluationKind.AutoRejected).And.NotBe(SubmissionEvaluationKind.Blocked);
+        flow.Status.Should().Be((int)InvoiceSubmissionStatus.Accepted);
+        flow.CreatedOf("sprk_invoice").Should().ContainSingle().Which.GetAttributeValue<OptionSetValue>("statuscode").Value.Should().Be(InvoiceStatusCodes.InReview);
+        flow.CreatedOf("sprk_invoiceapproval").Should().ContainSingle();
+        flow.CreatedOf("sprk_billingevent").Should().ContainSingle().Which.GetAttributeValue<OptionSetValue>("sprk_linestatus").Value
+            .Should().Be(InvoiceSubmissionPersister.LineStatusFlagged, "a rule that could not be checked flags the line for review");
+        var notChecked = JsonNode.Parse(flow.Row.GetAttributeValue<string>("sprk_findingsjson"))![InvoiceSubmissionPersister.LineFindingsMember]!
+            .AsArray().OfType<JsonObject>().Where(e => e["code"]!.GetValue<string>() == InvoiceSubmissionPersister.LineFindingRulesNotChecked).ToList();
+        notChecked.Should().ContainSingle().Which["message"]!.GetValue<string>().Should().NotContain(rawType).And.NotContain(unknown.PolicyCode,
+            "the firm-facing message names no internal code");
+        flow.LastOutcome.Evaluation!.Refusals.Should().ContainSingle().Which.PolicyVersionId.Should().Be(unknown.PolicyVersionId);
+        flow.SignalWrites.Should().BeEmpty("the only rule was refused, so no Signal is raised");
+        flow.RecordCreates.Should().Be(0, "nothing was rejected");
+    }
+
     // ── Rejected (D-101) ──
 
     [Fact(DisplayName = "049 E criterion 2 (D-101): a Rejected SPA invoice is created Rejected; no approval; the submission is Rejected with the reason code and the findings JSON; one Decision Record")]
