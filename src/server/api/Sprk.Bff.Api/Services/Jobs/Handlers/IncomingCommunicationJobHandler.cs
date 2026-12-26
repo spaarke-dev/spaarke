@@ -153,7 +153,8 @@ public class IncomingCommunicationJobHandler : IJobHandler
     /// #2625: the email's run stopped before its end. Retried until the last delivery, whatever the cause: each run goes on where the
     /// one before it stopped. At the last delivery the email stays as it is filed, its job is dead-lettered and the administrators are
     /// told once, so a file that can never be stored ends as a visible gap and never as success. Another run holding the lock is no
-    /// failure of the email, so nobody is told. A message that is gone from the mailbox is not retried (#4717).
+    /// failure of the email, so nobody is told. A message that is gone from the mailbox is not retried (#4717);
+    /// the administrators are told only when an earlier delivery failed, so the email may be lost through a fault of this side.
     /// </summary>
     private async Task<JobOutcome> UnfinishedAsync(
         JobContract job, InboundEmailUnfinishedException unfinished, TimeSpan elapsed, CancellationToken ct)
@@ -169,13 +170,16 @@ public class IncomingCommunicationJobHandler : IJobHandler
             return JobOutcome.Failure(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
         }
 
-        _logger.LogError(
+        var goneAtFirstSight = unfinished.Reason == InboundEmailUnfinishedReason.MessageGone && job.DeliveryCount <= 1;
+        _logger.Log(
+            goneAtFirstSight ? LogLevel.Warning : LogLevel.Error,
             "Incoming communication job {JobId} dead-lettered unfinished ({Reason}, {Cause}): communication {CommunicationId}, "
             + "up to {MissingFiles} file(s) missing. {Error}",
             job.JobId, unfinished.Reason, unfinished.InnerException?.GetType().Name, unfinished.CommunicationId,
             unfinished.MissingFiles, unfinished.Message);
 
-        if (unfinished.Reason != InboundEmailUnfinishedReason.LockNotAcquired
+        if (!goneAtFirstSight
+            && unfinished.Reason != InboundEmailUnfinishedReason.LockNotAcquired
             && ParsePayload(job.Payload)?.MessageId is { Length: > 0 } graphMessageId)
         {
             try

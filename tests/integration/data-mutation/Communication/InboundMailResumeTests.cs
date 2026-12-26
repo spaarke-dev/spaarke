@@ -1044,12 +1044,27 @@ public sealed class InboundMailResumeTests
     }
 
     [Fact]
-    public async Task AMessageThatLeftTheMailboxBeforeItsRow_IsNotRetried_AndIsToldOnce()
+    public async Task AMessageGoneAtTheFirstDelivery_IsNotRetried_AndOnlyLogged()
     {
         var world = new InboundMailWorld { MessageGone = true };
 
         (await world.DeliverAsync()).Status.Should().Be(JobStatus.Poisoned);
-        await world.DeliverAsync(jobId: Guid.NewGuid());
+
+        world.Notices(Reader).Should().BeEmpty("somebody moved or deleted it before it was processed");
+        world.Log.Should().Contain(l => l.Level == LogLevel.Warning && l.Text.Contains("dead-lettered unfinished"))
+            .And.NotContain(l => l.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task AMessageGoneOnARetry_IsNotRetriedAgain_AndIsToldOnce()
+    {
+        var world = new InboundMailWorld { Fault = operation => operation == "fetch message" ? new TimeoutException("Graph unavailable") : null };
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+        world.Fault = null;
+        world.MessageGone = true;
+
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Poisoned);
+        await world.DeliverAsync(3);
 
         world.All("sprk_communication").Should().BeEmpty();
         world.Notices(Reader).Should().ContainSingle()
