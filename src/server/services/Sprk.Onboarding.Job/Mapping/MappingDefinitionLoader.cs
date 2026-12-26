@@ -409,7 +409,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 }
                 else
                 {
-                    map.Add(name, User(user, departedToContact: departed.Get("kind").Text is not null && placeholder is null));
+                    map.Add(name, User(user, departedToContact: departed.Get("kind").Text == "contact"));
                 }
             }
 

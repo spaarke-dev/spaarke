@@ -60,6 +60,8 @@ public class SourceAdapterModuleTests
         using var provider = services.BuildServiceProvider();
         var settings = provider.GetRequiredService<IOptions<OnboardingBffOptions>>().Value;
         (settings.BaseUrl, settings.Scope).Should().Be(("https://bff.example.test", "api://sample/.default"));
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(OwnerAnswersClient.HttpClientName);
+        client.Timeout.Should().Be(TimeSpan.FromMinutes(5), "a call can wait in the route's queue before it is answered");
     }
 
     [Theory]

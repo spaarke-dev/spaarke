@@ -91,3 +91,47 @@
 - Shown before the approval: the team, how many people are in it, rows per table and reason, "acting user refused" apart.
 - The answer has its own marker, and the loader accepts only markers it knows. The column is secured as `sprk_loadedby` is and is in `-Verify`; empty counts only with the read proven.
 - No team: the refusal stands. The DEV column waits for the owner's go, asked by uac-r2 with the merged SHA and the dry-run list.
+
+## 8. The BFF resolves the people (uac-r2, 2026-12-26; wins over sections 3, 4 and 7 where they differ)
+
+The job reads no `systemuser` and no contact for the map. It asks `POST /api/onboarding/batches/{batchId}/person-answers`, and the BFF answers by its own rules.
+The migration role is not widened and the loading identity needs no read of the secured link.
+
+**The gate** is that of owner-answers, the same code and not a copy: app-only token, the same app role, one enabled application user, batch status and
+loader, the one 404. Read only, no-store, bounded in entries and body size, the same rate limit.
+
+**The question:** an entry has an id of its own and exactly one of `upn` or `sourceKey` (the contact's stored key; the source system is the batch's, read by the
+BFF). At most 200 entries a call. A malformed call is refused whole.
+
+**The answer per entry:** its id, a state, and by state the contact id, the user id or a code. Never a name or a UPN.
+
+| Entry | State or code | When |
+|---|---|---|
+| `upn` | contact and user id | One enabled person inside the customer's units, whose linked contact is active and belongs to nobody else |
+| `upn` | `user-not-usable` | No such user, more than one, an application user, or outside the customer's units: one code for all four |
+| `upn` | `user-disabled` | Disabled, and inside the customer's units |
+| `upn` | `user-without-contact` | No linked contact. The user id is still given: the person may be a creator |
+| `upn` | `user-contact-shared`, `user-contact-inactive`, `user-contact-differs` | Another user has the contact; it is inactive; link and object-id binding name different contacts. The user id is still given |
+| `sourceKey` | contact id | One active contact of the batch's source system with this key, linked to no enabled user |
+| `sourceKey` | `contact-not-found` | None yet: the batch may still create it. Not an error of the map; 034's parent check decides |
+| `sourceKey` | `contact-linked` | An enabled user is linked to it, or bound by `sprk_externalobjectid` |
+| `sourceKey` | `contact-inactive` | Inactive |
+| either | `undecided` | Anything it needs could not be read, the proof of the secured link included. Never "not usable", never "without contact" |
+
+- "Belongs to nobody else" and "linked" count every user: disabled ones and every business unit. For `contact-linked` only an enabled user counts.
+- The read of the secured link is proven per call.
+- Logs hold counts and codes only.
+- The shared contract (`PersonAnswersContract`, beside `OwnerAnswersContract`) has the one reading of the response, with the same `Write` / `Preview` rule.
+
+**The job.** `UsersMapResolver.PrepareAsync(definition, batchId, use, ct)` asks for the whole map. `undecided` for any entry: no outcome is kept and the
+stage stops with a code, to be run again. `user_ref` and `CreatorOf` work as in sections 3 and 4. `ICustomerUnitRule`, the job's column read proof and its
+user reads go.
+
+**At the load (037):** asked again while Loading. An answer that differs from the approved one stops the load. Asked once more after the contact step and before any
+table that names people, for every `sourceKey` entry, contacts created by the batch included; a hit stops the load there with its reason.
+**In the report (034):** the dedupe targets of contact rows that an entry names are asked about too.
+
+**Component justification (CLAUDE.md §11).** Existing: the owner-answers route and the BFF's user and contact rules. Extension: owner-answers answers for rows and knows no
+UPN; the rules need sight of every user, which the job must not have. Without it: every map with a user in it is refused.
+
+**Pull requests:** 1. Part A with this route: two Opus passes and uac-r2's read. 2. The fallback team (section 5, conditions in section 7).

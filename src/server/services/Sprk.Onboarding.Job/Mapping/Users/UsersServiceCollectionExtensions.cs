@@ -23,7 +23,8 @@ public static class UsersServiceCollectionExtensions
         services.AddSingleton<IValidationCheck, UnresolvedUsersCheck>();
 
         services.AddOptions<OnboardingBffOptions>().Bind(configuration.GetSection(OnboardingBffOptions.SectionName)); // checked on first use
-        services.AddHttpClient(OwnerAnswersClient.HttpClientName);
+        // A call can wait in the route's rate-limit queue and then answers its questions one after another.
+        services.AddHttpClient(OwnerAnswersClient.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(5));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<OwnerAnswersClient>();
 

@@ -28,9 +28,9 @@ public sealed class OnboardingBffOptions
 /// response is read by <see cref="OwnerAnswersContract"/> only, and there is never a default owner.
 /// </summary>
 /// <remarks>
-/// A call that is throttled (429), fails on the server (5xx) or times out is tried again, a few times, after the wait the BFF names.
-/// After that, and on any other failure or an unreadable body, its questions are <see cref="OwnerAnswer.Undecided"/>. Cancellation
-/// propagates. The settings are read when it is first used, so a stage that asks nothing needs none.
+/// A call that is throttled (429), fails on the server (5xx), times out or loses its connection is tried again, a few times, after the
+/// wait the BFF names: the route only reads. After that, and on any other failure or an unreadable body, its questions are
+/// <see cref="OwnerAnswer.Undecided"/>. Cancellation propagates. The settings are read when it is first used, so a stage that asks nothing needs none.
 /// </remarks>
 public sealed class OwnerAnswersClient(
     IHttpClientFactory http, TokenCredential credential, IOptions<OnboardingBffOptions> options, TimeProvider time,
@@ -46,14 +46,17 @@ public sealed class OwnerAnswersClient(
 
     /// <summary>The answer to each distinct question, for <paramref name="use"/>.</summary>
     /// <exception cref="InvalidOperationException">A setting is missing.</exception>
+    /// <exception cref="ArgumentException">A question the route would refuse; nothing has been asked.</exception>
     public async Task<IReadOnlyDictionary<OwnerQuestion, OwnerAnswer>> AskAsync(
         Guid batchId, IReadOnlyCollection<OwnerQuestion> questions, OwnerAnswerUse use, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(questions);
         var (address, scope) = Settings(batchId);
+        var distinct = questions.Distinct().ToList();
+        distinct.ForEach(Check); // all of them, before the first call
 
         var answers = new Dictionary<OwnerQuestion, OwnerAnswer>();
-        foreach (var chunk in questions.Distinct().Chunk(OwnerAnswersContract.MaxQuestions))
+        foreach (var chunk in distinct.Chunk(OwnerAnswersContract.MaxQuestions))
         {
             var asked = chunk.ToDictionary(_ => Guid.NewGuid());
             var response = await CallAsync(address, scope, Body(asked), ct).ConfigureAwait(false);
@@ -79,6 +82,32 @@ public sealed class OwnerAnswersClient(
         return string.IsNullOrWhiteSpace(settings.Scope)
             ? throw new InvalidOperationException($"{OnboardingBffOptions.SectionName}:Scope is required.")
             : (new Uri($"{url.AbsoluteUri.TrimEnd('/')}/api/onboarding/batches/{batchId:D}/owner-answers"), settings.Scope);
+    }
+
+    /// <summary>The route refuses a whole call for one question it does not know, so each is held to the lists its reader uses.</summary>
+    private static void Check(OwnerQuestion question)
+    {
+        if (!OwnershipLookups.ByTable.TryGetValue(question.Table, out var lookups))
+        {
+            throw Refused("is of a table no owner is asked for");
+        }
+
+        if (question.Parents.Any(parent => !lookups.Any(lookup => lookup.Column == parent.Column)))
+        {
+            throw Refused("names a lookup the table does not have as a parent");
+        }
+
+        if (question.Parents.DistinctBy(parent => parent.Column).Count() != question.Parents.Length)
+        {
+            throw Refused("names one lookup twice");
+        }
+
+        if (question.PairTypeId is not null && !RecordColumnSets.R1RegardingPairTables.Contains(question.Table))
+        {
+            throw Refused("holds a regarding pair, and the table has none");
+        }
+
+        ArgumentException Refused(string why) => new($"An owner question on the table '{question.Table}' {why}.");
     }
 
     private static byte[] Body(Dictionary<Guid, OwnerQuestion> asked) => JsonSerializer.SerializeToUtf8Bytes(new OwnerAnswersRequest
@@ -128,6 +157,11 @@ public sealed class OwnerAnswersClient(
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 failure = "timeout";
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                failure = nameof(HttpRequestException); // the connection gave no response
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

@@ -43,6 +43,7 @@ public sealed class OwnerAnswersClientTests
 
         answers.Should().HaveCount(2);
         answers[first].Should().Be(OwnerAnswer.Owned(Team, []));
+        answers[second].Should().Be(OwnerAnswer.Owned(second.ActingUserId!.Value, []));
         var call = _route.Calls.Should().ContainSingle().Subject;
         call.Address.Should().Be($"https://bff.example.test/api/onboarding/batches/{Batch:D}/owner-answers");
         (call.Method, call.Authorization, call.ContentType).Should().Be(("POST", "Bearer token-1", "application/json"));
@@ -61,8 +62,7 @@ public sealed class OwnerAnswersClientTests
         var answers = await AskAsync(questions);
 
         _route.Calls.Select(call => call.Request.Questions.Count).Should().Equal(200, 200, 50);
-        answers.Should().HaveCount(450);
-        answers.Values.Should().OnlyContain(answer => answer.State == OwnerAnswerState.Owned);
+        answers.Should().Equal(questions.ToDictionary(question => question, question => OwnerAnswer.Owned(question.ActingUserId!.Value, [])));
     }
 
     [Fact]
@@ -83,13 +83,51 @@ public sealed class OwnerAnswersClientTests
     [Fact]
     public async Task AskAsync_TimedOut_TriesAgain()
     {
-        _route.Next(new TaskCanceledException("timed out"));
+        _route.FirstCallTimesOut = TimeSpan.FromMilliseconds(200); // the client's own time-out; the caller cancels nothing
         var question = Question();
 
         var answers = await AskAsync([question]);
 
         answers[question].State.Should().Be(OwnerAnswerState.Owned);
+        _route.Calls.Should().HaveCount(2);
         _time.Waits.Should().Equal(TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task AskAsync_ConnectionDropped_TriesAgain()
+    {
+        _route.Next(new HttpRequestException("reset"));
+        var question = Question();
+
+        var answers = await AskAsync([question]);
+
+        answers[question].State.Should().Be(OwnerAnswerState.Owned);
+        _route.Calls.Should().HaveCount(2);
+        _time.Waits.Should().Equal(TimeSpan.FromSeconds(1));
+    }
+
+    [Theory]
+    [InlineData("unknown table")]
+    [InlineData("lookup of another table")]
+    [InlineData("one lookup twice")]
+    [InlineData("pair on a table without one")]
+    public async Task AskAsync_QuestionTheRouteWouldRefuse_ThrowsBeforeTheFirstCall(string mistake)
+    {
+        var parent = new OwnerQuestionParent("sprk_regardingmatter", "sprk_matter", Guid.NewGuid());
+        var wrong = mistake switch
+        {
+            "unknown table" => new OwnerQuestion("sprk_invoice", []),
+            "lookup of another table" => new OwnerQuestion("sprk_matter", [parent]),
+            "one lookup twice" => new OwnerQuestion("sprk_event", [parent, parent with { Id = Guid.NewGuid() }]),
+            _ => new OwnerQuestion("contact", [], Guid.NewGuid(), Guid.NewGuid()),
+        };
+        // It stands after a whole call's worth of good ones, which are not asked either.
+        var questions = Enumerable.Range(0, 200).Select(_ => Question()).Append(wrong).ToList();
+
+        var thrown = await FluentActions.Awaiting(() => AskAsync(questions)).Should().ThrowAsync<ArgumentException>();
+
+        thrown.Which.Message.Should().Contain($"'{wrong.Table}'").And.NotMatchRegex("[0-9a-f]{8}-[0-9a-f]{4}");
+        _route.Calls.Should().BeEmpty();
     }
 
     [Fact]
@@ -142,16 +180,11 @@ public sealed class OwnerAnswersClientTests
     }
 
     [Theory]
-    [InlineData("connection")]
     [InlineData("token")]
     [InlineData("body")]
     public async Task AskAsync_NoReadableResponse_LeavesItsQuestionsUndecided(string failure)
     {
-        if (failure == "connection")
-        {
-            _route.Next(new HttpRequestException("refused"));
-        }
-        else if (failure == "token")
+        if (failure == "token")
         {
             _credential.Fails = true;
         }
@@ -175,7 +208,7 @@ public sealed class OwnerAnswersClientTests
         var question = Question();
 
         (await AskAsync([question]))[question].Should().Be(OwnerAnswer.Undecided);
-        (await AskAsync([question], OwnerAnswerUse.Preview))[question].Should().Be(OwnerAnswer.Owned(Team, []));
+        (await AskAsync([question], OwnerAnswerUse.Preview))[question].Should().Be(OwnerAnswer.Owned(question.ActingUserId!.Value, []));
     }
 
     [Fact]
@@ -209,7 +242,10 @@ public sealed class OwnerAnswersClientTests
 
     private sealed record Call(string Method, string Address, string? Authorization, string? ContentType, OwnerAnswersRequest Request);
 
-    /// <summary>The route in memory: it answers every question as owned, unless a test says what comes next.</summary>
+    /// <summary>
+    /// The route in memory: unless a test says what comes next, it answers every question as owned, by the team its acting user's id
+    /// names (<see cref="Team"/> when it has none), in the reverse of the order asked.
+    /// </summary>
     private sealed class Route : HttpMessageHandler, IHttpClientFactory
     {
         private readonly Queue<Func<HttpResponseMessage>> _next = new();
@@ -220,6 +256,9 @@ public sealed class OwnerAnswersClientTests
 
         public Action? OnSend { get; set; }
 
+        /// <summary>When set, the first call is never answered, and its client gives up after this long.</summary>
+        public TimeSpan? FirstCallTimesOut { get; set; }
+
         public void Next(HttpStatusCode status, string? body = null, RetryConditionHeaderValue? retryAfter = null) => _next.Enqueue(() =>
         {
             var response = new HttpResponseMessage(status) { Content = new StringContent(body ?? "") };
@@ -229,7 +268,16 @@ public sealed class OwnerAnswersClientTests
 
         public void Next(Exception fault) => _next.Enqueue(() => throw fault);
 
-        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        public HttpClient CreateClient(string name)
+        {
+            var client = new HttpClient(this, disposeHandler: false);
+            if (FirstCallTimesOut is { } timeout && Calls.Count == 0)
+            {
+                client.Timeout = timeout;
+            }
+
+            return client;
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken cancellationToken)
         {
@@ -239,13 +287,19 @@ public sealed class OwnerAnswersClientTests
                 message.Method.Method, message.RequestUri!.AbsoluteUri, message.Headers.Authorization?.ToString(),
                 message.Content.Headers.ContentType?.MediaType, request));
             OnSend?.Invoke();
+            if (FirstCallTimesOut is not null && Calls.Count == 1)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
             if (_next.TryDequeue(out var next))
             {
                 return next();
             }
 
             var answer = new OwnerAnswersResponse(BatchStatus,
-                [.. request.Questions.Select(question => new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, Team, null, []))]);
+                [.. request.Questions.Reverse().Select(question => new OwnerAnswerItem(
+                    question.Id, OwnerAnswersContract.OwnedState, question.ActingUserId ?? Team, null, []))]);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(answer, JsonSerializerOptions.Web)),

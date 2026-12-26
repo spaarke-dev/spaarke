@@ -211,6 +211,15 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     }
 
     [Fact]
+    public void Load_PlaceholderPolicyWithoutAUpn_ReportsTheUpnOnly()
+    {
+        var yaml = MappingFixture.With("kind: departed, sourceKey: [ep, P-200]", "kind: departed")
+            .Replace("{ kind: placeholder, upn: departed@example.test }", "{ kind: placeholder }", StringComparison.Ordinal);
+
+        ErrorsOf(yaml).Should().ContainSingle().Which.Reason.Should().Contain("upn");
+    }
+
+    [Fact]
     public void Load_ShippedDescriptors_HoldNoColumnTheServerOwns()
     {
         var owned = Spaarke.Dataverse.Invariants.RecordColumnSets.CommonServerOwnedColumns;
