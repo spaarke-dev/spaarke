@@ -36,6 +36,7 @@ internal sealed class IntakeStatusTestRig
     {
         "sprk_intakestage", "sprk_requesttype", "sprk_intakechannel", "sprk_currentrun", "sprk_sendemailupdates", "sprk_correlationid",
         "sprk_requestedby", "sprk_servicerequestnumber", "sprk_assignedtointernal", "ownerid", "versionnumber", "sprk_name",
+        "sprk_regardingcommunication", // task 040: an email request's thread parent; in SpaarkeMaster Entity.xml
     };
 
     public RecordingMailChannel Channel { get; } = new();

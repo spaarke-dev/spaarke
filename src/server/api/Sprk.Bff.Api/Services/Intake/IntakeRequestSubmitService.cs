@@ -327,9 +327,9 @@ public class IntakeRequestSubmitService
     /// <remarks>
     /// <para>Every step is skipped when an earlier attempt did it, so the same email can be run again. Unlike <see cref="SubmitAsync"/>, faults
     /// PROPAGATE: the caller is a job that retries.</para>
-    /// <para>The request points at its email (<see cref="RequestCommunication"/>), so the email's own filing decides the request's container:
-    /// an email filed to a secure record gives no <see cref="ContainerDecisionOutcome.ResolvedFallback"/>, and nothing is copied out of it. A
-    /// reply's own filing is asked the same question before its files are copied.</para>
+    /// <para>The email's own filing is asked first: an email filed to a secure record gives no
+    /// <see cref="ContainerDecisionOutcome.ResolvedFallback"/>, and then nothing is written or copied. The request points at its email
+    /// (<see cref="RequestCommunication"/>), so the request's container is decided over the same filing.</para>
     /// </remarks>
     public virtual async Task<IntakeSubmitResult> SubmitMailAsync(IntakeMailSubmission mail, CancellationToken ct)
     {
@@ -346,6 +346,12 @@ public class IntakeRequestSubmitService
             if (mail.ReplyToRequestId is not null)
             {
                 return Result(IntakeSubmitOutcome.Unavailable);
+            }
+
+            // Before the request exists: its name would carry a secure email's file name.
+            if (await MailContainerAsync(CommunicationEntity, mail.CommunicationId, ct).ConfigureAwait(false) is null)
+            {
+                return Result(IntakeSubmitOutcome.ContainerRefused);
             }
 
             var owner = await _ownership.ResolveOwnerAsync(

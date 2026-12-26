@@ -1,0 +1,402 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/Communication/**`
+//   - Justification: spaarke-intake-pipeline-r1 task 040 (FR-17, NFR-04) — the email door over the REAL inbound job handler and processor, the
+//     REAL step, submit service, run starter, run store and container resolver; in-memory only at the module boundaries.
+
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Communication;
+
+public sealed class IntakeMailboxStepTests
+{
+    private const int Nda = 100000000;
+    private static readonly Guid SecondThread = Guid.Parse("04000000-0000-4000-8000-0000000000e2");
+
+    /// <summary>The inbound mail world with the door's own rows beside it; the step sees the filed emails as they are when it runs.</summary>
+    private sealed class DoorWorld
+    {
+        public IntakeSubmitTestWorld Intake { get; } = new();
+        public InboundMailWorld Mail { get; }
+        public int StepRuns { get; private set; }
+
+        public DoorWorld(bool on = true)
+        {
+            if (on)
+                Intake.Bed.Options.CurrentValue.Doors["Email"] = true;
+            Mail = new InboundMailWorld(services: s => s.AddScoped<IntakeMailboxStep>(_ => new StepOverBothWorlds(this))) { Match = null };
+            SetMailbox(InboundMailWorld.MailboxId, intake: true);
+            SetMailbox(InboundMailWorld.OtherMailboxId, intake: false);
+        }
+
+        public void SetMailbox(Guid id, bool intake, int? type = Nda)
+        {
+            var row = new Entity("sprk_communicationaccount", id) { ["sprk_isintakemailbox"] = intake };
+            if (type is { } value)
+                row["sprk_intakedefaultrequesttype"] = new OptionSetValue(value);
+            Intake.Bed.Dataverse.Seed(row);
+        }
+
+        public IReadOnlyList<Entity> Requests => Intake.Bed.Dataverse.All(IntakeRunStore.RequestEntity)
+            .Where(r => r.Id != IntakeRunTestBed.RequestId).ToList();
+
+        public IReadOnlyList<Entity> Runs => Intake.Bed.Dataverse.All(IntakeRunStore.RunEntity);
+
+        /// <summary>A further message: its own ids, on <paramref name="thread"/>.</summary>
+        public Task<JobOutcome> DeliverNextAsync(string id, Guid? thread, bool reply, int delivery = 1)
+        {
+            Mail.InternetMessageId = $"<{id}@firm.example>";
+            Mail.GivenThread = thread;
+            Mail.Headers.Clear();
+            if (reply)
+                Mail.Headers.Add(("In-Reply-To", InboundMailWorld.InternetId));
+            return Mail.DeliverAsync(delivery, Guid.NewGuid(), graphId: id);
+        }
+
+        public void EndRun(Guid runId)
+        {
+            var row = Intake.Bed.Dataverse.Get(IntakeRunStore.RunEntity, runId);
+            row[IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Completed);
+            Intake.Bed.Dataverse.Seed(row);
+        }
+
+        private sealed class StepOverBothWorlds(DoorWorld world) : IntakeMailboxStep(
+            world.Intake.Service(), world.Intake.Bed.Dataverse.Object, world.Intake.Bed.Options, world.Intake.Bed.Time,
+            world.Intake.Bed.Logs.CreateLogger<IntakeMailboxStep>())
+        {
+            public override Task<IntakeMailOutcome> RunAsync(IntakeMail mail, CancellationToken ct)
+            {
+                world.StepRuns++;
+                foreach (var email in world.Mail.All("sprk_communication"))
+                {
+                    var copy = new Entity(email.LogicalName, email.Id) { ["createdon"] = world.Intake.Bed.Time.GetUtcNow().UtcDateTime };
+                    foreach (var (column, value) in email.Attributes)
+                        copy[column] = value;
+                    world.Intake.Bed.Dataverse.Seed(copy);
+                }
+
+                return base.RunAsync(mail, ct);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task NewMail_IsFiled_AndGivesOneEmailRequestWithItsOwnFilesAndOneRun()
+    {
+        var world = new DoorWorld();
+
+        var outcome = await world.Mail.DeliverAsync();
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var email = world.Mail.Communication;
+        var request = world.Requests.Should().ContainSingle().Subject;
+        request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel).Value.Should().Be(IntakeChannels.Email);
+        request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestType).Value.Should().Be(Nda);
+        request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestIntakeStage).Value.Should().Be(IntakeRequestStages.Submitted);
+        request.GetAttributeValue<bool>(IntakeStatusNotifier.RequestSendEmailUpdates).Should().BeTrue();
+        request.GetAttributeValue<EntityReference>("sprk_regardingcommunication").Id.Should().Be(email.Id);
+        email.Contains("sprk_regardingservicerequest").Should().BeFalse("the filed email itself is left as it was filed");
+
+        var run = world.Runs.Should().ContainSingle().Subject;
+        run.GetAttributeValue<string>(IntakeRunStore.RunCorrelation).Should().Be(email.Id.ToString("D"));
+        request.GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id.Should().Be(run.Id);
+        world.Intake.RunJobsSent.Should().Be(1);
+
+        // Both files named report.pdf and the brief; the filtered logo is no file of the request.
+        world.Intake.Uploads.Select(u => u.Bytes).Should().BeEquivalentTo(
+            [InboundMailWorld.Bytes(1), InboundMailWorld.Bytes(2), InboundMailWorld.Bytes(3)]);
+        world.Intake.Uploads.Select(u => u.Path).Should().OnlyHaveUniqueItems();
+        world.Intake.DocumentCreates.Should().HaveCount(3).And.OnlyContain(d => d.RelatedServiceRequestId == request.Id);
+
+        // The owner is asked over the mailbox and nothing else.
+        world.Intake.OwnerQuestions.Should().Contain(q =>
+            q.TargetEntityLogicalName == "sprk_communicationaccount" && q.TargetRecordId == InboundMailWorld.MailboxId);
+    }
+
+    [Fact]
+    public async Task ATypeWithAClassifier_SelectsItsOwnSubjects()
+    {
+        var world = new DoorWorld();
+
+        await world.Mail.DeliverAsync();
+
+        var run = world.Intake.Bed.Run(world.Runs.Single().Id);
+        run.State.ContentDocumentIds.Should().HaveCount(3);
+        run.State.SubjectDocumentIds.Should().BeNullOrEmpty("the NDA run classifies the files and picks among them");
+    }
+
+    [Fact]
+    public async Task AFaultHalfwayThroughTheFiles_IsRetried_AndEndsInOneRequestAndOneRun()
+    {
+        var world = new DoorWorld();
+        var uploads = 0;
+        world.Intake.UploadFault = _ => ++uploads == 2 ? new InvalidOperationException("storage is down") : null;
+
+        var first = await world.Mail.DeliverAsync();
+
+        first.Status.Should().Be(JobStatus.Failed);
+        world.Mail.Communication.Should().NotBeNull("the filing never waits for the request");
+        world.Mail.AttachmentRows.Should().NotBeEmpty();
+        world.Runs.Should().BeEmpty();
+
+        world.Mail.Restart();
+        var second = await world.Mail.DeliverAsync(delivery: 2);
+
+        second.Status.Should().Be(JobStatus.Completed);
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+        world.Intake.RunJobsSent.Should().Be(1);
+        world.Intake.Bed.Dataverse.All(IntakeRunStore.DocumentEntity).Count(d => d.Id != IntakeRunTestBed.DocumentId).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task AProcessThatDiesAfterTheRunStarted_LeavesOneRequestAndOneRunOnRedelivery()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.Mail.Cache.Lose(); // nothing is known of the first run any more
+
+        world.Mail.Restart();
+        await world.Mail.DeliverAsync(delivery: 2);
+
+        world.Mail.All("sprk_communication").Should().ContainSingle();
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+        world.Intake.RunJobsSent.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AReplyAfterTheReviewEnded_StartsASecondRunOnTheSameRequest()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        var first = world.Runs.Single();
+        world.EndRun(first.Id);
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var request = world.Requests.Should().ContainSingle().Subject;
+        world.Runs.Should().HaveCount(2);
+        world.Intake.RunJobsSent.Should().Be(2);
+        request.GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id.Should().NotBe(first.Id);
+    }
+
+    [Fact]
+    public async Task AReplyDuringAnOpenReview_IsHeld_AndLeavesTheOpenReviewCurrent()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        var first = world.Runs.Single();
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var request = world.Requests.Should().ContainSingle().Subject;
+        request.GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id.Should().Be(first.Id);
+        var held = world.Intake.Bed.Run(world.Runs.Single(r => r.Id != first.Id).Id);
+        held.State.Held!.Code.Should().Be(IntakeRunCodes.ReplyWaitsForOpenReview);
+        world.Intake.RunJobsSent.Should().Be(1, "the held run waits for a re-drive");
+    }
+
+    [Fact]
+    public async Task AReplyWhoseThreadIsUnknown_IsRetried_AndNeverBecomesANewRequest()
+    {
+        var world = new DoorWorld();
+
+        var outcome = await world.DeliverNextAsync("reply-1", thread: null, reply: true);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        world.Mail.Communication.Should().NotBeNull();
+        world.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ANewMailWithNoThread_IsANewRequest()
+    {
+        var world = new DoorWorld();
+
+        await world.DeliverNextAsync("new-1", thread: null, reply: false);
+
+        world.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AReplyOnAnotherDoorsRequest_IsFiledOnly()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        var request = world.Requests.Single();
+        request[IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.Console);
+        world.Intake.Bed.Dataverse.Seed(request);
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Mail.All("sprk_communication").Should().HaveCount(2);
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task MailOverTheSendersCap_IsFiled_WithoutRequestOrRun_AndWarnsWithoutTheAddress()
+    {
+        var world = new DoorWorld();
+        world.Intake.Bed.Options.CurrentValue.Email.PerSenderDailyCap = 1;
+        await world.Mail.DeliverAsync();
+
+        var outcome = await world.DeliverNextAsync("new-2", SecondThread, reply: false);
+
+        outcome.Status.Should().Be(JobStatus.Completed, "over the cap is a decision, not a fault to retry");
+        world.Mail.All("sprk_communication").Should().HaveCount(2);
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+        var log = world.Intake.Bed.Logs.AllText();
+        log.Should().Contain("Intake.SenderCapExceeded").And.Contain(IntakeMailboxStep.SenderHash(InboundMailWorld.Sender));
+    }
+
+    [Fact]
+    public async Task TheCapCountsOnlyToday()
+    {
+        var world = new DoorWorld();
+        world.Intake.Bed.Options.CurrentValue.Email.PerSenderDailyCap = 1;
+        await world.Mail.DeliverAsync();
+        world.Mail.Change(world.Mail.Communication, ("createdon", world.Intake.Bed.Time.GetUtcNow().UtcDateTime.AddDays(-1)));
+
+        await world.DeliverNextAsync("new-2", SecondThread, reply: false);
+
+        world.Requests.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task MailAtAMailboxThatIsNotAnIntakeMailbox_StartsNothing()
+    {
+        var world = new DoorWorld();
+
+        var outcome = await world.Mail.DeliverAsync(mailbox: InboundMailWorld.OtherMailbox);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.StepRuns.Should().Be(1, "the step ran and decided");
+        world.Mail.Communication.Should().NotBeNull();
+        world.Requests.Should().BeEmpty();
+        world.Runs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AMailboxThatCannotBeRead_IsRetried_NotTakenForAnOrdinaryOne()
+    {
+        var world = new DoorWorld();
+        world.Intake.Bed.Dataverse.Mock
+            .Setup(d => d.RetrieveAsync("sprk_communicationaccount", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException());
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Mail.Communication.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task WithTheDoorOff_NothingIsReadForIt_AndTheMailIsFiledAsBefore()
+    {
+        var world = new DoorWorld(on: false);
+
+        var outcome = await world.Mail.DeliverAsync();
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.StepRuns.Should().Be(0);
+        world.Mail.AttachmentRows.Should().NotBeEmpty();
+        world.Requests.Should().BeEmpty();
+        world.Intake.Bed.Dataverse.Mock.Invocations.Should().BeEmpty("the mailbox's intake columns may not exist while the door is off");
+    }
+
+    [Theory]
+    [InlineData("Auto-Submitted", "auto-replied")]
+    [InlineData("X-Autoreply", "yes")]
+    public async Task AutomaticMail_IsFiled_AndStartsNothing(string header, string value)
+    {
+        var world = new DoorWorld();
+        world.Mail.Headers.Add((header, value));
+
+        var outcome = await world.Mail.DeliverAsync();
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Mail.Communication.Should().NotBeNull();
+        world.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnEmailAnotherMailboxCapturedFirst_StillGivesItsRequest_Once()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync(graphId: "copy-1", mailbox: InboundMailWorld.OtherMailbox);
+        world.Requests.Should().BeEmpty();
+
+        await world.Mail.DeliverAsync(jobId: Guid.NewGuid());
+        await world.Mail.DeliverAsync(delivery: 2, jobId: Guid.NewGuid());
+
+        world.Mail.All("sprk_communication").Should().ContainSingle();
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+        world.Intake.RunJobsSent.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AnEmailFiledToASecureMatter_CopiesNothing_AndIsReportedInTheEnd()
+    {
+        var world = new DoorWorld();
+        world.Mail.Match = new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
+        world.Intake.Bed.Dataverse.Seed(new Entity("sprk_matter", InboundMailWorld.SecureMatter)
+        {
+            ["sprk_issecure"] = true,
+            ["sprk_containerid"] = InboundMailWorld.SecureDrive,
+        });
+        world.Intake.Registry.Setup(r => r.ClassifyEntityAsync("sprk_matter", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Sprk.Bff.Api.Infrastructure.Dataverse.EntitySecurability.Securable);
+
+        var outcome = await world.Mail.DeliverAsync();
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        world.Intake.Uploads.Should().BeEmpty();
+        world.Intake.DocumentCreates.Should().BeEmpty();
+        world.Requests.Should().BeEmpty("a request would carry the secure email's file name");
+        world.Runs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARequestThatCanNeverBeCompleted_EndsAsADeadLetterThatTellsTheAdministrators()
+    {
+        var world = new DoorWorld();
+        world.Intake.Owner = new RecordOwnerResolution(RecordOwnerOutcome.Refused, null, "unreadable", "test");
+
+        var outcome = await world.Mail.DeliverAsync(delivery: 5);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        world.Mail.Communication.Should().NotBeNull();
+        world.Requests.Should().BeEmpty();
+        world.Mail.All("appnotification").Should().Contain(n =>
+            n.GetAttributeValue<string>("title") == "Inbound email filed without its intake request");
+    }
+
+    [Fact]
+    public async Task TheDoorsLogsAndJobs_CarryNoSenderSubjectOrFileName()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+
+        var written = world.Intake.Bed.Logs.AllText()
+            + string.Concat(world.Intake.Bed.Enqueued.Select(j => j.Payload?.RootElement.GetRawText()));
+        written.Should().NotContain(InboundMailWorld.Sender).And.NotContain(InboundMailWorld.Subject)
+            .And.NotContain("report.pdf").And.NotContain("brief.docx");
+    }
+}

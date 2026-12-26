@@ -257,6 +257,29 @@ public class IntakeStatusNotifierTests
             s.Communication.InReplyToMessageId == "<origin@example.test>" && s.Communication.ReplyParentSetByServer);
     }
 
+    /// <summary>Task 040: an email that started its request is not filed on it; the request names it (sprk_regardingcommunication).</summary>
+    [Theory]
+    [InlineData(false, "<origin@example.test>")]
+    [InlineData(true, null)] // the same rules decide whether it may be the parent
+    public async Task TheEmailTheRequestCameInBy_IsTheParent_WhenItIsUsable(bool internalOnly, string? parent)
+    {
+        var bed = OptedIn();
+        var email = Guid.Parse("04000000-0000-4000-8000-0000000000c9");
+        SeedParent(bed, row =>
+        {
+            row.Id = email;
+            row.Attributes.Remove("sprk_regardingservicerequest");
+            row["sprk_isinternalonly"] = internalOnly;
+        });
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request["sprk_regardingcommunication"] = new EntityReference("sprk_communication", email);
+        bed.Dataverse.Seed(request);
+
+        await RunAsync(bed);
+
+        Sent(bed)[0].Communication.InReplyToMessageId.Should().Be(parent);
+    }
+
     [Fact]
     public async Task WithNoOriginatingMessage_TheFirstEmailStartsAThread_AndTheNextRepliesToIt()
     {

@@ -65,6 +65,8 @@ internal sealed class InboundMailWorld
 {
     public const string Mailbox = "intake@contoso.com";
     public const string OtherMailbox = "claims@contoso.com";
+    public static readonly Guid MailboxId = Guid.Parse("26250000-0000-4000-8000-000000000071");
+    public static readonly Guid OtherMailboxId = Guid.Parse("26250000-0000-4000-8000-000000000072");
     public const string GraphId = "graph-msg-2625";
     public const string InternetId = "<inbound-2625@firm.example>";
     public const string Subject = "Kestrel exhibits";
@@ -96,9 +98,11 @@ internal sealed class InboundMailWorld
 
     /// <param name="mirrored">The association engine writes as in production: around its write runs the real email-document mirror, and
     /// a move of the regarding pair goes through the real owner step (<see cref="MirrorScopes"/>).</param>
-    public InboundMailWorld(bool mirrored = false)
+    /// <param name="services">What a test adds to the processor's scopes (task 040: the email door).</param>
+    public InboundMailWorld(bool mirrored = false, Action<IServiceCollection>? services = null)
     {
         _mirrored = mirrored;
+        _services = services;
         Pointers = new PointerWorld { ArchiveContainerId = ArchiveDrive };
         Pointers.BusinessUnits[BusinessUnit] = (TestRecordContainerResolver.PointerWorldRootBusinessUnit, "b!bu");
         Pointers.SecureClaims[SecureDrive] = ("sprk_matter", SecureMatter);
@@ -137,6 +141,12 @@ internal sealed class InboundMailWorld
     public List<MailFile> Attachments { get; set; }
 
     public string? InternetMessageId { get; set; } = InternetId;
+
+    /// <summary>The message's own headers.</summary>
+    public List<(string Name, string Value)> Headers { get; } = [];
+
+    /// <summary>The thread the resolver puts the message on; null when threading fails.</summary>
+    public Guid? GivenThread { get; set; } = Thread;
 
     /// <summary>What the association engine finds; <see langword="null"/>: nothing.</summary>
     public EntityReference? Match { get; set; } = new("sprk_matter", Matter);
@@ -490,7 +500,7 @@ internal sealed class InboundMailWorld
                 return (await CreateAsync(row, ct), false);
             });
         dv.Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([Account(Mailbox), Account(OtherMailbox)]);
+            .ReturnsAsync([Account(MailboxId, Mailbox), Account(OtherMailboxId, OtherMailbox)]);
         return dv;
 
         Entity? ByGraphId(string id) =>
@@ -498,7 +508,7 @@ internal sealed class InboundMailWorld
         Entity? ByInternetId(string id) =>
             All("sprk_communication").FirstOrDefault(r => r.GetAttributeValue<string>("sprk_internetmessageid") == id);
 
-        static Entity Account(string mailbox) => new("sprk_communicationaccount", Guid.NewGuid())
+        static Entity Account(Guid id, string mailbox) => new("sprk_communicationaccount", id)
         {
             ["sprk_emailaddress"] = mailbox,
             ["sprk_name"] = mailbox,
@@ -567,6 +577,7 @@ internal sealed class InboundMailWorld
         services.AddScoped(_ => new Sprk.Bff.Api.Services.Signals.Actions.InquiryReplyTodoCreator(
             _dataverse, CoreAncestorResolverFixtures.Inert(), new RecordOwnershipResolverDouble(), _dataverse, Clock,
             NullLogger<Sprk.Bff.Api.Services.Signals.Actions.InquiryReplyTodoCreator>.Instance));
+        _services?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
@@ -602,10 +613,12 @@ internal sealed class InboundMailWorld
             {
                 await GateAsync("thread", ct);
                 ThreadRequests.Add(request);
+                if (GivenThread is not { } thread)
+                    return (Guid?)null;
                 Change(Rows[("sprk_communication", request.CommunicationId)],
-                    ("sprk_communicationthread", new EntityReference(CommunicationInternalOnlyFloor.ThreadEntity, Thread)));
+                    ("sprk_communicationthread", new EntityReference(CommunicationInternalOnlyFloor.ThreadEntity, thread)));
                 Effect("thread");
-                return (Guid?)Thread;
+                return thread;
             });
 
         var rung = new Mock<IAssociationRung>();
@@ -676,6 +689,7 @@ internal sealed class InboundMailWorld
     }
 
     private readonly bool _mirrored;
+    private readonly Action<IServiceCollection>? _services;
 
     /// <summary>The scope the mirror is resolved from, as the host composes it: the real mirror and the real owner resolver over this
     /// world's rows. What runs after a re-file (shares, stamps) keeps to a world of its own.</summary>
@@ -844,6 +858,7 @@ internal sealed class InboundMailWorld
                 ["toRecipients"] = new[] { new { emailAddress = new { name = "Intake", address = Mailbox } } },
                 ["ccRecipients"] = Array.Empty<object>(),
                 ["subject"] = Subject,
+                ["internetMessageHeaders"] = world.Headers.Select(h => new { name = h.Name, value = h.Value }).ToArray(),
                 ["body"] = new { contentType = "text", content = "Please see the exhibits." },
                 ["receivedDateTime"] = "2026-12-20T09:00:00Z",
                 ["hasAttachments"] = world.SaysItHasAttachments ?? world.Attachments.Count > 0,
