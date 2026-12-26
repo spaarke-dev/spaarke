@@ -34,7 +34,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Contents since `95ed14b0dc`:** #4680 (Quick Save), and through shared code #4118 (`@spaarke/auth` 2.1.0) and #4643 (Email tab says "may have been sent" when the mail service does not confirm). No manifest change.
 - **Upload:** run 51886207716, 02:48:49Z to 02:51:20Z, success, just before BFF build 102 as #4680 needs.
 - **Read-back 02:51Z:** all 66 public files identical to the run's build (the settings file cannot be downloaded).
-- **Not checked:** that the pane still signs in (#4118); needs a person in Outlook or Word. Reopen a pane left open from before.
+- **Pane sign-in (#4118):** PASS in Outlook and Word (the owner, reported by word-add-in 2026-12-26). Saves and the Email tab not reported.
 - **Rollback target:** the same workflow with `95ed14b0dc` (full SHA).
 
 ## 2026-12-25 — Console `sprk_spaarkeai`, `sprk_procedurespage` and `sprk_invoicereviewpage`: LIVE
