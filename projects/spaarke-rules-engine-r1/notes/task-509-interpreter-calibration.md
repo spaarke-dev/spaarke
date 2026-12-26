@@ -25,19 +25,30 @@
 ## Findings
 
 1. **A quote found in two parts makes 44 of the 88 notices of offered types red** (answers that quote the shortest label text; the question D-508-4 left open). The Action asks for the shortest passage, and an email normally prints the number in its subject and again in its body or attachment. The check and the Action pull against each other. Proposal: accept a repeated quote (the value is the same wherever it is read) and keep the first place. Not changed here: it loosens a check, so uac-r2 and the coordinator decide. It needs deciding before calibration.
-2. **Three catalog Action types have no signal map entry:** US.PAT.FILING.RECEIPT, US.PAT.ISSUE.NOTIFICATION, US.PAT.OA.ADVISORY.MAILED. Neither the map nor the interpreter can ever propose them.
+2. **Three catalog Action types have no signal map entry:** US.PAT.FILING.RECEIPT, US.PAT.ISSUE.NOTIFICATION, US.PAT.OA.ADVISORY.MAILED. Neither the map nor the interpreter can ever propose them. Issue #4704.
 3. **Six corpus codes are not in the catalog.** Two are renames (US.TM.OA.NONFINAL.ISSUED is US.TM.OA.ISSUED; US.TM.PUBLICATION.NOTICE is US.TM.PUBLISHED); four have no counterpart (maintenance fee reminder, post-registration action, registration certificate, suspension notice).
 4. Action codes contain dots, and an App Service on Linux does not keep dots in setting names. `Rules:Interpreter:HighThresholds` should be filled from the content file, not from app settings.
 
 ## Review outcome (uac-r2, 2026-12-25)
 
 - **Repeated quotes (finding 1).** Accept a repeat for the asset number only, and keep the first place: it states the same value. Keep the check for the Action type passage and the base date, where a repeat can come from an older quoted message or an attachment about another event. This is its own PR, with a test for each of the three; measure the 88 notices again with it. If many stay red, an option is to accept a repeat only when both places are in the same message.
-- **Known limit, to settle before 710.** A number of five or more digits still counts as printed when it is only a piece of a longer number. Compare whole numbers instead of a substring.
+- **Printed numbers.** Done (2026-12-26): a number counts as printed only as a whole. A match that goes on in more digits, directly or after `,` `.` `/` or `-`, is a piece of a longer number. A longer number printed with spaces between its groups is not recognised as one number.
 - **Errors at high.** A confident answer that the interpreter refuses because its code was not offered counts as an error in the gate (Codex review).
+
+## Recount after the asset-number change (2026-12-26)
+
+Same 88 notices of offered types, right answers that quote the shortest label text:
+
+| | Before | After |
+|---|---|---|
+| Pass every check | 44 | 54 |
+| Red, a quote in several parts | 44 | 34 |
+
+All 34 are the Action type passage: 29 quote the notice's title, 5 its document code. It is in the email subject and again in the body (22) or in an attachment (12). The base date never repeats. No check was relaxed for these; whether a repeat in the subject and the body or attachment of one message may count is for uac-r2. The model may also quote a longer passage than the label does, so a live run can give another number.
 
 ## What is missing before the task can close
 
 - A live run of the 184 items on the shipped Action (owner's go). It measures the Action; it cannot calibrate it, because the corpus is too small.
 - A corpus that meets U-11: 299 or more notices, 30 per type.
-- Decision on finding 1.
+- Decision on the 34 notices whose title or document code repeats in one message (recount above).
 - The BFF reading its thresholds from the content file (finding 4). There is nothing to read until a type is calibrated.

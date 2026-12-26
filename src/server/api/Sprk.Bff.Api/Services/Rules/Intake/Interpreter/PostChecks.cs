@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Rules.Intake.Extraction;
 
@@ -22,7 +23,7 @@ internal static class PostCheckCodes
     /// <summary>A quote is not verbatim in the source.</summary>
     internal const string QuoteNotInSource = "rules.interpreter.check.quote_not_in_source";
 
-    /// <summary>A quote is in more than one part, so it does not say where the evidence is.</summary>
+    /// <summary>A quote is in more than one part, so it does not say where the evidence is. The asset number is exempt: a repeat states the same value.</summary>
     internal const string QuoteInSeveralParts = "rules.interpreter.check.quote_several_parts";
 
     /// <summary>The base date, the number or a required fact is missing.</summary>
@@ -105,11 +106,21 @@ internal static class PostChecks
     /// <summary>A shorter number is found in any text by chance (inside a date, an amount or another number), so it never counts as printed.</summary>
     internal const int MinimumPrintedDigits = 5;
 
-    /// <summary>Whether a part prints the number, comparing letters and digits only.</summary>
+    /// <summary>
+    /// Whether a part prints the number as a whole, comparing letters and digits only. A match that goes on in more digits, directly or after one
+    /// of <c>, . / -</c>, is a piece of a longer number.
+    /// </summary>
     internal static bool IsPrinted(IReadOnlyList<DocketSourcePart> parts, string number)
     {
         var wanted = Normalise(number);
-        return wanted.Count(char.IsAsciiDigit) >= MinimumPrintedDigits && parts.Any(p => Normalise(p.Text).Contains(wanted, StringComparison.Ordinal));
+        if (wanted.Count(char.IsAsciiDigit) < MinimumPrintedDigits)
+        {
+            return false;
+        }
+
+        // Letters and digits only, so nothing needs escaping.
+        var whole = $"(?<![0-9][,./-]?){string.Join("[^A-Za-z0-9]*", wanted.AsEnumerable())}(?![,./-]?[0-9])";
+        return parts.Any(p => Regex.IsMatch(p.Text ?? string.Empty, whole, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
     }
 
     private static IEnumerable<string> QuoteFailures(
@@ -124,8 +135,9 @@ internal static class PostChecks
             yield return PostCheckCodes.QuoteNotInSource;
         }
 
-        // The verifier takes the first part that holds a quote. Evidence must be in exactly one (task 507).
-        var spans = verified.Fields.Select(f => f.Span).Append(actionSpan).OfType<DocketSourceSpan>();
+        // The verifier takes the first part that holds a quote. Evidence must be in exactly one (task 507): a repeated passage or date can come from
+        // an older quoted message about another event. A repeated asset number states the same value, so its first place stands (task 509).
+        var spans = verified.Fields.Where(f => f.Name != DocketExtractionFields.AssetNumber).Select(f => f.Span).Append(actionSpan).OfType<DocketSourceSpan>();
         if (spans.Any(s => InSeveralParts(parts, parts[s.PartIndex].Text[s.Start..s.End])))
         {
             yield return PostCheckCodes.QuoteInSeveralParts;
