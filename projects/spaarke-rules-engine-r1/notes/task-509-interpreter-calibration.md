@@ -87,7 +87,14 @@ Not offered: filing receipt, issue notification, maintenance fee reminder and su
 | NTC-PAT-ADVS-004, -005, -008 (answered US.PAT.OA.FINAL.MAILED) | NONE | unchanged | An advisory action after a final rejection, not the final rejection. The type is not offered (#4704) |
 | NTC-NEG-ASSOC-002, -007 (answered US.PAT.OA.RESPONSE.FILED) | NONE | unchanged | An associate reports a filed reply. The model reads it rightly, but such a report goes to request intake by design. -002 is the one error at or above 0.999 |
 
-The correction changes what is counted: 164 right before it, 172 after. The model's answers are the same.
+**The labels were changed after the answers were known.** Both counts, on the same answers:
+
+| | Right | Right at or above 0.999 | Wrong at or above 0.999 |
+|---|---|---|---|
+| Labels as they were before the run | 164 of 184 | 82 | 7 |
+| With the eight corrected labels | 172 of 184 | 88 | 1 |
+
+The tables above use the corrected labels. The reason does not depend on the answers: the signal map and `corpus-expectations.json` (task 209) already gave these notices this code before the run.
 
 ## Options for a larger corpus (no work started)
 
@@ -104,6 +111,7 @@ Needed for U-11: at least 299 right notices at or above 0.999 with no error, at 
 
 ## What is missing before the task can close
 
-- Issue #4736: the Action's examples teach the model facts that no Action type declares. The fix needs a new recording (184 calls, about $0.50, owner's go).
+- **The model that really answered, with its version, in the recording and the thresholds file,** compared by the runtime too (condition of uac-r2, before any type may become yellow). Today both hold the deployment's name, so another model behind the same name would keep an old calibration.
+- Issue #4736: the Action's examples declare facts for real Action types that the catalog does not declare, and the model copies them. The fix needs a new recording (184 calls, about $0.50, owner's go).
 - A corpus that meets U-11: 299 or more notices, 30 per type (options above; the owner chooses).
 - The BFF reading its thresholds from the content file (finding 4). There is nothing to read until a type is calibrated.
