@@ -87,6 +87,23 @@ public class OnboardingJobOptionsTests
         new OnboardingJobOptionsValidator(Real).Validate(null, options).Failed.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(0, 1, "ExtractRowsPerPart")]
+    [InlineData(1_000_001, 1, "ExtractRowsPerPart")]
+    [InlineData(1, 0, "ProfileDistinctValues")]
+    [InlineData(1, 10_001, "ProfileDistinctValues")]
+    public void ALimitOutsideItsRange_Fails_NamingTheOption(int rowsPerPart, int distinctValues, string option)
+    {
+        var options = Valid();
+        options.ExtractRowsPerPart = rowsPerPart;
+        options.ProfileDistinctValues = distinctValues;
+
+        var result = new OnboardingJobOptionsValidator(Real).Validate(null, options);
+
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain(option);
+    }
+
     [Fact]
     public void Defaults_AreSixHours()
     {

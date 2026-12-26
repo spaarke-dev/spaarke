@@ -274,7 +274,6 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     }
 
     [Fact]
-    [Trait(JobSettingTests.Needs, JobSettingTests.Cultures)]
     public void Load_ManyAtOnceInAnotherCulture_GivesEachItsOwnErrors()
     {
         var bad = MappingFixture.With("ignoreCase: true", "ignoreCase: 1.5");

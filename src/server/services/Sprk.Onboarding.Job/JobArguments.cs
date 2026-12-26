@@ -20,10 +20,10 @@ internal static partial class JobArguments
         "Usage: Sprk.Onboarding.Job --stage <name> [--batch <guid>] [--correlation-id <id>]. " +
         "--batch is required for every stage except 'noop'.";
 
-    [GeneratedRegex("^[a-z][a-z0-9-]{0,39}$")]
+    [GeneratedRegex(@"^[a-z][a-z0-9-]{0,39}\z")]
     private static partial Regex StageNamePattern();
 
-    [GeneratedRegex("^[A-Za-z0-9._-]{1,64}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}\z")]
     private static partial Regex CorrelationIdPattern();
 
     public static bool TryParse(string[] args, out JobInvocation? invocation, out string? error)

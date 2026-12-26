@@ -8,7 +8,7 @@
     <Descriptions>
       <Description description="Complete Spaarke platform solution - all sprk_ components plus customized standard entities" languagecode="1033" />
     </Descriptions>
-    <Version>1.5.0.0</Version>
+    <Version>1.6.0.0</Version>
     <Managed>2</Managed>
     <Publisher>
       <UniqueName>Spaarke</UniqueName>
@@ -432,6 +432,7 @@
       <RootComponent type="61" schemaName="sprk_communicationspage.html" behavior="0" />
       <RootComponent type="61" schemaName="sprk_createeventwizard" behavior="0" />
       <RootComponent type="61" schemaName="sprk_createinvoicewizard" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_createiprightwizard" behavior="0" />
       <RootComponent type="61" schemaName="sprk_creatematterwizard" behavior="0" />
       <RootComponent type="61" schemaName="sprk_createprojectwizard" behavior="0" />
       <RootComponent type="61" schemaName="sprk_createreportcardwizard" behavior="0" />
@@ -459,6 +460,7 @@
       <RootComponent type="61" schemaName="sprk_invoicespage.html" behavior="0" />
       <RootComponent type="61" schemaName="sprk_ipadministration" behavior="0" />
       <RootComponent type="61" schemaName="sprk_ipright_form.js" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_iprightactions" behavior="0" />
       <RootComponent type="61" schemaName="sprk_kpi_subgrid_refresh.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_kpiassessment_quickcreate.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_kpiassessmentspage.html" behavior="0" />
@@ -529,7 +531,6 @@
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.CommunicationConversationPanel" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.CommunicationMessageActions" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.CommunicationTimeline" behavior="0" />
-      <RootComponent type="66" schemaName="sprk_Spaarke.Controls.CommunicationTimelineRegarding" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.DocumentRelationshipViewer" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.EventAutoAssociate" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.EventFormController" behavior="0" />

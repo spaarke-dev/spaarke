@@ -76,3 +76,6 @@ content/docketing/releases/**
 
 # Stored rules plans (reader fixtures): canonical JSON bytes with the hash the writing build computed. A formatter rewrite breaks the pair.
 tests/fixtures/rules-plans/*.json
+
+# Canonical import format (spaarke-data-onboarding-r1 task 031): bytes owned by the generator in the onboarding job; its drift test compares them
+src/server/services/Sprk.Onboarding.Job/Sources/Canonical/canonical-manifest.schema.json

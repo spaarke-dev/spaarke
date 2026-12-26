@@ -6,5 +6,5 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 /// </summary>
 internal sealed class NormaliseIdentifierFunction() : TextFunction("normalise_identifier")
 {
-    protected override string Change(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
+    protected override string Change(string text) => TextCasing.Upper(string.Concat(text.Where(c => !char.IsWhiteSpace(c))));
 }

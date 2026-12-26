@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Sets the SpaarkeGridCustomizer PCF (v1.1.1+) as the customizer control of the editable Power Apps home grids
+    Sets the SpaarkeGridCustomizer PCF (v1.1.2+) as the customizer control of the editable Power Apps home grids
     of sprk_event and sprk_analysis, so the regarding filing columns cannot be edited inline: the four
     sprk_regarding{core} root columns (owner round 25 item 8) and the raw filing columns the forms hide (owner
     round 38). DRY RUN by default; -Verify checks the result at any time.
@@ -14,7 +14,7 @@
     the two grids' configuration by a dry-run / -Apply / -Verify script. No new PCF and no web-resource handler
     (ADR-006). Every other column keeps inline editing. Owner round 38 widened the customizer's lock (v1.1.1) to the
     same column set the forms hide, from the ONE list config/regarding-filing-columns.json; the configuration this
-    script writes is unchanged, and its prerequisite is v1.1.1 so -Verify cannot pass on a v1.1.0 customizer that
+    script writes is unchanged, and its prerequisite is v1.1.1 or later (now v1.1.2) so -Verify cannot pass on a v1.1.0 customizer that
     still lets a person type the pair or an intermediate lookup inline.
 
     The change is to the table's grid configuration (customcontroldefaultconfig.controldescriptionxml): in EVERY
@@ -41,12 +41,12 @@
       TRANSFORM_PARSE         the configuration XML is not well-formed, or the result changed anything but the added
                               parameters, or still lacks the customizer on a PowerAppsOneGrid control;
       PREREQ_MISSING          (live) the customcontrol sprk_Spaarke.Controls.SpaarkeGridCustomizer is not in the
-                              environment, or its version is below 1.1.1 (v1.0.0 does not implement the grid's
+                              environment, or its version is below 1.1.2 (v1.0.0 does not implement the grid's
                               customizer contract; v1.1.0 locks the four roots only, not the raw filing columns of
                               owner round 38: deploy the PCF first);
       CONFIG_CHANGED          (-Apply) a configuration changed between the scan and its PATCH (or its publish).
 
-    ORDER (main-session live gate): deploy SpaarkeGridCustomizer v1.1.1 (pcf-deploy) -> this script dry run ->
+    ORDER (main-session live gate): deploy SpaarkeGridCustomizer v1.1.2 (pcf-deploy) -> this script dry run ->
     -Apply -> -Verify -> the grid checks in the task 168 note.
 
 .PARAMETER EnvironmentUrl
@@ -58,7 +58,7 @@
 .PARAMETER Verify
     Read-only. Exit 0 only when, for every table, every PowerAppsOneGrid control in BOTH controldescriptionxml and
     controldescriptionjson names sprk_Spaarke.Controls.SpaarkeGridCustomizer, the customcontrol is present at
-    version 1.1.1 or later and is a SpaarkeMaster component, and no refusal case is present. Otherwise exit 1 naming
+    version 1.1.2 or later and is a SpaarkeMaster component, and no refusal case is present. Otherwise exit 1 naming
     each gap. Any read fault is a FAILED check (exit 1).
 
 .PARAMETER RestoreFrom
@@ -145,7 +145,8 @@ $GridControlName = 'Microsoft.PowerApps.PowerAppsOneGrid'
 $CustomizerParam = 'GridCustomizerControlFullName'
 $CustomizerName = 'sprk_Spaarke.Controls.SpaarkeGridCustomizer'
 # v1.1.1 (owner round 38): the lock covers the raw filing columns too; v1.1.0 locked the four roots only.
-$MinCustomizerVersion = [version]'1.1.1'
+# v1.1.2 (SpaarkeMaster 1.6.0.0): a rebuild with the current shared libraries; the lock is unchanged. RegardingFilingLockStepTests keeps the two equal.
+$MinCustomizerVersion = [version]'1.1.2'
 $MasterSolution = 'SpaarkeMaster'
 $CustomizerElement = "<$CustomizerParam static=""true"" type=""SingleLine.Text"">$CustomizerName</$CustomizerParam>"
 

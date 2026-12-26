@@ -59,12 +59,12 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-azurelinux3.0@sha256:1d1cc18e4952d44d4
 RUN tdnf upgrade -y --refresh \
     && tdnf clean all
 
-# HOME=/tmp: the non-root user needs no home directory. Telemetry opt-out and invariant globalization keep the
-# runtime from probing the network or ICU at start.
+# HOME=/tmp: the non-root user needs no home directory. Telemetry opt-out keeps the runtime from probing the network.
+# Invariant globalization stays OFF: Microsoft.Data.SqlClient needs culture data, and this base holds icu and tzdata.
+# The job sets the invariant culture itself (Program.cs).
 ENV HOME=/tmp \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-    DOTNET_NOLOGO=1 \
-    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+    DOTNET_NOLOGO=1
 
 WORKDIR /app
 COPY --from=build /out/ /app/
