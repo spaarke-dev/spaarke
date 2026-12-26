@@ -75,7 +75,9 @@ public record JobRunResult(
     string? ErrorMessage,
     int? ProcessedItems,
     TimeSpan Duration,
-    string? ResultJson = null);             // Handler-specific output (e.g., fan-out children correlationIds — see Q1 below)
+    string? ResultJson = null,              // Handler-specific output (e.g., fan-out children correlationIds — see Q1 below)
+    bool Skipped = false,          // set by the host: the tick was not dispatched
+    bool Cancelled = false);       // set by the host: the run did not succeed and was being stopped
 
 public enum JobRunTrigger { Scheduled = 1, ManualAdmin = 2, OnStartup = 3 }
 ```

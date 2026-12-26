@@ -45,7 +45,8 @@ ADR tensions approved for this project: none.
 ## 6. Gotchas — do not re-learn
 
 - 2026-12-26 — `RecordRunCompleteAsync` gets the run id only: the wrapper keeps the job id from `RecordRunStartAsync`.
-- 2026-12-26 — a cancelled run is recorded with `Success: false` and differs only by its message until task 010 adds the flag.
+- 2026-12-26 — a cancelled run is recorded with `Success: false`; tell it apart by `JobRunResult.Cancelled`, never by its message.
+- 2026-12-26 — `SystemAlertProblem.For` returns null for a refused subject: write no row and log the code only (task 012).
 - 2026-12-26 — `NoticeGroupGrantsNothingGuardTests` lists the files that may name a notice-group type: add the new file with its reason (task 013).
 - 2026-12-26 — `FeatureRolePrivilegeGuardTests` asserts that exactly one role has a pinned set: update that assertion with the new role (task 002).
 - 2026-12-26 — `NotificationRecipientAccess` cannot answer for an organization-owned table and `UserPrivilegeChecker` caches for hours: use `CallerRecordAccessProbe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync`.
