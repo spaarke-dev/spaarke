@@ -3460,3 +3460,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 rules 500b (store of suggested Actions): design AGREED with required points, sent by message. The payload column is field-secured before the first real candidate (live step on DEV: merged SHA, dry run, owner's go here). Two Opus passes and my read on the code.
 - 2026-12-26 PR 4709: AGREE moves to 29274d29f668cab458f951b2f7dac20ee44650b8 (only the asked change).
 - 2026-12-26 order on DEV around the first IP build: the IP column step before the build; start of sealing right after it (owner asked at the gate, SHA known); field security of the IP columns only after the coordinator's END notice.
+- 2026-12-26 rules 408b-2 version 3 confirmed: 13 of 28 finished US Action types offer no save after a preview; the owner gets the list in plain names from rules before it is built.
+- 2026-12-26 rules 414c shape AGREED with conditions (sent by message): shared library for the fact code, the secure rule moves to Spaarke.Dataverse, identities from the run manifest checked against Dataverse, c1 waits for IP's hand close on master. One Opus pass on c1 and c2, one on the whole.
