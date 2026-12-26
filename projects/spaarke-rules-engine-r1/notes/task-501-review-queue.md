@@ -86,6 +86,7 @@ The code is in the BFF (`.claude/constraints/bff-extensions.md`; design 16.3): i
 
 ## Checks
 
-- Publish size, compressed: 44.09 MB at the branch point, 44.12 MB with this change (+0.03 MB, 185 files both), same commands.
+- Publish size (BFF hygiene §10, NFR-01): merge base `f4a184ebcd` 45.18 MB, branch `9f7a42ed0e` 45.22 MB, **+0.04 MB** (185 files both). `dotnet publish -c Release`, framework-dependent linux-x64, `Compress-Archive -CompressionLevel Optimal`, PDBs included, each side from a fresh worktree.
 - `dotnet list package --vulnerable --include-transitive` (2026-12-26): no vulnerable packages.
-- ArchTests ledger rows added (`RouteAuthorizationGuardTests.Ledger.cs`): one `GovernedFiles`, one `AdminOnlyRoutes` group, one `HandlerDecisions`, three `CreditedForms`, `ICandidateAccess` in `DecisionServices`, endpoint file count 175 to 176. ArchTests are run by the coordinator.
+- ArchTests ledger rows added (`RouteAuthorizationGuardTests.Ledger.cs`): one `GovernedFiles`, one `AdminOnlyRoutes` group, one `HandlerDecisions`, three `CreditedForms`, `ICandidateAccess` in `DecisionServices`, endpoint file count 175 to 176. Complete unit tests and ArchTests: the pull request's checks.
+- Rules and review queue unit tests on `9f7a42ed0e`: 6508 of 6508 passed.
