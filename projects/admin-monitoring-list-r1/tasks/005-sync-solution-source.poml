@@ -34,6 +34,7 @@
     </dependencies>
   </context>
   <constraints>
+    <constraint source="project">The table and the role files of task 002 reach master in the same pull request. Tell the release coordinator which release carries them.</constraint>
     <constraint source="ADR-027">Only the parts of this project enter the source in this task; other differences between dev and the source stay out and are reported.</constraint>
     <constraint source=".claude/constraints/provisioning.md">Follow the section "Dataverse package": version rule, role expectation file and dependency test as written there now.</constraint>
     <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>

@@ -8,18 +8,18 @@
 | ID | Title | Phase | Status | Dependencies | Group | Model | Rigor | Requirements | Gate |
 |----|-------|-------|--------|--------------|-------|-------|-------|--------------|------|
 | 001 | Schema script and data-model page for sprk_systemalert | 1 | ✅ [done] | none | A | sonnet | FULL | FR-01, NFR-05 | startable |
-| 002 | Role for the alerts table, pinned in the guard | 1 | 🔲 [open] | 001 | B | opus | FULL | FR-18 | after 001 |
+| 002 | Role for the alerts table, pinned in the guard | 1 | ✅ [done] | 001 | B | opus | FULL | FR-18 | after 001 |
 | 003 | Script for views, form and the ADMIN menu entry | 1 | ✅ [done] | 001 | B | sonnet | FULL | FR-16, FR-17 | after 001 |
 | 004 | Create table, screen and role on dev | 1 | 🔲 [open] | 001, 002, 003 | — | sonnet | STANDARD | FR-01, FR-16, FR-17, FR-18 | owner yes for dev; uac-r2 review of 002 done |
 | 005 | Bring the created parts into the SpaarkeMaster source | 1 | 🔲 [open] | 004 | — | sonnet | STANDARD | FR-01, FR-16, FR-18 | after 004 |
 | 010 | Mark cancelled runs on JobRunResult | 2 | ✅ [done] | none | A | sonnet | FULL | FR-08 | startable |
 | 011 | Alert codes, reason codes, subjects, key and state rules | 2 | ✅ [done] | none | A | opus | FULL | FR-02, FR-03, FR-04, FR-06, FR-11, NFR-01 | startable |
-| 012 | SystemAlertService: raise and resolve | 2 | 🔄 [wip] | 011 | B | opus | FULL | FR-02 to FR-07, FR-20, NFR-02, NFR-03 | after 011 |
+| 012 | SystemAlertService: raise and resolve | 2 | ✅ [done] | 011 | B | opus | FULL | FR-02 to FR-07, FR-20, NFR-02, NFR-03 | after 011 |
 | 013 | Recipients and bell | 2 | 🔲 [open] | 012 | C | opus | FULL | FR-11 to FR-15, NFR-02 | after 012 |
 | 014 | Wrapper around IBackgroundJobStore | 2 | 🔲 [open] | 010, 012, 013 | D | opus | FULL | FR-08, FR-09, FR-10 | after 010, 012, 013 |
 | 015 | Guard: nothing decides from this table | 2 | 🔲 [open] | 012 | C | sonnet | STANDARD | FR-19 | after 012 |
 | 016 | Update the guides | 2 | 🔲 [open] | 014 | — | sonnet | MINIMAL | FR-06, FR-20 | after 014 |
-| 017 | Step 1 review and merge | 2 | 🔲 [open] | 002, 013, 014, 015, 016 | — | opus | FULL | all of step 1 | uac-r2 reviews the code of step 1 |
+| 017 | Step 1 review and merge | 2 | 🔲 [open] | 002, 005, 013, 014, 015, 016 | — | opus | FULL | all of step 1 | uac-r2 reviews the code of step 1 |
 | 018 | Step 1 on dev | 2 | 🔲 [open] | 004, 005, 017 | — | sonnet | STANDARD | FR-16 to FR-18, FR-20; success criteria 1 to 9 | owner: give the role to people on dev; name the administrator group |
 | 020 | Sweep of failed messages per queue | 3 | 🔲 [open] | 017 | F | sonnet | FULL | FR-21 | after 017 |
 | 021 | E-mail for Critical alerts | 3 | 🔲 [open] | 017 | F | opus | FULL | FR-25 | after 017 |

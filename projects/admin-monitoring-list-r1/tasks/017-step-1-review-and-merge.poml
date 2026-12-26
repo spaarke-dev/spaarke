@@ -13,7 +13,7 @@
     <parallel-group>none</parallel-group>
     <parallel-safe>false</parallel-safe>
     <parallel-reason>Reviews the whole change set</parallel-reason>
-    <deps>002, 013, 014, 015, 016</deps>
+    <deps>002, 005, 013, 014, 015, 016</deps>
     <tags>bff-api, auth, testing</tags>
     <estimated-effort>2-4 hours</estimated-effort>
   </metadata>
@@ -28,6 +28,7 @@
     </relevant-files>
     <dependencies>
       <dependency task="002" status="pending">Role for the alerts table, pinned in the guard</dependency>
+      <dependency task="005" status="pending">Bring the created parts into the SpaarkeMaster source: the roles and their table reach master together</dependency>
       <dependency task="013" status="pending">Recipients and bell</dependency>
       <dependency task="014" status="pending">Wrapper around IBackgroundJobStore</dependency>
       <dependency task="015" status="pending">Guard: nothing decides from this table</dependency>

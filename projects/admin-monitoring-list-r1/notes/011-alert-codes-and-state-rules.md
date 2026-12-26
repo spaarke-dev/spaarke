@@ -23,6 +23,8 @@
 - An hourly job rings at the second failure only: the threshold together with the counter.
 - A schedule that cannot be read, and a row without a status: a fault or a wrong branch there would lose the alert without a sign.
 
+- Subject kinds are a closed set, and no link holds a record id: a condition of the rights review of task 002, added on 2026-12-26.
+
 ## Known duplication
 
 The choice between a 5-field and a 6-field schedule now stands in three places: `ScheduledJobHost.ParseCron` (internal to `Spaarke.Scheduling`), `Api/Admin/JobsEndpoints.cs` and `SystemAlertState.cs`. One public method in the shared library would replace the two copies; that library is outside this task.

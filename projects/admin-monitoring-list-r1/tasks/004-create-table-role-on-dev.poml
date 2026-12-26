@@ -24,6 +24,8 @@
     <background>This is the first live step (design.md §8). It must be done before the setting is switched on in task 018. Requirements: FR-01, FR-16, FR-17, FR-18.</background>
     <relevant-files>
       <file role="new">projects/admin-monitoring-list-r1/notes/004-dev-schema.md</file>
+      <file role="new">scripts/Set-SystemAlertRole.ps1</file>
+      <file role="canonical-reference">scripts/ebilling/Set-BffDecisionRecordReaderRole.ps1</file>
       <file role="canonical-reference">scripts/Set-SystemAlertSchema.ps1</file>
       <file role="canonical-reference">scripts/Deploy-SystemAlertUi.ps1</file>
       <file role="canonical-reference">scripts/Set-FeatureRolePrivileges.ps1</file>
@@ -57,9 +59,9 @@
     </patterns>
   </knowledge>
   <steps mode="prescriptive">
-    <step order="1">Check that 001 to 003 are on master and that uac-r2 agreed to the rights.</step>
-    <step order="2">Ask the owner for the two yeses, naming dev and what is created.</step>
-    <step order="3">Send the request to the release coordinator with the commands: schema -Apply, UI -Apply, role creation.</step>
+    <step order="1">Check that 001 to 003 are done on the project branch and that uac-r2 agreed to the rights in notes/002-role-rights.md. Write scripts/Set-SystemAlertRole.ps1 (dry run by default, -Apply, -Verify), after scripts/ebilling/Set-BffDecisionRecordReaderRole.ps1: it creates the new role with the id of its role file and adds the four rights to the application's own role, exactly as listed in that note. It gives no role to anyone. Order on dev: the table, then the new role, then the four rights; the script adds only those four to the live role, reads them back, and never imports the role file over it.</step>
+    <step order="2">Send uac-r2 the commit and the dry-run list of the role script before any -Apply. Ask the owner for the two yeses, naming dev and what is created.</step>
+    <step order="3">Send the request to the release coordinator with the commands: schema -Apply, UI -Apply, role script -Apply.</step>
     <step order="4">Read the results of both -Verify runs and compare the live role with the pinned set.</step>
     <step order="5">Write the result to notes/004-dev-schema.md.</step>
     <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>

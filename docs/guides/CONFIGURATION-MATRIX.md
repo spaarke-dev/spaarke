@@ -314,6 +314,7 @@ Options class: `LlamaParseOptions` (`Options/LlamaParseOptions.cs`)
 | `ScheduledRagIndexing:Enabled` | `false` | appsettings |
 | `ScheduledRagIndexing:IntervalMinutes` | `60` | appsettings |
 | `DemoProvisioning:DefaultEnvironment` | `Dev` | appsettings |
+| `SystemAlerts:Enabled` | `false`. Set to `true` on an environment after its `sprk_systemalert` table exists; the BFF then writes the "System alerts" list | Env Var |
 
 ---
 

@@ -93,6 +93,28 @@ public sealed class SystemAlertCodesTests
         SystemAlertProblem.For(SystemAlertCode.JobsFailed, AlertSubject.Queue("sdap-jobs", AllowedQueues)).Should().BeNull();
     }
 
+    // Everybody who holds the role reads every row, so a row never leads to a business record (rights review of task 002).
+
+    [Fact]
+    public void SubjectKinds_AreJobQueueAndReasonOnly() =>
+        Enum.GetNames<AlertSubjectKind>().Should().Equal("None", "Job", "Queue", "Reason");
+
+    [Fact]
+    public void Links_HoldNoRecordId() =>
+        SystemAlertLinks.All.Where(HoldsRecordId).Should().BeEmpty("a link opens a list, a view or a run, never one business record");
+
+    [Theory]
+    [InlineData("/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=0b6e3a0e-7a5c-4f0e-9d55-0d1b8a2f4c11", true)]
+    [InlineData("/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=%7B0B6E3A0E7A5C4F0E9D550D1B8A2F4C11%7D", true)]
+    [InlineData("/main.aspx?pagetype=entitylist&etn=sprk_systemalert", false)]
+    public void HoldsRecordId_Control_FindsALinkToOneRecord(string link, bool expected) =>
+        HoldsRecordId(link).Should().Be(expected);
+
+    /// <summary>A link to one record names the record page or carries an id. A link to a saved view needs its own exception here, with the reason.</summary>
+    private static bool HoldsRecordId(string link) =>
+        link.Contains("entityrecord", StringComparison.OrdinalIgnoreCase)
+        || Regex.IsMatch(link, "[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", RegexOptions.IgnoreCase);
+
     private static IEnumerable<string> OpenPlaces(string text) => Regex.Matches(text, @"\{[^}]*\}").Select(match => match.Value);
 
     private static AlertSubject? Job(string jobId) =>

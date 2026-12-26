@@ -38,6 +38,7 @@
     </dependencies>
   </context>
   <constraints>
+    <constraint source="NFR-01">The note of a row is free text of an administrator: it is never read by the service and never copied into a bell, an e-mail or a log line. A test shows it.</constraint>
     <constraint source="FR-13">Members come from NoticeGroups.ResolveAsync for the team id in SystemAlerts:AdministratorTeamId, with its default limit of 50. For every status other than a usable group, and for no setting, nobody gets a bell and one warning is logged with the outcome code. This task uses no fallback role or person.</constraint>
     <constraint source="FR-14">Before each bell: enabled (from the member), internal (ISystemUserIdentityResolver.IsExternalAsync is false) and Read on sprk_systemalert (CallerRecordAccessProbe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync). "No", "no answer" and a fault all mean no bell for that person, with a warning that holds the user id only. The answers are not cached.</constraint>
     <constraint source="FR-12">The bell goes through NotificationService.CreateNotificationAsync with actionUrl /main.aspx?etn=sprk_systemalert&amp;id={id}&amp;pagetype=entityrecord and an actionTitle. Title and body come from the alert code.</constraint>

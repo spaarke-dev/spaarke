@@ -4,7 +4,7 @@
     <title>Role for the alerts table, pinned in the guard</title>
     <phase>1 Table, screen and role</phase>
     <gate>after 001</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag auth; the rights of a role</rigor-reason>
     <model-tier>opus</model-tier>

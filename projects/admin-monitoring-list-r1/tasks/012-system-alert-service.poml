@@ -4,7 +4,7 @@
     <title>SystemAlertService: raise and resolve</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>after 011</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; new service</rigor-reason>
     <model-tier>opus</model-tier>
