@@ -33,6 +33,11 @@ public sealed class CallerRecordAccessProbeAppOnlyTests
     private static readonly Guid SystemUser = Guid.Parse("0e036a00-0000-4000-8000-0000000000a1");
     private static readonly Guid Project = Guid.Parse("0e036a00-0000-4000-8000-0000000000b2");
 
+    /// <summary>Bounds a real hang only (#4699). Also the question's bound where the test is not about a timeout.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
+
+    private const string TimedOutLog = "did not answer within";
+
     private static TestProbe Probe(
         HttpMessageHandler? handler, ILogger<CallerRecordAccessProbe>? logger = null, TimeSpan? timeout = null,
         bool waitOnDelay = false) => new(
@@ -48,17 +53,36 @@ public sealed class CallerRecordAccessProbeAppOnlyTests
     [Fact(DisplayName = "Task 036 fix round 4 (K6): a 404 re-ask that would outlast the bound is cut off by it — unanswered, never a hang")]
     public async Task GetPrincipalRightsAppOnly_AReaskThatOutlastsTheBound_IsCutOffByIt()
     {
+        // On a slow machine the bound can fire before the first 404 is read, so no re-ask was waiting and nothing is shown
+        // about it: ask again with a longer bound.
+        var bound = TimeSpan.FromMilliseconds(100);
+        while (!await TheBoundFiresWhileAReaskWaitsAsync(bound))
+        {
+            bound *= 10;
+            bound.Should().BeLessThan(HangGuard, "a scripted 404 is read well within minutes");
+        }
+    }
+
+    /// <summary>False when <paramref name="bound"/> fired before the first re-ask was waiting.</summary>
+    private static async Task<bool> TheBoundFiresWhileAReaskWaitsAsync(TimeSpan bound)
+    {
         var logs = new CollectingLoggerProvider();
         var handler = new ScriptedHandler(_ => Status(HttpStatusCode.NotFound));
-        var probe = Probe(handler, LoggerFor(logs), timeout: TimeSpan.FromMilliseconds(100), waitOnDelay: true);
+        var probe = Probe(handler, LoggerFor(logs), timeout: bound, waitOnDelay: true);
 
         // The caller's own token never fires: only the probe's bound can end the re-ask's wait.
         var rights = await probe.GetPrincipalRightsAppOnlyOrUnknownAsync(SystemUser, "sprk_projects", Project)
-            .WaitAsync(TimeSpan.FromSeconds(10));
+            .WaitAsync(HangGuard);
 
         rights.Should().BeNull("a question the bound cut short is unanswered, not 'no rights'");
+        logs.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(TimedOutLog));
+        if (probe.Delays.Count == 0)
+        {
+            return false;
+        }
+
         probe.Delays.Should().ContainSingle("the first re-ask was waiting when the bound fired");
-        logs.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("did not answer within"));
+        return true;
     }
 
     // ── Task 036 fix round 4 (F1): the nullable answers a write gate asks for. An ANSWER about the user is a value; a
@@ -87,15 +111,16 @@ public sealed class CallerRecordAccessProbeAppOnlyTests
                 "unreadable" => Json("{not json"),
                 _ => throw new HttpRequestException("connection reset"),
             });
-        var probe = Probe(shape == "no-client" ? null : handler, LoggerFor(logs), timeout: TimeSpan.FromMilliseconds(100));
+        var probe = Probe(shape == "no-client" ? null : handler, LoggerFor(logs), timeout: BoundFor(shape));
 
         var rights = await probe.GetPrincipalRightsAppOnlyOrUnknownAsync(SystemUser, "sprk_projects", Project)
-            .WaitAsync(TimeSpan.FromSeconds(10));
+            .WaitAsync(HangGuard);
 
         rights.Should().BeNull("a write gate answers this with a retry-able 503, not a permission denial");
         logs.Entries.Should().NotContain(e => e.Message.Contains("[DELEGATION] Rights of systemuser"),
             "no answer is never logged as the user's rights");
-        (await probe.GetPrincipalRightsAppOnlyAsync(SystemUser, "sprk_projects", Project).WaitAsync(TimeSpan.FromSeconds(10)))
+        logs.Entries.Any(e => e.Message.Contains(TimedOutLog)).Should().Be(shape == "timeout", "only the hanging question times out");
+        (await probe.GetPrincipalRightsAppOnlyAsync(SystemUser, "sprk_projects", Project).WaitAsync(HangGuard))
             .Should().Be(AccessRights.None, "the old shape still fails closed for a caller with no 'try again' to offer");
     }
 
@@ -138,6 +163,7 @@ public sealed class CallerRecordAccessProbeAppOnlyTests
     [InlineData("no-client")]
     public async Task PrincipalHoldsPrivilegeAppOnlyOrUnknown_NoAnswer_IsNull(string shape)
     {
+        var logs = new CollectingLoggerProvider();
         HttpMessageHandler handler = shape == "timeout"
             ? new HangingHandler()
             : new ScriptedHandler(_ => shape switch
@@ -147,13 +173,14 @@ public sealed class CallerRecordAccessProbeAppOnlyTests
                 "unreadable" => Json("{not json"),
                 _ => throw new HttpRequestException("connection reset"),
             });
-        var probe = Probe(shape == "no-client" ? null : handler, timeout: TimeSpan.FromMilliseconds(100));
+        var probe = Probe(shape == "no-client" ? null : handler, LoggerFor(logs), timeout: BoundFor(shape));
 
         var holds = await probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(SystemUser, "prvCreatesprk_Todo")
-            .WaitAsync(TimeSpan.FromSeconds(10));
+            .WaitAsync(HangGuard);
 
         holds.Should().BeNull();
-        (await probe.PrincipalHoldsPrivilegeAppOnlyAsync(SystemUser, "prvCreatesprk_Todo").WaitAsync(TimeSpan.FromSeconds(10)))
+        logs.Entries.Any(e => e.Message.Contains(TimedOutLog)).Should().Be(shape == "timeout", "only the hanging question times out");
+        (await probe.PrincipalHoldsPrivilegeAppOnlyAsync(SystemUser, "prvCreatesprk_Todo").WaitAsync(HangGuard))
             .Should().BeFalse("the old shape still fails closed");
     }
 
@@ -260,13 +287,13 @@ public sealed class CallerRecordAccessProbeAppOnlyTests
         var probe = Probe(new HangingHandler(), LoggerFor(logs), timeout: TimeSpan.FromMilliseconds(50));
 
         var rights = await probe.GetPrincipalRightsAppOnlyAsync(SystemUser, "sprk_projects", Project)
-            .WaitAsync(TimeSpan.FromSeconds(10));
+            .WaitAsync(HangGuard);
         var holds = await probe.PrincipalHoldsPrivilegeAppOnlyAsync(SystemUser, "prvCreatesprk_Todo")
-            .WaitAsync(TimeSpan.FromSeconds(10));
+            .WaitAsync(HangGuard);
 
         rights.Should().Be(AccessRights.None);
         holds.Should().BeFalse();
-        logs.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("did not answer within")).Should().HaveCount(2);
+        logs.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains(TimedOutLog)).Should().HaveCount(2);
     }
 
     [Fact(DisplayName = "Task 036 C (K iii): the app-only questions are bounded at 15 seconds")]
@@ -382,6 +409,9 @@ public sealed class CallerRecordAccessProbeAppOnlyTests
         await rights.Should().ThrowAsync<OperationCanceledException>();
         await privilege.Should().ThrowAsync<OperationCanceledException>();
     }
+
+    /// <summary>Short only for the question that hangs, so a slow machine cannot turn another fault into a timeout unnoticed.</summary>
+    private static TimeSpan BoundFor(string shape) => shape == "timeout" ? TimeSpan.FromMilliseconds(100) : HangGuard;
 
     private static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };

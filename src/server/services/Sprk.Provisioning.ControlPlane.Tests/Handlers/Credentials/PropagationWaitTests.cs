@@ -4,8 +4,8 @@
 // T186 audit — the shared propagation waits H6 / H7 use for the FIRST use of a just-created app registration / FIC
 // (EntraPropagationRetry) and of a just-created Dataverse application user (DataverseAppUserPropagationGate).
 //
-// ADR-038 CATEGORY: pure C# unit tests. Real TimeProvider.System with tiny real TimeSpans (parity with the importer
-// polling tests); hand-rolled fake TokenCredential / HttpMessageHandler (never Mock<HttpMessageHandler>).
+// ADR-038 CATEGORY: pure C# unit tests. The clock is virtual (VirtualTimeProvider): only the waits move it;
+// hand-rolled fake TokenCredential / HttpMessageHandler (never Mock<HttpMessageHandler>).
 //
 //   E1  Each propagation code (70025, 700211, 700212, 700213, 700016) is waited out, then the token is returned.
 //   E2  An unrelated AADSTS code (7000215 bad secret, 50034 ...) is NOT retried — one attempt, same exception.
@@ -32,18 +32,23 @@ public sealed class PropagationWaitTests
 {
     private static readonly TokenRequestContext Context = new(new[] { "https://acme.crm.dynamics.com/.default" });
 
+    private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AmpleBudget = TimeSpan.FromMinutes(10);
+
+    private readonly VirtualTimeProvider _clock = new();
+
     private static WorkerCredentialSelectionOptions Budget(TimeSpan timeout) => new()
     {
         EntraPropagationTimeout = timeout,
-        EntraPropagationRetryInterval = TimeSpan.FromMilliseconds(5),
+        EntraPropagationRetryInterval = RetryInterval,
         DataverseAppUserPropagationTimeout = timeout,
-        DataverseAppUserPropagationRetryInterval = TimeSpan.FromMilliseconds(5),
+        DataverseAppUserPropagationRetryInterval = RetryInterval,
     };
 
-    private static Task<AccessToken> AcquireAsync(
+    private Task<AccessToken> AcquireAsync(
         TokenCredential credential, WorkerCredentialSelectionOptions options, CancellationToken ct = default)
         => EntraPropagationRetry.GetTokenAsync(
-            credential, Context, options, TimeProvider.System, NullLogger.Instance, "test", ct);
+            credential, Context, options, _clock, NullLogger.Instance, "test", ct);
 
     // ---------- E: Entra propagation ----------
 
@@ -57,10 +62,11 @@ public sealed class PropagationWaitTests
     {
         var credential = new ScriptedCredential(failures: 2, () => new AuthenticationFailedException(message));
 
-        var token = await AcquireAsync(credential, Budget(TimeSpan.FromSeconds(10)));
+        var token = await AcquireAsync(credential, Budget(AmpleBudget));
 
         token.Token.Should().Be("token-3");
         credential.Calls.Should().Be(3, "two propagation failures, then the exchange that works");
+        _clock.Elapsed.Should().Be(2 * RetryInterval, "one interval after each failure");
     }
 
     [Theory]
@@ -72,10 +78,11 @@ public sealed class PropagationWaitTests
         var failure = new AuthenticationFailedException(message);
         var credential = new ScriptedCredential(failures: int.MaxValue, () => failure);
 
-        var act = () => AcquireAsync(credential, Budget(TimeSpan.FromSeconds(10)));
+        var act = () => AcquireAsync(credential, Budget(AmpleBudget));
 
         (await act.Should().ThrowAsync<AuthenticationFailedException>()).Which.Should().BeSameAs(failure);
         credential.Calls.Should().Be(1, "any other auth error fails as before — no waiting");
+        _clock.Elapsed.Should().Be(TimeSpan.Zero);
     }
 
     [Fact]
@@ -83,18 +90,12 @@ public sealed class PropagationWaitTests
     {
         var failure = new AuthenticationFailedException("AADSTS70025: no federated identity credentials.");
         var credential = new ScriptedCredential(failures: int.MaxValue, () => failure);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        // A budget of 80 ms with a 5 ms interval failed on a loaded CI runner with ONE call (Tier 2 rest, PR #3402): the first
-        // exchange and its scheduling used the whole budget, so no retry was due. 500 ms with a 20 ms interval leaves room for
-        // several retries under load and still at most ~25 (< 100), well inside the 5 s bound.
-        var options = Budget(TimeSpan.FromMilliseconds(500));
-        options.EntraPropagationRetryInterval = TimeSpan.FromMilliseconds(20);
-        var act = () => AcquireAsync(credential, options);
+        var act = () => AcquireAsync(credential, Budget(3 * RetryInterval));
 
         (await act.Should().ThrowAsync<AuthenticationFailedException>()).Which.Should().BeSameAs(failure);
-        credential.Calls.Should().BeGreaterThan(1).And.BeLessThan(100, "bounded — never forever");
-        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        credential.Calls.Should().Be(4, "bounded — never forever: at once, then after each of the three intervals the budget holds");
+        _clock.Elapsed.Should().Be(3 * RetryInterval, "it stopped at the budget");
     }
 
     [Fact]
@@ -105,7 +106,7 @@ public sealed class PropagationWaitTests
         zero.Calls.Should().Be(1);
 
         var wrongType = new ScriptedCredential(failures: int.MaxValue, () => new InvalidOperationException("AADSTS70025: x"));
-        await FluentActions.Awaiting(() => AcquireAsync(wrongType, Budget(TimeSpan.FromSeconds(10)))).Should().ThrowAsync<InvalidOperationException>();
+        await FluentActions.Awaiting(() => AcquireAsync(wrongType, Budget(AmpleBudget))).Should().ThrowAsync<InvalidOperationException>();
         wrongType.Calls.Should().Be(1, "only an authentication failure is a propagation candidate");
 
         using var cancelled = new CancellationTokenSource();
@@ -114,7 +115,7 @@ public sealed class PropagationWaitTests
             cancelled.Cancel();
             return new AuthenticationFailedException("AADSTS70025: x");
         });
-        await FluentActions.Awaiting(() => AcquireAsync(cancelling, Budget(TimeSpan.FromSeconds(10)), cancelled.Token))
+        await FluentActions.Awaiting(() => AcquireAsync(cancelling, Budget(AmpleBudget), cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
     }
 
@@ -131,8 +132,8 @@ public sealed class PropagationWaitTests
 
     // ---------- G: Dataverse application-user propagation ----------
 
-    private static DataverseAppUserPropagationGate Gate(TimeSpan timeout)
-        => new(Budget(timeout), TimeProvider.System, NullLogger.Instance, "test");
+    private DataverseAppUserPropagationGate Gate(TimeSpan timeout)
+        => new(Budget(timeout), _clock, NullLogger.Instance, "test");
 
     private static Task<HttpResponseMessage> SendAsync(DataverseAppUserPropagationGate gate, HttpClient client)
         => gate.SendAsync(client, () => new HttpRequestMessage(HttpMethod.Get, "https://acme.crm.dynamics.com/api/data/v9.2/x"), default);
@@ -144,10 +145,11 @@ public sealed class PropagationWaitTests
     {
         var handler = new SequenceHandler(transient, transient, HttpStatusCode.OK);
 
-        using var response = await SendAsync(Gate(TimeSpan.FromSeconds(10)), new HttpClient(handler));
+        using var response = await SendAsync(Gate(AmpleBudget), new HttpClient(handler));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         handler.Calls.Should().Be(3);
+        _clock.Elapsed.Should().Be(2 * RetryInterval, "one interval after each refusal");
     }
 
     [Fact]
@@ -155,17 +157,18 @@ public sealed class PropagationWaitTests
     {
         var handler = new SequenceHandler(HttpStatusCode.Forbidden);
 
-        using var response = await SendAsync(Gate(TimeSpan.FromMilliseconds(80)), new HttpClient(handler));
+        using var response = await SendAsync(Gate(3 * RetryInterval), new HttpClient(handler));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden, "an exhausted budget leaves the caller's classification intact");
-        handler.Calls.Should().BeGreaterThan(1).And.BeLessThan(100);
+        handler.Calls.Should().Be(4, "at once, then after each of the three intervals the budget holds");
+        _clock.Elapsed.Should().Be(3 * RetryInterval, "it stopped at the budget");
     }
 
     [Fact]
     public async Task G3_OnceAnAnswerArrived_ALater403IsGenuine_ReturnedAtOnce()
     {
         var handler = new SequenceHandler(HttpStatusCode.Forbidden, HttpStatusCode.OK, HttpStatusCode.Forbidden);
-        var gate = Gate(TimeSpan.FromSeconds(10));
+        var gate = Gate(AmpleBudget);
         var client = new HttpClient(handler);
 
         using (await SendAsync(gate, client)) { }   // 403 -> waited out -> 200 (established)
@@ -181,7 +184,7 @@ public sealed class PropagationWaitTests
     public async Task G4_OtherStatuses_AreNeverRetried_ZeroBudgetSendsOnce(HttpStatusCode status)
     {
         var handler = new SequenceHandler(status);
-        using var response = await SendAsync(Gate(TimeSpan.FromSeconds(10)), new HttpClient(handler));
+        using var response = await SendAsync(Gate(AmpleBudget), new HttpClient(handler));
         response.StatusCode.Should().Be(status);
         handler.Calls.Should().Be(1);
 
