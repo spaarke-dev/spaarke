@@ -1,0 +1,48 @@
+# Docket interpreter eval
+
+Measures the AI signal interpreter (DOCKET-INTERPRET, `DocketSignalInterpreter`) on the synthetic labelled corpus and decides which Action types may be shown as yellow (spaarke-rules-engine-r1 task 509, U-11, NFR-08). Nothing here can make an item green: a person confirms every item.
+
+**State: not calibrated.** No answer of the real model has been recorded for this Action, and the corpus has 8 notices per Action type where 30 are needed. `content/docketing/settings/interpreter-thresholds.json` therefore lists every Action type as red-only.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `Program.cs`, `Corpus.cs`, `Answers.cs` | The runner. It calls the BFF's own interpreter, Action runner, prompt renderer, checks and model client; nothing is copied. It writes one row per item: ids, codes, scores |
+| `gate.py`, `test_gate.py` | The U-11 gate, the thresholds file and the ratchet; its tests |
+| `baseline.json` | What the ratchet compares with |
+| `label-map.json` | Corpus codes that the shipped catalog or signal maps do not offer |
+| `recording.jsonl` | The real model's answers (not there yet) |
+
+## Run it (no model call)
+
+```bash
+python -E -P tests/eval/docketing-interpreter/test_gate.py
+python -E -P tests/eval/docketing-interpreter/gate.py offline
+```
+
+`offline` gives the interpreter the right answers from the labels: they must still come through the prompt, the parser and the checks. It then gives it confident wrong answers and expects the ratchet to fail. It fails when results are worse than the baseline in all or for one Action type, when the Action or its schema changed since the thresholds were written, and when the thresholds file is not what the eval gives. The nightly job `interpreter-eval` in `rules-content-ci.yml` runs the same two commands; it is advisory.
+
+## The gate
+
+The score is the token probability of the chosen code. The high threshold is fixed in advance at 0.999 (task 013), so nothing is fitted to the corpus. An Action type gets it only when, on answers of the real model:
+
+- at least 299 right answers in all are at or above it, and none is wrong (95% confidence of 99% precision);
+- at least 30 of them are of that type;
+- no item that is not a notice is at or above it.
+
+An error counts even if another check would have made that item red.
+
+## Calibrate (needs the owner's go: it calls a model)
+
+1. Set `INTERPRETER_EVAL_OPENAI_ENDPOINT`, and `INTERPRETER_EVAL_FAST_MODEL` when the Fast tier's deployment is not the default. Sign in with the Azure CLI.
+2. `dotnet run --project tests/eval/docketing-interpreter -- --backend live --recording tests/eval/docketing-interpreter/recording.jsonl --out tests/eval/docketing-interpreter/out/live.jsonl --max-calls <n>`. It refuses when it could make more calls than `<n>`, and a stopped run continues without repeating a call.
+3. The same with `--backend replay` and `--out .../out/replay.jsonl`, then `gate.py report`, `gate.py thresholds` and `gate.py baseline` on that file.
+
+A recorded answer is used only for exactly the request and model it was given for, so a change of the Action, its schema, the candidates, an item or the model needs a new recording. A recording with an item missing is refused. The repository cannot see which model an environment uses: whatever loads the thresholds must compare their `model`.
+
+## Notes
+
+- The corpus is synthetic; the runner refuses an item not marked `synthetic: true` (ADR-015).
+- Every candidate is passed as "expected next", so the prompt gives no hint and the stage check cannot hide a wrong answer.
+- `usable` in the baseline counts items that are right and pass every check.

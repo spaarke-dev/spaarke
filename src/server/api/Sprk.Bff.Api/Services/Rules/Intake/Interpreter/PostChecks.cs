@@ -102,11 +102,14 @@ internal static class PostChecks
     internal static IReadOnlyList<string>? NumberKinds(DocketRightContext right) =>
         right.Numbers.Count == 0 ? null : right.Numbers.Select(n => n.Kind).Distinct(StringComparer.Ordinal).ToList();
 
+    /// <summary>A shorter number is found in any text by chance (inside a date, an amount or another number), so it never counts as printed.</summary>
+    internal const int MinimumPrintedDigits = 5;
+
     /// <summary>Whether a part prints the number, comparing letters and digits only.</summary>
     internal static bool IsPrinted(IReadOnlyList<DocketSourcePart> parts, string number)
     {
         var wanted = Normalise(number);
-        return wanted.Length > 0 && parts.Any(p => Normalise(p.Text).Contains(wanted, StringComparison.Ordinal));
+        return wanted.Count(char.IsAsciiDigit) >= MinimumPrintedDigits && parts.Any(p => Normalise(p.Text).Contains(wanted, StringComparison.Ordinal));
     }
 
     private static IEnumerable<string> QuoteFailures(

@@ -382,6 +382,52 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         return ToolValidationResult.Success();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// #2485: the refusal <see cref="ValidateChat"/> cannot make without a read — a table the service does not create
+    /// (<see cref="RecordTableRules.Find"/> has no rule for it) whose rows have an owner, so the create would take the owned path
+    /// (<see cref="OwnedChildWrite.PathFor"/>) and be refused after the confirmation. Asked as the caller, in the words of that
+    /// refusal. A registered table and a per-user table are answered without a read. A thread is refused only when it is filed
+    /// (unfiled, it keeps its creator and is created as the user), so its item is mapped first. A table or an item that cannot be
+    /// read is no proof, so it keeps its dialog and the post-confirm check decides.
+    /// </remarks>
+    public async ValueTask<ToolValidationResult> ValidateChatBeforeConfirmAsync(
+        ChatInvocationContext context, AnalysisTool tool, CancellationToken cancellationToken)
+    {
+        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out var item, out _)
+            || RecordTableRules.Find(tablename) is not null
+            || OwnedChildWrite.PerUserTables.Contains(tablename))
+        {
+            return ToolValidationResult.Success();
+        }
+
+        var metadata = ChatToolMetadataReads.For(_dataverse, _requests);
+        var table = await metadata.GetAsync(TableMetadataPath(tablename), cancellationToken).ConfigureAwait(false);
+        if (table is not { IsSuccess: true, Body: { } body }
+            || GetString(body, "OwnershipType") is not { } ownershipType
+            || !OwnedChildWrite.HasRowOwner(ownershipType))
+        {
+            return ToolValidationResult.Success();
+        }
+
+        if (OwnedChildWrite.KeepsItsCreatorWhenUnfiled(tablename))
+        {
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, tablename, item, cancellationToken).ConfigureAwait(false);
+            if (mapped.ValidationError is not null || mapped.ClientFailure is not null
+                || OwnedChildWrite.PathFor(tablename, mapped.Item!, ownershipType) != OwnedChildWrite.WritePath.Owned)
+            {
+                return ToolValidationResult.Success();
+            }
+        }
+
+        return ToolValidationResult.Failure(
+            RefusalText(RecordCreationRefusal.TableUnsupported(tablename), tablename, correlationId: string.Empty));
+    }
+
+    /// <summary>The one table-metadata read of this tool, before and after the confirmation.</summary>
+    private static string TableMetadataPath(string tablename) =>
+        $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute,OwnershipType";
+
     /// <summary>
     /// Task 017 review F-2 (AIR2-034: a create that can never succeed is refused before it suspends): the text of the refusal
     /// <see cref="RecordCreationService"/> gives at step 2 for a column the server owns (the autonumber, a root's container /
@@ -391,9 +437,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// </summary>
     /// <remarks>
     /// <para>Proof is limited to what needs no I/O. A registered table (<see cref="RecordTableRules.Find"/>) is the service's;
-    /// a table outside the registry is refused post-confirm as <c>table_unsupported</c> only if it is team- or user-owned, which
-    /// is table metadata and not known here, so it is NOT pre-refused (an organisation-owned table is a valid run-as-user
-    /// create). A per-user table and a communication or thread (unfiled, it keeps its creator) may take the run-as-user path
+    /// a table outside the registry is refused as <c>table_unsupported</c> only if it is team- or user-owned, which is table
+    /// metadata and not known here (an organisation-owned table is a valid run-as-user create):
+    /// <see cref="ValidateChatBeforeConfirmAsync"/> reads it and refuses before the dialog. A per-user table and a communication or thread (unfiled, it keeps its creator) may take the run-as-user path
     /// (<see cref="OwnedChildWrite.PathFor"/>), where the service is not asked, so they are not pre-refused either — except
     /// for a BFF-owned communication column (fm task 054b), which every create path refuses.</para>
     /// </remarks>
@@ -498,7 +544,7 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
             // check and the create stay on the caller's own client.
             var metadata = ChatToolMetadataReads.For(_dataverse, _requests);
             var metaResponse = await metadata.GetAsync(
-                $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute,OwnershipType",
+                TableMetadataPath(tablename),
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
             {

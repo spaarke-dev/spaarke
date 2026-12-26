@@ -71,6 +71,11 @@ internal sealed record RecordCreationRefusal
     /// create it.</summary>
     internal const string TableUnsupportedCode = "record_creation.table_unsupported";
 
+    /// <summary>The refusal for a table <see cref="RecordCreationService"/> does not create: the service's own answer, and the
+    /// one the chat tool gives before its confirm dialog (#2485).</summary>
+    internal static RecordCreationRefusal TableUnsupported(string table) =>
+        new(RecordCreationRefusalKind.Invalid, TableUnsupportedCode, $"'{table}' records are not created here.");
+
     /// <summary>A check before the create faulted (an exception or timeout): nothing was created (NFR-01).</summary>
     internal const string CheckFailedCode = "record_creation.check_failed";
 

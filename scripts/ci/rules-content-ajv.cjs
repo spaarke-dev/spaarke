@@ -18,6 +18,7 @@
  *   calendars/**      -> calendar.schema.json
  *   parameters/*      -> parameters.schema.json
  *   settings/*        -> settings.schema.json (the default docketing settings, task 303; not release content)
+ *   settings/interpreter-thresholds.json -> interpreter-thresholds.schema.json (task 509; not release content)
  *   golden/date-edge-cases/case-*.json -> golden/golden-case-v1.schema.json
  * Must-fire control: every example in schema/examples/manifest.json is checked the way the
  * manifest says (valid examples pass, invalid ones fail), so an Ajv that accepts everything fails.
@@ -82,6 +83,8 @@ function describe(errors) {
 let failures = 0;
 const rel = (f) => path.relative(root, f).split(path.sep).join('/');
 
+const isInterpreterThresholds = (f) => path.basename(f) === 'interpreter-thresholds.json';
+
 const groups = [
   { name: 'rules', files: listJson(path.join(root, 'rules'), true), schema: 'rule.schema.json' },
   { name: 'catalog', files: listJson(path.join(root, 'catalog'), false), schema: 'catalog.schema.json' },
@@ -89,7 +92,8 @@ const groups = [
   { name: 'signal-map', files: listJson(path.join(root, 'signal-map'), false), schema: 'signal-map.schema.json', optional: true },
   { name: 'calendars', files: listJson(path.join(root, 'calendars'), true), schema: 'calendar.schema.json' },
   { name: 'parameters', files: listJson(path.join(root, 'parameters'), false), schema: 'parameters.schema.json' },
-  { name: 'settings', files: listJson(path.join(root, 'settings'), false), schema: 'settings.schema.json' },
+  { name: 'settings', files: listJson(path.join(root, 'settings'), false).filter((f) => !isInterpreterThresholds(f)), schema: 'settings.schema.json' },
+  { name: 'interpreter-thresholds', files: listJson(path.join(root, 'settings'), false).filter(isInterpreterThresholds), schema: 'interpreter-thresholds.schema.json' },
   {
     name: 'date-edge-cases',
     files: listJson(path.join(root, 'golden', 'date-edge-cases'), false).filter((f) => /case-.*\.json$/.test(path.basename(f))),
