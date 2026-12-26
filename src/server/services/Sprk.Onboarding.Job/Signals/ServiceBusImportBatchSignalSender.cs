@@ -51,8 +51,8 @@ internal sealed class ServiceBusImportBatchSignalSender
     public async Task<ImportBatchSignalSendResult> SendAsync(
         Guid batchId, ImportBatchSignalType type, string? correlationId, string? releaseId, CancellationToken ct)
     {
-        var facts = await ImportBatchSignalFacts.ReadAsync(_store, batchId, ct).ConfigureAwait(false);
-        var refusal = ImportBatchSignalContract.TryPrepare(facts, type, correlationId, releaseId, _time.GetUtcNow(), out var envelope);
+        var (refusal, envelope) = await ImportBatchSignalContract.PrepareAsync(_store, batchId, type, correlationId, releaseId, _time, ct)
+            .ConfigureAwait(false);
         if (refusal is not null)
         {
             _logger.LogWarning("Import batch {BatchId}: signal {SignalType} not sent ({Code})", batchId, type, refusal);

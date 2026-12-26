@@ -84,7 +84,7 @@ public sealed record TriggerPolicyRequest
 
         var hasCutoff = properties.ContainsKey("recordCutoff");
         var hasDocument = properties.ContainsKey("document");
-        switch (Text(properties, "preset"))
+        switch (ReadText(properties, "preset"))
         {
             case TriggerPolicyPresets.InitialImportName:
                 if (hasDocument)
@@ -92,7 +92,7 @@ public sealed record TriggerPolicyRequest
                     return new ParseResult(null, "document");
                 }
 
-                if (!TryParseDate(Text(properties, "recordCutoff"), out var cutoff))
+                if (!TryParseDate(ReadText(properties, "recordCutoff"), out var cutoff))
                 {
                     return new ParseResult(null, "recordCutoff");
                 }
@@ -170,8 +170,9 @@ public sealed record TriggerPolicyRequest
         return new ParseResult(new TriggerPolicyRequest(preset, cutoff, document, Encoding.UTF8.GetString(buffer.ToArray())), null);
     }
 
-    /// <summary>The object's properties, or null when it is not an object, holds a duplicate, or holds a property not in <paramref name="allowed"/>.</summary>
-    internal static Dictionary<string, JsonElement>? ReadObject(JsonElement element, string[] allowed)
+    /// <summary>The object's properties, or null when it is not an object, holds a duplicate, or holds a property not in <paramref name="allowed"/>.
+    /// Also the BFF's reader of the batch create body, so a request and the body that carries it are read by the same rules.</summary>
+    public static Dictionary<string, JsonElement>? ReadObject(JsonElement element, string[] allowed)
     {
         if (element.ValueKind != JsonValueKind.Object)
         {
@@ -198,7 +199,8 @@ public sealed record TriggerPolicyRequest
         return properties;
     }
 
-    private static string? Text(Dictionary<string, JsonElement> properties, string name)
+    /// <summary>The named property's text; null when it is missing, not a string, empty, or not valid UTF-16.</summary>
+    public static string? ReadText(Dictionary<string, JsonElement> properties, string name)
     {
         if (!properties.TryGetValue(name, out var value) || value.ValueKind != JsonValueKind.String)
         {
