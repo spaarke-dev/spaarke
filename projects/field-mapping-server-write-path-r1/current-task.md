@@ -19,7 +19,7 @@
 
 ## Dev
 
-- BFF build 101 live 2026-12-25 at 421a7378f5 (Release coordinator): has #4607, #4614, #4619, #4630. Not checked by us. #4674 is not in it.
+- BFF build 102 live on dev since 2026-12-26 02:55Z at e25dd1a715 (Release coordinator): has #4674, #4684, #4689, #4692, #4693, #4698; web resource `sprk_fieldmapping_push` published 03:35Z. Not checked by us. #4703 goes with the next build (probably with the IP module, no date).
 - Only the Release coordinator deploys (`docs/procedures/release-coordination.md`).
 - Later: the server side of the unread problem (bound the retry wait, stop when the caller has gone), after the owner's NDA test and once the cause is confirmed.
 
