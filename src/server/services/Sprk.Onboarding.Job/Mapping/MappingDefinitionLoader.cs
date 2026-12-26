@@ -1,0 +1,410 @@
+using Spaarke.Dataverse.Bulk;
+using Sprk.Onboarding.Job.Mapping.Transforms;
+using Sprk.Onboarding.Job.Registry;
+
+namespace Sprk.Onboarding.Job.Mapping;
+
+/// <summary>
+/// Reads a mapping definition from YAML and checks it (spec FR-06): the YAML itself, its schema
+/// (<c>Mapping/Schema/mapping-definition.schema.json</c>), and what no schema can see: that a target table and column exist, that a
+/// function or quality rule is registered and accepts its arguments, and that names inside the file point at something.
+/// </summary>
+/// <remarks>
+/// A definition with one error does not load, and every error is reported with its line, so an author mends a file in one go. Whatever the
+/// text, the outcome is a <see cref="MappingLoadResult"/>, never an exception. Nothing is logged here (ADR-015).
+/// </remarks>
+public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, TransformFunctionRegistry functions, QualityRuleRegistry qualityRules)
+{
+    private static readonly MarkedSchema Schema = new(
+        "mapping-definition.schema.json", "A code list has exactly one of 'default' and 'unmapped: reject'.");
+
+    /// <summary>Reads and checks the definition <paramref name="yaml"/>.</summary>
+    public MappingLoadResult Load(string yaml)
+    {
+        ArgumentNullException.ThrowIfNull(yaml);
+
+        var errors = new List<MappingLoadError>();
+        MappingDefinition? definition = null;
+        if (MarkedYaml.Read(yaml, errors) is { } root)
+        {
+            errors.AddRange(Schema.Check(root));
+            definition = new Reading(tables, functions, qualityRules, errors).Definition(root.Get("mapping"));
+        }
+
+        return errors.Count == 0
+            ? new(definition, [])
+            : new(null, [.. errors.Distinct().OrderBy(error => error.Line).ThenBy(error => error.Reason, StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
+    /// One reading of one file. It goes past what the schema has already refused: a gap or a node of the wrong shape reads as nothing,
+    /// and the definition built from it is thrown away.
+    /// </summary>
+    private sealed class Reading(
+        TableDescriptorRegistry tables, TransformFunctionRegistry functions, QualityRuleRegistry qualityRules, List<MappingLoadError> errors)
+    {
+        public MappingDefinition Definition(MarkedNode node)
+        {
+            var entities = node.Get("entities").MembersOrNone.ToDictionary(member => member.Key, member => Entity(member.Key, member.Value), StringComparer.Ordinal);
+            CheckOrder(node.Get("entities"), entities);
+
+            return new MappingDefinition
+            {
+                Name = Text(node.Get("name")),
+                Description = node.Get("description").Text,
+                Source = Source(node.Get("source")),
+                Entities = [.. entities.Values.OrderBy(entity => entity.Order).ThenBy(entity => entity.Name, StringComparer.Ordinal)],
+                Relationships = [.. node.Get("relationships").MembersOrNone
+                    .SelectMany(child => Relationships(child.Key, child.Value, entities))
+                    .OrderBy(relationship => relationship.Entity, StringComparer.Ordinal).ThenBy(relationship => relationship.Lookup, StringComparer.Ordinal)],
+                CodeLists = node.Get("codeLists").MembersOrNone.ToDictionary(list => list.Key, list => List(list.Key, list.Value), StringComparer.Ordinal),
+                Users = node.Get("users") is { IsMissing: false } users ? Users(users) : null,
+                QualityRules = node.Get("qualityRules").MembersOrNone
+                    .ToDictionary(member => member.Key, member => Quality(member.Key, member.Value, entities), StringComparer.Ordinal),
+            };
+        }
+
+        private MappingSource Source(MarkedNode node)
+        {
+            var system = node.Get("system");
+            if (system.Text is { } code && SourceKey.ValidateSourceSystem(code) is not null)
+            {
+                Error(system, $"The source system must be a code of lower-case letters, digits and hyphens, {SourceKey.SourceSystemMaxLength} characters at most.");
+            }
+
+            return new(Text(system), Text(node.Get("format")), node.Get("options").MembersOrNone
+                .ToDictionary(option => option.Key, option => Text(option.Value), StringComparer.Ordinal));
+        }
+
+        private MappingEntity Entity(string name, MarkedNode node)
+        {
+            var table = node.Get("table");
+            var descriptor = Table(table, table.IsMissing ? name : table.Text);
+            var fields = new SortedDictionary<string, FieldRule>(StringComparer.Ordinal);
+
+            foreach (var (source, target) in node.Get("columns").MembersOrNone)
+            {
+                Field(target, target.Text, Checked(target, new TransformRule(CopyFunction.FunctionName, [new TransformArgument(source, null)])));
+            }
+
+            foreach (var (column, rule) in node.Get("fields").MembersOrNone)
+            {
+                Field(rule, column, Rule(rule));
+            }
+
+            if (!fields.ContainsKey(LandingColumns.SourceId))
+            {
+                Error(node, $"The entity has no rule for '{LandingColumns.SourceId}', so its rows would have no key.");
+            }
+
+            return new MappingEntity
+            {
+                Name = name,
+                Table = descriptor?.Table ?? string.Empty,
+                Source = Text(node.Get("source")),
+                Order = node.Get("order").Value as long? ?? 0,
+                Filters = [.. node.Get("filter").MembersOrNone.OrderBy(filter => filter.Key, StringComparer.Ordinal)
+                    .Select(filter => new SourceFilter(filter.Key, Compared(filter.Value.Get("in")), Compared(filter.Value.Get("notIn"))))],
+                Fields = [.. fields.Values],
+            };
+
+            void Field(MarkedNode at, string? column, TransformRule? rule)
+            {
+                if (column is null)
+                {
+                    return;
+                }
+
+                if (!fields.TryAdd(column, new FieldRule(column, rule ?? new(string.Empty, []))))
+                {
+                    Error(at, $"The column '{column}' already has a rule in this entity.");
+                }
+
+                if (column == LandingColumns.SourceId)
+                {
+                    if (rule is not null && functions.Find(rule.Function) is not SourceKeyFunction)
+                    {
+                        Error(at, $"The column '{column}' takes the function 'source_key' only, which gives a value that works as a key.");
+                    }
+                }
+                else if (LandingColumns.WriterOwned.Contains(column))
+                {
+                    Error(at, $"The column '{column}' is set by the load itself, never by a mapping.");
+                }
+                else if (descriptor is not null)
+                {
+                    Column(at, descriptor, column);
+                }
+
+                if (rule is not null && functions.Find(rule.Function) is ParentKeyFunction)
+                {
+                    Error(at, "The function 'parent_key' stands under 'relationships', which names the parent.");
+                }
+            }
+        }
+
+        /// <summary>The order among entities of one table is the author's to state: the order of the file has no meaning.</summary>
+        private void CheckOrder(MarkedNode node, Dictionary<string, MappingEntity> entities)
+        {
+            foreach (var same in entities.Values.Where(entity => entity.Table.Length > 0).GroupBy(entity => (entity.Table, entity.Order)).Where(group => group.Count() > 1))
+            {
+                foreach (var entity in same)
+                {
+                    Error(node.Get(entity.Name), $"Several entities fill the table '{entity.Table}' with the same 'order': {string.Join(", ", same.Select(other => other.Name).Order(StringComparer.Ordinal))}. Give each its own.");
+                }
+            }
+        }
+
+        private IEnumerable<MappingRelationship> Relationships(string childName, MarkedNode node, Dictionary<string, MappingEntity> entities)
+        {
+            var child = Named(node, childName, entities);
+            foreach (var (lookup, relationship) in node.MembersOrNone)
+            {
+                var target = child is null ? null : tables.Find(child.Table)?.ParentLookups.FirstOrDefault(l => l.Column == lookup);
+                if (child is { Table.Length: > 0 } && target is not { Reference: false })
+                {
+                    Error(relationship, target is null
+                        ? $"The table '{child.Table}' has no lookup '{lookup}' that a mapping may fill."
+                        : $"The lookup '{lookup}' points at the reference table '{target.TargetTable}'; a code list fills it.");
+                    target = null;
+                }
+
+                if (child?.Fields.Any(field => field.Column == lookup) == true)
+                {
+                    Error(relationship, $"The column '{lookup}' already has a rule in the entity '{childName}'.");
+                }
+
+                var parentName = relationship.Get("parent");
+                var parent = parentName.Text is { } named ? Named(parentName, named, entities) : null;
+                if (parent is { Table.Length: > 0 } && target is not null && parent.Table != target.TargetTable)
+                {
+                    Error(parentName, $"The lookup '{lookup}' points at the table '{target.TargetTable}', and the entity '{parent.Name}' fills '{parent.Table}'.");
+                }
+
+                var matchOn = relationship.Get("matchOn");
+                if (matchOn.Text is { } column && parent is not null && tables.Find(parent.Table) is { } parentTable)
+                {
+                    Column(matchOn, parentTable, column);
+                }
+
+                if (Rule(relationship) is { } rule)
+                {
+                    CheckParentRule(relationship.Get("fn"), rule, matchOn, parent);
+                    yield return new(childName, lookup, parentName.Text ?? string.Empty, matchOn.Text, rule);
+                }
+            }
+        }
+
+        private void CheckParentRule(MarkedNode at, TransformRule rule, MarkedNode matchOn, MappingEntity? parent)
+        {
+            if (functions.Find(rule.Function) is not { } function || function is ParentKeyFunction != matchOn.IsMissing)
+            {
+                Error(at, "A parent is found by its source id with the function 'parent_key', or by the column 'matchOn' names with another function.");
+                return;
+            }
+
+            // The parent's key and the child's are one computation: another number of values, or another constant, never meets.
+            if (matchOn.IsMissing && parent?.Fields.FirstOrDefault(field => field.Column == LandingColumns.SourceId)?.Rule is { Arguments: { Count: > 0 } key }
+                && (key.Count != rule.Arguments.Count || key.Zip(rule.Arguments).Any(pair => pair.First.IsConstant && !Equals(pair.First, pair.Second))))
+            {
+                Error(at, $"The values do not match the key of the entity '{parent.Name}': it is made of {key.Count} value(s), and a constant among them must stand here in the same place.");
+            }
+        }
+
+        /// <summary>The rule <paramref name="node"/> states, or null when it cannot be used.</summary>
+        private TransformRule? Rule(MarkedNode node) =>
+            node.Get("fn").Text is { } function && node.Get("args").Items is { } arguments
+                ? Checked(node.Get("fn"), new TransformRule(function, [.. arguments.Select(Argument)]), node.Get("args"))
+                : null;
+
+        private static TransformArgument Argument(MarkedNode node) =>
+            node.Members is null ? new TransformArgument(Text(node), null)
+            : node.Get("const") is { Items: { } items } ? new TransformArgument(null, items.Select(item => item.Value).ToList())
+            : new TransformArgument(null, node.Get("const").Value);
+
+        private TransformRule? Checked(MarkedNode at, TransformRule rule, MarkedNode? argumentsAt = null)
+        {
+            if (functions.Find(rule.Function) is not { } function)
+            {
+                Error(at, $"There is no function '{rule.Function}'. The functions are {string.Join(", ", functions.Names)}.");
+                return null;
+            }
+
+            var count = rule.Arguments.Count;
+            if (count < function.MinArguments || count > function.MaxArguments)
+            {
+                var takes = function.MaxArguments is not { } most ? $"at least {function.MinArguments}"
+                    : most == function.MinArguments ? $"{most}" : $"{function.MinArguments} to {most}";
+                Error(argumentsAt ?? at, $"The function '{rule.Function}' takes {takes} argument(s), and {count} are given.");
+                return null;
+            }
+
+            foreach (var reason in function.CheckArguments(rule.Arguments))
+            {
+                Error(argumentsAt ?? at, $"The function '{rule.Function}': {reason}.");
+            }
+
+            return rule;
+        }
+
+        private CodeList List(string name, MarkedNode node)
+        {
+            var target = node.Get("target");
+            var kind = target.Get("kind").Text == "reference" ? CodeListKind.Reference : CodeListKind.Choice;
+            var table = target.Get("table");
+            var column = target.Get(kind == CodeListKind.Reference ? "matchColumn" : "column");
+            if (kind == CodeListKind.Reference)
+            {
+                if (table.Text is { } reference && !tables.All.SelectMany(t => t.ParentLookups).Any(l => l.Reference && l.TargetTable == reference))
+                {
+                    Error(table, $"No lookup of a table the job loads points at a reference table '{reference}'.");
+                }
+            }
+            else if (!table.IsMissing && Table(table, table.Text) is { } descriptor && column.Text is { } choice)
+            {
+                Column(column, descriptor, choice);
+            }
+
+            var ignoreCase = node.Get("ignoreCase").Value is true;
+            var values = new Dictionary<string, object>(CodeList.KeyComparer(ignoreCase));
+            var lines = new Dictionary<string, int>(CodeList.KeyComparer(ignoreCase));
+            foreach (var (source, value) in node.Get("values").MembersOrNone)
+            {
+                CheckTrimmed(value, source);
+                if (!lines.TryAdd(source, value.Line))
+                {
+                    Error(value, $"This source value is the one on line {lines[source]} in another case, and the list has 'ignoreCase: true'.");
+                }
+                else if (value.Value is { } code)
+                {
+                    values.Add(source, code);
+                }
+            }
+
+            return new CodeList
+            {
+                Name = name,
+                Target = new(kind, Text(table), Text(column)),
+                Values = values,
+                Default = node.Get("default").Value,
+                IgnoreCase = ignoreCase,
+            };
+        }
+
+        /// <summary>The values of a filter, which a row's value is compared with after trimming.</summary>
+        private IReadOnlyList<string>? Compared(MarkedNode node)
+        {
+            foreach (var item in node.ItemsOrNone)
+            {
+                CheckTrimmed(item, Text(item));
+            }
+
+            return Texts(node);
+        }
+
+        private void CheckTrimmed(MarkedNode at, string text)
+        {
+            if (text.Length != text.Trim().Length)
+            {
+                Error(at, "This source value has white space around it, and a row's value is compared without, so it would never match.");
+            }
+        }
+
+        private UsersMap Users(MarkedNode node)
+        {
+            var persons = node.Get("defaultPersonField").MembersOrNone;
+            foreach (var (table, column) in persons)
+            {
+                if (Table(column, table) is { } descriptor && column.Text is { } lookup && descriptor.ParentLookups.All(l => l.Column != lookup))
+                {
+                    Error(column, $"The table '{table}' has no lookup '{lookup}' that a mapping may fill.");
+                }
+            }
+
+            return new(
+                node.Get("map").MembersOrNone.ToDictionary(
+                    user => user.Key,
+                    user => user.Value.Get("sourceKey") is { IsMissing: false } key // the schema ties the member to the kind
+                        ? new MappedUser(MappedUserKind.Contact, Text(key))
+                        : new MappedUser(MappedUserKind.SystemUser, Text(user.Value.Get("upn"))),
+                    StringComparer.Ordinal),
+                new DepartedPolicy(node.Get("departedPolicy").Get("upn").Text),
+                persons.ToDictionary(person => person.Key, person => Text(person.Value), StringComparer.Ordinal));
+        }
+
+        private EntityQuality Quality(string entityName, MarkedNode node, Dictionary<string, MappingEntity> entities)
+        {
+            var descriptor = Named(node, entityName, entities) is { } entity ? tables.Find(entity.Table) : null;
+            var checks = node.Get("rules").MembersOrNone
+                .Select(check => new QualityCheck(check.Key, Text(check.Value.Get("rule")), Texts(check.Value.Get("args")) ?? [])).ToList();
+            foreach (var check in checks.Where(check => check.Rule.Length > 0))
+            {
+                var at = node.Get("rules").Get(check.Name);
+                if (qualityRules.Find(check.Rule) is not { } rule)
+                {
+                    Error(at.Get("rule"), $"There is no quality rule '{check.Rule}'. The rules are: {string.Join(", ", qualityRules.Names)}.");
+                }
+                else if (descriptor is not null)
+                {
+                    foreach (var reason in rule.CheckArguments(descriptor, check.Arguments))
+                    {
+                        Error(at.Get("args"), $"The quality rule '{check.Rule}': {reason}.");
+                    }
+                }
+            }
+
+            foreach (var column in node.Get("dedupe").MembersOrNone.SelectMany(key => key.Value.Get("key").ItemsOrNone).Where(_ => descriptor is not null))
+            {
+                Column(column, descriptor!, Text(column));
+            }
+
+            return new(
+                node.Get("allOrNothing").Value is true,
+                [.. checks.OrderBy(check => check.Name, StringComparer.Ordinal)],
+                [.. node.Get("dedupe").MembersOrNone.OrderBy(key => key.Key, StringComparer.Ordinal).Select(key => new DedupeKey(
+                    key.Key,
+                    Texts(key.Value.Get("key")) ?? [],
+                    key.Value.Get("withinSource").Text switch { "keepFirst" => SourceDuplicate.KeepFirst, "keepLast" => SourceDuplicate.KeepLast, _ => SourceDuplicate.Flag },
+                    key.Value.Get("againstDataverse").Text switch { "update" => ExistingDuplicate.Update, "skip" => ExistingDuplicate.Skip, _ => ExistingDuplicate.Flag }))]);
+        }
+
+        private TableDescriptor? Table(MarkedNode at, string? table)
+        {
+            if (table is not null && tables.Find(table) is { } descriptor)
+            {
+                return descriptor;
+            }
+
+            if (table is not null)
+            {
+                Error(at, $"The job loads no table '{table}'. The tables are {string.Join(", ", tables.Tables)}.");
+            }
+
+            return null;
+        }
+
+        private void Column(MarkedNode at, TableDescriptor table, string column)
+        {
+            if (!table.Holds(column))
+            {
+                Error(at, $"The table '{table.Table}' has no column '{column}' that a mapping may fill.");
+            }
+        }
+
+        private MappingEntity? Named(MarkedNode at, string name, Dictionary<string, MappingEntity> entities)
+        {
+            if (!entities.TryGetValue(name, out var entity))
+            {
+                Error(at, $"The definition has no entity '{name}'.");
+            }
+
+            return entity;
+        }
+
+        private void Error(MarkedNode at, string reason) => errors.Add(new(at.Line, reason));
+
+        private static string Text(MarkedNode node) => node.Text ?? string.Empty;
+
+        private static IReadOnlyList<string>? Texts(MarkedNode node) => node.Items?.Select(Text).ToList();
+    }
+}

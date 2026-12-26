@@ -1,0 +1,89 @@
+# A synthetic definition that uses every part of the format. No value in it belongs to a customer.
+mapping:
+  name: Sample practice
+  description: Synthetic data for the tests
+  source:
+    system: legacy-ipms
+    format: csv
+    options:
+      delimiter: ';'
+      headerRows: 1
+
+  entities:
+    clients:
+      table: sprk_organization
+      source: CLIENTS
+      fields:
+        sprk_sourceid: { fn: source_key, args: [CLIENT_ID] }
+
+    people:
+      table: contact
+      source: PEOPLE
+      columns:
+        First Name: firstname
+        E-Mail: emailaddress1
+      fields:
+        sprk_sourceid: { fn: source_key, args: [PERSON_ID] }
+        lastname: { fn: trim, args: [LAST_NAME] }
+
+    trademarks:
+      table: sprk_matter
+      source: CASES
+      order: 2
+      filter:
+        CASE_TYPE: { in: [TM] }
+      fields:
+        sprk_sourceid: { fn: source_key, args: [OFFICE, CASE_ID] }
+
+    patents:
+      table: sprk_matter
+      source: CASES
+      order: 1
+      filter:
+        CASE_TYPE: { in: [PAT, UM] }
+        STATUS: { notIn: [DELETED, 9] }
+      fields:
+        sprk_sourceid: { fn: source_key, args: [OFFICE, CASE_ID] }
+        sprk_mattername: { fn: concat, args: [{ const: ' - ' }, CASE_NO, TITLE] }
+        sprk_openeddate: { fn: parse_date, args: [OPENED, { const: dd/MM/yyyy }, { const: UTC }] }
+        sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }
+
+    sprk_event:
+      source: ACTIONS
+      fields:
+        sprk_sourceid: { fn: source_key, args: [ACTION_ID] }
+        sprk_eventname: { fn: copy, args: [ACTION] }
+
+  relationships:
+    patents:
+      sprk_assignedlawfirm1: { parent: clients, fn: parent_key, args: [CLIENT_ID] }
+      sprk_assignedattorney1: { parent: people, matchOn: emailaddress1, fn: lower, args: [ATTORNEY] }
+    sprk_event:
+      sprk_regardingmatter: { parent: patents, fn: parent_key, args: [OFFICE, CASE_ID] }
+
+  codeLists:
+    status:
+      target: { kind: choice, table: sprk_matter, column: statuscode }
+      values: { PEND: 1, '007': 2 }
+      unmapped: reject
+    matter_type:
+      target: { kind: reference, table: sprk_mattertype_ref, matchColumn: sprk_name }
+      values: { PAT: Patent, TM: Trademark }
+      default: Other
+      ignoreCase: true
+
+  users:
+    map:
+      JSMITH: { kind: systemuser, upn: j.smith@example.test }
+      AOLD: { kind: contact, sourceKey: P-100 }
+    departedPolicy: { kind: placeholder, upn: departed@example.test }
+    defaultPersonField:
+      sprk_matter: sprk_assignedattorney1
+
+  qualityRules:
+    patents:
+      allOrNothing: true
+      rules:
+        name_required: { rule: sample_required, args: [sprk_mattername] }
+      dedupe:
+        by_name: { key: [sprk_mattername, sprk_openeddate], withinSource: keepFirst, againstDataverse: skip }

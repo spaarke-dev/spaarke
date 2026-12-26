@@ -47,8 +47,8 @@ public sealed class SubmissionSourceEmailAppOnlyGuardTests
     /// review, so C3 asks the opposite of them: no Dataverse seam at all.</summary>
     private static readonly Type[] DataOnlyTypes = [typeof(OwnershipParents)];
 
-    /// <summary>The assemblies whose types may reach Dataverse: the BFF and its data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly];
+    /// <summary>The assemblies whose types may reach Dataverse: the BFF, the onboarding job and their data layer.</summary>
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "095a F2 C1: only the reviewed types name sprk_sourceemaildocument (a new reader or writer must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumn()

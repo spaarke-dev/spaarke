@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
@@ -186,8 +187,9 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
             using var scope = _scopeFactory.CreateScope();
             var entityService = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
             var resolver = scope.ServiceProvider.GetRequiredService<IThreadResolver>();
+            var guard = scope.ServiceProvider.GetRequiredService<MigrationGuard>();
 
-            await SweepFilingAsync(entityService, resolver, apply, maxEmails, filing, problems, context, cancellationToken)
+            await SweepFilingAsync(entityService, resolver, guard, apply, maxEmails, filing, problems, context, cancellationToken)
                 .ConfigureAwait(false);
             await SweepOwnersAsync(entityService, resolver, apply, maxThreads, owners, problems, cancellationToken)
                 .ConfigureAwait(false);
@@ -261,12 +263,14 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
     // ── Part 1: filing follow ────────────────────────────────────────────────────────────────────────────────────
 
     private async Task SweepFilingAsync(
-        IGenericEntityService entityService, IThreadResolver resolver, bool apply, int maxEmails,
+        IGenericEntityService entityService, IThreadResolver resolver, MigrationGuard guard, bool apply, int maxEmails,
         FilingReport report, List<string> problems, JobRunContext context, CancellationToken ct)
     {
         report.StartAfter = _emailCursor;
         var last = _emailCursor;
         var passComplete = false;
+        // Data onboarding task 016: the guard's columns this environment has (one remembered metadata read).
+        var guardColumns = await guard.PresentColumnsForAsync(EmailTable, ct).ConfigureAwait(false);
 
         while (report.Examined < maxEmails)
         {
@@ -277,7 +281,7 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
             IReadOnlyDictionary<Guid, Entity> threads;
             try
             {
-                emails = (await entityService.RetrieveMultipleAsync(BuildEmailQuery(last, take), ct).ConfigureAwait(false)).Entities;
+                emails = (await entityService.RetrieveMultipleAsync(BuildEmailQuery(last, take, guardColumns), ct).ConfigureAwait(false)).Entities;
                 threads = await ReadThreadsAsync(entityService, emails, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -294,6 +298,17 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
                 ct.ThrowIfCancellationRequested();
                 last = email.Id;
                 report.Examined++;
+
+                // Data onboarding task 016 (FR-19): a communication of an unreleased import batch is not reconciled. The cursor
+                // moves on; the next full pass after the batch's release examines it again. Batch status reads are cached.
+                var suppression = await guard
+                    .GetSuppressionAsync(MigrationGuardRow.From(email) with { Table = EmailTable }, ct: ct)
+                    .ConfigureAwait(false);
+                if (suppression.IsSuppressed)
+                {
+                    report.Suppressed++;
+                    continue;
+                }
 
                 var verdict = Classify(email, threads);
                 report.Count(verdict);
@@ -387,11 +402,15 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
         }
     }
 
-    /// <summary>The next <paramref name="take"/> active, filed emails after <paramref name="after"/>, in id order.</summary>
-    internal static QueryExpression BuildEmailQuery(Guid? after, int take)
+    /// <summary>
+    /// The next <paramref name="take"/> active, filed emails after <paramref name="after"/>, in id order. <paramref name="guardColumns"/>
+    /// are the guard's columns this environment has (<see cref="MigrationGuard.PresentColumnsForAsync"/>).
+    /// </summary>
+    internal static QueryExpression BuildEmailQuery(Guid? after, int take, string[] guardColumns)
     {
         var columns = new List<string> { ThreadLookup };
         columns.AddRange(RegardingFieldMap.AllRegardingFields);
+        columns.AddRange(guardColumns); // data onboarding task 016: the guard's facts
 
         var query = new QueryExpression(EmailTable)
         {
@@ -621,6 +640,9 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
         public int Reconciled { get; set; }
         public int Unresolved { get; set; }
         public int Failed { get; set; }
+
+        /// <summary>Data onboarding task 016: emails MigrationGuard suppressed (an unreleased import batch).</summary>
+        public int Suppressed { get; set; }
         public List<object> Sample { get; } = [];
 
         public void Count(FilingVerdict verdict)
@@ -643,6 +665,7 @@ public sealed class CommunicationThreadFilingSweepJob : IScheduledJob
             endAt = EndAt,
             passComplete = PassComplete,
             examined = Examined,
+            suppressed = Suppressed,
             ok = Ok,
             noThread = NoThread,
             unanchored = Unanchored,

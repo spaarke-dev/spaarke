@@ -25,8 +25,8 @@ namespace Spaarke.ArchTests;
 /// <para>Both are exact and shrink-only; an entry no type needs fails as stale. Every entry carries its reason.</para>
 /// <para><b>Limits.</b> The table must reach the call as a string literal or a <c>const</c> (both are one <c>ldstr</c>); a table
 /// name read from a <c>static readonly</c> field, data or configuration, a write through another assembly, and reflection are not
-/// seen (K1). The onboarding stage runs (job type 8, spaarke-data-onboarding-r1's <c>OnboardingStageRunCreator</c>) are written
-/// outside this repository's BFF and are not in the census.</para>
+/// seen (K1). The onboarding stage runs (job type 8, spaarke-data-onboarding-r1's <c>OnboardingStageRunCreator</c>) joined the BFF
+/// at the data-onboarding master merge and are listed as a table writer (a plain create, no claim).</para>
 /// </remarks>
 public sealed class RunnerCoreConsumerCensusTests
 {
@@ -85,6 +85,9 @@ public sealed class RunnerCoreConsumerCensusTests
         [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
+        ["Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator"] =
+            "the onboarding stage run (job type 8, spaarke-data-onboarding-r1 task 036b): the only create of a stage run, one plain "
+            + "IGenericEntityService create owned from its import batch; no row-version claim (adopt and complete are in Spaarke.Dataverse)",
         ["Sprk.Bff.Api.Services.Office.OfficeJobStatusService"] =
             "the Office save's job record (job types 0-6, FR-06b): creates the row and records each transition through IProcessingJobService",
         ["Sprk.Bff.Api.Workers.Office.IndexingWorkerHostedService"] =

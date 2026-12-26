@@ -1,0 +1,1810 @@
+using System.Collections.Frozen;
+using System.Globalization;
+using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Invariants;
+
+namespace Spaarke.Dataverse.Bulk;
+
+/// <summary>
+/// The validate-then-bulk-write path (FR-14, design §7.2; spaarke-data-onboarding-r1 task 014). One call writes the rows of one
+/// table for one batch.
+/// </summary>
+/// <remarks>
+/// <para><b>Order of work.</b></para>
+/// <list type="number">
+/// <item>Refuse a table the registry does not admit (unregistered, not in <c>RecordTableRules.All</c>, or
+/// <c>GenericCreateRefused</c>; contract §2.4, §2.8), an invalid source system and a request without a <c>SourceAsOf</c>, before
+/// any I/O.</item>
+/// <item>Per row: validate the source id (<see cref="SourceKey"/>); among rows with the same landing key keep the LAST in input
+/// order (the earlier ones are Skipped <see cref="BulkWriteCodes.DuplicateKey"/>); drop caller values for the writer-owned
+/// columns and every value that is not supplied under FR-02 (null or blank: omitted, never sent as a clear); compute
+/// <c>sprk_sourceetag</c>.</item>
+/// <item>Sort by key and cut into chunks of <see cref="BulkWriterOptions.ChunkSize"/>. A chunk's id is its index; its hash covers
+/// the source system and each row's key, etag and mapped creator, so the same input always gives the same chunks.</item>
+/// <item>Read the ledger. A recorded chunk whose hash differs from the recomputed one refuses the call
+/// (<see cref="BulkWriteCodes.LedgerInputMismatch"/>); a matching one is not resent (its rows are Skipped
+/// <see cref="BulkWriteCodes.LedgerCompleted"/>). When nothing is left, the call returns without sending anything.</item>
+/// <item>Read the table's column metadata once (is <c>sprk_source</c> stamped?) and check the import batch row exists
+/// (<see cref="BulkWriteCodes.ImportBatchMissing"/>).</item>
+/// <item>Per pending chunk, the <b>mandatory keyed read</b> (contract §2.1 rev. 4): each row becomes Create (no stored row holds
+/// its key) or Update(storedRow) (a stored row of THIS batch holds it). A stored row of another batch is rejected
+/// (<see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>, §2.7); a row whose stored state cannot be read is rejected
+/// (<see cref="BulkWriteCodes.OperationUndecided"/>). The Create target is built only by the owner seam
+/// <see cref="BuildCreateTarget"/>, which refuses a row with no <see cref="BulkWriteRow.Owner"/>; the Update target only by
+/// <see cref="BuildUpdateTarget"/>, which never sets <c>ownerid</c> (§2.8). Every pending chunk is read before any row is judged,
+/// so a row filed under another row of this call is rejected (<see cref="BulkWriteCodes.ParentInSameCall"/>) whichever chunk holds
+/// that one.</item>
+/// <item>Run EVERY classified row through <see cref="IRecordInvariantRegistry"/> before the first send. Rejected rows are returned
+/// and never sent. Only that step creates the <see cref="RegistryClearedChunk"/> every send method requires (send guard,
+/// <c>BulkRecordWriterSendGuardTests</c>).</item>
+/// <item>Send the chunks in parallel, never more requests at once than the server's DOP hint (re-read every
+/// <see cref="BulkWriterOptions.DopRefreshInterval"/>); honour <c>Retry-After</c>. Create rows: <c>CreateMultiple</c>, halved on
+/// a rolled-back fault down to <see cref="BulkWriterOptions.MinSplitSize"/>, then <c>ExecuteMultiple</c> continue-on-error
+/// (also the fallback for a table without the bulk message). Update rows: <c>ExecuteMultiple</c> of <c>UpdateRequest</c>s with
+/// <see cref="ConcurrencyBehavior.IfRowVersionMatches"/> on the keyed read's row version (§2.7): <c>UpsertMultiple</c> has no
+/// concurrency setting and <c>UpdateMultiple</c>'s is request-wide (one conflict would roll back the whole request without
+/// naming the row), so the check is carried per row only by <c>UpdateRequest</c>. A conflict is rejected
+/// <see cref="BulkWriteCodes.ConcurrentEdit"/>, never retried blindly.</item>
+/// <item>Record a chunk in the ledger only when every row of it has a lasting outcome (see <see cref="IsConfirmed"/>): a refusal that
+/// is not lasting (<see cref="BulkWriteRowResult.IsLasting"/>), a row fault that is not known to lie in the row's own data
+/// (<see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>) or an unknown outcome leaves the chunk unrecorded.
+/// The next run reads it again instead of replaying a failure: the rows this run wrote are found by their landing key and updated, never
+/// created twice, and the others are judged again.</item>
+/// </list>
+/// <para><b>Unknown outcomes are read, never assumed (K4, review F2).</b> A create whose outcome is unknown (a lost reply, or a
+/// duplicate-key fault: an earlier attempt may have created the row) is resolved by a keyed read: a stored row carrying this
+/// batch's <c>sprk_importbatch</c> and the row's source key is reported Created; another batch's is rejected; an absent one is
+/// created once more.</para>
+/// <para><b>ADR-002.</b> The writer sends no bypass parameter, skips no invariant, and has no option to do either. It never
+/// branches on a table name (FR-11).</para>
+/// <para><b>Logs</b> carry ids, counts, codes, durations, the DOP cap and throttle facts only: never a column value, a source
+/// id, a registry reason or a Dataverse fault text (NFR-07, NFR-09).</para>
+/// </remarks>
+public sealed class BulkRecordWriter : IBulkRecordWriter
+{
+    /// <summary>The wait used when a service-protection fault carries no <c>Retry-After</c>.</summary>
+    internal static readonly TimeSpan FallbackRetryAfter = TimeSpan.FromSeconds(5);
+
+    /// <summary>The owner column the Create seam binds and the Update builder never sets.</summary>
+    internal const string OwnerColumn = "ownerid";
+
+    /// <summary>
+    /// The ownership columns a load never writes, compared case-insensitively (contract §2.7, §2.8; uac-r2 review round 1). A row
+    /// whose caller columns, or whose registry-derived values, name one is REJECTED <see cref="BulkWriteCodes.OwnershipColumnRefused"/>,
+    /// never silently dropped: Dataverse derives the owning business unit, team and user from <c>ownerid</c>, and the Secure
+    /// Record business unit (<c>sprk_securitybu</c>) is the Repair pass's alone. <c>ownerid</c> itself is not listed: contract
+    /// row 1 refuses a source column that names it, the Create seam binds <see cref="BulkWriteRow.Owner"/>, and the Update builder
+    /// never sets it.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> OwnershipColumns = new HashSet<string>(
+        Invariants.RecordColumnSets.OwnerColumns
+            .Where(column => !string.Equals(column, OwnerColumn, StringComparison.OrdinalIgnoreCase))
+            .Append("sprk_securitybu"),
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary><c>ConcurrencyVersionMismatch</c> (0x80060882): the stored row's version differs from the one sent.</summary>
+    internal const int ConcurrencyVersionMismatchErrorCode = -2147088254;
+
+    private readonly IGenericEntityService _entities;
+    private readonly IRecordInvariantRegistry _registry;
+    private readonly IBulkWriteLedger _ledger;
+    private readonly BulkWriterOptions _options;
+    private readonly ILogger<BulkRecordWriter> _logger;
+    private readonly TimeProvider _time;
+
+    /// <summary>
+    /// Creates the writer. The entity service, the registry and the ledger come from the caller; there is no default for any of
+    /// them (a writer without a registry cannot exist).
+    /// </summary>
+    public BulkRecordWriter(
+        IGenericEntityService entities,
+        IRecordInvariantRegistry registry,
+        IBulkWriteLedger ledger,
+        IOptions<BulkWriterOptions> options,
+        ILogger<BulkRecordWriter> logger,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(ledger);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        _entities = entities;
+        _registry = registry;
+        _ledger = ledger;
+        _options = options.Value ?? throw new ArgumentException("Options value is required.", nameof(options));
+        BulkWriterOptionsValidator.ThrowIfInvalid(_options);
+        _logger = logger;
+        _time = timeProvider ?? TimeProvider.System;
+    }
+
+    /// <inheritdoc />
+    public async Task<BulkWriteResult> WriteAsync(BulkWriteRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var options = (request.Options ?? _options).Copy();
+        BulkWriterOptionsValidator.ThrowIfInvalid(options);
+        ValidateRequestShape(request);
+
+        var table = request.Table;
+        if (AdmissionRefusal(_registry.GetTableAdmission(table)) is { } admissionCode)
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} (correlation {CorrelationId})",
+                table, request.BatchId, admissionCode, request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                admissionCode, $"The invariant registry does not admit table '{table}' to the bulk writer ({admissionCode}).");
+        }
+
+        if (SourceKey.ValidateSourceSystem(request.SourceSystem) is { } sourceSystemCode)
+        {
+            throw new BulkWriteRefusedException(sourceSystemCode, "The request's source system is not a valid landing-key value.");
+        }
+
+        var started = _time.GetTimestamp();
+        var run = new RunContext(request, options, new DegreeOfParallelismGate(options.MaxDegreeOfParallelism, options.DopRefreshInterval, _time));
+
+        var chunks = PlanChunks(run);
+        await SkipLedgerCompletedChunksAsync(run, chunks, ct).ConfigureAwait(false);
+        var pending = chunks.Where(c => !c.CompleteInLedger).ToList();
+
+        _logger.LogInformation(
+            "[BULK-WRITER] Write {Table} batch {BatchId} mode {Mode}: {RowCount} rows, {ChunkCount} chunks, {PendingChunks} pending, " +
+            "{LedgerChunks} complete in ledger (correlation {CorrelationId})",
+            table, request.BatchId, request.Mode, request.Rows.Count, chunks.Count, pending.Count,
+            chunks.Count - pending.Count, request.CorrelationId);
+
+        if (pending.Count > 0)
+        {
+            var columns = await _entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+            run.StampSource = ReadSourceStamp(run, columns);
+            await EnsureImportBatchExistsAsync(run, ct).ConfigureAwait(false);
+            run.BatchReleased = false; // the status just read is Loading, which comes before every release
+            run.Read = await ReadableColumnsAsync(run, columns, ct).ConfigureAwait(false);
+
+            // Every pending chunk is read by key and through the registry before the first send: a registry fault fails the call
+            // with nothing sent. All are read first, so which records this call writes is known before a row is judged.
+            foreach (var chunk in pending)
+            {
+                await ReadAndClassifyAsync(run, chunk, ct).ConfigureAwait(false);
+            }
+
+            run.Writes = RowsOfThisCall.Of(run, pending);
+            var cleared = new List<RegistryClearedChunk>(pending.Count);
+            foreach (var chunk in pending)
+            {
+                cleared.Add(await EvaluateChunkAsync(run, chunk, ct).ConfigureAwait(false));
+            }
+
+            // Kept for the staging ledger's audit trail (task 037); since rev. 4 the keyed read, not this marker, decides how a
+            // resumed run sends.
+            var firstStart = await _ledger.MarkStartedAsync(request.BatchId, table, ct).ConfigureAwait(false);
+            run.Resumed = run.LedgerHadEntries || !firstStart;
+            await SendChunksAsync(run, cleared, ct).ConfigureAwait(false);
+        }
+
+        var result = BuildResult(run, chunks, _time.GetElapsedTime(started));
+        var metrics = result.Metrics;
+        _logger.LogInformation(
+            "[BULK-WRITER] Done {Table} batch {BatchId} (resumed {Resumed}): {CreatedCount} created, {UpdatedCount} updated, " +
+            "{RejectedCount} rejected, {FailedCount} failed, {SkippedCount} skipped; {Requests} requests, {FailedRequests} failed requests, " +
+            "{ExecuteMultipleRequests} ExecuteMultiple, fallback {FellBack}, {ThrottleCount} throttled, retry-after {RetryAfterMs} ms, " +
+            "DOP hint {InitialDopHint} cap {FinalDopCap}, {ChunksRecorded} chunks recorded, {ChunksIncomplete} incomplete in {ElapsedMs} ms " +
+            "(correlation {CorrelationId})",
+            table, request.BatchId, run.Resumed, result.CreatedCount, result.UpdatedCount, result.RejectedCount, result.FailedCount,
+            result.SkippedCount, metrics.Requests, metrics.FailedRequests, metrics.ExecuteMultipleRequests,
+            metrics.FellBackToExecuteMultiple, metrics.ThrottleCount, (long)metrics.RetryAfterTotal.TotalMilliseconds,
+            metrics.InitialDopHint, metrics.FinalDopCap, metrics.ChunksRecorded, metrics.ChunksIncomplete,
+            (long)metrics.Elapsed.TotalMilliseconds, request.CorrelationId);
+
+        return result;
+    }
+
+    /// <summary>Pure: the refusal code for a registry admission answer, or null when the table is admitted (contract §2.4, §2.8).</summary>
+    internal static string? AdmissionRefusal(RecordTableAdmission admission) => admission switch
+    {
+        RecordTableAdmission.Admitted => null,
+        RecordTableAdmission.NotARecordTable => BulkWriteCodes.TableNotARecordTable,
+        RecordTableAdmission.GenericCreateRefused => BulkWriteCodes.TableGenericCreateRefused,
+        RecordTableAdmission.RulesIncomplete => BulkWriteCodes.TableRulesIncomplete,
+        _ => BulkWriteCodes.TableUnregistered,
+    };
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Planning: key validation, duplicates, etag, chunks (pure apart from the run's outcome array)
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    private static void ValidateRequestShape(BulkWriteRequest request)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table, nameof(request.Table));
+        ArgumentNullException.ThrowIfNull(request.Rows, nameof(request.Rows));
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.IdentityProfile, nameof(request.IdentityProfile));
+
+        if (request.BatchId == Guid.Empty)
+        {
+            throw new ArgumentException("A batch id is required.", nameof(request));
+        }
+
+        if (request.ApproverSystemUserId == Guid.Empty)
+        {
+            throw new ArgumentException("The batch approver is required (FR-03).", nameof(request));
+        }
+
+        if (request.SourceAsOf == default)
+        {
+            // A default (0001-01-01) would be stamped as sprk_sourceasof on every row and read later as "extracted at the epoch".
+            throw new ArgumentException("The source extraction time (SourceAsOf) is required.", nameof(request));
+        }
+
+        if (!Enum.IsDefined(request.Mode))
+        {
+            throw new ArgumentException("Unknown write mode.", nameof(request));
+        }
+
+        for (var i = 0; i < request.Rows.Count; i++)
+        {
+            if (request.Rows[i] is null || request.Rows[i].Attributes is null)
+            {
+                throw new ArgumentException($"Row {i} is null or has no attributes.", nameof(request));
+            }
+        }
+    }
+
+    private static List<ChunkPlan> PlanChunks(RunContext run)
+    {
+        var rows = run.Request.Rows;
+
+        // 1. Source ids. 2. Last occurrence of a key wins (Dataverse's key match is case-insensitive).
+        var lastIndexByKey = new Dictionary<string, int>(SourceKey.Comparer);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var sourceId = rows[i].SourceId;
+            if (SourceKey.ValidateSourceId(sourceId) is { } code)
+            {
+                run.Outcomes[i] = new BulkWriteRowResult(i, sourceId, BulkWriteRowStatus.Rejected, Code: code, Column: LandingColumns.SourceId) { IsLasting = true };
+                continue;
+            }
+
+            if (lastIndexByKey.TryGetValue(sourceId!, out var earlier))
+            {
+                run.Outcomes[earlier] = new BulkWriteRowResult(
+                    earlier, rows[earlier].SourceId, BulkWriteRowStatus.Skipped, Code: BulkWriteCodes.DuplicateKey, Column: LandingColumns.SourceId);
+            }
+
+            lastIndexByKey[sourceId!] = i;
+        }
+
+        // 3. Writer-owned columns dropped, and every value that is not supplied (FR-02: null or blank is "not supplied", so it is
+        //    omitted, never sent as a clear of a stored value); etag over what is left and the row's owner. A column of the source
+        //    that names the owner is set apart, a blank one too: it is never sent, and contract row 1 refuses the row for it.
+        var prepared = new List<PreparedRow>(lastIndexByKey.Count);
+        foreach (var index in lastIndexByKey.Values)
+        {
+            var row = rows[index];
+            if (OwnershipColumnOf(row.Attributes.Keys) is { } ownershipColumn)
+            {
+                // Named at all (even with a null value) is a mapping error: rejected, never dropped (uac-r2 review round 1).
+                run.Outcomes[index] = new BulkWriteRowResult(
+                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn)
+                {
+                    IsLasting = true,
+                };
+                continue;
+            }
+
+            var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
+            var sourceNamesOwner = false;
+            foreach (var (name, value) in row.Attributes)
+            {
+                if (Invariants.ServerOwnedColumnsCheck.NamesOwner(name))
+                {
+                    sourceNamesOwner = true;
+                }
+                else if (!LandingColumns.WriterOwned.Contains(name) && RowSupply.IsSupplied(value))
+                {
+                    attributes[name] = value;
+                }
+            }
+
+            if (!TryComputeEtag(attributes, row.Owner, out var etag, out var badColumn))
+            {
+                run.Outcomes[index] = new BulkWriteRowResult(
+                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ValueUnsupported, Column: badColumn)
+                {
+                    IsLasting = true,
+                };
+                continue;
+            }
+
+            prepared.Add(new PreparedRow(index, row.SourceId!, etag, attributes)
+            {
+                SourceNamesOwner = sourceNamesOwner,
+                MappedCreatorId = row.MappedCreatorId,
+            });
+        }
+
+        // 4. Ordinal key order (independent of culture data, so the same input always gives the same chunks), then chunks.
+        prepared.Sort((a, b) => string.CompareOrdinal(a.SourceId, b.SourceId));
+
+        var chunks = new List<ChunkPlan>();
+        for (var start = 0; start < prepared.Count; start += run.Options.ChunkSize)
+        {
+            var chunkRows = prepared.GetRange(start, Math.Min(run.Options.ChunkSize, prepared.Count - start));
+            var index = chunks.Count;
+            chunks.Add(new ChunkPlan(index, ChunkIdOf(index), ComputeChunkHash(run.Request.SourceSystem, chunkRows), chunkRows));
+        }
+
+        return chunks;
+    }
+
+    /// <summary>Pure: the first (ordinal order) of <paramref name="columns"/> that is an <see cref="OwnershipColumns"/> member, or null.</summary>
+    internal static string? OwnershipColumnOf(IEnumerable<string> columns) =>
+        columns.Where(OwnershipColumns.Contains).Order(StringComparer.Ordinal).FirstOrDefault();
+
+    /// <summary>Pure: a chunk id the staging store accepts (<c>^[a-z0-9][a-z0-9_-]{0,79}$</c>).</summary>
+    internal static string ChunkIdOf(int index) => "c" + index.ToString("D6", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Pure: SHA-256 (hex) over the source system and each row's key and etag, in order. What decides a row's outcome and is not in
+    /// its etag is added to that row's etag here: its mapped creator, and that its source names the owner. A row with neither adds
+    /// nothing. So a refusal the ledger recorded is never replayed for a row whose creator was mapped, or whose owner column was
+    /// taken out, since.
+    /// </summary>
+    internal static string ComputeChunkHash(string sourceSystem, IReadOnlyList<PreparedRow> rows)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        AppendField(hash, sourceSystem);
+        foreach (var row in rows)
+        {
+            AppendField(hash, row.SourceId);
+            AppendField(hash, row.Etag
+                + (row.MappedCreatorId is { } creator ? "|creator:" + creator.ToString("D") : string.Empty)
+                + (row.SourceNamesOwner ? "|source-owner" : string.Empty));
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    /// <summary>
+    /// Pure: <c>sprk_sourceetag</c>, SHA-256 (hex, 64 characters) over the mapped column names and values in ordinal name order,
+    /// with the row's owner, when it has one, as the column <c>ownerid</c>.
+    /// False (with the column) when a value is of a type that has no canonical form here.
+    /// </summary>
+    internal static bool TryComputeEtag(
+        IReadOnlyDictionary<string, object?> attributes, EntityReference? owner, out string etag, out string? badColumn)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var hashed = owner is null ? attributes : attributes.Append(KeyValuePair.Create(OwnerColumn, (object?)owner));
+        foreach (var (name, value) in hashed.OrderBy(a => a.Key, StringComparer.Ordinal))
+        {
+            var canonical = Canonical(value);
+            if (canonical is null)
+            {
+                etag = string.Empty;
+                badColumn = name;
+                return false;
+            }
+
+            AppendField(hash, name);
+            AppendField(hash, canonical);
+        }
+
+        etag = Convert.ToHexStringLower(hash.GetHashAndReset());
+        badColumn = null;
+        return true;
+    }
+
+    private static string? Canonical(object? value) => value switch
+    {
+        null => "n",
+        string text => "s:" + text,
+        bool flag => flag ? "b:1" : "b:0",
+        int number => "i:" + number.ToString(CultureInfo.InvariantCulture),
+        long number => "i:" + number.ToString(CultureInfo.InvariantCulture),
+        short number => "i:" + number.ToString(CultureInfo.InvariantCulture),
+        decimal number => "d:" + number.ToString(CultureInfo.InvariantCulture),
+        double number => "f:" + number.ToString("R", CultureInfo.InvariantCulture),
+        float number => "f:" + ((double)number).ToString("R", CultureInfo.InvariantCulture),
+        DateTime moment => "t:" + moment.ToString("O", CultureInfo.InvariantCulture),
+        Guid id => "g:" + id.ToString("D"),
+        Money money => "m:" + money.Value.ToString(CultureInfo.InvariantCulture),
+        OptionSetValue option => "o:" + option.Value.ToString(CultureInfo.InvariantCulture),
+        OptionSetValueCollection options => "oc:" + string.Join(
+            ",", options.Select(o => o.Value).Order().Select(v => v.ToString(CultureInfo.InvariantCulture))),
+        EntityReference reference => CanonicalReference(reference),
+        byte[] bytes => "x:" + Convert.ToBase64String(bytes),
+        _ => null,
+    };
+
+    private static string? CanonicalReference(EntityReference reference)
+    {
+        if (reference.Id != Guid.Empty)
+        {
+            return "r:" + reference.LogicalName + ":" + reference.Id.ToString("D");
+        }
+
+        // A lookup bound by alternate key (e.g. the parent's landing key).
+        var parts = new List<string>();
+        foreach (var key in reference.KeyAttributes.OrderBy(k => k.Key, StringComparer.Ordinal))
+        {
+            var value = Canonical(key.Value);
+            if (value is null)
+            {
+                return null;
+            }
+
+            parts.Add(key.Key.Length.ToString(CultureInfo.InvariantCulture) + ":" + key.Key + "=" +
+                      value.Length.ToString(CultureInfo.InvariantCulture) + ":" + value);
+        }
+
+        return "rk:" + reference.LogicalName + ":" + string.Join(";", parts);
+    }
+
+    private static void AppendField(IncrementalHash hash, string value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        Span<byte> length = stackalloc byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(length, bytes.Length);
+        hash.AppendData(length);
+        hash.AppendData(bytes);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Ledger, metadata, import batch
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    private async Task SkipLedgerCompletedChunksAsync(RunContext run, List<ChunkPlan> chunks, CancellationToken ct)
+    {
+        var request = run.Request;
+        var entries = await _ledger.ReadAsync(request.BatchId, request.Table, ct).ConfigureAwait(false);
+        var byId = chunks.ToDictionary(c => c.Id, StringComparer.Ordinal);
+
+        foreach (var entry in entries)
+        {
+            if (!byId.TryGetValue(entry.ChunkId, out var chunk) || !string.Equals(chunk.Hash, entry.ChunkHash, StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} at chunk {ChunkId} (correlation {CorrelationId})",
+                    request.Table, request.BatchId, BulkWriteCodes.LedgerInputMismatch, entry.ChunkId, request.CorrelationId);
+                throw new BulkWriteRefusedException(
+                    BulkWriteCodes.LedgerInputMismatch,
+                    $"Ledger chunk '{entry.ChunkId}' of batch {request.BatchId:D} was recorded for different input; nothing was sent.");
+            }
+        }
+
+        foreach (var entry in entries)
+        {
+            var chunk = byId[entry.ChunkId];
+            chunk.CompleteInLedger = true;
+
+            // Rows the recording run did not write are reported again by name: that run may have been stopped before its result
+            // reached the caller (FR-14). Every other row of the chunk is written and needs nothing.
+            var unwritten = new Dictionary<string, BulkWriteLedgerRow>(StringComparer.Ordinal);
+            foreach (var row in entry.Unwritten ?? [])
+            {
+                unwritten[row.SourceId] = row;
+            }
+
+            foreach (var row in chunk.Rows)
+            {
+                run.Outcomes[row.Index] = unwritten.TryGetValue(row.SourceId, out var earlier)
+                    ? new BulkWriteRowResult(
+                        row.Index, row.SourceId, earlier.Status, Code: earlier.Code, Column: earlier.Column, ErrorCode: earlier.ErrorCode)
+                    {
+                        IsLasting = earlier.Status == BulkWriteRowStatus.Rejected, // no other rejection is recorded
+                    }
+                    : new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Skipped, Code: BulkWriteCodes.LedgerCompleted);
+            }
+        }
+
+        run.LedgerHadEntries = entries.Count > 0;
+    }
+
+    /// <summary>
+    /// The columns the keyed read (which asks for every column) really reads. A field-secured column this identity cannot read
+    /// comes back absent, exactly like an empty one, so it counts as read only when a field security profile of this identity,
+    /// its own or a team's, grants Read on it. Any other stays unread: a check that needs its stored value refuses the row
+    /// instead of taking it as empty. A column whose metadata does not state whether it is secured counts as secured. When the
+    /// grants cannot be read, the call is refused before any send.
+    /// </summary>
+    private async Task<StoredColumns> ReadableColumnsAsync(
+        RunContext run, IReadOnlyDictionary<string, ColumnMetadata> columns, CancellationToken ct)
+    {
+        var secured = columns.Values.Where(c => c.IsSecured != false).Select(c => c.LogicalName).ToArray();
+        if (secured.Length == 0)
+        {
+            return StoredColumns.All;
+        }
+
+        var unread = new HashSet<string>(secured, StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            unread.ExceptWith(await ColumnReadProof.ProvenAsync(
+                new SdkColumnReadPermissionSource(_entities), run.Request.Table, secured, orAdministrator: false, ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} ({ExceptionType}) (correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, BulkWriteCodes.SecuredColumnReadUnknown, ex.GetType().Name, run.Request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                BulkWriteCodes.SecuredColumnReadUnknown,
+                $"Whether this identity can read the field-secured columns of '{run.Request.Table}' could not be established; nothing was sent.");
+        }
+
+        if (unread.Count == 0)
+        {
+            return StoredColumns.All;
+        }
+
+        _logger.LogWarning(
+            "[BULK-WRITER] {Table} batch {BatchId}: no field security profile grants Read on {Columns}; a rule that needs a stored " +
+            "value of one refuses the row (correlation {CorrelationId})",
+            run.Request.Table, run.Request.BatchId, string.Join(", ", unread.Order(StringComparer.Ordinal)), run.Request.CorrelationId);
+        return StoredColumns.Of([.. columns.Values.Select(c => c.LogicalName).Where(name => !unread.Contains(name))]);
+    }
+
+    private bool ReadSourceStamp(RunContext run, IReadOnlyDictionary<string, ColumnMetadata> columns)
+    {
+        var source = columns.TryGetValue(LandingColumns.Source, out var exact)
+            ? exact
+            : columns.Values.FirstOrDefault(c => string.Equals(c.LogicalName, LandingColumns.Source, StringComparison.OrdinalIgnoreCase));
+
+        if (source is null)
+        {
+            return false;
+        }
+
+        if (source.OptionValues is null || !source.OptionValues.Contains(LandingColumns.SourceMigrationValue))
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} (correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, BulkWriteCodes.SourceOptionMissing, run.Request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                BulkWriteCodes.SourceOptionMissing,
+                $"Table '{run.Request.Table}' has a {LandingColumns.Source} column without the Migration value " +
+                $"({LandingColumns.SourceMigrationValue}); nothing was sent.");
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Refuses the call before any send when the request's <c>sprk_importbatch</c> row does not exist: every row would then fault
+    /// on its batch lookup, and those faults must never reach the ledger as a completed chunk (review finding 4). Also refuses
+    /// (spaarke-data-onboarding-r1 036c item i) when the batch is not Loading (<c>sprk_batchstatus</c>): rows land only on a batch
+    /// whose approval was checked by the Approved-to-Loading move, never on a staged, validated, unapproved or finished one.
+    /// </summary>
+    private async Task EnsureImportBatchExistsAsync(RunContext run, CancellationToken ct)
+    {
+        var idColumn = LandingColumns.ImportBatchTable + "id";
+        var query = new QueryExpression(LandingColumns.ImportBatchTable)
+        {
+            ColumnSet = new ColumnSet(idColumn, Onboarding.ImportBatchStore.StatusColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(idColumn, ConditionOperator.Equal, run.Request.BatchId);
+
+        var found = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        if (found?.Entities is not { Count: > 0 })
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} (correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, BulkWriteCodes.ImportBatchMissing, run.Request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                BulkWriteCodes.ImportBatchMissing, $"Import batch {run.Request.BatchId:D} does not exist; nothing was sent.");
+        }
+
+        var status = found.Entities[0].GetAttributeValue<OptionSetValue>(Onboarding.ImportBatchStore.StatusColumn)?.Value;
+        if (status != (int)Onboarding.ImportBatchStatus.Loading)
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code}, status {Status} (correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, BulkWriteCodes.ImportBatchNotLoading, status, run.Request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                BulkWriteCodes.ImportBatchNotLoading, $"Import batch {run.Request.BatchId:D} is not Loading; nothing was sent.");
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Keyed read, classification, builders, invariants
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The mandatory keyed read (contract §2.1 rev. 4): the stored rows holding the landing keys of <paramref name="rows"/>, by
+    /// source id (<see cref="SourceKey.Comparer"/>). Null when the read failed or was incomplete: no row of it can be decided.
+    /// Takes a DOP slot like every other request.
+    /// </summary>
+    private async Task<Dictionary<string, List<Entity>>?> ReadStoredRowsAsync(
+        RunContext run, IReadOnlyList<PreparedRow> rows, CancellationToken ct)
+    {
+        var query = new QueryExpression(run.Request.Table) { ColumnSet = new ColumnSet(true) };
+        query.Criteria.AddCondition(LandingColumns.SourceSystem, ConditionOperator.Equal, run.Request.SourceSystem);
+        query.Criteria.AddCondition(LandingColumns.SourceId, ConditionOperator.In, rows.Select(r => (object)r.SourceId).ToArray());
+
+        EntityCollection found;
+        await run.Gate.WaitAsync(ahead: true, ct).ConfigureAwait(false);
+        try
+        {
+            found = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] {Table} batch {BatchId}: keyed read of {RowCount} rows failed ({ExceptionType}); rows undecided " +
+                "(correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, rows.Count, ex.GetType().Name, run.Request.CorrelationId);
+            return null;
+        }
+        finally
+        {
+            run.Gate.Release();
+        }
+
+        run.Metrics.KeyedRead();
+        if (found?.Entities is null || found.MoreRecords)
+        {
+            return null;
+        }
+
+        var byKey = new Dictionary<string, List<Entity>>(SourceKey.Comparer);
+        foreach (var entity in found.Entities)
+        {
+            if (entity.GetAttributeValue<string>(LandingColumns.SourceId) is not { } sourceId)
+            {
+                continue;
+            }
+
+            if (!byKey.TryGetValue(sourceId, out var list))
+            {
+                byKey[sourceId] = list = [];
+            }
+
+            list.Add(entity);
+        }
+
+        return byKey;
+    }
+
+    /// <summary>
+    /// Pure: whether <paramref name="stored"/> is a row THIS batch wrote for <paramref name="row"/>'s landing key — its
+    /// <c>sprk_importbatch</c> is the request's batch and its <c>sprk_sourcesystem</c> / <c>sprk_sourceid</c> are the row's key
+    /// (contract §2.7 landing-key ownership).
+    /// </summary>
+    private static bool IsThisBatchRow(RunContext run, PreparedRow row, Entity stored) =>
+        stored.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch) is { } batch
+        && batch.Id == run.Request.BatchId
+        && string.Equals(stored.GetAttributeValue<string>(LandingColumns.SourceSystem), run.Request.SourceSystem, StringComparison.Ordinal)
+        && SourceKey.Comparer.Equals(stored.GetAttributeValue<string>(LandingColumns.SourceId) ?? string.Empty, row.SourceId);
+
+    /// <summary>
+    /// Classifies <paramref name="row"/> from the keyed read: Create (no stored row), Update(storedRow) (one stored row of this
+    /// batch, with a row version), or a rejection with its outcome set. A row with no outcome stays to be judged.
+    /// </summary>
+    private static void Classify(RunContext run, PreparedRow row, Dictionary<string, List<Entity>>? stored)
+    {
+        if (stored is null)
+        {
+            run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId);
+            return;
+        }
+
+        if (!stored.TryGetValue(row.SourceId, out var matches))
+        {
+            // A Create: the owner is captured NOW, as an immutable (table, id) value. Every build binds a new EntityReference
+            // from it, so nothing that holds a built target (the registry included) can re-own the row (uac-r2 review round 1).
+            row.Stored = null;
+            row.Owner = CapturedOwner.Of(run.Request.Rows[row.Index].Owner);
+            return;
+        }
+
+        if (matches.Count != 1)
+        {
+            run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId);
+            return;
+        }
+
+        var existing = matches[0];
+        if (!IsThisBatchRow(run, row, existing))
+        {
+            run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch);
+            return;
+        }
+
+        var rowVersion = existing.RowVersion
+            ?? (existing.Attributes.TryGetValue("versionnumber", out var version) && version is not null
+                ? Convert.ToString(version, CultureInfo.InvariantCulture)
+                : null);
+        if (existing.Id == Guid.Empty || string.IsNullOrWhiteSpace(rowVersion))
+        {
+            run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId);
+            return;
+        }
+
+        row.Stored = new StoredRow(existing.Id, rowVersion, existing);
+    }
+
+    /// <summary>
+    /// THE OWNER SEAM (census <c>OwnerSeam("BulkRecordWriter.cs", "BuildCreateTarget", RefusesAndBindsTheOwner)</c>, contract
+    /// §2.8): the only place a Create target is built. It refuses a row with no <see cref="BulkWriteRow.Owner"/>
+    /// (<see cref="BulkWriteCodes.OwnerUnbound"/>; null target) and binds the owner it was handed, never stripping or replacing
+    /// it. Task 015's row-5 check proves that owner is the batch owner route's answer. The owner is the one captured at
+    /// classification (<see cref="PreparedRow.Owner"/>), bound as a NEW <see cref="EntityReference"/> on every build: a holder of
+    /// an earlier build (the registry) that mutates its copy changes nothing that is sent. The census pins this method's full
+    /// shape (<c>RefusesAndBindsTheOwner</c>): the bind is the target's last owner assignment before it is returned.
+    /// </summary>
+    private static Entity? BuildCreateTarget(RunContext run, PreparedRow row, out string? refusal)
+    {
+        if (RequireOwner(row.Owner, out var owner) is { } code)
+        {
+            refusal = code;
+            return null;
+        }
+
+        var target = new Entity(run.Request.Table);
+        CopyPayload(run, row, target);
+        target[OwnerColumn] = owner;
+        refusal = null;
+        return target;
+    }
+
+    /// <summary>
+    /// Pure: <see cref="BulkWriteCodes.OwnerUnbound"/> unless <paramref name="captured"/> is a team or user with an id; then null,
+    /// with a NEW reference to that owner in <paramref name="owner"/> (never a shared object).
+    /// </summary>
+    private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)
+    {
+        if (captured is { Table: "team" or "systemuser" } bound && bound.Id != Guid.Empty)
+        {
+            owner = new EntityReference(bound.Table, bound.Id);
+            return null;
+        }
+
+        owner = null!;
+        return BulkWriteCodes.OwnerUnbound;
+    }
+
+    /// <summary>
+    /// The Update target (contract §2.7, §2.8): the stored row by id, with the keyed read's row version for the optimistic-
+    /// concurrency check. It NEVER sets <c>ownerid</c> (a load never re-owns a record), whatever the row carries. A raised Access
+    /// Permission the registry decided (<see cref="PreparedRow.Raise"/>) is added here, for that same row version.
+    /// </summary>
+    private static Entity BuildUpdateTarget(RunContext run, PreparedRow row)
+    {
+        var stored = row.Stored ?? throw new InvalidOperationException($"Row {row.Index} has no stored row; it is not an Update.");
+        var target = new Entity(run.Request.Table, stored.Id) { RowVersion = stored.RowVersion };
+        CopyPayload(run, row, target);
+        if (row.Raise is { } raise)
+        {
+            // Asked for by the version this very target is conditional on: a level judged on another version throws.
+            target[RecordColumnSets.AccessPermissionColumn] = raise.For(target.RowVersion);
+        }
+
+        return target;
+    }
+
+    /// <summary>
+    /// The supplied caller columns (never <c>ownerid</c>) and the writer's landing stamps, onto <paramref name="target"/>. Every
+    /// value is a deep copy (<see cref="CopyValue"/>; uac-r2 round 2): each build gets its own SDK objects, so what is sent shares
+    /// no object with the target the registry saw, and a registry that changes a lookup or a choice in place changes nothing sent.
+    /// </summary>
+    private static void CopyPayload(RunContext run, PreparedRow row, Entity target)
+    {
+        var request = run.Request;
+        foreach (var (name, value) in row.Attributes)
+        {
+            if (!string.Equals(name, OwnerColumn, StringComparison.OrdinalIgnoreCase) && RowSupply.IsSupplied(value))
+            {
+                target.Attributes[name] = CopyValue(value);
+            }
+        }
+
+        target.Attributes[LandingColumns.SourceSystem] = request.SourceSystem;
+        target.Attributes[LandingColumns.SourceId] = row.SourceId;
+        target.Attributes[LandingColumns.SourceEtag] = row.Etag;
+        target.Attributes[LandingColumns.SourceAsOf] = request.SourceAsOf.UtcDateTime;
+        target.Attributes[LandingColumns.ImportBatch] = new EntityReference(LandingColumns.ImportBatchTable, request.BatchId);
+        if (run.StampSource)
+        {
+            target.Attributes[LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue);
+        }
+    }
+
+    /// <summary>
+    /// Pure: a deep copy of a payload value (uac-r2 round 2). The mutable SDK types (<see cref="EntityReference"/> with its alternate
+    /// key values, <see cref="OptionSetValue"/>, <see cref="OptionSetValueCollection"/>, <see cref="Money"/>) and <c>byte[]</c> are
+    /// copied; the immutable ones are returned as they are. Every other type is refused before a target is built (a caller value
+    /// at planning, a derived value in <see cref="ApplyDecision"/>, both by <see cref="Canonical"/>), so reaching the last arm is
+    /// a writer bug and fails the call with nothing sent.
+    /// </summary>
+    internal static object? CopyValue(object? value) => value switch
+    {
+        null or string or bool or int or long or short or decimal or double or float or DateTime or Guid => value,
+        EntityReference reference => CopyReference(reference),
+        OptionSetValue option => new OptionSetValue(option.Value),
+        OptionSetValueCollection options => new OptionSetValueCollection(options.Select(o => new OptionSetValue(o.Value)).ToList()),
+        Money money => new Money(money.Value),
+        byte[] bytes => (byte[])bytes.Clone(),
+        _ => throw new InvalidOperationException(
+            $"A payload value of type {value.GetType().Name} has no copy; nothing was sent."),
+    };
+
+    private static EntityReference CopyReference(EntityReference reference)
+    {
+        var copy = new EntityReference { LogicalName = reference.LogicalName, Id = reference.Id, Name = reference.Name, RowVersion = reference.RowVersion };
+        foreach (var key in reference.KeyAttributes)
+        {
+            copy.KeyAttributes[key.Key] = CopyValue(key.Value);
+        }
+
+        return copy;
+    }
+
+    /// <summary>The Create target of a row the seam already accepted (rows are classified before any send).</summary>
+    private static Entity CreateTargetOf(RunContext run, PreparedRow row) =>
+        BuildCreateTarget(run, row, out _)
+        ?? throw new InvalidOperationException($"Row {row.Index} reached a create without an owner; nothing was sent.");
+
+    /// <summary>Reads the chunk by key and classifies every row of it (<see cref="Classify"/>).</summary>
+    private async Task ReadAndClassifyAsync(RunContext run, ChunkPlan chunk, CancellationToken ct)
+    {
+        var rows = chunk.Rows.Where(r => run.Outcomes[r.Index] is null).ToList();
+        var stored = rows.Count == 0 ? null : await ReadStoredRowsAsync(run, rows, ct).ConfigureAwait(false);
+        foreach (var row in rows)
+        {
+            Classify(run, row, stored);
+        }
+    }
+
+    /// <summary>
+    /// Pure: the row as the registry judges it, with what this writer states about it. <see cref="InvariantRow.SuppliedColumns"/> are
+    /// the source's columns that hold a value, taken before a derived value or a landing stamp is added: the stamps are the writer's,
+    /// and contract row 1 judges them as keys of the row. A source column that names the owner is among them as <c>ownerid</c>, whatever
+    /// form it has and a blank one too, so row 1 refuses the row; the owner the seam binds (<see cref="BulkWriteRow.Owner"/>) is not. <see
+    /// cref="InvariantRow.ConditionalRowVersion"/> is the version of the very target that is sent.
+    /// <see cref="InvariantRow.CreatedByBatchId"/> is stated only from a record of what a batch created; the ledger counts creates and
+    /// names no record.
+    /// </summary>
+    private static InvariantRow AsJudged(RunContext run, PreparedRow row, Entity target) =>
+        new(target, row.Stored is { } stored ? InvariantOperation.Update(stored.Row, run.Read) : InvariantOperation.Create)
+        {
+            SuppliedColumns = (row.SourceNamesOwner ? row.Attributes.Keys.Append(OwnerColumn) : row.Attributes.Keys)
+                .ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+            MappedCreatorId = row.MappedCreatorId,
+            ConditionalRowVersion = row.Stored is null ? null : target.RowVersion,
+        };
+
+    /// <summary>
+    /// Pure: the column of <paramref name="row"/> that files it under a row this call writes, or null. The columns are the table's
+    /// ownership lookups to itself (<see cref="OwnershipLookups"/>) and its regarding pair, each as the written row will hold it.
+    /// </summary>
+    private static string? ParentInThisCall(RunContext run, InvariantRow row)
+    {
+        var table = run.Request.Table;
+        foreach (var (column, target) in OwnershipLookups.ByTable.GetValueOrDefault(table) ?? [])
+        {
+            if (string.Equals(target, table, StringComparison.OrdinalIgnoreCase)
+                && row.GetMergedValue(column) is EntityReference parent
+                && run.Writes.Holds(run.Request, parent))
+            {
+                return column;
+            }
+        }
+
+        const string pairId = RecordColumnSets.RegardingPairIdColumn;
+        return RecordColumnSets.R1RegardingPairTables.Contains(table)
+               && RegardingPair.TryReadId(row.GetMergedValue(pairId), out var paired)
+               && run.Writes.Ids.Contains(paired)
+            ? pairId
+            : null;
+    }
+
+    /// <summary>
+    /// Builds the target of every classified row, and runs the registry over them. Returns the chunk's
+    /// <see cref="RegistryClearedChunk"/>, which only <see cref="RegistryClearedChunk.AfterRegistryAsync"/> can make, after the
+    /// registry call (its constructor is private: the compiler refuses any other construction; the send guard scan stays).
+    /// </summary>
+    private async Task<RegistryClearedChunk> EvaluateChunkAsync(RunContext run, ChunkPlan chunk, CancellationToken ct)
+    {
+        var request = run.Request;
+        var rows = chunk.Rows.Where(r => run.Outcomes[r.Index] is null).ToList();
+        var evaluated = new List<PreparedRow>(rows.Count);
+        var targets = new List<InvariantRow>(rows.Count);
+        foreach (var row in rows)
+        {
+            string? refusal = null;
+            var target = row.Stored is null ? BuildCreateTarget(run, row, out refusal) : BuildUpdateTarget(run, row);
+            if (target is null)
+            {
+                run.Outcomes[row.Index] = Rejected(row, refusal!, OwnerColumn);
+                continue;
+            }
+
+            var judged = AsJudged(run, row, target);
+            if (ParentInThisCall(run, judged) is { } parentColumn)
+            {
+                run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.ParentInSameCall, parentColumn);
+                continue;
+            }
+
+            evaluated.Add(row);
+            targets.Add(judged);
+        }
+
+        // The bulk path always writes as an approved onboarding batch (contract §2.1, D-ON-08); an engine run would need its
+        // principal on the request (rules-engine-r1, not wired in R1).
+        var context = new InvariantWriteContext(
+            new InvariantPrincipal.Migration(
+                request.IdentityProfile, request.BatchId, request.ApproverSystemUserId, request.MappingVersion),
+            request.CorrelationId)
+        {
+            LoadingIdentityId = request.LoadingIdentityId,
+            BatchReleased = run.BatchReleased,
+        };
+        return await RegistryClearedChunk.AfterRegistryAsync(
+            _registry,
+            request.Table,
+            chunk,
+            targets,
+            context,
+            decisions =>
+            {
+                for (var i = 0; i < evaluated.Count; i++)
+                {
+                    ApplyDecision(run, chunk, evaluated[i], decisions[i], i);
+                }
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A registry decision onto its row: a rejection is the row's outcome; derived values fill only columns neither the row nor
+    /// (on Update) the stored row supplies (contract §2.1, §2.3). A derived value for a supplied column, a writer-owned column or
+    /// <c>ownerid</c> refuses the row instead of overwriting; one for an <see cref="OwnershipColumns"/> member refuses it
+    /// <see cref="BulkWriteCodes.OwnershipColumnRefused"/>. The one value that may replace a stored one is a
+    /// <see cref="RaisedAccessPermission"/> on an Update's own column (contract row 7): it is kept as it is, and only
+    /// <see cref="BuildUpdateTarget"/> turns it into a value. A supplied or unread column still refuses the row.
+    /// </summary>
+    private static void ApplyDecision(RunContext run, ChunkPlan chunk, PreparedRow row, InvariantRowDecision? decision, int position)
+    {
+        if (decision is null)
+        {
+            throw new InvalidOperationException(
+                $"The invariant registry returned no decision for row {position} of chunk {chunk.Id}; nothing was sent.");
+        }
+
+        if (!decision.IsAccepted)
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: decision.Code, Column: decision.Column, Reason: decision.Reason)
+            {
+                IsLasting = decision.IsLasting,
+            };
+            return;
+        }
+
+        if (OwnershipColumnOf(decision.DerivedValues.Keys) is { } ownershipColumn)
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn,
+                Reason: "The invariant registry proposed a value for an ownership column a load never writes.");
+            return;
+        }
+
+        // The same value types a caller may supply (uac-r2 round 2): every one has a deep copy (CopyValue).
+        if (decision.DerivedValues.FirstOrDefault(d => RowSupply.IsSupplied(d.Value) && d.Value is not RaisedAccessPermission && Canonical(d.Value) is null)
+            is { Key: { } unsupported })
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ValueUnsupported, Column: unsupported,
+                Reason: "The invariant registry proposed a value of a type the writer does not send.");
+            return;
+        }
+
+        bool IsRaise(string column) =>
+            decision.DerivedValues[column] is RaisedAccessPermission
+            && row.Stored is not null
+            && string.Equals(column, RecordColumnSets.AccessPermissionColumn, StringComparison.Ordinal);
+
+        var conflict = decision.DerivedValues.Keys.FirstOrDefault(column =>
+            LandingColumns.WriterOwned.Contains(column)
+            || string.Equals(column, OwnerColumn, StringComparison.OrdinalIgnoreCase)
+            || (row.Attributes.TryGetValue(column, out var supplied) && RowSupply.IsSupplied(supplied))
+            || (decision.DerivedValues[column] is RaisedAccessPermission && !IsRaise(column))
+            || (row.Stored is { } stored
+                && (!run.Read.Includes(column) // the stored row may hold a value this identity cannot see
+                    || (!IsRaise(column)
+                        && stored.Row.Attributes.TryGetValue(column, out var storedValue) && RowSupply.IsSupplied(storedValue)))));
+        if (conflict is not null)
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.DerivationConflict, Column: conflict,
+                Reason: "The invariant registry proposed a value for a supplied, stored, unread, owner or writer-owned column.");
+            return;
+        }
+
+        foreach (var (column, value) in decision.DerivedValues)
+        {
+            if (value is RaisedAccessPermission raise)
+            {
+                _ = raise.For(row.Stored!.RowVersion); // judged on another version: a defect, found before anything is sent
+                row.Raise = raise;
+            }
+            else if (RowSupply.IsSupplied(value))
+            {
+                row.Attributes[column] = CopyValue(value); // own copy: a registry keeping the reference cannot change a later build (uac-r2 round 2 nit)
+            }
+        }
+    }
+
+    /// <summary>A refusal of the writer's own that is not lasting: what was read, the owner it was handed or the call is why.</summary>
+    private static BulkWriteRowResult Rejected(PreparedRow row, string code, string? column) =>
+        new(row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: code, Column: column);
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Sending. Every method that reaches a bulk send takes a RegistryClearedChunk (send guard, BulkRecordWriterSendGuardTests).
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    private async Task SendChunksAsync(RunContext run, List<RegistryClearedChunk> cleared, CancellationToken ct)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        // Every chunk starts at once; each REQUEST waits for a slot under the DOP cap (first come, first served, with a chunk's
+        // follow-up requests ahead of new chunks). Entities are built only once a slot is taken, so waiting chunks hold no payload.
+        var tasks = cleared.Select(chunk => RunChunkGuardedAsync(run, chunk, linked)).ToList();
+
+        try
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch when (run.FirstFailure is not null)
+        {
+            // A chunk failed and cancelled the others: surface ITS exception, not a sibling's cancellation.
+            run.FirstFailure.Throw();
+        }
+
+        ct.ThrowIfCancellationRequested();
+    }
+
+    private async Task RunChunkGuardedAsync(RunContext run, RegistryClearedChunk cleared, CancellationTokenSource linked)
+    {
+        try
+        {
+            await RunChunkAsync(run, cleared, linked.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            if (!(ex is OperationCanceledException && linked.IsCancellationRequested))
+            {
+                run.RecordFailure(ex);
+            }
+
+            await linked.CancelAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task RunChunkAsync(RunContext run, RegistryClearedChunk cleared, CancellationToken ct)
+    {
+        var chunk = cleared.Chunk;
+        var started = _time.GetTimestamp();
+        var sendable = chunk.Rows.Where(r => run.Outcomes[r.Index] is null).ToList();
+        var creates = sendable.Where(r => r.Stored is null).ToList();
+        var updates = sendable.Where(r => r.Stored is not null).ToList();
+        if (creates.Count > 0)
+        {
+            await SendCreatesAsync(run, cleared, creates, followUp: false, reconciled: false, ct).ConfigureAwait(false);
+        }
+
+        if (updates.Count > 0)
+        {
+            await SendUpdatesAsync(run, cleared, updates, followUp: creates.Count > 0, ct).ConfigureAwait(false);
+        }
+
+        var outcomes = chunk.Rows.Select(r => run.Outcomes[r.Index]
+            ?? throw new InvalidOperationException($"Row {r.Index} of chunk {chunk.Id} has no outcome.")).ToList();
+        var confirmed = outcomes.All(IsConfirmed);
+        var created = outcomes.Count(o => o.Status == BulkWriteRowStatus.Created);
+        var updated = outcomes.Count(o => o.Status == BulkWriteRowStatus.Updated);
+        var failed = outcomes.Count(o => o.Status == BulkWriteRowStatus.Failed);
+        var rejected = outcomes.Count(o => o.Status == BulkWriteRowStatus.Rejected);
+
+        if (confirmed)
+        {
+            var unwritten = outcomes
+                .Where(o => o.Status is BulkWriteRowStatus.Failed or BulkWriteRowStatus.Rejected)
+                .Select(o => new BulkWriteLedgerRow(o.SourceId!, o.Status, o.Code, o.Column, o.ErrorCode))
+                .ToList();
+
+            // Not the run's token: Dataverse has confirmed this chunk, so it is recorded even when a sibling chunk failed or the
+            // caller cancelled meanwhile; otherwise the next run would resend it (NFR-05).
+            await _ledger.RecordAsync(
+                new BulkWriteLedgerEntry(
+                    run.Request.BatchId, run.Request.Table, chunk.Id, chunk.Hash, chunk.Rows.Count, created, updated, unwritten),
+                CancellationToken.None).ConfigureAwait(false);
+            run.Metrics.ChunkRecorded();
+        }
+        else
+        {
+            run.Metrics.ChunkIncomplete();
+        }
+
+        _logger.Log(
+            confirmed ? LogLevel.Information : LogLevel.Warning,
+            "[BULK-WRITER] Chunk {ChunkId} of {Table} batch {BatchId}: {RowCount} rows, {CreatedCount} created, {UpdatedCount} updated, " +
+            "{FailedCount} failed, {RejectedCount} rejected in {ElapsedMs} ms; recorded {Recorded} (correlation {CorrelationId})",
+            chunk.Id, run.Request.Table, run.Request.BatchId, chunk.Rows.Count, created, updated, failed, rejected,
+            (long)_time.GetElapsedTime(started).TotalMilliseconds, confirmed, run.Request.CorrelationId);
+    }
+
+    /// <summary>
+    /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, or named a fault of the row's own data
+    /// (the closed list <see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>), or the row was refused for a reason that lies in the
+    /// source row alone (<see cref="BulkWriteRowResult.IsLasting"/>, which the refusal itself states; no code is looked at). Only when
+    /// every row of a chunk is settled is the chunk recorded as complete and its refusals replayed from the ledger. Anything else is read
+    /// and judged again on the next run: a refusal that is not lasting, an unknown outcome, a throttle, and every row fault that is not on
+    /// the list, one with an unknown code or no code included (a privilege, a missing table or column, a plug-in, a lookup target not
+    /// loaded yet: what causes it can be put right without changing the row).
+    /// </summary>
+    internal static bool IsConfirmed(BulkWriteRowResult outcome) => outcome.Status switch
+    {
+        BulkWriteRowStatus.Created or BulkWriteRowStatus.Updated => true,
+        BulkWriteRowStatus.Rejected => outcome.IsLasting,
+        BulkWriteRowStatus.Failed => outcome.Code == BulkFaultCodes.RowFaulted
+                                     && outcome.ErrorCode is { } errorCode
+                                     && DataverseServiceClientImpl.RowDataErrorCodes.Contains(errorCode),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Sends Create rows: <c>CreateMultiple</c> (or <c>ExecuteMultiple</c> after a fallback). A rolled-back request is halved
+    /// and resent; an unknown outcome (a lost reply, a duplicate key) is first resolved by a keyed read (review F2), and only the
+    /// rows found absent are created again, once. When that second request meets a duplicate key too, the key is not the landing key
+    /// (another unique key of the table, or a record id): a duplicate refuses the whole create request, so nothing of it was written, and
+    /// the rows are sent one by one, which writes the others and names the row that collides.
+    /// </summary>
+    private async Task SendCreatesAsync(
+        RunContext run, RegistryClearedChunk cleared, IReadOnlyList<PreparedRow> rows, bool followUp, bool reconciled, CancellationToken ct)
+    {
+        var chunk = cleared.Chunk;
+        if (run.FellBackToExecuteMultiple)
+        {
+            await SendCreatesRowByRowAsync(run, cleared, rows, followUp, reconciled, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var result = await SendWithThrottleAsync(
+            run,
+            token => _entities.CreateMultipleAsync(rows.Select(r => CreateTargetOf(run, r)).ToList(), token),
+            followUp,
+            ct).ConfigureAwait(false);
+
+        if (result.RequestFaultCode is null || result.RequestFaultCode == BulkFaultCodes.Throttled)
+        {
+            // Success, or still throttled after every retry (rows NotSent: nothing ran; the chunk stays unrecorded).
+            ApplyOutcomes(run, rows, result);
+            return;
+        }
+
+        if (result.RequestFaultCode == BulkFaultCodes.MessageNotSupported)
+        {
+            if (run.MarkFallBack())
+            {
+                _logger.LogWarning(
+                    "[BULK-WRITER] {Table} does not support {MessageName}; falling back to ExecuteMultiple (batch {BatchId}, correlation {CorrelationId})",
+                    run.Request.Table, result.MessageName, run.Request.BatchId, run.Request.CorrelationId);
+            }
+
+            await SendCreatesRowByRowAsync(run, cleared, rows, followUp: true, reconciled, ct).ConfigureAwait(false);
+            return;
+        }
+
+        run.Metrics.FailedRequest();
+        if (result.OutcomeUnknown)
+        {
+            var requestErrorCode = result.Rows.FirstOrDefault()?.ErrorCode;
+            var otherKeyTaken = reconciled && requestErrorCode is { } code && DataverseServiceClientImpl.DuplicateKeyErrorCodes.Contains(code);
+            _logger.LogWarning(
+                "[BULK-WRITER] Chunk {ChunkId} of {Table} batch {BatchId}: {MessageName} of {RowCount} rows has an unknown outcome " +
+                "(error code {ErrorCode}); {Action} (correlation {CorrelationId})",
+                chunk.Id, run.Request.Table, run.Request.BatchId, result.MessageName, rows.Count, requestErrorCode,
+                otherKeyTaken ? "sending row by row to name the row whose other key is taken"
+                    : reconciled ? "left unconfirmed for the next run" : "reading the rows by key",
+                run.Request.CorrelationId);
+
+            if (otherKeyTaken)
+            {
+                await SendCreatesRowByRowAsync(run, cleared, rows, followUp: true, reconciled: true, ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (reconciled)
+            {
+                ApplyOutcomes(run, rows, result);
+                return;
+            }
+
+            var absent = await ReconcileCreatesAsync(run, rows, ct).ConfigureAwait(false);
+            if (absent.Count > 0)
+            {
+                await SendCreatesAsync(run, cleared, absent, followUp: true, reconciled: true, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        // Rolled back: nothing of this request was applied. Split, ending in continue-on-error.
+        var split = rows.Count > run.Options.MinSplitSize;
+        _logger.LogWarning(
+            "[BULK-WRITER] Chunk {ChunkId} of {Table} batch {BatchId}: {MessageName} of {RowCount} rows failed ({Code}); {Action} " +
+            "(correlation {CorrelationId})",
+            chunk.Id, run.Request.Table, run.Request.BatchId, result.MessageName, rows.Count, result.RequestFaultCode,
+            split ? "splitting" : "sending row by row with ExecuteMultiple", run.Request.CorrelationId);
+
+        if (split)
+        {
+            var half = rows.Count / 2;
+            await SendCreatesAsync(run, cleared, rows.Take(half).ToList(), followUp: true, reconciled, ct).ConfigureAwait(false);
+            await SendCreatesAsync(run, cleared, rows.Skip(half).ToList(), followUp: true, reconciled, ct).ConfigureAwait(false);
+            return;
+        }
+
+        await SendCreatesRowByRowAsync(run, cleared, rows, followUp: true, reconciled, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends Create rows as one continue-on-error <c>ExecuteMultiple</c> of <c>CreateRequest</c>s, so each bad row is named. A
+    /// row whose outcome is unknown or that met a duplicate key is resolved by a keyed read (once).
+    /// </summary>
+    private async Task SendCreatesRowByRowAsync(
+        RunContext run, RegistryClearedChunk cleared, IReadOnlyList<PreparedRow> rows, bool followUp, bool reconciled, CancellationToken ct)
+    {
+        run.Metrics.ExecuteMultipleRequest();
+        var result = await SendWithThrottleAsync(
+            run,
+            token => _entities.ExecuteMultipleContinueOnErrorAsync(
+                rows.Select(r => (OrganizationRequest)new CreateRequest { Target = CreateTargetOf(run, r) }).ToList(),
+                token),
+            followUp,
+            ct).ConfigureAwait(false);
+        ApplyOutcomes(run, rows, result);
+
+        if (reconciled)
+        {
+            return;
+        }
+
+        var unknown = rows.Where(r => run.Outcomes[r.Index] is { Status: BulkWriteRowStatus.Failed } outcome
+                                      && (outcome.Code == BulkFaultCodes.OutcomeUnknown
+                                          || (outcome.ErrorCode is { } errorCode && DataverseServiceClientImpl.DuplicateKeyErrorCodes.Contains(errorCode))))
+            .ToList();
+        if (unknown.Count == 0)
+        {
+            return;
+        }
+
+        var absent = await ReconcileCreatesAsync(run, unknown, ct).ConfigureAwait(false);
+        if (absent.Count > 0)
+        {
+            await SendCreatesRowByRowAsync(run, cleared, absent, followUp: true, reconciled: true, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Resolves Create rows whose outcome is unknown by a keyed read (review F2): a stored row carrying THIS batch's
+    /// <c>sprk_importbatch</c> and the row's key is reported Created (an earlier attempt wrote it); another batch's (or none's) is
+    /// rejected <see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>; two stored rows leave the row undecided. Returns the rows no
+    /// stored row holds: those were not applied and may be created. A failed read leaves every row unconfirmed (Failed,
+    /// outcome unknown) for the next run.
+    /// </summary>
+    private async Task<List<PreparedRow>> ReconcileCreatesAsync(RunContext run, IReadOnlyList<PreparedRow> rows, CancellationToken ct)
+    {
+        var stored = await ReadStoredRowsAsync(run, rows, ct).ConfigureAwait(false);
+        var absent = new List<PreparedRow>();
+        foreach (var row in rows)
+        {
+            if (stored is null)
+            {
+                run.Outcomes[row.Index] = new BulkWriteRowResult(
+                    row.Index, row.SourceId, BulkWriteRowStatus.Failed, Code: BulkFaultCodes.OutcomeUnknown);
+                continue;
+            }
+
+            if (!stored.TryGetValue(row.SourceId, out var matches))
+            {
+                absent.Add(row);
+                continue;
+            }
+
+            run.Outcomes[row.Index] = matches.Count != 1
+                ? Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId)
+                : IsThisBatchRow(run, row, matches[0])
+                    ? new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: matches[0].Id)
+                    : Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch);
+        }
+
+        return absent;
+    }
+
+    /// <summary>
+    /// Sends Update rows as one continue-on-error <c>ExecuteMultiple</c> of <c>UpdateRequest</c>s, each with
+    /// <see cref="ConcurrencyBehavior.IfRowVersionMatches"/> on the keyed read's row version (contract §2.7). A version conflict
+    /// is rejected <see cref="BulkWriteCodes.ConcurrentEdit"/> and never retried here: Dataverse wrote nothing, and the next run
+    /// reads the row again.
+    /// </summary>
+    private async Task SendUpdatesAsync(
+        RunContext run, RegistryClearedChunk cleared, IReadOnlyList<PreparedRow> rows, bool followUp, CancellationToken ct)
+    {
+        run.Metrics.ExecuteMultipleRequest();
+        var result = await SendWithThrottleAsync(
+            run,
+            token => _entities.ExecuteMultipleContinueOnErrorAsync(
+                rows.Select(r => (OrganizationRequest)new UpdateRequest
+                {
+                    Target = BuildUpdateTarget(run, r),
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+                })
+                    .ToList(),
+                token),
+            followUp,
+            ct).ConfigureAwait(false);
+        ApplyOutcomes(run, rows, result);
+
+        var conflicts = 0;
+        foreach (var row in rows)
+        {
+            if (run.Outcomes[row.Index] is { Status: BulkWriteRowStatus.Failed, ErrorCode: ConcurrencyVersionMismatchErrorCode } outcome)
+            {
+                run.Outcomes[row.Index] = new BulkWriteRowResult(
+                    row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ConcurrentEdit,
+                    Column: LandingColumns.SourceId, ErrorCode: outcome.ErrorCode);
+                conflicts++;
+            }
+        }
+
+        if (conflicts > 0)
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Chunk {ChunkId} of {Table} batch {BatchId}: {ConflictCount} rows changed after the keyed read; rejected " +
+                "{Code}, not retried (correlation {CorrelationId})",
+                cleared.Chunk.Id, run.Request.Table, run.Request.BatchId, conflicts, BulkWriteCodes.ConcurrentEdit, run.Request.CorrelationId);
+        }
+    }
+
+    /// <summary>
+    /// Sends one request under the DOP cap: takes a slot, sends, reads the response's hint BEFORE freeing the slot (so a lowered
+    /// hint governs the next request), then frees it. A throttled request waits its <c>Retry-After</c> without holding a slot and
+    /// goes again ahead of new chunks.
+    /// </summary>
+    private async Task<BulkMessageResult> SendWithThrottleAsync(
+        RunContext run, Func<CancellationToken, Task<BulkMessageResult>> send, bool followUp, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            await run.Gate.WaitAsync(ahead: followUp || attempt > 0, ct).ConfigureAwait(false);
+            BulkMessageResult result;
+            try
+            {
+                result = await send(ct).ConfigureAwait(false);
+                run.Gate.Observe(result.RecommendedDegreesOfParallelism);
+            }
+            finally
+            {
+                run.Gate.Release();
+            }
+
+            run.Metrics.Request();
+            if (result.RequestFaultCode != BulkFaultCodes.Throttled)
+            {
+                return result;
+            }
+
+            run.Metrics.Throttled();
+            if (attempt >= run.Options.MaxThrottleRetries)
+            {
+                _logger.LogWarning(
+                    "[BULK-WRITER] {Table} batch {BatchId}: {MessageName} still throttled after {Attempts} attempts; rows left unconfirmed " +
+                    "(correlation {CorrelationId})",
+                    run.Request.Table, run.Request.BatchId, result.MessageName, attempt + 1, run.Request.CorrelationId);
+                return result;
+            }
+
+            var wait = result.RetryAfterTotal > TimeSpan.Zero ? result.RetryAfterTotal : FallbackRetryAfter;
+            run.Metrics.Waited(wait);
+            _logger.LogInformation(
+                "[BULK-WRITER] {Table} batch {BatchId}: {MessageName} throttled; waiting {RetryAfterMs} ms before resending " +
+                "(correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, result.MessageName, (long)wait.TotalMilliseconds, run.Request.CorrelationId);
+            await Task.Delay(wait, _time, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static void ApplyOutcomes(RunContext run, IReadOnlyList<PreparedRow> rows, BulkMessageResult result)
+    {
+        var matched = result.Rows.Count == rows.Count;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var outcome = matched ? result.Rows[i] : null;
+            run.Outcomes[row.Index] = outcome?.Kind switch
+            {
+                BulkRowOutcomeKind.Created => new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: outcome.Id),
+                BulkRowOutcomeKind.Updated => new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Updated, Id: outcome.Id),
+                _ => new BulkWriteRowResult(
+                    row.Index,
+                    row.SourceId,
+                    BulkWriteRowStatus.Failed,
+                    Code: outcome?.FaultCode ?? BulkFaultCodes.OutcomeUnknown,
+                    Reason: outcome?.Message,
+                    ErrorCode: outcome?.ErrorCode),
+            };
+        }
+    }
+
+    private static BulkWriteResult BuildResult(RunContext run, List<ChunkPlan> chunks, TimeSpan elapsed)
+    {
+        var rows = new BulkWriteRowResult[run.Outcomes.Length];
+        for (var i = 0; i < rows.Length; i++)
+        {
+            rows[i] = run.Outcomes[i] ?? throw new InvalidOperationException($"Row {i} has no outcome.");
+        }
+
+        return new BulkWriteResult
+        {
+            Rows = rows,
+            Metrics = run.Metrics.Snapshot(run, chunks, elapsed),
+        };
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Per-call state
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    internal sealed record PreparedRow(int Index, string SourceId, string Etag, Dictionary<string, object?> Attributes)
+    {
+        /// <summary>True when a column of the source names the owner, in any form, blank or not; none is in <see cref="Attributes"/>.</summary>
+        public bool SourceNamesOwner { get; init; }
+
+        /// <summary>The caller's <see cref="BulkWriteRow.MappedCreatorId"/>.</summary>
+        public Guid? MappedCreatorId { get; init; }
+
+        /// <summary>Set by the keyed read: the stored row this row updates; null for a Create.</summary>
+        public StoredRow? Stored { get; set; }
+
+        /// <summary>Set by the keyed read for a Create: the row's <see cref="BulkWriteRow.Owner"/> then, as a value (null: none given).</summary>
+        public CapturedOwner? Owner { get; set; }
+
+        /// <summary>Set by the registry's decision on an Update: the stricter Access Permission that replaces the stored one.</summary>
+        public RaisedAccessPermission? Raise { get; set; }
+    }
+
+    /// <summary>
+    /// A Create row's owner, captured at classification as an immutable (table, id) value (uac-r2 review round 1): the seam binds
+    /// a new <see cref="EntityReference"/> from it on every build, so no shared object can carry a different owner to the send.
+    /// </summary>
+    internal readonly record struct CapturedOwner(string Table, Guid Id)
+    {
+        /// <summary><paramref name="owner"/>, copied; null when there is none.</summary>
+        public static CapturedOwner? Of(EntityReference? owner) =>
+            owner is null ? null : new CapturedOwner(owner.LogicalName, owner.Id);
+    }
+
+    /// <summary>The stored row a row updates: its id, the row version the Update is checked against, and the row as read.</summary>
+    internal sealed record StoredRow(Guid Id, string RowVersion, Entity Row);
+
+    /// <summary>The records a call is still to write, once every pending chunk is classified: those its rows update, those the source gives
+    /// an id, and all by landing key. A row that is refused, or whose chunk the ledger holds complete, is not written.</summary>
+    private sealed record RowsOfThisCall(IReadOnlySet<Guid> Ids, IReadOnlySet<string> SourceIds)
+    {
+        public static RowsOfThisCall None { get; } = new(new HashSet<Guid>(), new HashSet<string>());
+
+        public static RowsOfThisCall Of(RunContext run, IEnumerable<ChunkPlan> pending)
+        {
+            var ids = new HashSet<Guid>();
+            var sourceIds = new HashSet<string>(SourceKey.Comparer);
+            foreach (var row in pending.SelectMany(chunk => chunk.Rows).Where(row => run.Outcomes[row.Index] is null))
+            {
+                sourceIds.Add(row.SourceId);
+                if (row.Stored is { } stored)
+                {
+                    ids.Add(stored.Id);
+                }
+                else if (RegardingPair.TryReadId(row.Attributes.GetValueOrDefault(run.Request.Table + "id"), out var given))
+                {
+                    ids.Add(given);
+                }
+            }
+
+            return new RowsOfThisCall(ids, sourceIds);
+        }
+
+        /// <summary>Whether <paramref name="reference"/>, to the call's table, names one of them, by id or by landing key.</summary>
+        public bool Holds(BulkWriteRequest request, EntityReference reference) =>
+            Ids.Contains(reference.Id)
+            || (reference.KeyAttributes.TryGetValue(LandingColumns.SourceId, out var sourceId)
+                && sourceId is string id
+                && SourceIds.Contains(id)
+                && reference.KeyAttributes.TryGetValue(LandingColumns.SourceSystem, out var system)
+                && string.Equals(system as string, request.SourceSystem, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class ChunkPlan(int index, string id, string hash, List<PreparedRow> rows)
+    {
+        public int Index { get; } = index;
+        public string Id { get; } = id;
+        public string Hash { get; } = hash;
+        public List<PreparedRow> Rows { get; } = rows;
+        public bool CompleteInLedger { get; set; }
+    }
+
+    /// <summary>
+    /// Proof that the invariant registry has run on a chunk, required by every method that sends (contract §2.8 send guard).
+    /// Enforced twice: by the COMPILER (the constructor is private, so only <see cref="AfterRegistryAsync"/>, which runs the
+    /// registry first, can make one; uac-r2 review round 1) and by <c>tests/Spaarke.ArchTests/BulkRecordWriterSendGuardTests.cs</c>.
+    /// </summary>
+    private sealed class RegistryClearedChunk
+    {
+        private RegistryClearedChunk(ChunkPlan chunk) => Chunk = chunk;
+
+        public ChunkPlan Chunk { get; }
+
+        /// <summary>
+        /// The only way to obtain a token: runs <paramref name="registry"/> over <paramref name="targets"/> (when there are any),
+        /// hands its decisions to <paramref name="apply"/>, then returns the chunk's token. A registry that answers a different
+        /// number of decisions fails the call with nothing sent.
+        /// </summary>
+        public static async Task<RegistryClearedChunk> AfterRegistryAsync(
+            IRecordInvariantRegistry registry,
+            string table,
+            ChunkPlan chunk,
+            IReadOnlyList<InvariantRow> targets,
+            InvariantWriteContext context,
+            Action<IReadOnlyList<InvariantRowDecision>> apply,
+            CancellationToken ct)
+        {
+            if (targets.Count > 0)
+            {
+                var decisions = await registry.EvaluateAsync(table, targets, context, ct).ConfigureAwait(false);
+                if (decisions is null || decisions.Count != targets.Count)
+                {
+                    throw new InvalidOperationException(
+                        $"The invariant registry returned {decisions?.Count ?? 0} decisions for {targets.Count} rows of chunk " +
+                        $"{chunk.Id}; nothing was sent.");
+                }
+
+                apply(decisions);
+            }
+
+            return new RegistryClearedChunk(chunk);
+        }
+    }
+
+    private sealed class RunContext(BulkWriteRequest request, BulkWriterOptions options, DegreeOfParallelismGate gate)
+    {
+        private int _fellBack;
+
+        public BulkWriteRequest Request { get; } = request;
+        public BulkWriterOptions Options { get; } = options;
+        public DegreeOfParallelismGate Gate { get; } = gate;
+        public BulkWriteRowResult?[] Outcomes { get; } = new BulkWriteRowResult?[request.Rows.Count];
+        public MetricsAccumulator Metrics { get; } = new();
+        private ExceptionDispatchInfo? _firstFailure;
+
+        public bool Resumed { get; set; }
+        public bool LedgerHadEntries { get; set; }
+        public ExceptionDispatchInfo? FirstFailure => Volatile.Read(ref _firstFailure);
+
+        /// <summary>Keeps the first real failure of the run (a sibling's cancellation is not one).</summary>
+        public void RecordFailure(Exception ex) =>
+            Interlocked.CompareExchange(ref _firstFailure, ExceptionDispatchInfo.Capture(ex), null);
+        public bool StampSource { get; set; }
+
+        /// <summary>What the keyed read really reads (<see cref="ReadableColumnsAsync"/>); nothing until it is established.</summary>
+        public StoredColumns Read { get; set; } = StoredColumns.Of();
+
+        /// <summary>False once this call read the batch's status as Loading; null until then.</summary>
+        public bool? BatchReleased { get; set; }
+
+        /// <summary>The records this call is still to write; none until every pending chunk is classified.</summary>
+        public RowsOfThisCall Writes { get; set; } = RowsOfThisCall.None;
+        public bool FellBackToExecuteMultiple => Volatile.Read(ref _fellBack) == 1;
+
+        /// <summary>True for the first caller only (one log line per call).</summary>
+        public bool MarkFallBack() => Interlocked.Exchange(ref _fellBack, 1) == 0;
+    }
+
+    private sealed class MetricsAccumulator
+    {
+        private readonly object _sync = new();
+        private int _requests;
+        private int _failedRequests;
+        private int _executeMultiple;
+        private int _throttles;
+        private int _keyedReads;
+        private TimeSpan _waited;
+        private int _recorded;
+        private int _incomplete;
+
+        public void Request() => Interlocked.Increment(ref _requests);
+        public void FailedRequest() => Interlocked.Increment(ref _failedRequests);
+        public void ExecuteMultipleRequest() => Interlocked.Increment(ref _executeMultiple);
+        public void Throttled() => Interlocked.Increment(ref _throttles);
+        public void KeyedRead() => Interlocked.Increment(ref _keyedReads);
+        public void ChunkRecorded() => Interlocked.Increment(ref _recorded);
+        public void ChunkIncomplete() => Interlocked.Increment(ref _incomplete);
+
+        public void Waited(TimeSpan wait)
+        {
+            lock (_sync)
+            {
+                _waited += wait;
+            }
+        }
+
+        public BulkWriteMetrics Snapshot(RunContext run, List<ChunkPlan> chunks, TimeSpan elapsed)
+        {
+            lock (_sync)
+            {
+                return new BulkWriteMetrics
+                {
+                    ChunkCount = chunks.Count,
+                    ChunksSkippedFromLedger = chunks.Count(c => c.CompleteInLedger),
+                    ChunksRecorded = _recorded,
+                    ChunksIncomplete = _incomplete,
+                    Requests = _requests,
+                    FailedRequests = _failedRequests,
+                    ExecuteMultipleRequests = _executeMultiple,
+                    FellBackToExecuteMultiple = run.FellBackToExecuteMultiple,
+                    ThrottleCount = _throttles,
+                    KeyedReads = _keyedReads,
+                    RetryAfterTotal = _waited,
+                    InitialDopHint = run.Gate.InitialHint,
+                    FinalDopCap = run.Gate.Cap,
+                    Elapsed = elapsed,
+                };
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Bounds how many requests the writer has in flight: never more than the server's DOP hint (lowered, never raised, by
+/// <see cref="BulkWriterOptions.MaxDegreeOfParallelism"/>). Until the first hint arrives the cap is 1; the first hint is adopted
+/// at once, and later hints only when <see cref="BulkWriterOptions.DopRefreshInterval"/> has passed since the last adoption.
+/// A lowered cap holds back new requests until the in-flight count is under it; it never cancels one already running.
+/// Waiters are served first come, first served, except that a chunk's follow-up requests (splits, ExecuteMultiple, throttle
+/// retries) go ahead of new chunks, so a started chunk finishes before the next one begins.
+/// </summary>
+internal sealed class DegreeOfParallelismGate
+{
+    private readonly object _sync = new();
+    private readonly Queue<TaskCompletionSource> _ahead = new();
+    private readonly Queue<TaskCompletionSource> _waiters = new();
+    private readonly int _optionsCap;
+    private readonly TimeSpan _refreshInterval;
+    private readonly TimeProvider _time;
+    private int _cap = 1;
+    private int _inFlight;
+    private int? _latestHint;
+    private DateTimeOffset? _lastAdopted;
+
+    public DegreeOfParallelismGate(int? maxDegreeOfParallelism, TimeSpan refreshInterval, TimeProvider time)
+    {
+        _optionsCap = maxDegreeOfParallelism ?? int.MaxValue;
+        _refreshInterval = refreshInterval;
+        _time = time;
+    }
+
+    /// <summary>The first hint adopted; null until one arrives.</summary>
+    public int? InitialHint { get; private set; }
+
+    /// <summary>The cap in force now.</summary>
+    public int Cap
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _cap;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Completes when a slot is free under the current cap. <paramref name="ahead"/> queues the waiter before every new-chunk
+    /// waiter (still first come, first served among themselves).
+    /// </summary>
+    public Task WaitAsync(bool ahead, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_sync)
+        {
+            RefreshIfDue();
+            if (_ahead.Count == 0 && (ahead || _waiters.Count == 0) && _inFlight < _cap)
+            {
+                _inFlight++;
+                return Task.CompletedTask;
+            }
+
+            var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            (ahead ? _ahead : _waiters).Enqueue(waiter);
+            if (ct.CanBeCanceled)
+            {
+                var registration = ct.Register(() => waiter.TrySetCanceled(ct));
+                waiter.Task.ContinueWith(_ => registration.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+
+            return waiter.Task;
+        }
+    }
+
+    /// <summary>Frees a slot taken by <see cref="WaitAsync"/>.</summary>
+    public void Release()
+    {
+        lock (_sync)
+        {
+            _inFlight--;
+            RefreshIfDue();
+            Pump();
+        }
+    }
+
+    /// <summary>Records the hint a response carried (null or non-positive: ignored).</summary>
+    public void Observe(int? hint)
+    {
+        if (hint is not > 0)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            _latestHint = hint;
+            if (_lastAdopted is null)
+            {
+                InitialHint = hint;
+                Adopt(hint.Value);
+            }
+            else
+            {
+                RefreshIfDue();
+            }
+
+            Pump();
+        }
+    }
+
+    private void RefreshIfDue()
+    {
+        if (_lastAdopted is { } last && _latestHint is { } hint && _time.GetUtcNow() - last >= _refreshInterval)
+        {
+            Adopt(hint);
+        }
+    }
+
+    private void Adopt(int hint)
+    {
+        _cap = Math.Max(1, Math.Min(hint, _optionsCap));
+        _lastAdopted = _time.GetUtcNow();
+    }
+
+    private void Pump()
+    {
+        while (_inFlight < _cap && (_ahead.Count > 0 || _waiters.Count > 0))
+        {
+            var waiter = _ahead.Count > 0 ? _ahead.Dequeue() : _waiters.Dequeue();
+            if (waiter.TrySetResult())
+            {
+                _inFlight++;
+            }
+        }
+    }
+}

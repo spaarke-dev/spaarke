@@ -802,20 +802,22 @@ or rollback setting. Never use them for a new environment.
 
 #### Azure resources that are not included
 
-The template can also deploy two background jobs, but both switches are off by default and provisioning never turns them on:
-the intake engine (`deployIntakeEngine`) and the rules engine job (`deployRulesJob`). These resource types would come with them:
+The template can also deploy three background jobs, but their switches are off by default and provisioning never turns them on:
+the intake engine (`deployIntakeEngine`), the rules engine job (`deployRulesJob`) and the data onboarding job
+(`deployOnboardingJob`). These resource types would come with them:
 
 <!-- contents:azure-not-included -->
 
 | Type | What it is |
 |---|---|
 | `Microsoft.App/managedEnvironments` | the environment a job runs in, one per job |
-| `Microsoft.App/jobs` | the intake engine job, the rules engine job |
+| `Microsoft.App/jobs` | the intake engine job, the rules engine job, the data onboarding job |
 
 <!-- /contents:azure-not-included -->
 
 Each job would also add its own managed identity and its own Service Bus queues, and the rules engine job its own storage account.
-By default only the job and the BFF get data access to that account; give it to nobody else.
+By default only the job and the BFF get data access to that account; give it to nobody else. The data onboarding job adds a
+private `onboarding-staging` container to the environment's storage account: only the job writes to it, and the BFF can read it.
 
 Also not included: a virtual network, a Power BI workspace or capacity, and a separate development or staging environment for
 the customer (the BFF has a `staging` slot, nothing more).
@@ -2032,6 +2034,75 @@ stamps that have no marker, and H9 deploys that BFF onto them: external callers 
 and the marker write fails CRITICAL (§7.4). Until steps 1 and 2 are done, publish only with `sha` set to a master commit that
 does not contain task 154. The same rule is at the top of `.github/workflows/publish-bff-artifact.yml`, and §7.11 states it
 for the Worker.
+
+**Release order and settings for a BFF that contains spaarke-data-onboarding-r1 task 036c (import batch approval).**
+`POST /api/admin/onboarding/batches/{batchId}/approve` reads and writes import batch columns on every call, so:
+
+1. **Schema first, before anyone uses onboarding there.** The target environment must already hold task 011's batch schema, including the D-ON-23 columns
+   (`sprk_triggerpolicy`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`, `sprk_baselinepasscompletedon`,
+   `sprk_baselinedcount`, `sprk_willraisecount`, `sprk_stagedby`, and `sprk_createdbyperson` on `sprk_processingjob`)
+   and the Decision Record lookup `sprk_regardingimportbatch`. Without them the onboarding routes fail; ordinary record, stored
+   file and background reads leave the missing columns out and keep working.
+2. **Then the BFF.** The module registers unconditionally. An unconfigured environment refuses every approval: an unset
+   approver team gives 403 `ONBOARDING_CAPABILITY_REQUIRED`, and an unset staging endpoint gives 503
+   `ONBOARDING_APPROVAL_UNAVAILABLE`. A malformed value stops the BFF at start.
+
+Settings (App Service, section `OnboardingAdmin`; no stamp channel writes them yet, so set them per environment):
+
+| Setting | Meaning |
+|---|---|
+| `OnboardingAdmin__BatchApproverTeamId` | **Required** to configure approval: the batch approver team's id (an Owner team in the customer's business-unit subtree). `OnboardingAdmin__BatchApproverTeamName` and `OnboardingAdmin__BatchApproverBusinessUnitId` may be set beside it (they then narrow the id) but never instead of it: a name and business unit without the id stop the BFF at start (uac-r2 gate K-a, 2026-12-09), because a renamed team, and another team given its name, would change who may approve. It is the same team that owns the approval record, the report file and the stage runs (task 036a). |
+| `OnboardingAdmin__StagingBlobEndpoint` | The onboarding staging account's blob endpoint (`https://{account}.blob.core.windows.net`, managed identity only, never a key or SAS). The BFF identity needs Storage Blob Data Reader on the staging container. The BFF reads exactly one blob per batch, `{batchId}/reports/validation.json`, and never the staged rows. |
+| `OnboardingAdmin__StagingContainer` | Default `onboarding-staging`. |
+| `OnboardingAdmin__MaxReportBytes` | The largest validation report read, checked before the read. Default 4 MiB; at most 32 MiB. |
+| `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run) cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
+
+The approved report is copied into the stored-file store (`Finance__FileStore__BlobEndpoint` and `Finance__FileStore__TenantId`,
+container `onboarding-reports`, purpose Import report, parent the batch). Without that store every approval answers 503 and
+nothing is written.
+
+Whoever can change the approver team's membership holds the approval privilege; restrict team administration accordingly.
+
+**Approver-role prerequisites.** Team membership alone does not let a member approve: the BFF asks each approver's OWN rights
+with their token, and reads the rest app-only. The security role that approvers hold (directly or through the approver team)
+must grant:
+
+| Table | Privilege | Why |
+|---|---|---|
+| `sprk_importbatch` | **Read**, at a depth that reaches the batches they approve (User/Business Unit if the approver team owns the batch rows, deeper otherwise; the batch row's owner is open item (f), task 048) | The approval asks the caller's own Read on the batch first. Without it every approval answers **404 `ONBOARDING_BATCH_NOT_FOUND`**, the same answer as a missing batch, and writes nothing. The BFF log then says the 404 came from the caller's Read probe (ids only). |
+| `sprk_storedfile` | **Read** at User (Basic) depth: the approver team owns the report file, and User depth reads rows an owner team the user belongs to owns. **Not** Business Unit (Local): that reads every stored file anyone in the unit owns, including other features' files (uac-r2 agreed Basic and refused Local, 2026-12-09) | To open the approved validation report through Dataverse. |
+| `sprk_processingjob` | **Read**, at the depth needed to see the batch's stage runs | To see the stage runs filed under the batch. |
+| `sprk_processingjob` | **No** Create, Write, Delete or Assign | Stage runs are written by the BFF only; an approver who could write a run could alter the four-eyes evidence. `Spaarke Office Add In User` grants Create/Write on this table and must not be the approver role. |
+| `sprk_importbatch` | **No** Write | The batch's status and approval columns are written by the BFF only (one conditional update per move). An approver who could write the row could link an approval, or set the approved values, without the BFF's checks. |
+| `sprk_decisionrecord` | **No** Create | Approval records are written by the BFF only. The approval accepts only a record that regards the batch, is an Authorized `onboarding.batch.approve` and states the approved report hash, mapping version, policy hash and validation cycle (uac-r2 gate K-b); a person who could create records could still author one. |
+
+The SpaarkeMaster role **Spaarke Onboarding Approver** (id `49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa`, owner OK 2026-12-09) grants exactly
+the three Read rows above at **User (Basic)** depth and nothing else; it ships with the solution and is an add-on to the holder's normal
+Spaarke user role. Assign it to the approver team configured as `BatchApproverTeamId`. Basic is enough because the approver team owns
+the batches and their stage runs (D-ON-24) and the report file: User depth reads rows the user, or an owner team the user belongs to,
+owns. Business Unit (Local) is deliberately not used: on `sprk_storedfile` it would expose other features' stored-file metadata in the
+unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`ProcedureRolePrivilegeGuardTests`) allows exactly that
+role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
+
+**Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
+`POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers
+nothing until both of these exist, so the BFF may be deployed before them:
+
+1. **Schema first.** `sprk_importbatch` holds the lookup `sprk_loadedby` to `systemuser` (task 049): the identity that claimed the batch.
+   Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one. The column is
+   field-secured, so the BFF's application user needs **Read** on `sprk_importbatch.sprk_loadedby`: through a field security profile it
+   holds, directly or through a team, or through the System Administrator role. Without a proven Read, a Staged or Loading batch whose
+   column comes back empty answers the same 503, and the BFF log says `[FLS-READ]` with the column.
+2. **Then the app role.** Define the application role `Onboarding.OwnerAnswers` (allowed member types: Applications) on the BFF's app
+   registration and assign it to the migration identity **only**. The role opens no other route, but its token still authenticates on
+   routes that ask only for a signed-in caller. This route accepts no person's token.
+   The migration identity must also be exactly one enabled application user in the environment. Until then every call answers 403.
+
+No new setting. The rows' mapped creators are accepted only when they are enabled people whose business unit has the same top business
+unit (the unit directly below the root) as the one set in `ExternalAccess__CustomerBusinessUnitId`. When that setting is empty or no
+GUID, or names the root, a missing unit or one the BFF cannot read, every row such a creator would decide is undecided
+(`onboarding.owner_answers.unavailable`), and the BFF logs one error per call naming the setting and why; correct it and ask again. A
+creator who is refused, or cannot be judged, holds back only a row whose owner he would decide.
 
 **Release order for the control plane's own API and Worker.** The new API is in production before, or together with, the new
 Worker, and no run is in flight: both write the same run documents, and an API from before this rule drops the fields a newer
@@ -3794,6 +3865,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-23 | §7.2 H2a, §7.7 H7b S24: a third ontology-writer profile, `Spaarke Ontology Writer IP Right Writers` (H7b procedure version 19), and the order: publish the SpaarkeMaster release that ships it, then deploy the control plane. | spaarke-ip-module-r1 DEF-40 |
 | 2026-12-23 | §6.0 (new): the one list of what a new environment contains and does not contain, secrets first, held equal to the code by `NewEnvironmentContentsTests`. PRQ-E-09 no longer requires the two retired client secrets. §3.2 no longer lists a Power BI workspace, which provisioning never created. | owner directive 2026-12-23 |
 | 2026-12-23 | §6.0: the rules engine job (`deployRulesJob`) is listed as not included, next to the intake engine. | `spaarke-rules-engine-r1` task 414b |
+| 2026-12-25 | §6.0: the data onboarding job (`deployOnboardingJob`) is listed as not included, next to the other two jobs. | `spaarke-data-onboarding-r1` task 047 |
 | 2026-12-24 | §6.0, §7.4 and §7.11: the Direct message setup (unit, owner team, two settings) is required on every environment and is still done after the run; §7.4 gives its order and commands. | `unified-access-control-r2` |
 | 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
 | 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |

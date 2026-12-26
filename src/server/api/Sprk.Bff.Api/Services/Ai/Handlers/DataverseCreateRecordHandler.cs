@@ -165,6 +165,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// <summary>ebilling-r1 DEF-061 fix round 1: the Procedure Version, created and published only by <c>ProcedureService</c> (its own refusal words).</summary>
     internal const string ProcedureVersionTable = "sprk_procedureversion";
 
+    /// <summary>spaarke-data-onboarding-r1 task 036b: the onboarding import batch, created and moved only by its writers (its own refusal words).</summary>
+    internal const string ImportBatchTable = "sprk_importbatch";
+
     /// <summary>spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): the playbook run row, written only by <c>PlaybookRunRecordStore</c> (its own refusal words).</summary>
     internal const string PlaybookRunTable = "sprk_playbookrun";
 
@@ -204,6 +207,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
               "versions are created and published only from the Procedure's versions page. " +
               $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
               "valid; create the version from the Procedure's versions page instead."
+            : string.Equals(tablename, ImportBatchTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Import " +
+              "batches are created and moved through their steps only by Spaarke's data onboarding. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; start or continue the import from data onboarding instead."
             : string.Equals(tablename, PlaybookRunTable, StringComparison.Ordinal)
             ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Playbook " +
               "run records are written only by Spaarke itself, when a playbook runs. " +
@@ -1051,7 +1059,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
 
         var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(
             _dataverse, me.SystemUserId,
-            item.Lookups.Where(l => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)),
+            // The lookups that file the row (a citation, judged with its target, files nothing: a landed row's batch stamp, 036a).
+            item.Lookups.Where(l => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)
+                                    && !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation(tablename, l.Column, l.RelatedTable)),
             ct).ConfigureAwait(false);
         if (appendTo.Denied is { } denied)
             return Error(tool, denied, DataverseUserClientErrorCodes.AccessDenied, startedAt);

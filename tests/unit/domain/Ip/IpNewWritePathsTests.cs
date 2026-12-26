@@ -40,7 +40,12 @@ public class IpNewWritePathsTests
 
         IpTables.Should().Contain(["sprk_ipright", "sprk_ipfamily", "sprk_iprenewal"]);
         foreach (var table in IpTables)
-            registry.GetTableAdmission(table).Should().Be(RecordTableAdmission.Unregistered, table);
+        {
+            // Closed by name when it is a landing table or has a rule (RecordInvariantRegistryTests pins that set). The others, the seeded
+            // reference tables and the wizard's own run row, are refused as every table a load does not know.
+            var expected = RecordInvariants.IpTablesClosedToLoads.Contains(table) ? RecordTableAdmission.RulesIncomplete : RecordTableAdmission.Unregistered;
+            registry.GetTableAdmission(table).Should().Be(expected, table);
+        }
     }
 
     public static TheoryData<string, string> ColumnsOfTheirOwnRoutes() => new()

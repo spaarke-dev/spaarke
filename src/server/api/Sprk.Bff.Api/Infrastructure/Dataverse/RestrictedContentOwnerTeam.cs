@@ -88,6 +88,15 @@ public static class RestrictedContentOwnerTeam
     }
 
     /// <summary>
+    /// True when the customer top business unit <paramref name="topBusinessUnitId"/> is the Secure Record unit
+    /// (<paramref name="secureBusinessUnitId"/>, from <see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>): never a
+    /// customer unit (<see cref="RestrictedContentOwnerTeamStatus.CustomerBusinessUnitIsSecureRecord"/>). The one copy of the check;
+    /// <c>ConfiguredOwnerTeam.ResolveInCustomerUnitAsync</c> reuses it.
+    /// </summary>
+    internal static bool IsSecureRecordUnit(Guid topBusinessUnitId, Guid? secureBusinessUnitId) =>
+        secureBusinessUnitId is { } secure && secure == topBusinessUnitId;
+
+    /// <summary>
     /// WHICH team owns the ordinary hard-deny rows of the customer top business unit <paramref name="topBusinessUnitId"/>, and
     /// whether it may: not the Secure Record unit, the named non-default Owner team (exactly one) in it, with no member. Never
     /// throws for an answer; a Dataverse fault propagates.
@@ -112,7 +121,7 @@ public static class RestrictedContentOwnerTeam
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentException.ThrowIfNullOrWhiteSpace(teamName);
         var topBusinessUnitId = businessUnitId;
-        if (secureBusinessUnitId is { } secure && secure == topBusinessUnitId)
+        if (IsSecureRecordUnit(topBusinessUnitId, secureBusinessUnitId))
             return new(RestrictedContentOwnerTeamStatus.CustomerBusinessUnitIsSecureRecord, null, topBusinessUnitId, 0);
 
         var teamQuery = new QueryExpression(SecureRecordOwnerTeam.TeamEntity)

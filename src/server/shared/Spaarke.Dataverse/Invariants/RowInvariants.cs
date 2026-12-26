@@ -12,6 +12,11 @@ namespace Spaarke.Dataverse.Invariants;
 /// <see cref="IReferenceSnapshot"/>, which the host loads for the whole chunk BEFORE any invariant runs.</para>
 /// <para><b>Fail closed.</b> A fact the snapshot did not load (<see cref="FactState.NotLoaded"/>) means the invariant cannot
 /// decide, and it rejects the row with an <c>…undecided</c> code. It never accepts.</para>
+/// <para><b>Lasting or not.</b> A rejection says whether it is lasting (<see cref="CheckResult.IsLasting"/>). It is only when the source
+/// row alone causes it: its columns and their values, as handed in. It is not when a fact, the stored row, a parent, the write context
+/// or a catalog has a part in it, because the same row can pass once that is put right. The bulk writer records a chunk as complete
+/// only with lasting rejections, so the default is "not lasting": a rejection that does not say costs a reread, never a row that stays
+/// refused.</para>
 /// </remarks>
 public interface IRowInvariant
 {
@@ -140,12 +145,14 @@ public sealed record InvariantEntry
 /// <summary>A check's result (contract §2.2): <c>Accept | Reject(code, column, reason)</c>.</summary>
 public sealed record CheckResult
 {
-    private CheckResult(bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, string>? details = null)
+    private CheckResult(
+        bool accepted, string? code, string? column, string? reason, bool isLasting = false, IReadOnlyDictionary<string, string>? details = null)
     {
         IsAccepted = accepted;
         Code = code;
-        Column = column;
-        Reason = reason;
+        Column = ShownColumnName.Of(column);
+        Reason = ShownColumnName.In(reason, column);
+        IsLasting = isLasting;
         Details = details;
     }
 
@@ -158,11 +165,15 @@ public sealed record CheckResult
     /// <summary>For a rejection, the stable code (for example <c>invariant.&lt;I-n&gt;.&lt;reason&gt;</c>); null when accepted.</summary>
     public string? Code { get; }
 
-    /// <summary>For a rejection, the column at fault, when there is one.</summary>
+    /// <summary>For a rejection, the column at fault as it is shown (<see cref="ShownColumnName"/>), when there is one.</summary>
     public string? Column { get; }
 
     /// <summary>For a rejection, the explanation. It may quote row values, so callers return it and never log it (NFR-07).</summary>
     public string? Reason { get; }
+
+    /// <summary>For a rejection, whether it is lasting: the source row alone causes it, so the same row is refused again whatever else
+    /// changes. False unless the rejection says so.</summary>
+    public bool IsLasting { get; }
 
     /// <summary>
     /// For a rejection, machine-readable facts the check names about the refusal (ids and codes only, never a value of the row), keyed by a
@@ -171,18 +182,23 @@ public sealed record CheckResult
     /// </summary>
     public IReadOnlyDictionary<string, string>? Details { get; }
 
-    /// <summary>The row fails this check. A check that cannot decide uses a code ending <c>.undecided</c>.</summary>
-    public static CheckResult Reject(string code, string? column, string reason) => Reject(code, column, reason, details: null);
-
-    /// <summary>
-    /// The row fails this check, and the check names <paramref name="details"/> (copied: a later change to the caller's dictionary changes
-    /// nothing). Ids and codes only.
-    /// </summary>
-    public static CheckResult Reject(string code, string? column, string reason, IReadOnlyDictionary<string, string>? details)
+    /// <summary>The row fails this check. A check that cannot decide uses a code ending <c>.undecided</c>, and is never lasting.</summary>
+    /// <param name="code">The stable code.</param>
+    /// <param name="column">The column at fault, when there is one.</param>
+    /// <param name="reason">The explanation.</param>
+    /// <param name="isLasting">True only when the source row alone causes the rejection (<see cref="IsLasting"/>).</param>
+    /// <param name="details">Ids and codes only, or null (copied: a later change to the caller's dictionary changes nothing).</param>
+    public static CheckResult Reject(
+        string code, string? column, string reason, bool isLasting = false, IReadOnlyDictionary<string, string>? details = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new(false, code, column, reason, details is null ? null : new Dictionary<string, string>(details, StringComparer.Ordinal).ToFrozenDictionary(StringComparer.Ordinal));
+        return new(false, code, column, reason, isLasting,
+            details is null ? null : new Dictionary<string, string>(details, StringComparer.Ordinal).ToFrozenDictionary(StringComparer.Ordinal));
     }
+
+    /// <summary>The row fails this check, and the check names <paramref name="details"/> (ids and codes only). Not lasting.</summary>
+    public static CheckResult Reject(string code, string? column, string reason, IReadOnlyDictionary<string, string>? details) =>
+        Reject(code, column, reason, isLasting: false, details);
 }
 
 /// <summary>A derivation's result (contract §2.3): <c>Proposed(column → value)[] | Reject(code, column, reason)</c>.</summary>
@@ -191,13 +207,14 @@ public sealed record DerivationResult
     private static readonly IReadOnlyDictionary<string, object?> NoValues = new Dictionary<string, object?>(StringComparer.Ordinal);
 
     private DerivationResult(
-        bool rejected, IReadOnlyDictionary<string, object?> proposed, string? code, string? column, string? reason)
+        bool rejected, IReadOnlyDictionary<string, object?> proposed, string? code, string? column, string? reason, bool isLasting = false)
     {
         IsRejected = rejected;
         Proposed = proposed;
         Code = code;
-        Column = column;
-        Reason = reason;
+        Column = ShownColumnName.Of(column);
+        Reason = ShownColumnName.In(reason, column);
+        IsLasting = isLasting;
     }
 
     /// <summary>The derivation has nothing to fill for this row.</summary>
@@ -212,11 +229,15 @@ public sealed record DerivationResult
     /// <summary>For a rejection, the stable code; null otherwise.</summary>
     public string? Code { get; }
 
-    /// <summary>For a rejection, the column at fault, when there is one.</summary>
+    /// <summary>For a rejection, the column at fault as it is shown (<see cref="ShownColumnName"/>), when there is one.</summary>
     public string? Column { get; }
 
     /// <summary>For a rejection, the explanation. It may quote row values, so callers return it and never log it (NFR-07).</summary>
     public string? Reason { get; }
+
+    /// <summary>For a rejection, whether it is lasting: the source row alone causes it, so the same row is refused again whatever else
+    /// changes. False unless the rejection says so.</summary>
+    public bool IsLasting { get; }
 
     /// <summary>
     /// Proposes <paramref name="values"/>. They are copied, so a later change to the caller's dictionary changes nothing. Each
@@ -241,9 +262,13 @@ public sealed record DerivationResult
     }
 
     /// <summary>The derivation rejects the row (for example, it cannot derive a required value from the snapshot).</summary>
-    public static DerivationResult Reject(string code, string? column, string reason)
+    /// <param name="code">The stable code.</param>
+    /// <param name="column">The column at fault, when there is one.</param>
+    /// <param name="reason">The explanation.</param>
+    /// <param name="isLasting">True only when the source row alone causes the rejection (<see cref="IsLasting"/>).</param>
+    public static DerivationResult Reject(string code, string? column, string reason, bool isLasting = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new(true, NoValues, code, column, reason);
+        return new(true, NoValues, code, column, reason, isLasting);
     }
 }
