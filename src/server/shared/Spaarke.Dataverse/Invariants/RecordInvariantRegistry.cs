@@ -16,7 +16,7 @@ namespace Spaarke.Dataverse.Invariants;
 /// <see cref="RecordTableAdmission.GenericCreateRefused"/>) are the BFF registry's answers for its single path, and this
 /// registry never registers such a table.</para>
 /// <para><b>Closed until the rules are complete.</b> Having an entry is not proof that every §4 row a table needs is registered,
-/// so a table in <see cref="RecordInvariants.ClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
+/// so a table in <see cref="RecordInvariants.ClosedToLoads"/> or <see cref="RecordInvariants.IpTablesClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
 /// entries this registry was built from. A table leaves that set in the change that registers its last required row,
 /// and none before slice 4d-4; a test names the rows each still needs.</para>
 /// <para><b>Order.</b> Derivations run first, by <see cref="InvariantEntry.Order"/>; then checks, by order (contract §2.3:
@@ -152,7 +152,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
             return RecordTableAdmission.Unregistered;
         }
 
-        return RecordInvariants.ClosedToLoads.Contains(tableLogicalName)
+        return RecordInvariants.ClosedToLoads.Contains(tableLogicalName) || RecordInvariants.IpTablesClosedToLoads.Contains(tableLogicalName)
             ? RecordTableAdmission.RulesIncomplete
             : RecordTableAdmission.Admitted;
     }

@@ -42,6 +42,21 @@ public class MappingFactLoaderTests
         (await world.Plan()).Rules.Should().HaveCount(2);
     }
 
+    /// <summary>A load names no purpose, so a profile for one neither fills its rows nor makes the general profile one of several.</summary>
+    [Fact]
+    public async Task AProfileForAPurpose_BesideTheGeneralOne_IsNotRead()
+    {
+        var world = new MappingWorld();
+        var before = await world.Plan();
+        world = new MappingWorld();
+        world.Rows[MappingWorld.Profiles].Insert(0, MappingWorld.Profile(Guid.NewGuid(), purpose: "divisional"));
+
+        var plan = await world.Plan();
+
+        (plan.State, plan.Rules.Length).Should().Be((MappingPlanState.Found, before.Rules.Length));
+        (await world.Facts.Decide(NewUnderTheMatter(Event))).DerivedValues[ClientName].Should().Be("Acme");
+    }
+
     public static TheoryData<string, Action<MappingWorld>, MappingPlanState> Plans()
     {
         var data = new TheoryData<string, Action<MappingWorld>, MappingPlanState>();
@@ -49,6 +64,7 @@ public class MappingFactLoaderTests
 
         Case("no profile", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Profiles].Clear());
         Case("an inactive profile only", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Profiles] = [MappingWorld.Profile(MappingWorld.ProfileId, 1)]);
+        Case("a profile for a purpose only", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Profiles] = [MappingWorld.Profile(MappingWorld.ProfileId, purpose: "pct-national-entry")]);
         Case("a source's table without a record type", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Types].RemoveAt(0));
         Case("no record type for the table that is loaded", MappingPlanState.Undetermined, w => w.Rows[MappingWorld.Types].RemoveAt(2));
         Case("no record type for either table", MappingPlanState.Undetermined, w => w.Rows[MappingWorld.Types].RemoveAll(t => t.Id != InvoiceType));

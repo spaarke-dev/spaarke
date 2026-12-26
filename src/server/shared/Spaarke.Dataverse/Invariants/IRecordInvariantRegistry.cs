@@ -24,7 +24,7 @@ public interface IRecordInvariantRegistry
     /// registry (task 015: <c>RecordInvariantRegistry</c>, here in <c>Spaarke.Dataverse</c>) knows the tables it has invariants
     /// registered for (<c>RecordInvariants.Entries</c>, one per table in <c>RecordColumnSets.R1TableColumnPolicies</c>) and
     /// answers <see cref="RecordTableAdmission.Unregistered"/> for every other. A table it knows whose rules are not complete
-    /// (<see cref="RecordInvariants.ClosedToLoads"/>) is answered <see cref="RecordTableAdmission.RulesIncomplete"/>; only the
+    /// (<see cref="RecordInvariants.ClosedToLoads"/>, <see cref="RecordInvariants.IpTablesClosedToLoads"/>) is answered <see cref="RecordTableAdmission.RulesIncomplete"/>; only the
     /// rest are admitted. It does not read the BFF's
     /// <c>RecordTableRules.All</c>, which this library cannot reach; a BFF test pins each registered table's policy equal to its
     /// <c>RecordTableRule</c>. The writer refuses every answer but <see cref="RecordTableAdmission.Admitted"/> before any I/O: a

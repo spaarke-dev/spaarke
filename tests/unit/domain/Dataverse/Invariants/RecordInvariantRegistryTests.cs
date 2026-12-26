@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
@@ -43,6 +45,23 @@ public class RecordInvariantRegistryTests
         var registry = Registry([new InvariantEntry(table, 1, new RejectWhen("c", _ => false))]);
 
         registry.GetTableAdmission(table).Should().Be(RecordTableAdmission.RulesIncomplete);
+    }
+
+    /// <summary>uac-r2, 2026-12-25: a load writes no IP table until slice 4f, also when a host adds the IP module's entries to its registry.</summary>
+    [Fact]
+    public void GetTableAdmission_AnIpTable_IsNeverAdmitted_AlsoWithTheIpEntriesRegistered()
+    {
+        var shared = new RecordInvariantRegistry(RecordInvariants.Entries, []);
+        var withIp = new RecordInvariantRegistry([.. RecordInvariants.Entries, .. IpInvariantRegistration.Entries], []);
+
+        IpLanding.Tables.Should().Contain(["sprk_ipfamily", "sprk_ipright"], "premise: the list is read");
+        foreach (var table in IpLanding.Tables.Concat(IpInvariantRegistration.Entries.Select(e => e.TableLogicalName)).Distinct())
+        {
+            shared.GetTableAdmission(table).Should().Be(RecordTableAdmission.Unregistered, table);
+            withIp.GetTableAdmission(table.ToUpperInvariant()).Should().BeOneOf([RecordTableAdmission.RulesIncomplete, RecordTableAdmission.Unregistered], table);
+        }
+
+        withIp.GetTableAdmission("sprk_ipright").Should().Be(RecordTableAdmission.RulesIncomplete);
     }
 
     [Fact]

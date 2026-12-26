@@ -27,6 +27,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>The identity needs Read at Global</b> on <c>sprk_recordtype_ref</c>, <c>sprk_fieldmappingprofile</c> and
 /// <c>sprk_fieldmappingrule</c>. Without any Read the query fails, which is told. A profile, a source's record type or some of a profile's
 /// rules left out of an answer cannot be told here: the check of the identity's role proves the depth.</para>
+/// <para><b>The general profile only.</b> A profile with a purpose key (spaarke-ip-module-r1 task 034) is for a create whose flow names that
+/// purpose. A load names none, so it reads the blank key only, as every pair read of <c>DataverseWebApiService</c> does.</para>
 /// <para><b>"Active" is Repair's:</b> a profile by its <c>statecode</c>, a rule by <c>sprk_isactive</c>. No state of a record type is looked at.</para>
 /// <para>One ask at a time: chunks that ask together wait for the first one's answer instead of reading again.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>DataverseWebApiService.GetFieldMappingProfileWithRulesAsync</c>.
@@ -160,7 +162,8 @@ public sealed class MappingPlanSource
         }
 
         var profiles = await WholeAsync(ProfileTable, [ProfileTable + "id"], ct,
-            ("statecode", 0), ("sprk_sourcerecordtype", sources[0]), ("sprk_targetrecordtype", targets[0])).ConfigureAwait(false);
+            ("statecode", 0), ("sprk_sourcerecordtype", sources[0]), ("sprk_targetrecordtype", targets[0]),
+            (FieldMappingColumns.PurposeKey, null)).ConfigureAwait(false);
         if (profiles.Count != 1)
         {
             return profiles.Count == 0 ? MappingPlan.NoProfile : MappingPlan.SeveralProfiles;
@@ -211,14 +214,21 @@ public sealed class MappingPlanSource
         return columns;
     }
 
-    /// <summary>Every row of <paramref name="table"/> that meets the conditions; throws when one answer does not hold them all.</summary>
+    /// <summary>Every row of <paramref name="table"/> that meets the conditions (null: the column is blank); throws when one answer does not hold them all.</summary>
     private async Task<IReadOnlyList<Entity>> WholeAsync(
-        string table, string[] columns, CancellationToken ct, params (string Column, object Value)[] conditions)
+        string table, string[] columns, CancellationToken ct, params (string Column, object? Value)[] conditions)
     {
         var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
         foreach (var (column, value) in conditions)
         {
-            query.Criteria.AddCondition(column, ConditionOperator.Equal, value);
+            if (value is null)
+            {
+                query.Criteria.AddCondition(column, ConditionOperator.Null);
+            }
+            else
+            {
+                query.Criteria.AddCondition(column, ConditionOperator.Equal, value);
+            }
         }
 
         var read = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);

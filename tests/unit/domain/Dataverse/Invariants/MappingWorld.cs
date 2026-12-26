@@ -101,11 +101,12 @@ public sealed class MappingWorld
 
     public static Entity Type(Guid id, string? table) => new(Types, id) { ["sprk_recordlogicalname"] = table };
 
-    public static Entity Profile(Guid id, int state = 0) => new(Profiles, id)
+    public static Entity Profile(Guid id, int state = 0, string? purpose = null) => new(Profiles, id)
     {
         ["sprk_sourcerecordtype"] = new EntityReference(Types, MatterType),
         ["sprk_targetrecordtype"] = new EntityReference(Types, EventType),
         ["statecode"] = new OptionSetValue(state),
+        ["sprk_purposekey"] = purpose,
     };
 
     /// <summary>A rule as its table holds it.</summary>
@@ -203,7 +204,7 @@ public sealed class MappingWorld
             OptionSetValue option => option.Value,
             var value => value,
         };
-        return condition.Values.Contains(held);
+        return condition.Operator == ConditionOperator.Null ? held is null : condition.Values.Contains(held);
     });
 
     /// <summary>The row as Dataverse returns it: the asked columns that hold a value, with their labels.</summary>
