@@ -133,5 +133,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TEST_SHA: ${{ needs.decide.outputs.sha }}
           VERDICT: ${{ needs.tests.outputs.unit-tests-result }}
+          RETRIED: ${{ needs.tests.outputs.unit-tests-retried }}
           TESTS_RESULT: ${{ needs.tests.result }}
         run: ./scripts/ci/master-full-tests.ps1 -Mode Result

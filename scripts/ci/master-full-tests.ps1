@@ -14,6 +14,7 @@
     -Mode Pending        writes the status `pending` on -Sha.
     -Mode Result         writes `success` only when the shards' verdict is `pass`; `failure` for every other outcome
                          (fail, no-verdict, cancelled, no verdict at all), and then fails this job too.
+                         A success whose tests needed the automatic retry says how many in its description.
 
     A run that tests nothing writes no status.
 
@@ -30,6 +31,8 @@ param(
     # Result: the reusable workflow's `unit-tests-result` output and the result of the job that called it.
     [string] $Verdict = $env:VERDICT,
     [string] $TestsResult = $env:TESTS_RESULT,
+    # Result: how many tests passed only on the automatic retry. Text only; it never changes the state.
+    [string] $Retried = $env:RETRIED,
     [string] $RunUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
 )
 $ErrorActionPreference = 'Stop'
@@ -100,6 +103,9 @@ switch ($Mode) {
             elseif ($Verdict -ceq 'fail') { 'failure', 'A unit test shard failed or lost its verdict.' }
             elseif ($Verdict -cin 'no-verdict', 'cancelled') { 'failure', 'A unit test shard was cancelled or timed out.' }
             else { 'failure', 'The unit tests did not finish: no complete result.' }
+        if ($ok -and $Retried -cmatch '\A[1-9][0-9]{0,5}\z') {
+            $text = "Every unit test shard passed; $Retried $(if ($Retried -eq '1') { 'test' } else { 'tests' }) needed a retry."
+        }
         Set-FullTestStatus $state $text
         Add-Summary "### Full unit tests of ${Sha}: $state`n`n$text Written as the commit status ``$FullTestStatusContext``."
         if (-not $ok) { Write-Host "::error::$text"; exit 1 }

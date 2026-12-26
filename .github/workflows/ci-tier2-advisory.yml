@@ -31,6 +31,9 @@ on:
       unit-tests-result:
         description: 'Full Unit Tests (Debug) verdict'
         value: ${{ jobs.full-unit-tests.outputs.result }}
+      unit-tests-retried:
+        description: 'Test methods that failed once and passed on the automatic retry (information, not a verdict)'
+        value: ${{ jobs.full-unit-tests.outputs.retried }}
     # All run-* inputs are `type: string` with default 'true' per CICD-086 (2026-06-26).
     # Rationale: when `ci-router.yml` passes a `${{ expression }}` value, GitHub Actions
     # string-coerces the result across the workflow_call boundary. Strict `type: boolean`
@@ -468,6 +471,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       result: ${{ steps.report.outputs.result }}
+      retried: ${{ steps.report.outputs.retried }}
     steps:
       - name: Checkout (verdict script only; BEFORE the download — checkout empties the workspace)
         uses: actions/checkout@v6
