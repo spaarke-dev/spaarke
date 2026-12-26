@@ -9,7 +9,7 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
 | **Current step** | **All code is merged**: #4675 (3cb72be653, #4644) and #4643 (0a6d9c3009: #3930, #3931, #4422, #4503, #4522). Dev deploy of BFF, Console and `sprk_communicationconversationpage` requested from the release coordinator. Dev runs BFF build 101 (421a7378f5), without #4675 |
-| **Next action** | (a) The coordinator deploys after the owner's NDA test: BFF build 102, then Console and conversation page, then it imports the five PCFs itself (MessageActions 1.0.15, Timeline 1.0.15, ConversationPanel 1.18.21, CommunicationActions 1.3.36, SemanticSearch 1.1.103; the owner imports nothing). Check each part on dev when it reports it live. (b) Test Message 17fcefc9-a000-f211-b017-00224829aef9: keep until uac-r2 is done, then remove it as our own test record. (c) Ask the owner about #4687 (D28), ACME (#3902) and #4678. (d) The leftover folder `C:/wtm7` is for the owner to delete |
+| **Next action** | (a) The coordinator deploys after the owner's NDA test: BFF build 102, then Console and conversation page, then it imports the five PCFs itself (MessageActions 1.0.15, Timeline 1.0.15, ConversationPanel 1.18.21, CommunicationActions 1.3.36, SemanticSearch 1.1.103; the owner imports nothing). Check each part on dev when it reports it live. (b) Test Message 17fcefc9-a000-f211-b017-00224829aef9: deleted 2026-12-25 with the owner's yes; uac-r2 told. (c) Ask the owner about #4687 (D28), ACME (#3902) and #4678. (d) The leftover folder `C:/wtm7` is for the owner to delete |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
