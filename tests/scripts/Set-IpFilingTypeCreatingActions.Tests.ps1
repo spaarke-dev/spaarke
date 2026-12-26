@@ -44,7 +44,7 @@ Describe 'Set-IpFilingTypeCreatingActions' {
     BeforeEach {
         $script:SeedFile = Seed @((Row $A 'US-PAT-NP' 'ASSET.FILING.RECORDED'), (Row $B 'EP-PAT-UP' 'NONE'))
         $global:IpFt = @{ Column = $true; Writes = [System.Collections.Generic.List[object]]::new(); Rows = @{
-                $A = (Row $A 'US-PAT-NP' $null); $B = (Row $B 'EP-PAT-UP' 'NONE'); $Extra = (Row $Extra 'FIRM-OWN' $null) } }
+                $A = (Row $A 'US-PAT-NP' $null); $B = (Row $B 'EP-PAT-UP' 'NONE'); $Extra = (Row $Extra 'FIRM-OWN' 'NONE') } }
     }
 
     It 'writes nothing in a dry run, and names what would change' {
@@ -84,6 +84,29 @@ Describe 'Set-IpFilingTypeCreatingActions' {
     It 'fails -Verify while a code is missing, and writes nothing' {
         (Run @{ Verify = $true }).Exit | Should -Be 1
         $global:IpFt.Writes.Count | Should -Be 0
+    }
+    It 'keeps a code that is filled and differs, reports it, and still fills the empty ones' {
+        $global:IpFt.Rows[$B].sprk_creatingactioncode = 'ASSET.FILING.RECORDED'
+        $r = Run @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "DIFFERS\s+EP-PAT-UP: 'ASSET.FILING.RECORDED' -> 'NONE'"
+        @($global:IpFt.Writes).Id | Should -Be $A
+        (Run @{ Verify = $true }).Exit | Should -Be 1
+    }
+    It 'replaces a code that differs only with -OverwriteDifferent' {
+        $global:IpFt.Rows[$B].sprk_creatingactioncode = 'ASSET.FILING.RECORDED'
+        (Run @{ Apply = $true; OverwriteDifferent = $true }).Exit | Should -Be 0
+        $global:IpFt.Rows[$B].sprk_creatingactioncode | Should -Be 'NONE'
+    }
+    It 'reports a filing type that is only in the environment and has no code, and never writes it' {
+        $global:IpFt.Rows[$Extra].sprk_creatingactioncode = $null
+        $r = Run @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'GAP\s+FIRM-OWN'
+        @($global:IpFt.Writes).Id | Should -Not -Contain $Extra
+        $v = Run @{ Verify = $true }
+        $v.Exit | Should -Be 1
+        $v.Out | Should -Match 'FAIL: 2 of 2'
     }
     It 'refuses a seed row without a code' {
         $script:SeedFile = Seed @((Row $A 'US-PAT-NP' ''), (Row $B 'EP-PAT-UP' 'NONE'))

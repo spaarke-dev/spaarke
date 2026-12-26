@@ -12,8 +12,8 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
 6. **Before the first BFF with the IP module: the code of the creating Action** (`sprk_ipfilingtype_ref.sprk_creatingactioncode`), the column and a code on every filing type (`NONE` for EP-PAT-UP).
    - Column: it comes with the package; on DEV with `Set-IpReferenceSchema.ps1 -Apply`. Check: `Set-IpReferenceSchema.ps1 -Verify`, exit 0. It covers the column, not the codes.
    - Codes: a new environment gets them with the reference seed. The seeder never updates an existing row, so an environment whose filing types were seeded before the column gets them with `Set-IpFilingTypeCreatingActions.ps1` (dry run, then `-Apply`), after the column.
-   - Read-only check of the codes, in every environment, new ones included: `Set-IpFilingTypeCreatingActions.ps1 -EnvironmentUrl <url> -Verify`, exit 0 and "PASS: 50 of 50" with the seed of today. It compares every filing type with the seed file, so an empty code fails.
-7. **A family number pattern with the client in it** needs `sprk_organization.sprk_organization_number` in the environment. The default pattern does not use the client, so this is no condition for the build.
+   - Read-only check of the codes, in every environment, new ones included: `Set-IpFilingTypeCreatingActions.ps1 -EnvironmentUrl <url> -Verify`, exit 0 and "PASS: 50 of 50" with the seed of today. It compares every filing type with the seed file, so an empty code fails. A filing type that is only in that environment and has no code fails it too: its rights can't leave Planned, so its code is decided first. `-Apply` fills empty codes only; a filled code that differs is listed and changed only with `-OverwriteDifferent`.
+7. **No family number pattern with the client in it** in an environment without `sprk_organization.sprk_organization_number`, until #4738 is settled. The default pattern does not use the client, so this is no condition for the build.
 
 ## Releases
 - The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.

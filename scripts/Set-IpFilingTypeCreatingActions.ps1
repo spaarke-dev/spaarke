@@ -13,9 +13,12 @@
     Order: Set-IpReferenceSchema.ps1 -Apply and -Verify (the column), then this script.
 
     It writes that ONE column and no other, matches a row by its primary key AND its code, and creates and deletes nothing.
-    Everything is checked before the first write: a seed row without a code, a missing row, or a row whose code differs from
-    the seed stops the run with nothing written. Filing types that exist only in the environment are listed and left alone.
-    A second -Apply writes nothing.
+    Everything is checked before the first write: a seed row without a code, a missing row, or a row whose filing-type code
+    (sprk_code) differs from the seed stops the run with nothing written. A second -Apply writes nothing.
+
+    -Apply fills EMPTY codes. A code that is filled and differs from the seed is listed as DIFFERS and stays, unless
+    -OverwriteDifferent is given. A filing type that exists only in the environment is never written; without a code it is a
+    gap, because its rights can't leave Planned. Both make -Apply and -Verify exit 1.
 
 .PARAMETER EnvironmentUrl
     Dataverse environment URL. Default: https://spaarkedev1.crm.dynamics.com (dev). Another environment needs the owner's OK.
@@ -23,10 +26,14 @@
 .PARAMETER SeedPath
     The seed file. Default: scripts/seed-data/reference/sprk_ipfilingtype_ref.json.
 
+.PARAMETER OverwriteDifferent
+    With -Apply (or a dry run): also replace a code that is filled and differs from the seed.
+
 .EXAMPLE
     pwsh scripts/Set-IpFilingTypeCreatingActions.ps1            # dry run
     pwsh scripts/Set-IpFilingTypeCreatingActions.ps1 -Apply
     pwsh scripts/Set-IpFilingTypeCreatingActions.ps1 -Verify
+    pwsh scripts/Set-IpFilingTypeCreatingActions.ps1 -Apply -OverwriteDifferent   # also codes that are filled and differ
 
 .NOTES
     Auth: the operator's own az CLI identity. No secrets.
@@ -37,6 +44,7 @@ param(
     [string]$EnvironmentUrl = 'https://spaarkedev1.crm.dynamics.com',
     [string]$SeedPath = (Join-Path $PSScriptRoot 'seed-data/reference/sprk_ipfilingtype_ref.json'),
     [switch]$Apply,
+    [switch]$OverwriteDifferent,
     [switch]$Verify
 )
 
@@ -93,27 +101,36 @@ if ($gaps.Count -gt 0) {
     exit 1
 }
 $seedIds = @($seed | ForEach-Object { [string]$_.sprk_ipfilingtype_refid })
-foreach ($id in @($rows.Keys | Where-Object { $_ -notin $seedIds })) { Write-Host "  INFO     $($rows[$id].sprk_code) is not in the seed file; left alone" }
+# Only in this environment: never written. Without a code it is a gap of its own.
+$ownGaps = 0
+foreach ($id in @($rows.Keys | Where-Object { $_ -notin $seedIds })) {
+    if ([string]::IsNullOrWhiteSpace($rows[$id].$Column)) { $ownGaps++; Write-Host "  GAP      $($rows[$id].sprk_code) is not in the seed file and has no code: its rights can't leave Planned. Not written; decide its code" }
+    else { Write-Host "  INFO     $($rows[$id].sprk_code) is not in the seed file; it has the code '$($rows[$id].$Column)'" }
+}
 
-function Get-Different($Current) { @($seed | Where-Object { $Current[[string]$_.sprk_ipfilingtype_refid].$Column -cne $_.$Column }) }
-$different = Get-Different $rows
-foreach ($s in $different) {
-    $line = "$($s.sprk_code): '$($rows[[string]$s.sprk_ipfilingtype_refid].$Column)' -> '$($s.$Column)'"
-    if ($Verify) { Write-Host "  FAIL     $line" }
-    elseif (-not $Apply) { Write-Host "  WOULD    $line" }
+function Get-Unequal($Current) { @($seed | Where-Object { $Current[[string]$_.sprk_ipfilingtype_refid].$Column -cne $_.$Column }) }
+$unequal = Get-Unequal $rows
+$write = $headers + @{ 'If-Match' = '*'; 'Content-Type' = 'application/json; charset=utf-8' }   # If-Match: update an existing row, never create one
+$would = 0
+foreach ($s in $unequal) {
+    $now = $rows[[string]$s.sprk_ipfilingtype_refid].$Column
+    $filled = -not [string]::IsNullOrWhiteSpace($now)
+    $line = "$($s.sprk_code): '$now' -> '$($s.$Column)'"
+    if ($filled -and ($Verify -or -not $OverwriteDifferent)) { Write-Host "  DIFFERS  $line (left as it is; -Apply -OverwriteDifferent replaces it)" }
+    elseif ($Verify) { Write-Host "  EMPTY    $line" }
+    elseif (-not $Apply) { $would++; Write-Host "  WOULD    $line" }
     else {
-        # If-Match: update an existing row only, never create one.
-        $write = $headers + @{ 'If-Match' = '*'; 'Content-Type' = 'application/json; charset=utf-8' }
         $null = Invoke-RestMethod -Uri "$Api/sprk_ipfilingtype_refs($($s.sprk_ipfilingtype_refid))" -Headers $write -Method Patch -Body (@{ $Column = $s.$Column } | ConvertTo-Json -Compress)
         Write-Host "  DONE     $line"
     }
 }
-if ($Apply) { $different = Get-Different (Read-Rows $true) }
+if ($Apply) { $unequal = Get-Unequal (Read-Rows $true) }
 
-$right = $seed.Count - $different.Count
+$own = if ($ownGaps) { " $ownGaps filing type(s) that are not in the seed have no code." }
 if ($Verify -or $Apply) {
-    Write-Host "$(if ($different.Count) { 'FAIL' } else { 'PASS' }): $right of $($seed.Count) filing types have the seed's code."
-    exit $(if ($different.Count) { 1 } else { 0 })
+    $failed = $unequal.Count -gt 0 -or $ownGaps -gt 0
+    Write-Host "$(if ($failed) { 'FAIL' } else { 'PASS' }): $($seed.Count - $unequal.Count) of $($seed.Count) filing types have the seed's code.$own"
+    exit $(if ($failed) { 1 } else { 0 })
 }
-Write-Host "Dry run complete: $($different.Count) of $($seed.Count) filing types would change, $right are right. Nothing was written."
+Write-Host "Dry run complete: $would of $($seed.Count) filing types would change, $($unequal.Count - $would) differ and would stay, $($seed.Count - $unequal.Count) are right.$own Nothing was written."
 exit 0
