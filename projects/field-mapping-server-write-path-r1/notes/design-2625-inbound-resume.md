@@ -1,6 +1,6 @@
 # #2625 (DI-020): inbound mail, finish what was started. Design v2, 2026-12-25
 
-Status: no code yet. Agreed: messaging-communication-app-r4 (code owner, its points A to E are in), word-add-in-r1 (storage step, with the fixed document id), intake-pipeline-r1. Open: unified-access-control-r2 (AGREE needed before the merge). Everything here comes from reading master; nothing was run. Access-related conditions agreed with unified-access-control-r2 are part of this design and are kept in the shared side-session notes, not here.
+Status: no code yet. Agreed: messaging-communication-app-r4 (code owner, its points A to E are in), word-add-in-r1 (storage step, with the fixed document id), intake-pipeline-r1. unified-access-control-r2 agreed on access for v1 and its additions are in (v2.1); its word on v2's fixed ids, the 14 days and the #2246 check is still open. Its AGREE on the final head is needed before the merge. Start from master after PR #4702. Everything here comes from reading master; nothing was run. Access-related conditions agreed with unified-access-control-r2 are part of this design and are kept in the shared side-session notes, not here.
 
 ## Defects
 
@@ -50,9 +50,9 @@ Step 3.5 and the lost create race use the same table when the row they find carr
 Per file, in this order:
 
 1. Marker: skip.
-2. **The document by its fixed id.** Present: nothing is uploaded or created, wherever its file is now (a refile moves it later, as a new item, and may rename it). A missing attachment row is added, looked up by `sprk_document`, never by item id. Then the enqueues.
+2. **The document by its fixed id.** Present: nothing is uploaded or created, wherever its file is now (a refile moves it later, as a new item, and may rename it). A missing attachment row is added, looked up by `sprk_document`, never by item id; its owner is the email's owner at that moment if that is a team, else as created. Then the enqueues.
 3. Only when it is absent: the container from the row's present filing, through `ResolveContainerForContentAsync`. A permanent refusal (`IsPermanentContainerRefusal`) counts as done, as today; anything else is `Incomplete`.
-4. `GetDriveItemByPathAsync` on the planned path. An item without a row gets its rows only, after the check the on-demand archive uses (#2246). No item: upload with `ConflictBehavior.Fail`, never replace. After a conflict: wait briefly for the other run's document, else `Incomplete`.
+4. `GetDriveItemByPathAsync` on the planned path. Null means Graph's 404 only; every fault, a container that is not ours included, is `Incomplete`, never "no item". An item without a row gets its rows only, after the check the on-demand archive uses (#2246). No item: upload with `ConflictBehavior.Fail`, never replace. After a conflict: wait briefly for the other run's document, else `Incomplete`.
 5. `CreateEmailDocumentAsync`, unchanged, once. Owner and filing are read from the row again just before.
 
 **Content.** An attachment listed without content is fetched on its own. Fails: `Incomplete`. Really 0 bytes: done, logged.
@@ -63,10 +63,10 @@ Per file, in this order:
 
 | Step | On a resume |
 |---|---|
-| 3.6 to 3.8, 4.5 association and owner | not decided again. Exception: the row was never judged (association status and all regarding fields empty); then 4.5 runs, conditional on the row version |
-| 4.6 thread | only when the row has none |
+| 3.6 to 3.8, 4.5 association and owner | not decided again. Exception: the row was never judged (association status and all regarding fields empty); then 3.6 to 3.8 and 4.5 run, conditional on the row version; a changed version means somebody else decided, no second try. With the server-send answer unknown, the attachment text stays out of the match |
+| 4.6 thread | only when the row has none; a new thread is private when the email is under a service request |
 | 4.6b internal-only | never lowered on a resume; logged |
-| verified server send | from the marker. Unknown: store nothing, log an Error, finish |
+| verified server send | from the marker. Unknown: store nothing, log an Error, tell the administrators once, finish; no retry |
 | mailbox merge, archive link, participants, inquiry To Do, mark as read | repeat. The To Do's id is derived from the service request, checked |
 | arrived signal, "email received" notice | once, by marker |
 | enrichment | once, by marker plus the existing review-row check. If it still has to run, the attachment text is extracted again for it (not for association; the verified server send exception stays) |
@@ -76,6 +76,8 @@ Per file, in this order:
 - One neutral exception type, "inbound email unfinished", with a reason: storage incomplete, lookup failed, lock not acquired, or any other failure after the create except cancellation. The handler answers `Failure` until `IsFinalDelivery`. A host stop is redelivered, not dead-lettered.
 - Storage incomplete is thrown at the very end, after enrichment: a file that can't be stored must not hold back the email. The message is then NOT marked read.
 - Last delivery: the email stays filed, the job is dead-lettered with an Error naming the communication and the number of missing files, and the administrators in `OwnershipHoldAlertUserIds` are told once per email (`alerted`); not for "lock not acquired". With no administrators configured, the Error is the only alert, as for the hold today. **A file that can never be stored ends as "filed, with a visible gap", never as silent success.**
+- A row lookup that still fails on the last delivery means the email is not in Spaarke at all: the administrators are told, with its own text.
+- Alert and dead-letter text: fixed wording, the count and the communication's id; no subject, sender, file name or record name. A link only through the existing check that the recipient can read the email. Log lines: ids and counts, no file names.
 - The backup poll normally doesn't list such an email again. The delta reconciliation does when the message changes; that gives one more bounded series of tries, without a second alert.
 - The message is gone from the mailbox on a resume: Error in the log, finish, no retry.
 
@@ -84,6 +86,7 @@ Per file, in this order:
 - A lost cache entry gives today's behaviour for that email.
 - Two deliveries at the same moment with a blank internet message id can still make two rows in a very small window.
 - Bytes uploaded without a row stay in the old container when the email was refiled in between; logged with ids.
+- A person who deletes a stored document while its marker is lost gets it back once.
 - Attached emails and links (`ItemAttachment`, `ReferenceAttachment`) are not stored today and still aren't; now logged.
 
 ## Component justification (CLAUDE.md §11)
@@ -103,6 +106,7 @@ New: one exception type and methods in the existing processor. Existing: the hol
 - A resubmission after 4 days resumes; an old row without markers is left alone; a row lookup fault retries.
 - Notice, arrived signal and enrichment run once; a resume where enrichment had not run still finds an attachment-only task.
 - An on-demand archive between the runs gives no second archive; a user's own `.eml` doesn't stop step 6.
+- "Not owned" and a Graph 403 on the path lookup are both `Incomplete`; all markers lost plus refiled or renamed stores no second copy; never judged with the server-send answer unknown; alert, dead-letter and log text hold no names.
 - A normal email behaves as before.
 
 ## Other branches on this file (checked 2026-12-25)
