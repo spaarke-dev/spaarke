@@ -3450,3 +3450,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-25: watch of dev build 102 ended clean (Release coordinator); two looks open: a Message to test users, a task from a sent HTML email.
 - 2026-12-25 (relayed by rules, owner "Keep and list it"): at a lapse a later renewal with a recorded payment or "Not payable" stays and is listed for a person. Final rule for 405ah.
 - 2026-12-25: IP branch MERGED to master 85c236d745e0cea9a93b94a21038045ab4a29327 (plain merge). Next dev build waits until `sprk_ipright.sprk_keychangebyid` and its audit are on DEV: dry run from IP, checked by uac-r2, owner's go here; no -Probe.
+- 2026-12-25 (relayed by rules, owner): for 405ah NO_EXAM_REQUEST counts as abandoned; the confirm Task is due after 14 days, or earlier when reinstatement is due sooner.
+- 2026-12-25: before the next dev build, a read-only look on DEV (405h slice 1 verify, the Ontology writer's identity, dry run of the slice 5a form step from 85c236d745). The owner stopped it in the rules session, so uac-r2 runs it only after the owner's yes here.
