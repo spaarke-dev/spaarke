@@ -3490,3 +3490,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 IP, close a renewal period by hand, point H: AGREE for the work branch at 4ee15da870a90cf63b131f6c0cd4df4cf363632c on a clean complete run including ArchTests; the capabilities stay false. Two more tests come with S8, before pass 2b.
 - 2026-12-26 PR 4720 (rules task 417 part 2a, origin rules in the bulk writer): AGREE caadc69dbfc3733063bf7804404fe43ed1fb0b6b once every check is clean and onboarding agrees as the writer's owner.
 - 2026-12-26 PR 4718: the AGREE on 8797cad8ee is on hold at the rules session's request (the cursor must follow the application number); a new head comes.
+- 2026-12-26 PR 4715 merged bfa5427373d4082b6b3061fefb6384121d8b13cb (squash): checked, equal to the agreed head on master. Both Communication settings are present on dev by name (field-mapping's check).
