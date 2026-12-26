@@ -42,7 +42,7 @@ import { Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-componen
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { useThreadPoll } from './hooks/useThreadPoll';
 import { useRegardingPoll } from './hooks/useRegardingPoll';
-import { buildTimeline } from './CommunicationTimeline.buildTimeline';
+import { buildTimeline, mapThreadMessageDtoToTimelineMessage } from './CommunicationTimeline.buildTimeline';
 import {
   communicationTimelineReducer,
   initialTimelineState,
@@ -52,7 +52,7 @@ import { MessageRow } from './subcomponents/MessageRow';
 import { UnreadIndicator } from './subcomponents/UnreadIndicator';
 import { ThreadGroup } from './subcomponents/ThreadGroup';
 import { TimelineComposeBox, type ITimelineSendPayload } from './subcomponents/TimelineComposeBox';
-import { sendTimelineMessage } from '../../services/communicationTimelineApi';
+import { readThread, sendTimelineMessage } from '../../services/communicationTimelineApi';
 import type { SendCommunicationOptions, SendMessageResult } from '../../services/communicationApi';
 import { quoteBody } from '../../utils/quoteBody';
 import { BODY_FORMAT_HTML, BODY_FORMAT_PLAIN_TEXT } from './CommunicationTimeline.types';
@@ -164,6 +164,17 @@ CommunicationTimeline.displayName = 'CommunicationTimeline';
 // Thread-id mode (R1, task 060) — UNCHANGED behavior, renamed for the mode switch above.
 // ---------------------------------------------------------------------------
 
+/** Page size (the server's maximum) for reading a conversation to its end. */
+const READ_AHEAD_PAGE = 200;
+
+function newestCreatedOn(messages: TimelineMessage[]): string | undefined {
+  let newest: string | undefined;
+  for (const m of messages) {
+    if (m.createdOn && (!newest || m.createdOn > newest)) newest = m.createdOn;
+  }
+  return newest;
+}
+
 const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeProps> = props => {
   const {
     threadId,
@@ -190,10 +201,19 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
   const [state, dispatch] = React.useReducer(communicationTimelineReducer, initialTimelineState);
 
   // What the compose box sends (#4687): a Message into this conversation, or an email when the conversation holds only
-  // email. Decided once, from the thread's first load, so a message that arrives later never changes what a half-written
+  // email. Decided once, from the whole conversation, so a message that arrives later never changes what a half-written
   // reply is. Until then there is no compose box.
   const [reply, setReply] = React.useState<{ threadId: string; channel: TimelineChannelType } | undefined>();
   const replyChannel = reply?.threadId === threadId ? reply.channel : undefined;
+  const decidedThreadRef = React.useRef<string | undefined>(undefined);
+  const readingAheadRef = React.useRef<string | undefined>(undefined);
+  const shownThreadRef = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    shownThreadRef.current = threadId;
+    return () => {
+      shownThreadRef.current = undefined;
+    };
+  }, [threadId]);
 
   // Effective compose-box prefill (task 063) — seeded from the host-supplied
   // `prefill` prop, and re-synced whenever ITS primitive fields change
@@ -223,13 +243,17 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
   }, [state.unread.since]);
 
   React.useEffect(() => {
-    let newest: string | undefined;
-    for (const m of state.messages) {
-      if (m.createdOn && (!newest || m.createdOn > newest)) newest = m.createdOn;
-    }
-    sinceCursorRef.current = newest;
+    sinceCursorRef.current = newestCreatedOn(state.messages);
   }, [state.messages]);
 
+  const handlePollError = React.useCallback(
+    (err: unknown) => {
+      const message = err instanceof Error ? err.message : 'Failed to refresh conversation.';
+      dispatch({ type: 'SET_ERROR', error: message });
+      if (err instanceof Error) onError?.(err);
+    },
+    [onError]
+  );
   // `dispatch` from `useReducer` is referentially stable across renders (React
   // contract, same as `useState`'s setter), so these callbacks can safely
   // omit it from their dependency arrays without a ref indirection.
@@ -242,10 +266,59 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
         ? { type: 'SET_THREAD', messages: incoming }
         : { type: 'MERGE_POLL', messages: incoming };
       dispatch(action);
-      const onlyEmail = incoming.length > 0 && incoming.every(m => m.channelType === 'email');
-      setReply(prev => (prev?.threadId === threadId ? prev : { threadId, channel: onlyEmail ? 'email' : 'message' }));
+
+      if (decidedThreadRef.current === threadId) return;
+      const decide = (channel: TimelineChannelType) => {
+        if (decidedThreadRef.current === threadId || shownThreadRef.current !== threadId) return;
+        decidedThreadRef.current = threadId;
+        setReply({ threadId, channel });
+      };
+      if (incoming.some(m => m.channelType !== 'email')) {
+        decide('message');
+        return;
+      }
+      const from = newestCreatedOn(incoming) ?? (isInitialLoad ? undefined : sinceCursorRef.current);
+      if (!from) {
+        decide(incoming.length > 0 ? 'email' : 'message');
+        return;
+      }
+
+      // Only email so far, but a read returns a conversation's OLDEST messages: read on to its end before deciding.
+      // A failed read leaves it undecided, and the next poll tries again.
+      if (readingAheadRef.current === threadId) return;
+      readingAheadRef.current = threadId;
+      const readAhead = async () => {
+        try {
+          let since = from;
+          for (;;) {
+            const page = await readThread(
+              threadId,
+              { since, top: READ_AHEAD_PAGE },
+              { authenticatedFetch, bffBaseUrl }
+            );
+            if (shownThreadRef.current !== threadId) return;
+            const messages = page.messages.map(mapThreadMessageDtoToTimelineMessage);
+            if (messages.length > 0) dispatch({ type: 'MERGE_POLL', messages });
+            if (messages.some(m => m.channelType !== 'email')) {
+              decide('message');
+              return;
+            }
+            const next = newestCreatedOn(messages);
+            if (!next || next <= since) {
+              decide('email');
+              return;
+            }
+            since = next;
+          }
+        } catch (err) {
+          if (shownThreadRef.current === threadId) handlePollError(err);
+        } finally {
+          if (readingAheadRef.current === threadId) readingAheadRef.current = undefined;
+        }
+      };
+      void readAhead();
     },
-    [threadId]
+    [threadId, authenticatedFetch, bffBaseUrl, handlePollError]
   );
 
   const handleUnread = React.useCallback((unreadCount: number) => {
@@ -260,15 +333,6 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
       dispatch({ type: 'ADVANCE_LAST_SEEN', lastSeenAt: new Date().toISOString() });
     }
   }, []);
-
-  const handlePollError = React.useCallback(
-    (err: unknown) => {
-      const message = err instanceof Error ? err.message : 'Failed to refresh conversation.';
-      dispatch({ type: 'SET_ERROR', error: message });
-      if (err instanceof Error) onError?.(err);
-    },
-    [onError]
-  );
 
   useThreadPoll({
     threadId,

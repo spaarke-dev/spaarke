@@ -292,20 +292,21 @@ describe('TimelineComposeBox — hideRecipients (#4522)', () => {
 describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
   const EMAIL = 100000000;
   const MESSAGE = 100000004;
+  const PAGE = 3;
   const ok = (body: unknown) => ({ ok: true, json: async () => body }) as unknown as Response;
-  const row = (id: string, communicationType: number) => ({
-    messageId: id,
+  const row = (n: number, communicationType: number, from = 'alice@example.com') => ({
+    messageId: `m${n}`,
     body: 'Hello',
     bodyFormat: 100000000,
     communicationType,
-    from: 'alice@example.com',
+    from,
     subject: null,
     to: [],
     direction: 100000000,
     sentBy: null,
     sentByName: null,
-    sentAt: '2026-12-26T10:00:00Z',
-    createdOn: '2026-12-26T10:00:00Z',
+    sentAt: new Date(Date.UTC(2026, 11, 1) + n * 60000).toISOString(),
+    createdOn: new Date(Date.UTC(2026, 11, 1) + n * 60000).toISOString(),
     inReplyTo: null,
     privilege: 100000000,
     isInternalOnly: false,
@@ -314,24 +315,24 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
   });
   const NOT_STORED = [{ documentId: 'doc-1', fileName: 'terms.pdf', reason: 'ATTACHMENT_NOT_STORED' }];
 
-  /** `reads` are the answers to the thread reads, in order; the last one repeats. */
+  /** A server that answers as the real one: the conversation's OLDEST rows after `since`, one page at a time (small here). */
   function renderTimeline(
-    reads: Array<number[] | Error>,
+    types: number[],
     props: Partial<CommunicationTimelineProps> = {},
     sendResult: Record<string, unknown> = { communicationId: 'c1' }
   ) {
     const sends: Array<Record<string, unknown>> = [];
-    let read = 0;
+    const server = { rows: types.map((type, n) => row(n, type)), failReads: (_since: string | null) => false };
     const authenticatedFetch = throwingAuthenticatedFetch(async (url: string, init?: RequestInit) => {
       if (url.includes('/send')) {
         sends.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
         return ok(sendResult);
       }
       if (url.includes('/unread-count')) return ok({ threadId: 't1', since: null, unreadCount: 0 });
-      const answer = reads[Math.min(read, reads.length - 1)];
-      read += 1;
-      if (answer instanceof Error) throw answer;
-      const messages = answer.map((type, n) => row(`m${n}`, type));
+      const query = new URL(url, 'https://bff.example').searchParams;
+      const since = query.get('since');
+      if (server.failReads(since)) throw new Error('offline');
+      const messages = server.rows.filter(r => !since || r.createdOn > since).slice(0, PAGE);
       return ok({ threadId: 't1', name: null, messages, count: messages.length });
     });
     const all = { threadId: 't1', pollIntervalMs: 100000, authenticatedFetch, ...props } as CommunicationTimelineProps;
@@ -340,7 +341,7 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
         <CommunicationTimeline {...all} />
       </FluentProvider>
     );
-    return sends;
+    return { sends, server };
   }
 
   const poll = async () => {
@@ -362,7 +363,7 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
     ['nothing yet', []],
   ])('sends a Message into a conversation that holds %s', async (_name, types) => {
     const associations = [{ entityType: 'sprk_matter', entityId: 'matter-1' }];
-    const sends = renderTimeline([types], { associations, archiveToSpe: true });
+    const { sends } = renderTimeline(types, { associations, archiveToSpe: true });
     await subject();
     expect(screen.queryByRole('group', { name: 'To' })).toBeNull();
     expect(screen.getByText('This message goes to everyone in this conversation.')).toBeInTheDocument();
@@ -383,7 +384,7 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
 
   it('sends an email, to its recipients, in a conversation that holds only email', async () => {
     const associations = [{ entityType: 'sprk_matter', entityId: 'matter-1' }];
-    const sends = renderTimeline([[EMAIL]], { associations });
+    const { sends } = renderTimeline([EMAIL], { associations });
     await subject();
     expect(screen.getByRole('group', { name: 'To' })).toBeInTheDocument();
 
@@ -393,27 +394,57 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
     expect(sends[0].threadId).toBeUndefined();
   });
 
-  it('keeps a half-written email an email when a Message arrives', async () => {
-    const sends = renderTimeline([[EMAIL], [EMAIL, MESSAGE]]);
+  it('keeps a half-written email an email, to the same person, when a Message from someone else arrives', async () => {
+    const { sends, server } = renderTimeline([EMAIL]);
     fireEvent.change(await subject(), { target: { value: 'Draft' } });
+    server.rows.push(row(1, MESSAGE, 'carol@example.com'));
     await poll();
     expect(screen.getAllByText('Hello')).toHaveLength(2);
     expect(screen.getByRole('group', { name: 'To' })).toBeInTheDocument();
     await writeAndSend('Agreed.');
-    expect(sends[0].communicationType).toBe('Email');
+    expect(sends[0]).toMatchObject({ communicationType: 'Email', to: ['alice@example.com'] });
   });
 
-  it('offers no compose box until the conversation could be read', async () => {
-    renderTimeline([new Error('offline'), [MESSAGE]]);
+  it('addresses an email nobody has started to the latest sender', async () => {
+    const { sends, server } = renderTimeline([EMAIL]);
+    await subject();
+    server.rows.push(row(1, EMAIL, 'carol@example.com'));
+    await poll();
+    await writeAndSend('Agreed.');
+    expect(sends[0].to).toEqual(['carol@example.com']);
+  });
+
+  it('finds a Message beyond the first pages of email', async () => {
+    const { sends } = renderTimeline([...Array<number>(3 * PAGE + 1).fill(EMAIL), MESSAGE]);
+    await subject();
+    await writeAndSend('Agreed.');
+    expect(sends[0]).toMatchObject({ communicationType: 'Message', threadId: 't1' });
+  });
+
+  it('replies by email to the latest sender of a long conversation that holds only email', async () => {
+    const { sends, server } = renderTimeline(Array<number>(PAGE + 2).fill(EMAIL));
+    server.rows[PAGE + 1] = row(PAGE + 1, EMAIL, 'carol@example.com');
+    await subject();
+    await writeAndSend('Agreed.');
+    expect(sends[0]).toMatchObject({ communicationType: 'Email', to: ['carol@example.com'] });
+  });
+
+  it.each([
+    ['its first read', (_since: string | null) => true],
+    ['the read of the rest', (since: string | null) => since !== null],
+  ])('offers no compose box until the conversation could be read (%s fails)', async (_name, fails) => {
+    const { server } = renderTimeline([...Array<number>(PAGE).fill(EMAIL), MESSAGE]);
+    server.failReads = fails;
+    await flush();
     await flush();
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    server.failReads = () => false;
     await poll();
     expect(await screen.findByText('This message goes to everyone in this conversation.')).toBeInTheDocument();
   });
-
   it('attaches to a Message only when the host says so, sends a file without text, and discards its upload', async () => {
     const { onUploadLocalAttachment, discards } = buildUpload();
-    const sends = renderTimeline([[MESSAGE]], { onUploadLocalAttachment, messageAttachmentsEnabled: true });
+    const { sends } = renderTimeline([MESSAGE], { onUploadLocalAttachment, messageAttachmentsEnabled: true });
     fireEvent.change(await subject(), { target: { value: 'Terms' } });
     await pick(pdf('terms.pdf'));
     await screen.findByText('terms.pdf');
@@ -424,11 +455,11 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
 
   it('offers no attach control on a Message without the flag, but does on an email', async () => {
     const { onUploadLocalAttachment } = buildUpload();
-    renderTimeline([[MESSAGE]], { onUploadLocalAttachment });
+    renderTimeline([MESSAGE], { onUploadLocalAttachment });
     await subject();
     expect(screen.queryByRole('button', { name: 'Attach' })).toBeNull();
     cleanup();
-    renderTimeline([[EMAIL]], { onUploadLocalAttachment });
+    renderTimeline([EMAIL], { onUploadLocalAttachment });
     await subject();
     expect(screen.getByRole('button', { name: 'Attach' })).toBeInTheDocument();
   });
@@ -439,7 +470,7 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
   ])('shows a file that %s was sent without', async (_name, types) => {
     const { onUploadLocalAttachment } = buildUpload();
     const props = { onUploadLocalAttachment, messageAttachmentsEnabled: true };
-    const sends = renderTimeline([types], props, { communicationId: 'c1', attachmentsNotAttached: NOT_STORED });
+    const { sends } = renderTimeline(types, props, { communicationId: 'c1', attachmentsNotAttached: NOT_STORED });
     await subject();
     await pick(pdf('terms.pdf'));
     await screen.findByText('terms.pdf');
@@ -451,7 +482,7 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
   });
 
   it('shows no attach control when the host passes no handler', async () => {
-    renderTimeline([[EMAIL]]);
+    renderTimeline([EMAIL]);
     await subject();
     expect(screen.queryByRole('button', { name: /attach/i })).toBeNull();
   });
