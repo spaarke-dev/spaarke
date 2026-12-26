@@ -62,7 +62,7 @@ public enum PlanDiagnosticKind
     ScopeOff,
 
     /// <summary>
-    /// Informational, not for review and not blocking: the latest renewal period of the right was abandoned (or the Action reports the
+    /// Informational, not for review and not blocking: the latest renewal period of the right was abandoned or not paid (or the Action reports the
     /// abandonment), so a CycleSchedule rule plans no next period (contract 1.3.0 section 3.4 step 7; task 405k). Carries the rule.
     /// </summary>
     Abandoned,

@@ -251,7 +251,7 @@ internal static class Diagnostics
 
     /// <summary>No next period after an abandoned one (task 405k): information only.</summary>
     internal static PlanDiagnostic Abandoned(string ruleKey) => Decided(
-        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned, so no later period is planned; information only.");
+        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned or not paid, so no later period is planned; information only.");
 
     /// <summary>No period left (task 405k): information only.</summary>
     internal static PlanDiagnostic SeriesComplete(string ruleKey) => Decided(

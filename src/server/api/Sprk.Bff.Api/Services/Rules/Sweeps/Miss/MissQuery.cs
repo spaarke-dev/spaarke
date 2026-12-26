@@ -233,4 +233,13 @@ internal static class MissRunId
     /// The run row that holds that review item: from the Task's id alone, never its due date or its right, so every later or parallel sweep finds the one item.
     /// </summary>
     internal static Guid ReviewItemOf(Guid taskId) => Evaluation.RunRecorder.RunIdFor(taskId, Guid.Empty, ReviewItemPassKey);
+
+    /// <summary>
+    /// Task 405d: the pass key of the row that says that the people of a notice on a right were told that its date passed. It holds the date: a person may give
+    /// the Task another one, and that one is told once too.
+    /// </summary>
+    internal static string NoticeToldPassKey(DateOnly dueDate) => $"right-notice-told|{dueDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}";
+
+    /// <summary>The run row that is that mark (Completed: they were told).</summary>
+    internal static Guid NoticeToldOf(Guid taskId, DateOnly dueDate) => Evaluation.RunRecorder.RunIdFor(taskId, Guid.Empty, NoticeToldPassKey(dueDate));
 }

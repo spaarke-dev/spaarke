@@ -1119,12 +1119,14 @@ public sealed class RaiseRenewalHandlerTests
     [InlineData("on hold", "rules.renewal.not_paid_elsewhere")]
     [InlineData("paid", "rules.renewal.not_paid_elsewhere")]
     [InlineData("abandoned", "rules.renewal.not_paid_elsewhere")]
+    [InlineData("not paid", null)] // 405ah: the same once IP's list of known values has it, which the read of the row follows
     [InlineData("a value this code does not know", "rules.renewal.row_untrusted")]
     [InlineData("missing", "rules.renewal.row_missing")]
     [InlineData("a person's", "rules.renewal.row_untrusted")]
     [InlineData("another right's", "rules.renewal.row_untrusted")]
-    public async Task PaidByAnotherChannel_OnlyWhenIpsRowSaysSo(string stored, string code)
+    public async Task PaidByAnotherChannel_OnlyWhenIpsRowSaysSo(string stored, string? code)
     {
+        code ??= IpFactCodes.IsKnownOutcome(IpFactCodes.OutcomeNotPaid) ? "rules.renewal.not_paid_elsewhere" : "rules.renewal.row_untrusted";
         var rows = Reading(row =>
         {
             switch (stored)
@@ -1133,6 +1135,7 @@ public sealed class RaiseRenewalHandlerTests
                 case "on hold": row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeOnHold); break;
                 case "paid": row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
                 case "abandoned": row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned); break;
+                case "not paid": row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
                 case "missing": return null;
                 case "a person's": row["createdby"] = new EntityReference("systemuser", Guid.NewGuid()); break;
                 case "another right's": row["sprk_rightid"] = new EntityReference("sprk_ipright", Guid.NewGuid()); break;

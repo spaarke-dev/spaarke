@@ -123,6 +123,36 @@ public sealed class UndoServiceTests
         decision.Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [other], UndoCodes.Touched));
     }
 
+    [Theory(DisplayName = "405d must-fire: a notice on a right that the completion caused is left out of its undo, touched by a person or not")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Undo_LeavesOutARightNotice(bool touched)
+    {
+        var notice = Untouched(Guid.Parse("40300000-0000-4000-8000-000000000205")).AsNotice(RightNoticeSamples.Open);
+        if (touched)
+            notice[UndoService.ModifiedByColumn] = new EntityReference("systemuser", Person);
+        _created.Add(Untouched(NextRenewal));
+        _created.Add(notice);
+
+        (await Service().DecideAsync(Completion, Right, CancellationToken.None)).Should().BeEquivalentTo(new UndoDecision(UndoState.Ready, [NextRenewal], [], null));
+
+        // The fake ignores column sets, so pin that the read asks for what tells a notice.
+        _dataverse.Verify(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.Criteria.Conditions.Single().AttributeName == EngineEventColumns.SourceAction
+            && q.ColumnSet.Columns.Contains(CreateTaskHandler.TypeCodeColumn) && q.ColumnSet.Columns.Contains(EngineEventColumns.MemberKey)), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "405d must-fire: a row that only says it is a notice, and is not verified, refuses the undo and is named")]
+    public async Task Undo_ARowThatOnlySaysItIsANotice_RefusesTheUndo()
+    {
+        var other = Guid.Parse("40300000-0000-4000-8000-000000000205");
+        var row = Untouched(other).AsNotice(RightNoticeSamples.Open);
+        row[EngineEventColumns.EngineSeal] = null;
+        _created.Add(Untouched(NextRenewal));
+        _created.Add(row);
+
+        (await Service().DecideAsync(Completion, Right, CancellationToken.None)).Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [other], UndoCodes.Touched));
+    }
+
     [Fact]
     public async Task Undo_RefusesWhenThatRenewalHasBeenEdited_AndNamesIt()
     {

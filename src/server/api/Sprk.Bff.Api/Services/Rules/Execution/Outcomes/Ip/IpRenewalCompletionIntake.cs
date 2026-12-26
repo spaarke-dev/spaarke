@@ -124,6 +124,10 @@ internal static class IpRenewalCompletionCodes
     /// <summary>Not payable was raised and IP's row holds another outcome.</summary>
     internal const string PeriodOtherOutcome = "rules.ip_completion.period_other_outcome";
 
+    /// <summary>Whatever was raised, IP's row holds "Not paid" (task 405ah): there is nothing to do. No completion Action is recorded and no Task is closed; a
+    /// retry gives the same answer.</summary>
+    internal const string PeriodEndedNotPaid = "rules.ip_completion.period_ended_not_paid";
+
     /// <summary>Completed or Not payable was raised for a period the engine never raised: no engine row names the period, and IP's row holds no rule key. The one
     /// refusal IP takes as final (<c>IpPeriodCloseRaise.PeriodNeverRaisedCode</c>), so it is answered only when both are certain. The next period then comes
     /// from the facts.</summary>
@@ -185,7 +189,7 @@ internal static class IpRenewalCompletionCodes
     internal static readonly IReadOnlyList<string> All =
     [
         SwitchedOff, InvalidRequest, ContractUnsupported, DesignItemUnsupported, RenewalMismatch, RenewalMissing, RenewalUntrusted, RenewalUnavailable,
-        PeriodNotRecorded, PeriodNotPaid, PeriodPaid, PeriodNotAbandoned, PeriodOtherOutcome, PeriodNeverRaised, PaidDateMissing, DueDateMissing, DecisionDateMissing,
+        PeriodNotRecorded, PeriodNotPaid, PeriodPaid, PeriodNotAbandoned, PeriodOtherOutcome, PeriodEndedNotPaid, PeriodNeverRaised, PaidDateMissing, DueDateMissing, DecisionDateMissing,
         RightNotClosed, RightUnavailable, NoPeriodClaim, ClaimRightMismatch, ClaimRightUnconfirmed, TooManyRows, TaskChanged, Unavailable, RowUntrusted, RowUnbound, RowPending,
     ];
 }
@@ -393,7 +397,8 @@ internal class IpRenewalCompletionIntake
 
     /// <summary>
     /// Why IP's own row of the period does not bear the raise out, or null. Completed: Paid, or Paid by another channel. NotPayable: Not payable. Either
-    /// lapse: Abandoned, the one outcome IP records for a period that is not to be paid. No outcome yet, or On hold: the raise came before the record.
+    /// lapse: Abandoned, the one outcome IP records for a period that is not to be paid. No outcome yet, or On hold: the raise came before the record. Not paid
+    /// bears out no raise: that end is not this entry's.
     /// </summary>
     private IpRenewalCompletionResult? RenewalProblem(IpRenewalCompletion raise, IpRenewalRowRead row)
     {
@@ -410,15 +415,21 @@ internal class IpRenewalCompletionIntake
                 return IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.RenewalUnavailable);
         }
 
-        var paid = IpFactCodes.IsPaidOutcome(row.Outcome);
-        var code = IpFactCodes.IsOpenOutcome(row.Outcome) ? IpRenewalCompletionCodes.PeriodNotRecorded
-            : raise.OutcomeKind == IpRenewalOutcomeKind.Completed ? (paid ? null : IpRenewalCompletionCodes.PeriodNotPaid)
-            : raise.OutcomeKind == IpRenewalOutcomeKind.NotPayable
-                ? (row.Outcome == IpRenewalDecisionRules.OutcomeNotPayable ? null : IpRenewalCompletionCodes.PeriodOtherOutcome)
+        return OutcomeProblem(raise.OutcomeKind, row.Outcome) is { } code ? IpRenewalCompletionResult.Refused(code) : null;
+    }
+
+    /// <summary>The code of a trusted row whose outcome does not bear out a raise of <paramref name="kind"/>; null when it does.</summary>
+    internal static string? OutcomeProblem(IpRenewalOutcomeKind kind, long? outcome)
+    {
+        var paid = IpFactCodes.IsPaidOutcome(outcome);
+        return IpFactCodes.IsOpenOutcome(outcome) ? IpRenewalCompletionCodes.PeriodNotRecorded
+            : outcome == IpFactCodes.OutcomeNotPaid ? IpRenewalCompletionCodes.PeriodEndedNotPaid
+            : kind == IpRenewalOutcomeKind.Completed ? (paid ? null : IpRenewalCompletionCodes.PeriodNotPaid)
+            : kind == IpRenewalOutcomeKind.NotPayable
+                ? (outcome == IpRenewalDecisionRules.OutcomeNotPayable ? null : IpRenewalCompletionCodes.PeriodOtherOutcome)
             : paid ? IpRenewalCompletionCodes.PeriodPaid
-            : row.Outcome == IpFactCodes.OutcomeAbandoned ? null
+            : outcome == IpFactCodes.OutcomeAbandoned ? null
             : IpRenewalCompletionCodes.PeriodNotAbandoned;
-        return code is null ? null : IpRenewalCompletionResult.Refused(code);
     }
 
     /// <summary>
@@ -426,14 +437,19 @@ internal class IpRenewalCompletionIntake
     /// channel: the due date, which <see cref="RaiseRenewalHandler"/> records too. Not payable: the due date. Abandoned: the calendar date of the
     /// decision at the office, in the zone the engine resolved for the period and its Tasks (<see cref="RaiseRenewalHandler.OfficeZoneOf"/>, stored by W3). A
     /// period whose rule names no calendar has no zone for good: then it is the UTC date of the decision (<see cref="LogZoneGap"/>). Never the current date.
+    /// Every other outcome gives no date and its code: <see cref="OutcomeProblem"/> has refused it before.
     /// </summary>
-    private static (LocalDate? Date, string? Problem) BaseDateOf(IpRenewalRowRead row) => row.Outcome switch
+    internal static (LocalDate? Date, string? Problem) BaseDateOf(IpRenewalRowRead row) => row.Outcome switch
     {
         IpFactCodes.OutcomePaid => row.PaidOn is { } paidOn ? (LocalDate.FromDateOnly(paidOn), null) : (null, IpRenewalCompletionCodes.PaidDateMissing),
         IpFactCodes.OutcomePaidOtherChannel or IpRenewalDecisionRules.OutcomeNotPayable =>
             row.DueDate is { } dueDate ? (LocalDate.FromDateOnly(dueDate), null) : (null, IpRenewalCompletionCodes.DueDateMissing),
-        _ => row.DecidedOn is not { } decidedOn ? (null, IpRenewalCompletionCodes.DecisionDateMissing)
+        IpFactCodes.OutcomeAbandoned => row.DecidedOn is not { } decidedOn ? (null, IpRenewalCompletionCodes.DecisionDateMissing)
             : (decidedOn.InZone(row.OfficeZone ?? DateTimeZone.Utc).Date, null),
+        IpFactCodes.OutcomeNotPaid => (null, IpRenewalCompletionCodes.PeriodEndedNotPaid),
+        IpRenewalDecisionRules.OutcomeCancelled => (null, IpRenewalCompletionCodes.PeriodOtherOutcome),
+        null or IpFactCodes.OutcomeOnHold => (null, IpRenewalCompletionCodes.PeriodNotRecorded),
+        _ => (null, IpRenewalCompletionCodes.RenewalUntrusted), // a value this version does not know: never a date
     };
 
     /// <summary>Logs, once per recorded raise and with ids only, that a lapse has its UTC date because the row holds no office zone (a warning) or one that is
@@ -611,7 +627,7 @@ internal class IpRenewalCompletionIntake
 
     /// <summary>
     /// The refusals logged as errors: IP holds the period's outcome, and the same raise is not accepted as the rows are now, so a person has to look (the
-    /// daily check finds the period by the logged right and period). A period the engine never raised is an ordinary answer. Every other refusal, and every retry,
+    /// daily check finds the period by the logged right and period). A period the engine never raised, or one that ended as not paid, is an ordinary answer. Every other refusal, and every retry,
     /// is a warning.
     /// </summary>
     private static readonly string[] EndForGood =
@@ -624,7 +640,7 @@ internal class IpRenewalCompletionIntake
     private IpRenewalCompletionResult Ended(IpRenewalCompletion raise, IpRenewalCompletionResult result)
     {
         var level = result.State is not (IpRenewalCompletionState.Refused or IpRenewalCompletionState.Unavailable)
-                    || result.Code == IpRenewalCompletionCodes.PeriodNeverRaised ? LogLevel.Information
+                    || result.Code is IpRenewalCompletionCodes.PeriodNeverRaised or IpRenewalCompletionCodes.PeriodEndedNotPaid ? LogLevel.Information
             : EndForGood.Contains(result.Code) ? LogLevel.Error
             : LogLevel.Warning;
         _logger.Log(level,

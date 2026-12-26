@@ -3756,14 +3756,16 @@ public static class ExternalProjectDataEndpoints
             if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseCompletionAsync(
                     entities, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(), id, logger, ct) is { } renewalRefusal)
             {
+                // Task 405d: a notice on a right is refused the same way, without the word renewal.
+                var task = renewalRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteNoticeCode ? "task" : "renewal task";
                 return renewalRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode
                     ? EventUnavailable()
                     : Results.Problem(
                         statusCode: StatusCodes.Status409Conflict,
-                        title: Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+                        title: Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefusedTitle(renewalRefusal.RefusalCode),
                         detail: Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.ActionIsGone(renewalRefusal)
-                            ? "This renewal task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it."
-                            : "This renewal task cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.",
+                            ? $"This {task} no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it."
+                            : $"This {task} cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.",
                         extensions: new Dictionary<string, object?> { ["errorCode"] = renewalRefusal.RefusalCode });
             }
 

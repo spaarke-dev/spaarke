@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -396,6 +397,94 @@ public sealed class RenewalTaskCloseGuardPathTests
         problem.Status.Should().Be(status);
         problem.Title.Should().StartWith("Renewal task");
         problem.Extensions.Values.Should().Contain(code);
+    }
+
+    // ── A notice on a right (task 405d) ──
+
+    private const string NoticeMember = "notice:sample-a:s1";
+
+    private Task<RecordOwnerResolution?> RefuseAsync(bool? renewalsOn, RightNoticeKinds? kinds)
+    {
+        if (renewalsOn is { } on)
+            _stamps.RenewalsOn = on;
+        return RenewalTaskCloseGuard.RefuseCompletionAsync(App(), renewalsOn is null ? null : _stamps.Renewals, Row, NullLogger.Instance, CancellationToken.None, kinds);
+    }
+
+    private static RightNoticeKinds AKind() => new(new RightNoticeKind("SYS.NOTICE.SAMPLE-A", "sample-a", "A name", "A description",
+        new RightNoticeCloseRule(new HashSet<Spaarke.Rules.Model.ContentCompletionOutcome>(), "a.code", "A text.")));
+
+    [Theory(DisplayName = "405d must-fire: a notice on a right is completed on the closure route only, in both positions of the renewal switch, with a code, title and words of its own that do not speak of a renewal")]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task ANotice_IsRefused(bool? renewalsOn)
+    {
+        Stored(NoticeMember);
+
+        var refusal = (await RefuseAsync(renewalsOn, AKind()))!;
+
+        refusal.RefusalCode.Should().Be("rules.close.use_closure_route.notice");
+        refusal.Reason.Should().Contain("docket task list").And.Contain("Close").And.NotContainEquivalentOf("renewal");
+        var problem = Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefused(refusal.RefusalCode, refusal.Reason, "event")
+            .Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails;
+        (problem.Status, problem.Title).Should().Be((409, "Task closed in the docket"));
+    }
+
+    [Fact(DisplayName = "405d must-fire: a notice of a kind that is not in the list is refused too")]
+    public async Task ANoticeOfAnotherKind_IsRefused()
+    {
+        Stored("notice:sample-z:s1");
+
+        (await RefuseAsync(false, AKind()))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
+    }
+
+    [Fact(DisplayName = "405d must-fire: a notice whose Action was deleted is never sent to the docket task list, which refuses it too")]
+    public async Task ANoticeWhoseActionIsGone_IsNotSentOn()
+    {
+        Stored(NoticeMember);
+        _stamps.ActionGone.Add(Row);
+
+        var refusal = (await RefuseAsync(false, AKind()))!;
+
+        RenewalTaskCloseGuard.ActionIsGone(refusal).Should().BeTrue();
+        refusal.Reason.Should().Contain("can't be closed any more").And.NotContain("docket task list").And.NotContainEquivalentOf("renewal");
+    }
+
+    [Theory(DisplayName = "405d must-not-fire: with the switch off, a renewal due or grace Task, another engine Task and a person's event are completed as before once a kind is listed; with none listed nothing is read")]
+    [InlineData(RenewalStampReads.RenewalDue)]
+    [InlineData(RenewalStampReads.RenewalGrace)]
+    [InlineData(RenewalStampReads.BlockMember)]
+    [InlineData(null)]
+    public async Task SwitchOff_EveryOtherTask_IsCompletedAsBefore(string? member)
+    {
+        Stored(member);
+
+        (await RefuseAsync(false, AKind())).Should().BeNull();
+        _stamps.Asked.Should().ContainSingle();
+        (await RefuseAsync(false, new RightNoticeKinds())).Should().BeNull();
+        _stamps.Asked.Should().ContainSingle("with no kind there is no notice to ask for");
+    }
+
+    [Fact(DisplayName = "405d fail closed: with the switch off and a kind listed, a stamp read that faults refuses the completion")]
+    public async Task SwitchOff_AFault_Refuses()
+    {
+        _stamps.Fault = new TimeoutException("down");
+
+        (await RefuseAsync(false, AKind()))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.CheckUnavailableCode);
+    }
+
+    [Fact(DisplayName = "405d: with the switch on, every generic writer refuses a notice under its own code and writes nothing")]
+    public async Task EveryWriter_RefusesANotice()
+    {
+        Stored(NoticeMember);
+        TheCallerReads(200);
+
+        (await RefusalOf(() => OutputMapping(EventStatusCode.Completed)))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
+        (await RefusalOf(() => UpdateRecord(EventStatusCode.Completed)))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
+        (await Push(EventStatusCode.Completed)).Codes.Should().Equal(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
+        (await Refile($$"""{ "statuscode": {{EventStatusCode.Completed}} }""", App())).OwnerRefusal!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
+
+        Written.Should().BeFalse();
     }
 
     // ── What counts as a completion ──

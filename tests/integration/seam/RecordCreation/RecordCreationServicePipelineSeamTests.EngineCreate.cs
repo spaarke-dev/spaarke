@@ -163,6 +163,30 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         reads.Verify(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
+    [Theory(DisplayName = "405d: people the producer has decided are written as they are, and nobody else is looked up: an empty answer stays empty")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EngineCreate_AssignedTo_OfAnAnswerAlreadyGiven(bool someone)
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+        var reads = TheSourceActionNames(ActionInternalContact);
+        var given = Guid.Parse("a0130000-0000-4000-8000-0000000405d1");
+
+        var result = await Creator(reads).CreateAsync(EngineRoute, TheTask() with
+        {
+            IsTask = true,
+            Assignees = someone ? new Dictionary<TaskAssigneeSlot, Guid> { [TaskAssigneeRoles.Slots[0].Slot] = given } : [],
+        }, FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created);
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        if (someone)
+            Bind(fields, EngineEventCreator.AssignedToBind).Should().Be($"/contacts({given:D})");
+        else
+            fields.Keys.Should().NotContain(k => k.StartsWith("sprk_AssignedTo", StringComparison.OrdinalIgnoreCase));
+        reads.Verify(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
     [Fact]
     public async Task EngineCreate_AssignedTo_OfAHeldFieldChangeTask_IsTheSourceActionsInternalContact()
     {

@@ -118,6 +118,42 @@ public sealed class ExpectedRenewalTests
         Assert.All(ExpectedRenewal.Milestones, m => Assert.Equal(m.Value, Catalog.FindActionType(m.Key)!.RecordsFact));
     }
 
+    [Fact(DisplayName = "405ah: for a period a right already has, a series that starts from the grant or the filing of a right outside the US is planned too; the daily check still asks for the two milestones only")]
+    public void AnyStart_PlansEverySeries()
+    {
+        Assert.Equal(["ASSET.FILING.RECORDED", "ASSET.GRANT.RECORDED", "ASSET.REGISTRATION.RECORDED", "US.PAT.GRANTED"], ExpectedRenewal.SeriesStarts.Keys);
+        var actions = JsonNode.Parse(File.ReadAllText(Path.Combine(RepoPath("content", "docketing", "releases"), "2027.Q1-full-draft2", "bundle.json")))!["artifacts"]!.AsArray()
+            .Where(a => a!["kind"]!.GetValue<string>() == "catalog").SelectMany(a => a!["content"]!["actionTypes"]?.AsArray() ?? []).ToList();
+        Assert.All(ExpectedRenewal.SeriesStarts, m => Assert.Contains(actions,
+            a => a!["code"]!.GetValue<string>() == m.Key && a["recordsFact"]?.GetValue<string>() == m.Value));
+
+        foreach (var (office, date, rule) in new[] { ("TW", "asset.dates.grant", "TW-DES-C2169"), ("SA", "asset.dates.filing", "SA-DES-C2222") })
+        {
+            var facts = Patent(null).With("asset.office.st3Code", office).With("asset.ipType", "DESIGN").With("asset.filingType.code", "XX-DES-APP")
+                .With(date, Day("2024-03-01")).With("asset.renewal.openPeriodNumber", Whole(1));
+            var context = Right(facts, ReleaseRules("2027.Q1-full-draft2"));
+
+            var planned = Assert.Single(ExpectedRenewal.ForAnyStart(context), r => r.Status == ExpectedRenewalStatus.Planned);
+            Assert.Equal((rule, 1), (planned.RuleKey, planned.Period));
+            Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.NoRule, Assert.Single(ExpectedRenewal.For(context)));
+        }
+    }
+
+    [Fact(DisplayName = "405ah: a planned period names the rule version and the content it was planned with, whichever way it is asked; one that is not planned names none")]
+    public void PlannedPeriod_NamesItsRuleVersion()
+    {
+        var context = Right(Patent("2023-08-15").With("asset.renewal.openPeriodNumber", Whole(1)));
+        var rule = context.Rules.Single(r => r.Document.RuleKey == "US-PAT-MAINT-FEE");
+
+        foreach (var fee in new[] { Slot(ExpectedRenewal.For(context), PatentSlot), Slot(ExpectedRenewal.ForAnyStart(context), PatentSlot) })
+        {
+            Assert.Equal((rule.Document.RuleKey, rule.Document.Version, rule.ContentHash), (fee.Rule!.RuleKey, fee.Rule.Version, fee.Rule.ContentHash));
+            Assert.Equal(Date("2027-08-16"), fee.GraceEnd);
+        }
+
+        Assert.Null(Of(Patent(null).With("asset.status.lifecycle", "PENDING"), PatentSlot).Rule);
+    }
+
     // ── no period, always with a reason ─────────────────────────────────────────────────────────────────────────────
 
     public static TheoryData<string, string> NothingDue() => new()

@@ -93,7 +93,7 @@ internal enum EventCapabilityStatus
     InvalidTransition,
 
     /// <summary>
-    /// Complete only (rules-engine task 405b, #4428): an engine renewal due or grace Task, which only the closure route completes
+    /// Complete only (rules-engine tasks 405b, #4428, and 405d): an engine renewal due or grace Task or a notice on a right, which only the closure route completes
     /// (<see cref="EventCapabilityResult{T}.Message"/>). Nothing written.
     /// </summary>
     UseClosureRoute,
@@ -133,6 +133,9 @@ internal sealed record EventCapabilityResult<T>(EventCapabilityStatus Status, T?
     /// <summary><see cref="EventCapabilityStatus.Refused"/>: the service's step records (which step refused).</summary>
     public IReadOnlyList<RecordCreationStepRecord> Steps { get; init; } = [];
 
+    /// <summary><see cref="EventCapabilityStatus.UseClosureRoute"/>: the refusal's own code (rules-engine task 405d: a notice on a right has another than a renewal Task).</summary>
+    public string? ClosureRouteCode { get; init; }
+
     /// <summary>
     /// The stable reason code REST carries for the same outcome (<c>reasonCode</c> / <c>errorCode</c>), so a tool reports the same
     /// reason as the route: <c>null</c> for an outcome REST gives no code (a 400, a 500, a success).
@@ -144,7 +147,7 @@ internal sealed record EventCapabilityResult<T>(EventCapabilityStatus Status, T?
         EventCapabilityStatus.NotFound => ProblemDetailsHelper.RecordUnavailableReasonCode,
         EventCapabilityStatus.Forbidden => RecordRouteAccessAuthorizationFilter.InsufficientRightsReasonCode,
         EventCapabilityStatus.InsufficientPrivilege => RecordRouteAccessAuthorizationFilter.InsufficientPrivilegeReasonCode,
-        EventCapabilityStatus.UseClosureRoute => RenewalTaskCloseGuard.UseClosureRouteCode,
+        EventCapabilityStatus.UseClosureRoute => ClosureRouteCode ?? RenewalTaskCloseGuard.UseClosureRouteCode,
         EventCapabilityStatus.ClosureRouteCheckUnavailable => RenewalTaskCloseGuard.CheckUnavailableCode,
         EventCapabilityStatus.Refused when Refusal is not null => EventsCapability.RefusalReasonCode(Refusal, Steps),
         _ => null,

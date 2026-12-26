@@ -1171,6 +1171,7 @@ internal sealed class EventsCapability : IEventsCapability
                         : EventCapabilityStatus.UseClosureRoute)
                 {
                     Message = $"The event was not completed: {renewalRefusal.Reason}.",
+                    ClosureRouteCode = renewalRefusal.RefusalCode,
                 };
             }
 

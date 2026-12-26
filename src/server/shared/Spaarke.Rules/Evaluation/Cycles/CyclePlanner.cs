@@ -15,7 +15,7 @@ internal enum CyclePlanKind
     /// <summary>One period is planned.</summary>
     Planned,
 
-    /// <summary>Decided: nothing is planned after an abandoned period. Reported for information (task 405k).</summary>
+    /// <summary>Decided: nothing is planned after a recorded period that was not paid: abandoned, or Not paid (task 405ah). Reported for information (task 405k).</summary>
     Abandoned,
 
     /// <summary>Decided: every period of the series is recorded or past. Reported for information (task 405k).</summary>
@@ -244,8 +244,8 @@ internal sealed class CyclePlan
 /// Task type; the service start date only where it was compared.</para>
 /// <para><b>Which period.</b> The right's own renewal state (IP fact contract 1.3.0, <c>asset.renewal.*</c>) decides:</para>
 /// <list type="number">
-/// <item>Never after an abandon: when the Action is about an abandoned outcome (the LAPSE_INSTRUCTED completion), or the latest
-/// recorded period was abandoned (<c>lastRecordedPeriod</c> above <c>lastPaidPeriod</c>), nothing is planned, whatever the right's
+/// <item>Never after an abandon, or after a period that was not paid (task 405ah): when the Action is about an abandoned outcome (the LAPSE_INSTRUCTED completion), or the latest
+/// recorded period was abandoned or not paid (<c>lastRecordedPeriod</c> above <c>lastPaidPeriod</c>; the facts do not say which), nothing is planned, whatever the right's
 /// lifecycle (contract 1.3.0 section 3.4 step 7: the right stays In force until the office confirms the lapse). Neither holds for a period at
 /// or below the limit of the right's reinstatement (below).</item>
 /// <item>An open period (<c>openPeriodNumber</c>) is planned again (a recalculation; W3 updates the open row and refuses N+1).</item>
@@ -447,7 +447,7 @@ internal static class CyclePlanner
             return new CyclePlan { Kind = CyclePlanKind.NotStarted, Stage = stage }; // R4c-7: said, not silent
         }
 
-        // Never raise the next period after an abandon (contract 1.3.0 section 3.4 step 7; IP gap G-2), unless the abandoned period is at or below the
+        // Never raise the next period after an abandon or a period that was not paid (contract 1.3.0 section 3.4 step 7; IP gap G-2), unless that period is at or below the
         // limit of the right's reinstatement (task 405d). First what the history says, then what the Action says.
         if (lastRecorded is { } recorded && !(recorded <= limit) && (lastPaid is not { } paid || paid < recorded))
         {

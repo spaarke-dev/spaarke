@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 
@@ -142,5 +143,32 @@ public partial class RunRecorder
         return string.IsNullOrWhiteSpace(stored.RowVersion)
             ? throw new InvalidOperationException($"The closure record {runId} was read without a row version.")
             : new ClosureRecord(state, stored.RowVersion);
+    }
+
+    /// <summary>
+    /// Task 405ad (slice 4): the records among <paramref name="tasks"/>' closes that are still open, each with its Task: the close was started and its record is not
+    /// Completed. Each record is read by its own id (<see cref="ReadClosureAsync"/>), so a Task without one, or with a Completed one, is left out and nothing else is.
+    /// The Tasks are the caller's: a renewal period's, of <paramref name="rightId"/>. A fault is thrown.
+    /// </summary>
+    /// <exception cref="RulesRunRefusedException">A record is not this application's closure record of its Task, or is of another member key than the Task's.</exception>
+    /// <exception cref="InvalidOperationException">A Task names no source Action, so its record's id is not known.</exception>
+    internal virtual async Task<IReadOnlyList<(VerifiedEngineRow Task, ClosureRecord Record)>> ReadOpenClosuresAsync(
+        Guid rightId, IReadOnlyCollection<VerifiedEngineRow> tasks, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(tasks);
+        var open = new List<(VerifiedEngineRow, ClosureRecord)>();
+        foreach (var task in tasks)
+        {
+            if (task.SourceActionId is not { } action || action == Guid.Empty)
+                throw new InvalidOperationException($"Task {task.EventId} names no source Action, so its closure record cannot be looked up.");
+            if (await ReadClosureAsync(action, rightId, task.EventId, ct).ConfigureAwait(false) is not { } record)
+                continue;
+            if (!string.Equals(record.Closure.MemberKey, task.MemberKey, StringComparison.Ordinal))
+                throw new RulesRunRefusedException(record.State.RunId, TamperedCode, "closure_member", markFailed: false);
+            if (!record.IsCompleted)
+                open.Add((task, record));
+        }
+
+        return open;
     }
 }

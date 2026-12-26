@@ -35,7 +35,7 @@ internal enum IpRenewalPeriodRowState
     /// <summary>IP's own row, with no outcome or on hold.</summary>
     Open,
 
-    /// <summary>IP's own row, finished: paid, paid by another channel, not payable, cancelled, abandoned by a person, or lapsed.</summary>
+    /// <summary>IP's own row, finished: paid, paid by another channel, not payable, cancelled, abandoned by a person, lapsed, or not paid.</summary>
     Finished,
 
     /// <summary>IP's own row, abandoned under the client's standing instruction.</summary>
@@ -283,6 +283,7 @@ internal static class IpRenewalRowReader
             IpFactCodes.OutcomeAbandoned => HoldsStandingAbandon(row) ? RenewalPeriodOutcome.StandingAbandoned : RenewalPeriodOutcome.Abandoned,
             IpRenewalDecisionRules.OutcomeNotPayable => RenewalPeriodOutcome.NotPayable,
             IpRenewalDecisionRules.OutcomeCancelled => RenewalPeriodOutcome.Cancelled,
+            IpFactCodes.OutcomeNotPaid => RenewalPeriodOutcome.NotPaid,
             null or IpFactCodes.OutcomeOnHold when row.Pipeline == IpRenewalDecisionRules.PipelineLapsed => RenewalPeriodOutcome.Lapsed,
             null or IpFactCodes.OutcomeOnHold when row is { Decision: IpRenewalDecisionRules.DecisionAbandon, DecisionActor: IpRenewalDecisionRules.ActorUser } =>
                 RenewalPeriodOutcome.Abandoned,

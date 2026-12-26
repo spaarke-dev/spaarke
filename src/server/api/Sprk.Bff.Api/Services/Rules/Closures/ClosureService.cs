@@ -223,6 +223,10 @@ internal sealed partial class ClosureService
                     "The Task cannot be closed here: its right cannot be confirmed.");
         }
 
+        // Task 405d: a notice on a right, of exactly the kinds that are listed: its kind says how it is closed, never a release.
+        if (NoticeKinds.KindOf(own) is { } noticeKind)
+            return await CloseNoticeAsync(noticeKind, own, action, rightId, outcome, completedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
+
         // (4) The release: the outcome must be one the catalog declares for the Task type; the member's close mode and class (design 8.7).
         var release = await LoadReleaseAsync(ct).ConfigureAwait(false);
         if (release is null)

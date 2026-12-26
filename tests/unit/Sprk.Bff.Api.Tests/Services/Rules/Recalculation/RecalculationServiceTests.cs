@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text;
 using FluentAssertions;
@@ -116,6 +117,22 @@ public class RecalculationServiceTests
         set.Items.Should().NotContain(i => i.TaskId == world.TaskOf(record).Id);
         set.Items.Should().NotBeEmpty().And.OnlyContain(i => i.TaskId == world.TaskOf(due).Id
             && i.Kind == (planned ? ChangeSetItemKind.Changed : ChangeSetItemKind.Superseded));
+    }
+
+    [Theory(DisplayName = "405d must-fire: a notice on a right is not the plan's: a recalculation neither moves, supersedes nor counts it, whichever Action it names; the Task beside it is")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARightNotice_IsLeftAlone(bool planned)
+    {
+        var world = await DocketAsync("m1", "m2");
+        var notice = world.Rows[world.TaskOf("m2").Id].AsNotice(RightNoticeSamples.Open);
+
+        var set = await world.ComputeAsync(RecalcRun, planned ? W.Plan(W.Release1, W.TaskIntent("m1", 1, NewDue, NewFinal)) : W.Plan(W.Release1), W.Release1);
+
+        set.Problem().Should().BeNull();
+        set.Items.Should().NotBeEmpty().And.OnlyContain(i => i.TaskId == world.TaskOf("m1").Id);
+        set.NotSelectedCount.Should().Be(0);
+        EngineEventColumns.IsEngineStamped(notice).Should().BeTrue();
     }
 
     [Theory(DisplayName = "405h must-fire: a Task that does not match its seal, or has none, is counted not selected; it is not moved, superseded, claimed or listed as created")]

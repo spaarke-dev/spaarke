@@ -49,6 +49,9 @@ public enum RenewalPeriodOutcome
 
     /// <summary>On hold.</summary>
     OnHold,
+
+    /// <summary>Not paid: the period was not paid in time. Recorded, as an abandoned one is, and no payment (task 405ah).</summary>
+    NotPaid,
 }
 
 /// <summary>One trusted renewal row of the right. A class: no culture-sensitive PrintMembers.</summary>
@@ -258,7 +261,7 @@ public static class RenewalInputsFingerprint
     /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
     /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
     /// </remarks>
-    public const int PlannerNumber = 4;
+    public const int PlannerNumber = 5;
 
     /// <summary>The first planner that plans after a not payable period, and the first whose fingerprints have a line for it (task 405ad).</summary>
     internal const int NotPayablePlanner = 4;
@@ -467,21 +470,47 @@ public static class RenewalInputsFingerprint
         }
     }
 
+#pragma warning disable CS8524 // Unnamed enum values only: Compute refuses them. A new member does not build (CS8509) until each reader below names it (task 405ah).
     /// <summary>What the period's writer itself can record on the period it raises is no outcome; every other outcome is a value of its own.</summary>
-    private static RenewalPeriodOutcome WithoutOwnEffect(RenewalPeriodOutcome outcome) =>
-        outcome is RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.StandingAbandoned ? RenewalPeriodOutcome.NoOutcome : outcome;
+    private static RenewalPeriodOutcome WithoutOwnEffect(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.StandingAbandoned => RenewalPeriodOutcome.NoOutcome,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned
+            or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.NotPaid => outcome,
+    };
 
-    private static bool IsPaid(RenewalPeriodOutcome outcome) =>
-        outcome is RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation;
+    private static bool IsPaid(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned
+            or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.NotPaid => false,
+    };
 
-    // As the fact read model counts it: paid, or abandoned in any way. A not payable period is no record and has its own line; a cancelled one counts for nothing.
-    private static bool IsRecorded(RenewalPeriodOutcome outcome) =>
-        IsPaid(outcome) || outcome is RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed;
+    // As the fact read model counts it: paid, abandoned in any way, or not paid. A not payable period is no record and has its own line; a cancelled one counts for nothing.
+    private static bool IsRecorded(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation
+            or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.OnHold => false,
+    };
 
-    private static bool IsNotPayable(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NotPayable;
+    private static bool IsNotPayable(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.NotPayable => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation
+            or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled
+            or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.NotPaid => false,
+    };
 
     // As the fact read model counts it (asset.renewal.openPeriodNumber): no outcome yet, or on hold.
-    private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold;
+    private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold => true,
+        RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable
+            or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled
+            or RenewalPeriodOutcome.NotPaid => false,
+    };
+#pragma warning restore CS8524
 
     private static int? Last(IEnumerable<RenewalHistoryEntry> rows, Func<RenewalPeriodOutcome, bool> counts) =>
         rows.Where(row => counts(row.Outcome!.Value)).Select(row => (int?)row.LastPeriodCovered).Max();

@@ -58,7 +58,7 @@ internal sealed partial class ClosureService
     private readonly record struct RenewalStep(RenewalClose? Close = null, ClosureResult? Refusal = null, string? RowProblem = null);
 
     /// <summary>What IP's own row of one renewal period says (<see cref="RenewalStateAsync"/>).</summary>
-    private enum RenewalState
+    internal enum RenewalState
     {
         /// <summary>The read faulted.</summary>
         Unreadable,
@@ -72,14 +72,14 @@ internal sealed partial class ClosureService
         /// <summary>No outcome yet, or on hold.</summary>
         Unpaid,
 
-        /// <summary>A final outcome that is not a payment: the period cannot be recorded as paid.</summary>
+        /// <summary>A final outcome that is not a payment (not payable, abandoned, cancelled, not paid): the period cannot be recorded as paid.</summary>
         Ended,
 
         Paid,
     }
 
     /// <summary>What <paramref name="outcome"/>, the outcome on a trusted row, says of its period.</summary>
-    private static RenewalState StateOf(long? outcome) =>
+    internal static RenewalState StateOf(long? outcome) =>
         IpFactCodes.IsPaidOutcome(outcome) ? RenewalState.Paid : IpFactCodes.IsOpenOutcome(outcome) ? RenewalState.Unpaid : RenewalState.Ended;
 
     /// <summary>The code of a row a close cannot rely on; null for every other state.</summary>

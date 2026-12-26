@@ -24,7 +24,7 @@ public static class ExpectedRenewalCodes
     /// <summary>A period is expected (<see cref="ExpectedRenewalStatus.Planned"/>).</summary>
     public const string Planned = "planned";
 
-    /// <summary>Nothing due: the latest recorded period was abandoned. For a reinstated right that is a period above the limit of its reinstatement.</summary>
+    /// <summary>Nothing due: the latest recorded period was abandoned, or was not paid. For a reinstated right that is a period above the limit of its reinstatement.</summary>
     public const string Abandoned = "abandoned";
 
     /// <summary>Nothing due: every period of the series is recorded or past.</summary>
@@ -116,6 +116,9 @@ public sealed class ExpectedRenewalResult
     /// <summary>The rule that planned the period, or that reads the fact that is not counted. For a person to read: never compare on it (a first rule and its -NEXT rule share one slot).</summary>
     public string? RuleKey { get; init; }
 
+    /// <summary>The rule version the period was planned with, and its content hash; set when planned. The dates of this result are that version's.</summary>
+    public PlanRuleReference? Rule { get; init; }
+
     /// <summary>The expected period (its first term); set when planned.</summary>
     public int? Period { get; init; }
 
@@ -183,6 +186,7 @@ public sealed class ExpectedRenewalResult
 public static class ExpectedRenewal
 {
     private const string RegistrationFact = "asset.dates.registration";
+    private const string FilingFact = "asset.dates.filing";
     private const string LifecycleFact = "asset.status.lifecycle";
     private const string InForceCode = "IN_FORCE";
 
@@ -194,6 +198,17 @@ public static class ExpectedRenewal
     };
 
     /// <summary>
+    /// Every milestone a renewal series of the content starts from, each with the stored date its Action records: <see cref="Milestones"/>, and the grant and
+    /// the filing of a right outside the US. For a period a right already has (<see cref="ForAnyStart"/>); the daily check asks for the two of
+    /// <see cref="Milestones"/> only.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> SeriesStarts { get; } = new SortedDictionary<string, string>(Milestones.ToDictionary(), StringComparer.Ordinal)
+    {
+        ["ASSET.FILING.RECORDED"] = FilingFact,
+        ["ASSET.GRANT.RECORDED"] = CyclePlanner.GrantFact,
+    };
+
+    /// <summary>
     /// The expected period, or the reason there is none, once for each renewal slot whose rules cover the right's country and type, slot order
     /// (ordinal). Never empty: a right no rule covers gives one result with <see cref="ExpectedRenewalCodes.NoRule"/>.
     /// </summary>
@@ -201,7 +216,15 @@ public static class ExpectedRenewal
     /// The right's facts, the release (rules, calendars, parameters, catalog, settings) and the as-of date and instant, as the timeline takes
     /// them. The recorded Actions and open blocks are not read.
     /// </param>
-    public static IReadOnlyList<ExpectedRenewalResult> For(ProjectionContext context)
+    public static IReadOnlyList<ExpectedRenewalResult> For(ProjectionContext context) => For(context, Milestones);
+
+    /// <summary>
+    /// <see cref="For(ProjectionContext)"/> with a stand-in for each of <see cref="SeriesStarts"/>: for a period the right already has, whichever milestone its
+    /// series started from. The facts of <paramref name="context"/> name that period as the open one.
+    /// </summary>
+    public static IReadOnlyList<ExpectedRenewalResult> ForAnyStart(ProjectionContext context) => For(context, SeriesStarts);
+
+    private static IReadOnlyList<ExpectedRenewalResult> For(ProjectionContext context, IReadOnlyDictionary<string, string> milestones)
     {
         ArgumentNullException.ThrowIfNull(context);
         var derivations = context.Rules.Where(rule => rule.Document.RuleType == RuleType.FieldDerivation).ToList();
@@ -214,7 +237,7 @@ public static class ExpectedRenewal
         foreach (var slot in slots)
         {
             var answers = new List<ExpectedRenewalResult>();
-            foreach (var code in Milestones.Keys)
+            foreach (var (code, dateFact) in milestones)
             {
                 var probe = Context(context, code, context.AsOf, []);
                 var starts = new List<CompiledRule>();
@@ -229,7 +252,7 @@ public static class ExpectedRenewal
 
                 if (starts.Count > 0) // else the slot is another country's or another type's
                 {
-                    answers.Add(OfSlot(context, slot.Key, code, starts, [.. derivations, .. slot]));
+                    answers.Add(OfSlot(context, slot.Key, code, dateFact, starts, [.. derivations, .. slot]));
                 }
             }
 
@@ -242,7 +265,7 @@ public static class ExpectedRenewal
         if (unknown.Count > 0)
         {
             // The right's country or type is not known, so neither is which rules cover it.
-            return [ByScope(context.Facts, null) ?? (Milestones.Values.All(fact => NotYet(context.Facts, fact)) ? Nothing(null, ExpectedRenewalCodes.NotStarted) : Missing(null, [.. unknown]))];
+            return [ByScope(context.Facts, null) ?? (milestones.Values.All(fact => NotYet(context.Facts, fact)) ? Nothing(null, ExpectedRenewalCodes.NotStarted) : Missing(null, [.. unknown]))];
         }
 
         if (results.Count > 0)
@@ -282,7 +305,7 @@ public static class ExpectedRenewal
         facts.TryGet(fact, out var stored) && stored.Kind == FactKind.Null
         && facts.TryGet(LifecycleFact, out var lifecycle) && lifecycle.Text is { } state && !string.Equals(state, InForceCode, StringComparison.Ordinal);
 
-    private static ExpectedRenewalResult OfSlot(ProjectionContext context, string slot, string code, List<CompiledRule> starts, IReadOnlyList<CompiledRule> rules)
+    private static ExpectedRenewalResult OfSlot(ProjectionContext context, string slot, string code, string fact, List<CompiledRule> starts, IReadOnlyList<CompiledRule> rules)
     {
         if (ByScope(context.Facts, slot) is { } byScope)
         {
@@ -297,7 +320,6 @@ public static class ExpectedRenewal
             return Nothing(slot, ExpectedRenewalCodes.RuleNotMatched);
         }
 
-        var fact = Milestones[code];
         if (!context.Facts.TryGet(fact, out var stored) || stored.Kind == FactKind.Null)
         {
             return NotYet(context.Facts, fact) ? Nothing(slot, ExpectedRenewalCodes.NotStarted) : Missing(slot, [fact]);
@@ -400,6 +422,7 @@ public static class ExpectedRenewal
         Status = ExpectedRenewalStatus.Planned,
         Code = ExpectedRenewalCodes.Planned,
         RuleKey = raise.Rule.RuleKey,
+        Rule = raise.Rule,
         Period = raise.PeriodNumber,
         ThroughPeriod = raise.ThroughPeriodNumber,
         PeriodKind = raise.PeriodKind,

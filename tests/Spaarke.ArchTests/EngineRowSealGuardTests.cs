@@ -132,6 +132,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Fields.FieldProvenance.SourceActionIdOf"] = "names an entry of the provenance text: a candidate id, which SourceDeletedAction holds against the seal",
         [Rules + "Execution.Outcomes.Fields.FieldProvenance.NamesSourceAction"] = "refuses only: names an entry of the provenance text, to choose which refusals a person is shown",
         [Rules + "Execution.Outcomes.Fields.HeldFieldChange.Columns"] = "writes: a new held change's type code",
+        [Rules + "Execution.Outcomes.Events.RightNotice.ColumnsOf"] = "writes: a new notice's type code",
         [Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.WriteFieldAsync"] = "compares the name of the column to write; the writer checks the row",
         [Rules + "Evaluation.Ip.IpActionEntry.RaiseAsync"] = "IP's creating Action, which no engine row can be: ClaimsEngine refuses one here",
         [Rules + "Execution.EngineEventRegardingLock.LockedNamed"] = "refuses only: the names in a payload",
@@ -154,6 +155,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Evaluation.EngineOpenBlockReader.ReadRowsAsync"] = "a query's filter; Classify verifies every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.ReadPeriodRowsAsync"] = "a query's filter; Verified checks every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.WasNeverRaised"] = "refuses only: a row the check refused is a doubt too, and keeps a period from being answered as never raised",
+        [Rules + "Execution.Outcomes.Ip.EngineRenewalCloseInProgress.MayBeOf"] = "refuses only: a row the check refused may be the period's Task, and then no close by hand is allowed; it is never taken for the Task",
         [Rules + "Recalculation.RecalculationJobHandler.AffectedActionsAsync"] = "narrows only: which Actions to look at; the service verifies their Tasks",
         [Rules + "Recalculation.RecalculationService.ReadTasksAsync"] = "a query's filter; the service verifies every row it answers",
         [Rules + "Recalculation.RecalculationService.DateOf"] = "takes only a VerifiedEngineRow; reads one of its dates",
@@ -315,10 +317,12 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.OwnMissActionBesideAsync",
             Rules + "Execution.Outcomes.Events.CompletionRegarding..cctor",
+            Rules + "Execution.Outcomes.Events.RightNotice.FindAsync", // task 405d: a right's notices of one subject
             Rules + "Execution.Outcomes.Events.TaskMissedRegarding..cctor",
             Rules + "Execution.Outcomes.Events.UndoService.ReadAsync",
             Rules + "Execution.Outcomes.Fields.AcceptHeldChangeService.ReadAsync",
             Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.SettledCodeAsync", // task 405n: how the held change a proposal found stands
+            Rules + "Execution.Outcomes.Ip.EngineRenewalCloseInProgress..cctor", // task 405ad: a period's Tasks, for the question whether one is being closed
             Rules + "Execution.Outcomes.Ip.EngineRenewalTaskConfirmation..cctor",
             Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake..cctor",
             Rules + "Recalculation.RecalculationService.ReadTasksAsync",

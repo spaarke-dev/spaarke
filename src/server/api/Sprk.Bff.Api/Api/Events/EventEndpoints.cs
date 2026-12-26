@@ -541,7 +541,7 @@ public static class EventEndpoints
             EventCapabilityStatus.UseClosureRoute => Results.Problem(
                 detail: result.Message,
                 statusCode: StatusCodes.Status409Conflict,
-                title: Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+                title: ProblemDetailsHelper.RecordOwnerRefusedTitle(result.ReasonCode),
                 extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
             EventCapabilityStatus.ClosureRouteCheckUnavailable => Results.Problem(
                 detail: result.Message,
