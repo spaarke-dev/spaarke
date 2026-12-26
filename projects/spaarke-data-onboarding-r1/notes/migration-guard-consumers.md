@@ -106,6 +106,7 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | EbillingNotificationJobHandler, InvoiceAttachmentClassificationJobHandler, InvoiceIndexingJobHandler, InvoiceParentRollupJobHandler, InvoiceSubmissionProcessingJobHandler | Services.Jobs.Handlers | not-a-consumer | queued only by a product action on an invoice, never by an import load (E-4 guards the scheduled invoice readers) |
 | InsightsIngestJobHandler | Services.Jobs.Insights | not-a-consumer | no landing table |
 | IpWizardRunCompletionJobHandler | Services.Ip | not-a-consumer | reads and links only the rights of its own wizard run (family and run key); a load of the IP tables is refused. Judge it again before the IP tables open to loads (slice 4f) |
+| OdpPollerJob | Services.Rules.Connectors.Odp | not-a-consumer | reads IP rights, not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f) |
 | ServiceBusJobProcessor | Services.Jobs | not-a-consumer | dispatcher; each handler carries its own verdict |
 | DemoExpirationJob | Services.Registration | not-a-consumer | demo registrations |
 | SpeDashboardSyncService | Services.SpeAdmin | not-a-consumer | SPE admin data |

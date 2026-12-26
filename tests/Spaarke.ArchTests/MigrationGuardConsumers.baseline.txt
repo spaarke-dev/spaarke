@@ -60,6 +60,7 @@ ContractReviewJobHandler | not-a-consumer | Finishes a contract review a signed-
 AssignedAccessCreateGrantJobHandler | not-a-consumer | Creates a grant a user requested
 MissSweepJob | not-a-consumer | Closes only Tasks the rules engine wrote: the query needs the engine stamps (contract row 1 refuses them on a load) and the BFF's own app as creator
 ReminderSweepJob | not-a-consumer | Queues reminders only for Tasks the rules engine wrote: the query needs the engine stamps (contract row 1 refuses them on a load) and the BFF's own app as creator
+OdpPollerJob | not-a-consumer | Reads IP rights, which are not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f)
 ReminderDeliveryJobHandler | not-a-consumer | Plans the Task again by the same query before it sends, so an imported event is never returned
 RecalculationJobHandler | not-a-consumer | Computes a change set for Actions of Tasks the rules engine wrote (same stamps and creator); writes no landing row
 BillingRuleDraftJobHandler | not-a-consumer | Finance billing-rule drafts; no landing table

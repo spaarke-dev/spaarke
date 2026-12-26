@@ -93,6 +93,13 @@ public class IOptionsDriftTests
                 + "A host that enables it supplies the key as a Key Vault reference. Gate: OnboardingModule.IsEnabled (registrations and route mapping).",
                 Gate: "Onboarding:Enabled"),
         },
+        ["OdpPollerOptions"] = new[]
+        {
+            new Guard("Rules:Connectors:Odp:ApiKeySecretName", Disposition.Exempt,
+                "OdpPollerOptionsValidator (spaarke-rules-engine-r1 task 502, ADR-018): required only when Rules:Connectors:Odp:Enabled=true (default false, no stamp channel sets it). "
+                + "The name of the Key Vault secret with the environment's own USPTO key; the other settings have valid defaults. Whoever turns the connector on for a stamp adds both.",
+                Gate: "Rules:Connectors:Odp:Enabled"),
+        },
         ["PublicConfigOptions"] = new[]
         {
             new Guard("PublicConfig:BffUrl", Disposition.Supplied,

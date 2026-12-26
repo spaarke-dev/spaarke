@@ -1,0 +1,14 @@
+{
+  "synthetic": "Invented for tests: not copied from a live response. The application number is not a real one; the envelope follows a third-party mirror of the office's specification and is unverified.",
+  "count": 1,
+  "patentFileWrapperDataBag": [
+    {
+      "applicationNumberText": "99000001",
+      "someFieldThePollerDoesNotKnow": { "nested": true },
+      "eventDataBag": [
+        { "eventCode": "MCTNF", "eventDescriptionText": "Mail Non-Final Rejection", "eventDate": "2026-09-30", "extra": 1 },
+        { "eventCode": "CTNF", "eventDescriptionText": "Non-Final Rejection", "eventDate": "2026-09-29" }
+      ]
+    }
+  ]
+}
