@@ -61,15 +61,14 @@ Beyond the acceptance criteria: one sample with Delete added to the application'
 | Choice | Instead of | Why |
 |---|---|---|
 | `config/feature-role-privileges.json` is unchanged | Entries for the four rights | Neither role is managed there; it lists the rulings of another project |
-| `Other/Solution.xml` is unchanged | Listing the new role now | The table joins the source in task 005; the role is listed together with it |
+| `Other/Solution.xml` lists the new role | Listing it in task 005 | The packer refuses a role file that is not listed |
 | The check on the table looks at every `Roles` folder under `src/dataverse/solutions` | SpaarkeMaster only | Same scan as the other role checks |
 
 ## 6. For tasks 004 and 005
 
 - Create the role with the id of the role file, so that the source and dev name the same role.
 - Dataverse adds platform rights to a new role by itself (the list `$PlatformAdded` in `scripts/ebilling/Set-BffDecisionRecordReaderRole.ps1`). Compare the live role with section 1 apart from those, and keep them out of the role file.
-- Task 005 adds this line to `Other/Solution.xml`, in id order, between the roles `{51c924e2-…}` and `{75e1b627-…}`:
-  `<RootComponent type="20" id="{615fe5ba-9ce5-48d9-a460-1c28f54c11d0}" behavior="0" />`
+- The role is already listed in `Other/Solution.xml`; task 005 adds the table.
 - The role files and the table reach master in the same pull request (task 017 waits for task 005).
 - Order on dev: the table, then the new role, then the four rights on the application's own role. A script with a dry run and a read-back adds only those four; the role file is not imported over the live role.
 
