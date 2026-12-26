@@ -158,7 +158,8 @@ internal sealed class CoreAncestorStampJudgment
         if (merged.Unsupported is { } unsupported)
         {
             return StampOutcome.Of(Refuse(CoreAncestorStampCheck.UnsupportedRegardingTableCode, unsupported,
-                $"A load does not support '{unsupported}' on a {_table}, so who may see it cannot be told. It is not written."));
+                $"A load does not support '{unsupported}' on a {_table}, so who may see it cannot be told. It is not written.",
+                isLasting: Supplies(OwnerJudgment.AsHandedIn(row), unsupported)));
         }
 
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -178,7 +179,8 @@ internal sealed class CoreAncestorStampJudgment
             StampSourceKind.AmbiguousSource => StampOutcome.Of(Refuse(
                 CoreAncestorStampCheck.AmbiguousSourceCode, decision.Carriers[0].Column,
                 $"A {_table} is filed under more than one record ({Quoted(decision.Carriers.Select(c => c.Column))}) and its "
-                + $"regarding pair ('{IdColumn}') does not say which one; name it in the pair, or send only one of them.")),
+                + $"regarding pair ('{IdColumn}') does not say which one; name it in the pair, or send only one of them.",
+                isLasting: row.Operation.Kind == InvariantOperationKind.Create)), // a stored link or pair can change
             StampSourceKind.InconsistentPair => StampOutcome.Of(InconsistentPair()),
             StampSourceKind.DirectRootLink => StampOutcome.Accepted(derived),
             StampSourceKind.NotFiledUnderAnIntermediate => merged.Pair.Shape == RegardingPairShape.Undecided
@@ -484,7 +486,8 @@ internal sealed class CoreAncestorStampJudgment
 
     private static string Quoted(IEnumerable<string> columns) => string.Join(", ", columns.Select(c => $"'{c}'"));
 
-    private static CheckResult Refuse(string code, string? column, string reason) => CheckResult.Reject(code, column, reason);
+    private static CheckResult Refuse(string code, string? column, string reason, bool isLasting = false) =>
+        CheckResult.Reject(code, column, reason, isLasting);
 
     private CheckResult Undecided(string? column, string why) =>
         Refuse(CoreAncestorStampCheck.UndecidedCode, column,

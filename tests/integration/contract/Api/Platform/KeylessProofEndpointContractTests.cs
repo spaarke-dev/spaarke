@@ -16,6 +16,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Spaarke.Contracts.Provisioning;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
@@ -45,6 +46,18 @@ public sealed class KeylessProofEndpointContractTests : IClassFixture<KeylessPro
     public async Task Prove_AnApplicationTokenWithoutTheRole_Is403()
     {
         var response = await _host.Caller(roles: "SystemAdmin").PostAsync(KeylessProofContract.Route, null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ReasonCodeAsync(response)).Should().Be("sdap.access.deny.keyless_proof_role");
+    }
+
+    [Theory]
+    [InlineData(KeylessProofContract.Route)]
+    [InlineData(KeylessProofContract.SecureRecordIsolationCensus.Route)]
+    public async Task AnApplicationTokenWithTheOwnerAnswersRole_Is403_OnEveryRouteOfThisRole(string route)
+    {
+        // This tenant, this API, app-only: only the role is another route's (data-onboarding task 015 slice 4e-2).
+        var response = await _host.Caller(roles: OwnerAnswersAuthorizationFilter.AppRoleValue, idtyp: "app").PostAsync(route, null);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await ReasonCodeAsync(response)).Should().Be("sdap.access.deny.keyless_proof_role");

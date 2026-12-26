@@ -8,6 +8,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.FieldMapping;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -18,6 +19,7 @@ using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
+using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
@@ -300,6 +302,39 @@ public sealed class RecordCreationServiceSecureRootSeamTests : IClassFixture<Pro
         fields.Should().NotContainKey("sprk_searchindexname").And.NotContainKey("sprk_AI_Search_Index@odata.bind");
     }
 
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 015 slice 4e-2: the owner-answers route and the single create agree on a project whose pair
+    /// names a Secure matter. The create gives it to the Secure team in its isolation plan and never asks the owner step, which is
+    /// what the route asks; both read the one world here.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AProjectUnderAMatter_IsSecureForTheOwnerAnswersRoute_ExactlyWhenTheCreateIsolatesIt(bool isSecure)
+    {
+        var matter = Guid.NewGuid();
+        if (isSecure)
+            SecureMatter(_fixture, matter);
+        else
+            _fixture.SeedMatter(matter, owningTeamId: SecureChildShareWorld.CustomerTeam, isSecure: false);
+        var entities = SecureChildShareWorld.EntitiesOver(() => World).Object;
+        var configuration = SecureChildShareWorld.Configuration();
+        var resolver = new RecordOwnershipResolver(entities, configuration, NullLogger<RecordOwnershipResolver>.Instance);
+        var request = await ProjectUnder(matter);
+        var type = ((RecordCreationPayload.Mapped)request.Payload).Item.Lookups.Single().RecordId;
+
+        var outcome = await Service(entities, resolver: resolver).CreateAsync(request, AsCaller(), CancellationToken.None);
+        var answer = (await new OwnerAnswersService(
+                Service(entities, resolver: resolver), entities, configuration, NullLogger<OwnerAnswersService>.Instance)
+            .AnswerAsync([new(Guid.NewGuid(), new OwnerQuestion("sprk_project", [], type, matter, null))], CancellationToken.None)).Single();
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        outcome.Isolated.Should().Be(isSecure);
+        (outcome.OwningTeamId == SecureTeam).Should().Be(isSecure);
+        (answer.State, answer.TeamId).Should().Be(isSecure ? ("secure", (Guid?)null) : ("owned", outcome.OwningTeamId), answer.Code);
+        answer.Parents.Should().Equal(new OwnerAnswerParent("sprk_matter", matter));
+    }
+
     // ── Task 022b (UAC-r2 Q2): the Access Permission floor of a create planned INTO isolation ─────────────────────────────
 
     /// <summary>
@@ -504,12 +539,13 @@ public sealed class RecordCreationServiceSecureRootSeamTests : IClassFixture<Pro
 
     // ── Harness ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private RecordCreationService Service(IGenericEntityService? entities = null, FieldMappingProfileEntity? profile = null)
+    private RecordCreationService Service(
+        IGenericEntityService? entities = null, FieldMappingProfileEntity? profile = null, IRecordOwnershipResolver? resolver = null)
     {
         var stamps = new StampWorld();
         var restamper = new CoreAncestorRestamper(stamps.Service, stamps.Resolver, NullLogger<CoreAncestorRestamper>.Instance);
         return new RecordCreationService(
-            new Mock<IRecordOwnershipResolver>(MockBehavior.Strict).Object,
+            resolver ?? new Mock<IRecordOwnershipResolver>(MockBehavior.Strict).Object,
             AppCreatesIntoTheWorld(profile),
             entities ?? new Mock<IGenericEntityService>(MockBehavior.Strict).Object,
             _fixture.Services.GetRequiredService<SecureRootFilingGate>(),

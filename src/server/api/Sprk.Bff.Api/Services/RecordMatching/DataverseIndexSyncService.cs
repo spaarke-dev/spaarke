@@ -5,6 +5,7 @@ using Azure.Core;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.Options;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
 
@@ -19,6 +20,12 @@ namespace Sprk.Bff.Api.Services.RecordMatching;
 /// writer: <see cref="RecordSyncJob.Entities"/> says what to read, <see cref="RecordSyncJob.MapToSearchDocument"/> maps a record and
 /// <see cref="RecordSyncJob.WriteBatchWithRetryAsync"/> uploads it. Both paths therefore emit the same fields for the same record
 /// (including <c>privilege_group_ids</c> and <c>tenantId</c>). The job's <c>SearchIndexDocument</c> counterpart is a read model only.
+/// <para><b>MigrationGuard (data onboarding task 016, FR-19, owner decision E-5).</b> This service writes the same index as
+/// <see cref="RecordSyncJob"/>, so it asks the same guard through the same two helpers
+/// (<see cref="RecordSyncJob.WithGuardColumnsAsync"/>, <see cref="RecordSyncJob.DropSuppressedAsync"/>): a record of an unreleased import
+/// batch is not indexed by the bulk, the incremental or the single-record sync, and one whose batch status cannot be read is not indexed
+/// either (fail closed; run the sync again). The single-record sync logs the skip with the record id and the reason code. After release
+/// the admin re-sync indexes a record as before (task 062's release resync can use this path).</para>
 /// </remarks>
 public class DataverseIndexSyncService : IDataverseIndexSyncService
 {
@@ -29,6 +36,7 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
     private readonly ILogger<DataverseIndexSyncService> _logger;
     private readonly IConfiguration _configuration;
     private readonly TokenCredential _credential;
+    private readonly MigrationGuard _migrationGuard;
     private AccessToken? _currentToken;
     private readonly string _apiUrl;
 
@@ -37,8 +45,9 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         IOptions<DocumentIntelligenceOptions> options,
         IConfiguration configuration,
         TokenCredential credential,
-        ILogger<DataverseIndexSyncService> logger)
-        : this(httpClient, options.Value, configuration, credential, logger, CreateSearchClients(options.Value, configuration, credential))
+        ILogger<DataverseIndexSyncService> logger,
+        MigrationGuard migrationGuard)
+        : this(httpClient, options.Value, configuration, credential, logger, migrationGuard, CreateSearchClients(options.Value, configuration, credential))
     {
     }
 
@@ -49,8 +58,10 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         IConfiguration configuration,
         TokenCredential credential,
         ILogger<DataverseIndexSyncService> logger,
+        MigrationGuard migrationGuard,
         (SearchClient Search, SearchIndexClient Index) searchClients)
     {
+        _migrationGuard = migrationGuard ?? throw new ArgumentNullException(nameof(migrationGuard));
         _httpClient = httpClient;
         _options = options;
         _configuration = configuration;
@@ -250,7 +261,9 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
 
         await EnsureAuthenticatedAsync(cancellationToken);
 
-        var url = $"{config.EntitySetName}({recordId})?$select={config.SelectFields}";
+        // MigrationGuard (task 016): the batch lookup where this environment has it.
+        var query = await RecordSyncJob.WithGuardColumnsAsync(_migrationGuard, config, cancellationToken);
+        var url = $"{query.EntitySetName}({recordId})?$select={query.SelectFields}";
         var response = await _httpClient.GetAsync(url, cancellationToken);
 
         if (!response.IsSuccessStatusCode)
@@ -261,6 +274,15 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
         using var parsed = JsonDocument.Parse(json);
+
+        // MigrationGuard (task 016): a record of an unreleased import batch (or of one whose status cannot be read) is skipped and
+        // logged with its id and the reason code; it is indexed once its batch is released.
+        var guarded = await RecordSyncJob.DropSuppressedAsync(
+            _migrationGuard, _logger, nameof(DataverseIndexSyncService), config, [parsed.RootElement], cancellationToken, LogLevel.Information);
+        if (guarded.Kept.Count == 0)
+        {
+            return;
+        }
 
         var document = RecordSyncJob.MapToSearchDocument(parsed.RootElement, config, TenantId());
         var accepted = await RecordSyncJob.WriteBatchWithRetryAsync(
@@ -342,6 +364,10 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
     {
         var documents = new List<RecordSearchDocument>();
         var tenantId = TenantId();
+
+        // MigrationGuard (task 016): the batch lookup where this environment has it (the select), and the records of an unreleased
+        // import batch dropped from each page before they are mapped.
+        config = await RecordSyncJob.WithGuardColumnsAsync(_migrationGuard, config, cancellationToken);
         var filter = modifiedSince.HasValue
             ? $"modifiedon gt {modifiedSince.Value:yyyy-MM-ddTHH:mm:ssZ}"
             : null;
@@ -364,7 +390,9 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
 
             if (doc.RootElement.TryGetProperty("value", out var records))
             {
-                foreach (var record in records.EnumerateArray())
+                var guarded = await RecordSyncJob.DropSuppressedAsync(
+                    _migrationGuard, _logger, nameof(DataverseIndexSyncService), config, records.EnumerateArray(), cancellationToken);
+                foreach (var record in guarded.Kept)
                 {
                     documents.Add(RecordSyncJob.MapToSearchDocument(record, config, tenantId));
                 }

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
@@ -17,7 +18,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// </summary>
 public sealed partial class SecureChildOwnershipAiToolTests
 {
-    public static TheoryData<string> WriterOnlyTables => new() { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation", "sprk_docketreminder", "sprk_ipwizardrun" };
+    public static TheoryData<string> WriterOnlyTables => new() { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation", "sprk_docketreminder", "sprk_importbatch", "sprk_ipwizardrun" };
 
     private Sprk.Bff.Api.Services.Ai.ToolValidationResult ChatValidateOf(string table, Guid recordId, params (string Column, JsonElement Value)[] item)
     {
@@ -70,6 +71,42 @@ public sealed partial class SecureChildOwnershipAiToolTests
         result.ErrorCode.Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
         result.ErrorMessage.Should().Be(DataverseUpdateRecordHandler.ChangedOnlyByItsWriterChatMessage(table));
         result.ErrorMessage.Should().Contain("REJECTED and nothing was written");
+        _user.Patches.Should().BeEmpty();
+        _user.Posts.Should().BeEmpty();
+        reads.Should().BeEmpty("the refusal is decided on the table alone, before any read");
+    }
+
+    public static TheoryData<string> ImportBatchSecured => ImportBatchSecuredColumnCases.All();
+
+    [Theory(DisplayName = "spaarke-data-onboarding-r1 049 (must fire): each update path of a caller refuses an import batch's secured column, before any read or write")]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task CallerUpdate_AnImportBatchSecuredColumn_IsRefused_OnEveryPath(string column)
+    {
+        const string table = ImportBatchSecuredColumnCases.Table;
+        var reads = new List<string>();
+        _user.GetOverride = path =>
+        {
+            reads.Add(path);
+            return null;
+        };
+        var item = ImportBatchSecuredColumnCases.ChatItem(column);
+        var (key, value) = ImportBatchSecuredColumnCases.WebApiProperty(column);
+
+        ChatValidateOf(table, PairRow, item).Errors.Should().ContainSingle()
+            .Which.Should().Be(DataverseUpdateRecordHandler.ChangedOnlyByItsWriterChatMessage(table));
+        (await ChatUpdateOf(table, PairRow, item)).ErrorCode.Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+
+        var child = await Sprk.Bff.Api.Api.ChildRecordEndpoints.UpdateAsync(
+            table, PairRow, JsonSerializer.SerializeToElement(new Dictionary<string, object?> { [key] = value }),
+            _user, _world.Resolver(),
+            new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, Children(),
+            new DefaultHttpContext(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Program>.Instance, CancellationToken.None);
+        child.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails.Detail
+            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterMessage(table));
+
+        (await DecisionRouteUpdate(table, PairRow, new Dictionary<string, object?> { [key] = value })).Detail
+            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterMessage(table));
+
         _user.Patches.Should().BeEmpty();
         _user.Posts.Should().BeEmpty();
         reads.Should().BeEmpty("the refusal is decided on the table alone, before any read");

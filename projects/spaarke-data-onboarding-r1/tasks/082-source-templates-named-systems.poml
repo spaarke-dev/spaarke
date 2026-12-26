@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="082" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Source and crosswalk templates for named systems</title>
+    <phase>6 Sources and operators</phase>
+    <gate>blocked: D-ON-04 source systems named</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Ships content that every later customer on that system starts from, with template tests; a wrong default mapping propagates to every customer. Tests are added, so code-review and adr-check run.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Content authoring against fixed schemas (032 mapping, 033 code lists, 050 crosswalk) and the template loader; judgment points are escalated to the owner.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Blocked on an owner decision and edits the shared template folder that 056's promotion stage also writes to.</parallel-reason>
+    <deps>031, 056</deps>
+    <tags>backend, config, testing, unit-test</tags>
+    <estimated-effort>2-4 days per named system</estimated-effort>
+  </metadata>
+
+  <prompt>For each source system the owner names under D-ON-04, add a source template: a starter mapping definition, code lists and a docket crosswalk template, through the template mechanism (no pipeline code). GATE: D-ON-04 must be decided; if no system is named, stop.</prompt>
+  <role>SPAARKE platform developer with legal practice and IP management systems knowledge. Experienced with the onboarding mapping and crosswalk schemas. Follow ADRs strictly.</role>
+  <goal>`src/server/services/Sprk.Onboarding.Job/SourceTemplates/{sourceSystem}/` exists for each named system with `mapping.yaml`, code list companion files, `docket-crosswalk.yaml` and `README.md` (source, schema version covered, what is and is not mapped); each template loads through `SourceTemplateLoader` and validates against the descriptor registry; a template test runs it over a synthetic extract shaped like the system.</goal>
+
+  <context>
+    <background>Design §6.5 (first named system adds a template, not code, unless its export format is new), §6.6; spec FR-24 (crosswalk reuse) and the D-ON-04 open question. Template locations are agreed by 032 (`SourceTemplates/{sourceSystem}/mapping.yaml`, companion files by name, loader `Mapping/SourceTemplates/SourceTemplateLoader.cs`) and 056 (`SourceTemplates/{sourceSystem}/docket-crosswalk.yaml`, promoted from a signed customer crosswalk through a PR). Source formats are 031's adapters (CSV, Excel, JSON, SQL database, canonical). The IP module's Helios inventory (`notes/helios-ip-record-structure-inventory.md` in that worktree) is a worked example of an IP system's schema; whether Helios-derived content may ship is confirmed with the owner (constraint 5).</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/SourceTemplates/{sourceSystem}/mapping.yaml, code-lists/*.yaml, docket-crosswalk.yaml, README.md (one folder per named system)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/SourceTemplates/NamedSourceTemplateTests.cs (theory over every folder under `SourceTemplates/`)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Fixtures/SourceTemplates/{sourceSystem}-extract/ (synthetic extract shaped like the system, from the Data CLI)</file>
+      <file role="canonical-reference">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Fixtures/SourceTemplates/sample-system/ (032 and 056 fixture template: shape to copy)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/SourceTemplates/SourceTemplateLoader.cs (032)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/Schema/ (mapping and crosswalk schemas)</file>
+      <file role="canonical-reference">C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\helios-ip-record-structure-inventory.md (read-only, if Helios is named)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="031" status="pending">Source adapters.</dependency>
+      <dependency task="056" status="pending">Crosswalk template mechanism and promotion.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the gate. Before any change, read `projects/spaarke-data-onboarding-r1/notes/decisions.md` and the design decision table for D-ON-04; no named system → STOP; the task stays blocked.</constraint>
+    <constraint source="ADR-015">Scope: template content and fixtures. Built from the vendor's schema documentation or an owner-provided schema description only; no customer extract, customer code list or customer crosswalk enters the repository. Fixtures are synthetic.</constraint>
+    <constraint source="project">Scope: `src/server/services/Sprk.Onboarding.Job/**/*.cs`. No code change; a new export format that 031's adapters cannot read is escalated, not hacked into a template.</constraint>
+    <constraint source="project">Scope: crosswalk template entries. Every entry is `Proposed`, never `Confirmed`: the customer signs off per batch (054); targets use 050's vocabulary, with `Custom` or `HistoryOnly` where the rules engine vocabulary is not published.</constraint>
+    <constraint source="project">Scope: licensing. Before committing content derived from vendor documentation, confirm with the owner that it may be shipped; record the answer in the template README.</constraint>
+    <constraint source="ADR-038">Scope: tests. One theory test over every template folder (load, validate, run map and validate in-process over the synthetic extract); no per-template test class.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§6.1, §6.5, §6.6)</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-06, FR-20 to FR-24)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Check the gate (constraint 1). Record the named systems, their export formats and the owner's licensing answer in task notes.</step>
+    <step order="2">Ask the owner for each system's schema source (vendor documentation or a schema description); confirm the export format is one 031 reads.</step>
+    <step order="3">Generate a synthetic extract shaped like each system with the Data CLI (add a profile there if needed, in that repository's own branch).</step>
+    <step order="4">Write `NamedSourceTemplateTests` first (theory over folders: loads, validates, maps and validates the synthetic extract with zero blocking errors other than planted ones).</step>
+    <step order="5">Write each template folder: mapping, code lists, crosswalk (all `Proposed`), README.</step>
+    <step order="6">Run the job test project; record coverage of each template (tables and columns mapped, crosswalk coverage on the synthetic docket).</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record decisions (systems, schema sources, unmapped areas) in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>D-ON-04 is not decided: STOP; the task stays blocked.</trigger>
+    <trigger>A named system's export format is not one of 031's adapters: STOP and propose a new adapter task (a pipeline change) to the owner.</trigger>
+    <trigger>The owner cannot confirm that vendor-derived content may ship: STOP for that system.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (mapping engine; 032's template loader) and 056's crosswalk template mechanism. CAPABILITY-INDEX: no row for source templates; Grep `SourceTemplates/` in `src/`: only the loader and the test fixture.</existing>
+    <extension>Yes: content in the existing template folder, read by the existing loader; no new type.</extension>
+    <cost-of-doing-nothing>Each customer on a named system starts its mapping and crosswalk from zero, which design §6.5 and FR-24 exist to avoid; the first real onboarding (Phase 4 exit) takes weeks longer.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Job tests</tool>
+    <tool name="node">The SPAARKE-DATA-CLI generator</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/SourceTemplates/{sourceSystem}/</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/SourceTemplates/NamedSourceTemplateTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The gate check is recorded; each named system has a template folder with the four parts.</criterion>
+    <criterion testable="true">Each template loads through `SourceTemplateLoader` and validates against the schemas and the descriptor registry.</criterion>
+    <criterion testable="true">Each template maps and validates its synthetic extract in-process with no blocking error other than the planted defects.</criterion>
+    <criterion testable="true">Negative: a template with an unknown target column or an unknown transform function fails the theory test with the loader's line and reason (shown once with a temporary bad template).</criterion>
+    <criterion testable="true">Negative: no crosswalk template entry has status `Confirmed`; the test asserts it.</criterion>
+    <criterion testable="true">No `.cs` change under `src/server/services/Sprk.Onboarding.Job/`; no customer data in the diff; each README records the licensing answer.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No authorization case: templates are repository content with no runtime caller; the customer's sign-off gate (054) still applies per batch. No seeding proof requested.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

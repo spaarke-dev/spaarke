@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="072" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Mid synthetic IP portfolio load</title>
+    <phase>5 IP records</phase>
+    <gate>owner OK per live load</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Live load and verification using built stages and the 070/071 content; no new product code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Repeats the 066 operator flow on IP data with fixed checks; escalation triggers cover the judgment points.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Large live load on a shared environment; runs alone so timings and interference are clean.</parallel-reason>
+    <deps>066, 071</deps>
+    <tags>integration-test, dataverse, worker</tags>
+    <estimated-effort>2-3 days elapsed</estimated-effort>
+  </metadata>
+
+  <prompt>Load the Mid synthetic IP portfolio (138k rights: trademarks 90k, patents 40k, designs 8k; 31% closed) with families, children, history and IP docket rows on DEV or the customer-sized environment (owner chooses; owner OK per live load), then verify, release and clean up. Record timings against NFR-01 and the rules engine's docket build start.</prompt>
+  <role>SPAARKE platform developer. Experienced with the onboarding operator flow, Dataverse counts and App Insights. Follow ADRs strictly.</role>
+  <goal>`notes/ip-portfolio-load.md` records the environment, owner OKs, per-table counts staged, loaded and rejected (with reasons by code), Pre-load and Main timings, verify and search lag, the `ImportBatchLoaded` and `ImportBatchReleased` messages and whether the rules engine started a docket build from them, and the cleanup.</goal>
+
+  <context>
+    <background>Design §10 (reference firm: 138,000 rights, ~60–90k families, ~1.4M history rows; Pre-load carries the 31% closed). Task 066 proved the generic flow and recorded the operator steps; 070 added the IP descriptors and invariants; 071 the IP docket crosswalk and the docket-build contract. The rules engine builds the docket from `ImportBatchLoaded` (its design §8.4); if its consumer is deployed to the same environment, record that it started, but its build time is its own measure (its M3/M4). Rules: synthetic data only; owner OK per live change; BFF deploys through the uac-r2 gate; rollback role only for a rollback window.</background>
+    <relevant-files>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/ip-portfolio-load.md</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/volume-test.md (task 066 rehearsal section: flow, measures, cleanup)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/phase4-dev-deploy.md (task 065)</file>
+      <file role="canonical-reference">scripts/onboarding/ (operator scripts from 080 if done; otherwise job start commands from 065)</file>
+      <file role="canonical-reference">C:\code_files\SPAARKE-DATA-CLI (Mid profile with IP rights, families and docket; read-only)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="066" status="pending">Generic rehearsal and measurement method.</dependency>
+      <dependency task="071" status="pending">IP docket crosswalk and contract.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every live change (deploy, each batch stage run, approval, crosswalk sign-off, release, rollback role, each cleanup delete). Ask the owner naming the change, the environment and expected capacity; wait for a clear yes; record it.</constraint>
+    <constraint source="ADR-015">Scope: data and records. Synthetic data only; notes hold counts, timings, codes and ids, never row values or office numbers.</constraint>
+    <constraint source="project">Scope: method. Same defaults and measurement sources as 066; any change is a recorded deviation.</constraint>
+    <constraint source="project">Scope: cleanup. Remove this task's IP rows by rollback (role assigned only for that window), plus its staging data, stored reports and queue messages; keep Decision Records unless the owner decides otherwise. Tell the rules engine session before cleanup if it built a docket from the batch, so it removes its own rows first.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§6.2, §10)</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (NFR-01, NFR-02, NFR-04)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 066 and 071 are done. Ask the owner to choose DEV or the customer-sized environment and confirm capacity; record it.</step>
+    <step order="2">Owner OK: make sure the environment runs the build with 070 and 071 (BFF through the uac-r2 gate if it changed).</step>
+    <step order="3">Generate the Mid IP profile; owner OK: run the Pre-load batch (closed rights with families, children, history); validate, sign off the crosswalk, approve, load, reconcile-check, verify; record counts, rejects by code and timings.</step>
+    <step order="4">Owner OK: run the Main batch (active and in-force rights, open docket rows) the same way; record against NFR-01 and the interference probe from 066 (NFR-04).</step>
+    <step order="5">Record the `ImportBatchLoaded` message and, if the rules engine consumer is deployed there, whether it started a docket build for the batch (its run id only).</step>
+    <step order="6">Owner OK: release; record `ImportBatchReleased`.</step>
+    <step order="7">Auth negative: as a non-member of the operator team, call release on another batch and confirm 403 `ONBOARDING_CAPABILITY_REQUIRED`.</step>
+    <step order="8">Owner OK: clean up per the cleanup constraint; record before and after counts.</step>
+    <step order="9">Write `notes/ip-portfolio-load.md`; file defects through `/project-defer-issue-tracking` unless fixed in scope.</step>
+    <step order="10">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="11">Record deviations in `projects/spaarke-data-onboarding-r1/notes/ip-portfolio-load.md` under "Deviations".</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before every live change, STOP and ask the owner.</trigger>
+    <trigger>A target (NFR-01, NFR-04) is missed, or rejects exceed the planted defect count in the Data CLI answer key: STOP and escalate with the evidence.</trigger>
+    <trigger>Load order fails (a child before its right, a child right before its parent): STOP; it is a 070 descriptor or 033 load-plan defect.</trigger>
+    <trigger>The rules engine session asks to keep the batch for its own measurement: ask the owner before cleanup.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The only new surface is the notes file. reuse-scan.md: no row (evidence, not a component); CAPABILITY-INDEX: no row applies. Nearest: `notes/volume-test.md` (066), which holds generic, not IP, measures.</existing>
+    <extension>Considered appending to `volume-test.md`; rejected because that file is the FR-32 deliverable for generic records and mixing the IP load would blur which NFR evidence belongs to which data set.</extension>
+    <cost-of-doing-nothing>Phase 5's acceptance ("Mid synthetic IP portfolio loaded; docket build runs from the signal") has no recorded evidence, and the rules engine has no IP load timings to plan its docket build host (D-DK-19).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="az">Job start and logs; App Insights queries from PowerShell with `--offset`</tool>
+    <tool name="pwsh">Dataverse counts; onboarding scripts</tool>
+    <tool name="node">The SPAARKE-DATA-CLI generator</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/ip-portfolio-load.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Pre-load and Main reach Verified and then Released; per-table loaded counts equal staged minus rejected, and rejects match the planted defects by code.</criterion>
+    <criterion testable="true">Approved → Verified time for the Main batch is recorded against NFR-01, and interference against NFR-04; each miss has an escalation record.</criterion>
+    <criterion testable="true">Load order held: no child row loaded before its parent right or family (stage-run order and zero lookup-binding failures).</criterion>
+    <criterion testable="true">One `ImportBatchLoaded` and one `ImportBatchReleased` per batch; the docket build start is recorded or "consumer not deployed".</criterion>
+    <criterion testable="true">Negative: the non-member release call returns 403 `ONBOARDING_CAPABILITY_REQUIRED` and changes nothing.</criterion>
+    <criterion testable="true">Cleanup: zero IP rows, staging data, stored reports or queue messages from this task remain except what the owner kept; every live change has a recorded owner OK; no row value or office number appears in the notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec Phase 5 acceptance. Docket build duration belongs to the rules engine (its M3/M4), not this task.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -16,7 +16,7 @@ namespace Spaarke.Dataverse.Invariants;
 /// <see cref="RecordTableAdmission.GenericCreateRefused"/>) are the BFF registry's answers for its single path, and this
 /// registry never registers such a table.</para>
 /// <para><b>Closed until the rules are complete.</b> Having an entry is not proof that every §4 row a table needs is registered,
-/// so a table in <see cref="RecordInvariants.ClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
+/// so a table in <see cref="RecordInvariants.ClosedToLoads"/> or <see cref="RecordInvariants.IpTablesClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
 /// entries this registry was built from. A table leaves that set in the change that registers its last required row,
 /// and none before slice 4d-4; a test names the rows each still needs.</para>
 /// <para><b>Order.</b> Derivations run first, by <see cref="InvariantEntry.Order"/>; then checks, by order (contract §2.3:
@@ -27,6 +27,9 @@ namespace Spaarke.Dataverse.Invariants;
 /// NotLoaded, so an invariant that reads it must reject as undecided. A loader that throws ends the call: the writer's ledger
 /// makes the chunk resumable, and no row is decided on a partial load.</para>
 /// <para><b>Fail closed.</b> An invariant that throws rejects its row with <see cref="FaultCode"/>; the row is never passed.</para>
+/// <para><b>Lasting or not.</b> A decision is as lasting as the result it comes from. Of the registry's own refusals only one is lasting,
+/// a key of the row itself that is not canonical: a fault, an entity the writer built wrongly and a key a derivation proposed are not
+/// the source row's doing.</para>
 /// <para><b>Row shape.</b> Before any fact is asked for, a row is refused when its entity targets another table
 /// (<see cref="TableMismatchCode"/>; trimmed, any case), carries related entities (a deep insert the invariants never see,
 /// <see cref="RelatedEntitiesRefusedCode"/>), carries key attributes (<see cref="KeyAttributesRefusedCode"/>; the writer
@@ -144,6 +147,12 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     public RecordTableAdmission GetTableAdmission(string tableLogicalName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableLogicalName);
+        // Before the question whether it is registered: an IP table is closed whatever entries this registry was built from.
+        if (RecordInvariants.IpTablesClosedToLoads.Contains(tableLogicalName))
+        {
+            return RecordTableAdmission.RulesIncomplete;
+        }
+
         if (!_byTable.ContainsKey(tableLogicalName))
         {
             return RecordTableAdmission.Unregistered;
@@ -225,7 +234,8 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
             return InvariantRowDecision.Reject(
                 NonCanonicalColumnCode,
                 nonCanonical,
-                $"The row's key '{nonCanonical}' is not a canonical logical name ('{Canonical(nonCanonical)}'); the SDK carries only lowercase logical names.");
+                $"The row's key '{nonCanonical}' is not a canonical logical name ('{Canonical(nonCanonical)}'); the SDK carries only lowercase logical names.",
+                isLasting: true);
         }
 
         return null;
@@ -321,7 +331,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                 var result = derivation.Derive(row, context, snapshot);
                 if (result.IsRejected)
                 {
-                    return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty);
+                    return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty, result.IsLasting);
                 }
 
                 foreach (var (column, value) in result.Proposed)
@@ -372,7 +382,8 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                 var result = ((IRowCheck)entry.Invariant).Check(row, context, snapshot);
                 if (!result.IsAccepted)
                 {
-                    return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty, result.Details);
+                    return InvariantRowDecision.Reject(
+                        result.Code!, result.Column, result.Reason ?? string.Empty, result.IsLasting, result.Details);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -417,7 +428,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
             return InvariantRowDecision.Reject(
                 NonCanonicalColumnCode,
                 nonCanonical,
-                $"A derivation proposed '{nonCanonical}', which is not a canonical logical name ('{Canonical(nonCanonical)}').");
+                $"A derivation proposed '{nonCanonical}', which is not a canonical logical name ('{ShownColumnName.Of(Canonical(nonCanonical))}').");
         }
 
         var policy = RecordColumnSets.R1TableColumnPolicies.TryGetValue(table.Trim(), out var r1) ? r1 : TableColumnPolicy.None;

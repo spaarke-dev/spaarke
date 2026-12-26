@@ -117,6 +117,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         problem.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         problem.Extensions["errorCode"].Should().Be("record_creation.stamp_unavailable");
         problem.Detail.Should().NotContain("timed out", "a fault's text stays in the log (ADR-019)");
+        outcome.Steps.Last().Should().Be(new RecordCreationStepRecord(
+            RecordCreationStep.StampAndInheritance, RecordCreationStepState.Refused, RecordCreationRefusal.StampUnavailableCode));
+        outcome.Steps.Should().NotContain(s => s.Step == RecordCreationStep.Owner, "the owner is not asked before the stamp");
         _createAttempts.Should().BeEmpty();
     }
 

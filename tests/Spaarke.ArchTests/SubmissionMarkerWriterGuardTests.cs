@@ -105,7 +105,7 @@ public class SubmissionMarkerWriterGuardTests
     {
         Assert.Null(typeof(Spaarke.Dataverse.UpdateDocumentRequest).GetProperty("RestrictedBySubmission"));
 
-        var carriers = new[] { typeof(Spaarke.Dataverse.CreateDocumentRequest).Assembly, typeof(Program).Assembly }
+        var carriers = new[] { typeof(Spaarke.Dataverse.CreateDocumentRequest).Assembly, typeof(Program).Assembly, OnboardingJobHostAssembly.Value }
             .SelectMany(LoadableTypes)
             .Where(t => t.GetProperty("RestrictedBySubmission", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) is not null)
             .Select(t => t.FullName)

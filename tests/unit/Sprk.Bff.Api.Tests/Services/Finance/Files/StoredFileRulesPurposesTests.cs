@@ -38,7 +38,8 @@ public sealed class StoredFileRulesPurposesTests
     {
         ((int)StoredFilePurpose.RulesReleaseBundle).Should().Be(100000005);
         ((int)StoredFilePurpose.RulesSimulationReport).Should().Be(100000006);
-        Enum.GetValues<StoredFilePurpose>().Select(p => (int)p).Should().NotContain(100000004, "onboarding's Import report arrives with its own merge");
+        // Merged with spaarke-data-onboarding-r1 (2026-12-13): 100000004 is now onboarding's Import report, not a rules purpose.
+        ((int)StoredFilePurpose.ImportReport).Should().Be(100000004);
     }
 
     [Fact(DisplayName = "Schema: each purpose has its parent kind, table, entity set and the rules container")]
@@ -63,7 +64,7 @@ public sealed class StoredFileRulesPurposesTests
             StoredFileSchema.ParentLookups.Should().Contain(StoredFileSchema.TableOf(StoredFileSchema.ParentKindOf(purpose)));
         }
 
-        StoredFileSchema.Containers.Should().OnlyHaveUniqueItems().And.Contain("rules-files").And.HaveCount(4);
+        StoredFileSchema.Containers.Should().OnlyHaveUniqueItems().And.Contain("rules-files").And.HaveCount(5); // with onboarding-reports (spaarke-data-onboarding-r1)
         foreach (var kind in Enum.GetValues<StoredFileParentKind>())
         {
             var table = StoredFileSchema.TableOf(kind);
@@ -268,6 +269,7 @@ public sealed class StoredFileRulesPurposesTests
             var clock = new FakeTimeProvider(Rig.Gateway.Now.AddHours(25));
             var services = new ServiceCollection();
             services.AddSingleton(Rig.Dataverse.Service);
+            services.AddSingleton(Rig.Dataverse.Columns);
             var provider = services.BuildServiceProvider();
             Job = new StoredFileReconcileJob(
                 provider.GetRequiredService<IServiceScopeFactory>(),

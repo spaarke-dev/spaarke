@@ -73,7 +73,7 @@ public sealed class InvoiceReviewDetailWritersGuardTests
         (typeof(Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalInvoiceReviewDetail), ".cctor"), // the one-name set of columns a partner may read but not filter or sort on
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "082c-2: only the reviewed writers (and the definition and registrations) name sprk_invoice.sprk_reviewdetail")]
     public void OnlyTheReviewedMethodsNameTheColumn()

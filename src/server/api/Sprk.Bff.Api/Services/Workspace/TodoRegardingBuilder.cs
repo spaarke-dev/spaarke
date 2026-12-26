@@ -112,6 +112,10 @@ internal sealed class TodoRegardingBuilder
     /// source <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Signal/Entity.xml</c> and <c>sprk_DecisionRecord/Entity.xml</c>).
     /// ebilling-r1 task 026 (FR-15, D-31): <c>sprk_regardinginvoiceline</c> → <c>sprk_billingevent</c> (the Invoice Line,
     /// D-18), live on spaarkedev1 2026-10-16 (<c>scripts/ebilling/Deploy-EbillingSignalLineSubjectSchema.ps1</c>).
+    /// <para>This is <c>sprk_signal</c>'s whole map. <c>sprk_decisionrecord</c>'s map is this one plus the Decision-Record-only
+    /// subjects (<see cref="DecisionRecordRegardingLookupByEntity"/>). A key added HERE is a Signal subject too, and the Signal
+    /// readers <c>$select</c> every value of this map (<c>SignalWriter.RegardingLookupByEntity</c>), so it needs the column on
+    /// <c>sprk_signal</c> as well; a subject only a Decision Record has goes in the Decision Record map instead.</para>
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> SignalAndDecisionRecordRegardingLookupByEntity =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -130,7 +134,7 @@ internal sealed class TodoRegardingBuilder
 
     /// <summary>
     /// The specific regarding lookups of <c>sprk_decisionrecord</c>: the ten it shares with <c>sprk_signal</c>
-    /// (<see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>) plus the IP right and the IP family.
+    /// (<see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>) plus the IP right, the IP family and the import batch.
     /// </summary>
     /// <remarks>
     /// spaarke-ip-module-r1 task 023 criterion 4 (owner option a, 2026-12-09): a non-routine close of an IP right is recorded as a
@@ -141,12 +145,17 @@ internal sealed class TodoRegardingBuilder
     /// <para><b>Not on <c>sprk_signal</c> (uac-r2, 2026-12-09).</b> The same two columns exist on the Signal table in DEV, but no R1
     /// producer files a Signal under an IP right, so the Signal's map stays <see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>
     /// and those columns go unused until one does.</para>
+    /// <para><b>The import batch</b> (spaarke-data-onboarding-r1 task 036a, ontology-r1 ruling 2026-12-08, Option B):
+    /// <c>sprk_regardingimportbatch</c>, the batch approval's subject. The column is on <c>sprk_decisionrecord</c> only
+    /// (<c>scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordLookup</c>), so a Signal create with an import-batch
+    /// subject is refused by this builder.</para>
     /// </remarks>
     internal static readonly IReadOnlyDictionary<string, string> DecisionRecordRegardingLookupByEntity =
         new Dictionary<string, string>(SignalAndDecisionRecordRegardingLookupByEntity, StringComparer.OrdinalIgnoreCase)
         {
             ["sprk_ipright"] = "sprk_regardingipright",
             ["sprk_ipfamily"] = "sprk_regardingipfamily",
+            ["sprk_importbatch"] = "sprk_regardingimportbatch",
         };
 
     /// <summary>

@@ -40,38 +40,15 @@ internal sealed record OfficeNumberRef(string Office, string PrintedNumber, Offi
 /// numbers from free text with an office code. Extension: not possible from here (not on master; this task may not take code from that
 /// branch). Cost of doing nothing: the detector has no number to hand the matcher. When that extractor reaches master, replace
 /// <see cref="Numbers"/> with it and delete the number part of this file (see the task 505 notes).</para>
+/// <para><b>Time-outs.</b> Nothing here catches a <see cref="RegexMatchTimeoutException"/>: a text that was not read to the end is not a text
+/// without a number or a date. <see cref="OfficeNoticeDetector.Recognise"/> catches it once and gives it an outcome of its own.</para>
 /// </remarks>
 internal static class OfficeNoticeReader
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
-    private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.Compiled;
-
     // ---------- numbers ----------
 
-    // 18/412,345  18/412345  18 / 412,345  18/412 345  18412345 (an eight-digit number with no slash).
-    private const string ApplicationBody = @"(?:\d{1,2}[ \t]*/[ \t]*\d{3}[ ,\t]?\d{3}|\d{8})(?!\d)";
-
-    private static readonly Regex LabelledApplication = new(
-        @"(?<![A-Za-z])(?<label>Application|Serial)[ \t]+(?:No\b\.?|Number|Nr\b\.?)[ \t]*[:#]?[ \t]*(?<num>" + ApplicationBody + ")",
-        Options | RegexOptions.IgnoreCase, Timeout);
-
-    // 11,711,072  6,123,456  11934567  (a grant or registration number, with an optional "US" before it).
-    private static readonly Regex LabelledRegistration = new(
-        @"(?<![A-Za-z])(?<label>Registration|Reg\.|Patent)[ \t]+(?:No\b\.?|Number|Nr\b\.?)[ \t]*[:#]?[ \t]*(?:US[ \t]*)?(?<num>\d{1,2},\d{3},\d{3}|\d{7,8})(?![\d,])",
-        Options | RegexOptions.IgnoreCase, Timeout);
-
-    // The subject an office's mail carries: "Notice of Abandonment - Application 18/402684", "[CTNF] Application 18522988 - Non-Final Office Action",
-    // "Maintenance Fee Reminder - Patent US 11,711,072 B2".
-    private static readonly Regex SubjectApplication = new(
-        @"(?<![A-Za-z])(?<label>Application|Serial)[ \t]+(?<num>" + ApplicationBody + @")(?![\d,/])",
-        Options | RegexOptions.IgnoreCase, Timeout);
-
-    private static readonly Regex SubjectRegistration = new(
-        @"(?<![A-Za-z])(?<label>Registration|Patent)[ \t]+(?:US[ \t]*)?(?<num>\d{1,2},\d{3},\d{3}|\d{7,8})(?![\d,])",
-        Options | RegexOptions.IgnoreCase, Timeout);
-
     /// <summary>The numbers a notice labels as its own, in order of appearance, without duplicates (at most <see cref="MaxNumbers"/>).</summary>
-    internal static IReadOnlyList<OfficeNumberRef> Numbers(string office, string? subject, string scan)
+    internal static IReadOnlyList<OfficeNumberRef> Numbers(string office, string? subject, string scan, OfficeNoticePatterns patterns)
     {
         var found = new List<(int At, OfficeNumberRef Number)>();
 
@@ -79,33 +56,26 @@ internal static class OfficeNoticeReader
         {
             foreach (Match match in pattern.Matches(text))
             {
-                if (NamesAnotherRight(text, match.Index))
+                if (NamesAnotherRight(text, match.Index, patterns))
                 {
                     continue;
                 }
 
                 var group = match.Groups["num"];
-                var printed = Regex.Replace(group.Value, @"[ \t]+", string.Empty);
+                var printed = group.Value.Replace(" ", string.Empty, StringComparison.Ordinal).Replace("\t", string.Empty, StringComparison.Ordinal);
                 found.Add((offset + group.Index, new OfficeNumberRef(office, printed, kind, IpTypeOfLabel(office, match.Groups["label"].Value))));
             }
         }
 
-        try
-        {
-            Collect(LabelledApplication, scan, OfficeNumberKind.Application, 0);
-            Collect(LabelledRegistration, scan, OfficeNumberKind.Registration, 0);
+        Collect(patterns.LabelledApplication, scan, OfficeNumberKind.Application, 0);
+        Collect(patterns.LabelledRegistration, scan, OfficeNumberKind.Registration, 0);
 
-            // The subject is the first part of the scan; its own pattern is anchored at the end of the subject line.
-            if (!string.IsNullOrWhiteSpace(subject))
-            {
-                var line = subject.Trim();
-                Collect(SubjectApplication, line, OfficeNumberKind.Application, 0);
-                Collect(SubjectRegistration, line, OfficeNumberKind.Registration, 0);
-            }
-        }
-        catch (RegexMatchTimeoutException)
+        // The subject is the first part of the scan; its own pattern is anchored at the end of the subject line.
+        if (!string.IsNullOrWhiteSpace(subject))
         {
-            return [];
+            var line = subject.Trim();
+            Collect(patterns.SubjectApplication, line, OfficeNumberKind.Application, 0);
+            Collect(patterns.SubjectRegistration, line, OfficeNumberKind.Registration, 0);
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -152,33 +122,15 @@ internal static class OfficeNoticeReader
     /// <summary>The most distinct numbers read from one notice (each is one matcher call).</summary>
     internal const int MaxNumbers = 8;
 
-    private static readonly Regex OtherRightWord = new(
-        @"\b(?:parent|earlier|prior|related|family|cited|priority|continuation|divisional|benefit)\b",
-        Options | RegexOptions.IgnoreCase, Timeout);
-
     /// <summary>True when the words just before a label on the same line say the number is another right's ("Parent Application No.").</summary>
-    private static bool NamesAnotherRight(string text, int labelAt)
+    private static bool NamesAnotherRight(string text, int labelAt, OfficeNoticePatterns patterns)
     {
         var lineStart = text.LastIndexOf('\n', Math.Max(labelAt - 1, 0)) + 1;
         var before = text[Math.Max(lineStart, labelAt - 24)..labelAt];
-        return OtherRightWord.IsMatch(before);
+        return patterns.OtherRightWord.IsMatch(before);
     }
 
     // ---------- dates ----------
-
-    private const string DateLabels = @"Mail(?:ing)?[ \t]+Date|Date[ \t]+Mailed|Notice[ \t]+Date|Issue[ \t]+Date|Receipt[ \t]+Date|Registration[ \t]+Date|Notification[ \t]+Date|Date[ \t]+of[ \t]+(?:Notice|Notification|Mailing)";
-
-    private static readonly Regex SpecificDate = new(
-        @"^[ \t>]*(?:" + DateLabels + @")[ \t]*:[ \t]*(?<value>[^\r\n]+)",
-        Options | RegexOptions.IgnoreCase | RegexOptions.Multiline, Timeout);
-
-    // A bare "Date:" is also the date line of a forwarded message's header (From, Date, Subject). Such a line is the forwarding date, not the
-    // office's, and is skipped (see OfficeDate).
-    private static readonly Regex BareDate = new(
-        @"^(?<prefix>[ \t>]*)Date[ \t]*:[ \t]*(?<value>[^\r\n]+)",
-        Options | RegexOptions.IgnoreCase | RegexOptions.Multiline, Timeout);
-
-    private static readonly Regex HeaderLine = new(@"^[ \t>]*(?:From|To|Cc|Subject|Sent)[ \t]*:", Options | RegexOptions.IgnoreCase, Timeout);
 
     private static readonly string[] LongDateFormats = ["MMMM d, yyyy", "MMM d, yyyy", "d MMM yyyy", "d MMMM yyyy", "yyyy-MM-dd"];
 
@@ -187,49 +139,42 @@ internal static class OfficeNoticeReader
     /// <c>conflict</c> (two different labelled dates). A specifically labelled date (<c>Mail Date</c>, <c>Issue Date</c>, ...) wins over a bare
     /// <c>Date:</c>, and a bare <c>Date:</c> in a forwarded message's header (next to <c>From:</c> or <c>Subject:</c>) is ignored.
     /// </summary>
-    internal static (DateOnly? Date, string? Problem) OfficeDate(string office, string scan)
+    internal static (DateOnly? Date, string? Problem) OfficeDate(string office, string scan, OfficeNoticePatterns patterns)
     {
         var dates = new HashSet<DateOnly>();
         var labelled = false;
-        try
+        foreach (Match match in patterns.SpecificDate.Matches(scan))
         {
-            foreach (Match match in SpecificDate.Matches(scan))
+            labelled = true;
+            if (ParseDate(match.Groups["value"].Value, office, patterns) is { } date)
             {
+                dates.Add(date);
+            }
+        }
+
+        if (!labelled)
+        {
+            var lines = scan.Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var match = patterns.BareDate.Match(lines[i]);
+                if (!match.Success)
+                {
+                    continue;
+                }
+
+                var header = (i > 0 && patterns.HeaderLine.IsMatch(lines[i - 1])) || (i + 1 < lines.Length && patterns.HeaderLine.IsMatch(lines[i + 1]));
+                if (header)
+                {
+                    continue;
+                }
+
                 labelled = true;
-                if (ParseDate(match.Groups["value"].Value, office) is { } date)
+                if (ParseDate(match.Groups["value"].Value, office, patterns) is { } date)
                 {
                     dates.Add(date);
                 }
             }
-
-            if (!labelled)
-            {
-                var lines = scan.Split('\n');
-                for (var i = 0; i < lines.Length; i++)
-                {
-                    var match = BareDate.Match(lines[i]);
-                    if (!match.Success)
-                    {
-                        continue;
-                    }
-
-                    var header = (i > 0 && HeaderLine.IsMatch(lines[i - 1])) || (i + 1 < lines.Length && HeaderLine.IsMatch(lines[i + 1]));
-                    if (header)
-                    {
-                        continue;
-                    }
-
-                    labelled = true;
-                    if (ParseDate(match.Groups["value"].Value, office) is { } date)
-                    {
-                        dates.Add(date);
-                    }
-                }
-            }
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return (null, "missing");
         }
 
         return dates.Count switch
@@ -240,7 +185,7 @@ internal static class OfficeNoticeReader
         };
     }
 
-    internal static DateOnly? ParseDate(string value, string office)
+    internal static DateOnly? ParseDate(string value, string office, OfficeNoticePatterns patterns)
     {
         var text = value.Trim().TrimEnd('.', ';', ',').Trim();
         if (DateOnly.TryParseExact(text, LongDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var exact))
@@ -248,7 +193,7 @@ internal static class OfficeNoticeReader
             return exact;
         }
 
-        var slash = Regex.Match(text, @"^(?<a>\d{1,2})/(?<b>\d{1,2})/(?<y>\d{4})$", RegexOptions.CultureInvariant, Timeout);
+        var slash = patterns.SlashDate.Match(text);
         if (!slash.Success)
         {
             return null;
@@ -268,12 +213,10 @@ internal static class OfficeNoticeReader
 
     // ---------- text ----------
 
-    private static readonly Regex Tags = new("<[^>]*>", Options, Timeout);
-
     /// <summary>The searchable text of an envelope: subject, plain body (the HTML body, tags removed, when there is none) and attachment text.</summary>
-    internal static string ScanText(NormalizedMessage message, int maxCharacters)
+    internal static string ScanText(NormalizedMessage message, int maxCharacters, OfficeNoticePatterns patterns)
     {
-        var body = !string.IsNullOrWhiteSpace(message.BodyText) ? message.BodyText : StripTags(message.BodyHtml);
+        var body = !string.IsNullOrWhiteSpace(message.BodyText) ? message.BodyText : StripTags(message.BodyHtml, patterns);
         var builder = new StringBuilder();
         foreach (var part in new[] { message.Subject, body, message.AttachmentText })
         {
@@ -297,20 +240,6 @@ internal static class OfficeNoticeReader
         return builder.Length > maxCharacters ? builder.ToString(0, maxCharacters) : builder.ToString();
     }
 
-    private static string? StripTags(string? html)
-    {
-        if (string.IsNullOrWhiteSpace(html))
-        {
-            return null;
-        }
-
-        try
-        {
-            return System.Net.WebUtility.HtmlDecode(Tags.Replace(html, "\n"));
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return null;
-        }
-    }
+    private static string? StripTags(string? html, OfficeNoticePatterns patterns) =>
+        string.IsNullOrWhiteSpace(html) ? null : System.Net.WebUtility.HtmlDecode(patterns.Tags.Replace(html, "\n"));
 }

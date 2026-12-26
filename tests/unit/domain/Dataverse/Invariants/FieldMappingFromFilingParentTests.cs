@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.FieldMapping;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Services.Access;
@@ -385,6 +386,63 @@ public class FieldMappingFromFilingParentTests
         world.Target("sprk_a").Reason.Should().Be(FieldMappingReason.NoValue);
         world.Target("sprk_b").Reason.Should().Be(FieldMappingReason.NoValue);
         world.Target("sprk_c").Reason.Should().Be(FieldMappingReason.ValueTooLong);
+    }
+
+    [Fact]
+    public async Task ARuleThatReadsAnAccessModelColumn_IsNamedWithItsOwnReason_WhenNothingElseFillsTheColumn()
+    {
+        var world = WithAnAttorney();
+        world.Parent["sprk_vendororg"] = "V-1";
+        world.Rules.AddRange(
+        [
+            Copy("sprk_vendororg", "sprk_a"), Expression(CreateTimeFieldMapping.MappingTypeTemplate, "{sprk_vendororg}", "sprk_b"),
+            Copy("sprk_vendororg", "sprk_c"), Default("sprk_c", "given"),
+            Copy("sprk_vendororg", "sprk_d"), Copy("sprk_empty", "sprk_e"),
+        ]);
+
+        var decision = await world.Decide(NewUnderTheMatter(Event, ("sprk_d", "theirs")));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues.Should().Contain("sprk_c", "given").And.NotContainKeys("sprk_a", "sprk_b", "sprk_d");
+        world.Target("sprk_a").Reason.Should().Be(LoadedMappingReason.ReadsAccessModelColumn);
+        world.Target("sprk_b").Reason.Should().Be(LoadedMappingReason.ReadsAccessModelColumn);
+        world.Target("sprk_c").State.Should().Be(MappedTargetState.Filled);
+        world.Target("sprk_d").State.Should().Be(MappedTargetState.AlreadyPresent);
+        world.Target("sprk_e").Reason.Should().Be(FieldMappingReason.NoValue);
+    }
+
+    [Fact]
+    public async Task EveryColumnTheWriterSets_IsLeftToTheLoad()
+    {
+        var world = WithAnAttorney();
+        world.Rules.AddRange(LandingColumns.WriterOwned.Select(c => Copy("sprk_clientname", c)));
+
+        (await world.Decide(NewUnderTheMatter(Event))).Code.Should().BeNull();
+
+        LandingColumns.WriterOwned.Should().NotBeEmpty();
+        foreach (var column in LandingColumns.WriterOwned)
+            world.Target(column).Reason.Should().Be(LoadedMappingReason.LandingColumn, column);
+    }
+
+    /// <summary>Two reads of the same rules may return them in any order.</summary>
+    [Fact]
+    public async Task RulesWithTheSameExecutionOrder_ApplyByTheirId_InWhateverOrderTheyWereRead()
+    {
+        var (low, high, early) = (Default("sprk_a", "low"), Default("sprk_a", "high"), Default("sprk_a", "early"));
+        (low.Id, high.Id, early.Id) = (Guid.Parse("00000000-0000-0000-0000-000000000001"), Guid.Parse("00000000-0000-0000-0000-000000000002"),
+            Guid.Parse("00000000-0000-0000-0000-000000000003"));
+        early.ExecutionOrder = 0;
+        var plans = new List<MappingPlan>();
+        foreach (var read in new List<FieldMappingRuleEntity>[] { [low, high, early], [high, early, low], [early, high, low] })
+        {
+            var world = new FieldMappingFixture { Rules = read };
+            plans.Add(world.PlanFound());
+
+            (await world.Decide(NewUnderTheMatter(Event))).DerivedValues.Should().Contain("sprk_a", "high");
+        }
+
+        plans.Should().AllBeEquivalentTo(plans[0]).And.OnlyContain(p => p.Equals(plans[0]) && p.GetHashCode() == plans[0].GetHashCode());
+        plans[1].Rules.Select(r => r.Id).Should().Equal(early.Id, low.Id, high.Id);
     }
 
     // ── The gate, each case with an assigned column ───────────────────────────────────────────────────────────────────
