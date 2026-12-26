@@ -4,7 +4,7 @@
     <title>Alert codes, reason codes, subjects, key and state rules</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; .cs files</rigor-reason>
     <model-tier>opus</model-tier>
