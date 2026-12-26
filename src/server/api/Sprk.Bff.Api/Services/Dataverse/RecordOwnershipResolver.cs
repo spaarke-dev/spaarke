@@ -2548,6 +2548,7 @@ public sealed record RecordOwnerResolution(
     /// #2625: the owner a content row created later under a stored row gets: the stored row's team at this moment; none (the new row
     /// stays as created) when a person owns it; <paramref name="whenNone"/> when it answers without an owner. Read here, so a writer
     /// names a row and never a team. A fault, and a row that is not returned, propagate: nothing is created under an unknown owner.
+    /// A new caller needs the agreement of the access-control owner (unified-access-control-r2): the wrong row gives the wrong owner.
     /// </summary>
     public static async Task<RecordOwnerResolution> OfStoredRowAsync(
         IGenericEntityService dataverse, string entityLogicalName, Guid id, RecordOwnerResolution whenNone, CancellationToken ct)
