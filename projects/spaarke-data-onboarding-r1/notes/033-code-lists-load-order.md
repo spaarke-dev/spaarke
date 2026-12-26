@@ -63,6 +63,9 @@ Decided before the build, on top of `032-mapping-definition.md` section 4 and th
 
 Match a reference list on the table's code column (`sprk_contacttypecode`, `sprk_eventtypecode`), not on its display name, which people change.
 
+Exception: `sprk_projecttype_ref` has a name and no code column. The owner decided on 2026-12-26 that project types are matched by `sprk_name`;
+no column is added. A type that was renamed gives "No row" before any row is mapped.
+
 ## Built
 
 Files, under `src/server/services/Sprk.Onboarding.Job/`:

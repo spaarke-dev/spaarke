@@ -7,9 +7,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`, fast-forwarded to master 2b99622153 |
-| **Active** | Task 033, FULL: built, reviewed (one Opus pass) and fixed; notes/033-code-lists-load-order.md. No access rule, batch store or guard is touched, so uac-r2 need not agree. The branch also holds the SQL Server container step for the image workflow (owner accepted the licence terms 2026-12-26). |
-| **Next action** | (a) Complete run (`run-049.ps1` in the scratchpad, output folder `tpr049`), PR, its image build must show 0 skipped SQL tests (12 before), then merge under the standing go when every check is clean. Then close 033 (POML, index, drift check); 035, 034. (b) Owner, asked 2026-12-26, not blocking: `sprk_projecttype_ref` has a name and no code column (POML trigger). Match project types by name (recommended: a renamed type stops the check before any row) or add a code column? (c) SpaarkeMaster 1.6.0.0 is published with the onboarding columns (build 2026.12.26-572), imported nowhere yet; provisioning-r1 says when it is imported. A BFF build with #4695 goes to a stamp only after that import. |
+| **Branch** | `work/spaarke-data-onboarding-r1`, at master 5c90ea8bb1 plus the close-out of 033 |
+| **Active** | Task 033 closed (PR #4731). Next: task 035 (users map), not started. |
+| **Next action** | (a) Task 035 from its POML and notes/032 section 4 (035), then 034. (b) No owner question is open but the IP renewal fields. (c) SpaarkeMaster 1.6.0.0 is published with the onboarding columns (build 2026.12.26-572), imported nowhere yet; provisioning-r1 says when it is imported. A BFF build with #4695 goes to a stamp only after that import. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup, and the owner's renewal answer. |
 | **Open owner questions** | (1) Migrated IP rights carry renewal instruction, from-period, scope and service start: yes when the source has them (recommended; uac-r2 must also approve) / no. (2) Before the first load: the import identity's extra Read, its field security profile, and CREATE only on the communication's access record. None blocks work now. |
 
