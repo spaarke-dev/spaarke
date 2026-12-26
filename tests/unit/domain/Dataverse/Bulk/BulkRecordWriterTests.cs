@@ -79,7 +79,14 @@ public class BulkRecordWriterTests
             ((string)entity[LandingColumns.SourceEtag]).Should().MatchRegex("^[0-9a-f]{64}$");
             entity[LandingColumns.SourceAsOf].Should().Be(AsOf.UtcDateTime);
             entity[LandingColumns.ImportBatch].Should().BeEquivalentTo(new EntityReference(LandingColumns.ImportBatchTable, BatchId));
-            entity[LandingColumns.Source].Should().BeEquivalentTo(new OptionSetValue(LandingColumns.SourceMigrationValue));
+            if ((string)entity[LandingColumns.SourceId] == "SRC-00007")
+            {
+                entity.Contains(LandingColumns.Source).Should().BeFalse("an update never writes the origin");
+            }
+            else
+            {
+                entity[LandingColumns.Source].Should().BeEquivalentTo(new OptionSetValue(LandingColumns.SourceMigrationValue));
+            }
         }
     }
 
@@ -521,7 +528,7 @@ public class BulkRecordWriterTests
 
         var operation = registry.Rows.Single().Operation;
         operation.ReadStored("sprk_pair").State.Should().Be(expected);
-        operation.ReadStored(LandingColumns.Source).State.Should().Be(StoredValueState.KnownEmpty, "an unsecured column was read");
+        operation.ReadStored("sprk_name").State.Should().Be(StoredValueState.KnownEmpty, "an unsecured column was read");
     }
 
     [Fact]
@@ -1249,6 +1256,228 @@ public class BulkRecordWriterTests
     public void SourceKey_ValidSourceSystemCodes_AreAccepted(string sourceSystem) =>
         SourceKey.ValidateSourceSystem(sourceSystem).Should().BeNull();
 
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // The origin column (sprk_source): never a caller's or the registry's, stamped on create only, compared on update
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(LandingColumns.Source, 4, false, true)]
+    [InlineData(LandingColumns.Source, 4, true, true)]
+    [InlineData(LandingColumns.Source, 0, false, true)]
+    [InlineData(LandingColumns.Source, null, false, true)]
+    [InlineData(LandingColumns.Source, null, true, true)]
+    [InlineData(LandingColumns.Source, "", false, true)]
+    [InlineData(LandingColumns.Source, "   ", true, true)]
+    [InlineData("Sprk_Source", 4, false, true)]
+    [InlineData(LandingColumns.Source, 4, false, false)]
+    [InlineData(LandingColumns.Source, null, true, false)]
+    public async Task WriteAsync_CallerNamesTheOriginColumn_OnlyThatRowIsRefused(string column, object? value, bool update, bool stamped)
+    {
+        var fake = new FakeDataverse();
+        if (!stamped)
+        {
+            fake.Columns.Remove(LandingColumns.Source);
+        }
+
+        if (update)
+        {
+            fake.Existing("SRC-ORIGIN");
+        }
+
+        var registry = new FakeRegistry(fake);
+        var values = Values("x");
+        values[column] = value is int option ? new OptionSetValue(option) : value;
+        var rows = Rows(1).Append(Owned("SRC-ORIGIN", values)).Append(Owned("SRC-OTHER", Values("y"))).ToList();
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(rows));
+
+        result.Rows.Select(r => r.Status).Should().Equal(
+            BulkWriteRowStatus.Created, BulkWriteRowStatus.Rejected, BulkWriteRowStatus.Created);
+        var refused = result.Rows[1];
+        refused.Code.Should().Be(BulkWriteCodes.OriginColumnRefused);
+        refused.Column.Should().Be(column);
+        refused.SourceId.Should().Be("SRC-ORIGIN");
+        refused.IsLasting.Should().BeTrue();
+        registry.Rows.Select(r => (string)r.Row[LandingColumns.SourceId]).Should().NotContain("SRC-ORIGIN");
+        fake.WriteCounts.Should().NotContainKey("SRC-ORIGIN");
+    }
+
+    [Theory]
+    [InlineData(LandingColumns.Source, 4, false)]
+    [InlineData(LandingColumns.Source, 4, true)]
+    [InlineData(LandingColumns.Source, null, false)]
+    [InlineData(LandingColumns.Source, null, true)]
+    [InlineData("SPRK_SOURCE", 0, false)]
+    public async Task WriteAsync_RegistryDerivesTheOriginColumn_RowRejectedNeverSent(string column, int? value, bool update)
+    {
+        var fake = new FakeDataverse();
+        if (update)
+        {
+            fake.Existing("SRC-00000");
+        }
+
+        var registry = new FakeRegistry(fake)
+        {
+            Derive = new Dictionary<string, object?> { [column] = value is { } option ? new OptionSetValue(option) : null },
+        };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Rejected);
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.OriginColumnRefused);
+        result.Rows.Single().Column.Should().Be(column);
+        result.Rows.Single().IsLasting.Should().BeFalse("the registry, not the source row, is the cause");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteAsync_StoredOriginIsTheWritersOwn_UpdatedWithoutTheOriginColumn_CreateStillStamps(bool bulkUnsupported)
+    {
+        var fake = new FakeDataverse { BulkUnsupported = bulkUnsupported };
+        fake.Existing("SRC-00001");
+
+        var result = await NewWriter(fake).WriteAsync(Request(Rows(2)));
+
+        result.Rows.Select(r => r.Status).Should().Equal(BulkWriteRowStatus.Created, BulkWriteRowStatus.Updated);
+        var requests = fake.Calls.SelectMany(c => c.Requests).ToList();
+        requests.OfType<UpdateRequest>().Single().Target.Contains(LandingColumns.Source).Should().BeFalse();
+        var creates = fake.Calls.SelectMany(c => c.Targets).Where(t => (string)t[LandingColumns.SourceId] == "SRC-00000").ToList();
+        creates.Should().NotBeEmpty().And.OnlyContain(
+            t => ((OptionSetValue)t[LandingColumns.Source]).Value == LandingColumns.SourceMigrationValue);
+        ((OptionSetValue)fake.StoredValue("SRC-00001", LandingColumns.Source)!).Value.Should().Be(LandingColumns.SourceMigrationValue);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(null)] // an empty stored origin: refused, never filled in
+    public async Task WriteAsync_StoredOriginIsNotTheWritersOwn_NothingOfTheRowIsWritten(int? stored)
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00001", OriginOf(stored));
+        var registry = new FakeRegistry(fake)
+        {
+            Derive = new Dictionary<string, object?> { ["sprk_lookup"] = new EntityReference("contact", Guid.NewGuid()) },
+        };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(3)));
+
+        result.Rows.Select(r => r.Status).Should().Equal(
+            BulkWriteRowStatus.Created, BulkWriteRowStatus.Rejected, BulkWriteRowStatus.Created);
+        var refused = result.Rows[1];
+        refused.Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
+        refused.Column.Should().Be(LandingColumns.Source);
+        refused.SourceId.Should().Be("SRC-00001");
+        refused.IsLasting.Should().BeTrue();
+        registry.Rows.Select(r => (string)r.Row[LandingColumns.SourceId]).Should().NotContain("SRC-00001");
+        fake.WriteCounts.Should().NotContainKey("SRC-00001");
+        fake.Calls.SelectMany(c => c.Keys).Should().NotContain("SRC-00001");
+        fake.StoredValue("SRC-00001", "sprk_name").Should().BeNull();
+        fake.StoredValue("SRC-00001", "sprk_lookup").Should().BeNull();
+        (fake.StoredValue("SRC-00001", LandingColumns.Source) as OptionSetValue)?.Value.Should().Be(stored);
+    }
+
+    [Fact]
+    public async Task WriteAsync_RefusalForTheStoredOrigin_IsRecordedAndReportedAgainWithoutASend()
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00000", OriginOf(0));
+        var ledger = new InMemoryBulkWriteLedger();
+        var request = Request(Rows(1));
+
+        await NewWriter(fake, ledger: ledger).WriteAsync(request);
+        var again = await NewWriter(fake, ledger: ledger).WriteAsync(request);
+
+        (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle();
+        again.Rows.Single().Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
+        again.Rows.Single().IsLasting.Should().BeTrue();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null, BulkWriteCodes.DerivationConflict, false)] // not read: not taken as empty
+    [InlineData("other table", BulkWriteCodes.DerivationConflict, false)]
+    [InlineData("own", BulkWriteCodes.StoredOriginDiffers, true)] // read and empty
+    [InlineData("team", BulkWriteCodes.StoredOriginDiffers, true)]
+    public async Task WriteAsync_AbsentSecuredOrigin_IsEmptyOnlyWhenAProfileGrantsRead(string? grant, string code, bool lasting)
+    {
+        var fake = new FakeDataverse { SecuredGrant = grant };
+        fake.Columns[LandingColumns.Source] = SourceColumn(0, 1, 2, 3, 4) with { IsSecured = true };
+        fake.Existing("SRC-00000", OriginOf(null)); // Dataverse returns no attribute for empty and for unreadable alike
+        var ledger = new InMemoryBulkWriteLedger();
+
+        var result = await NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(1)));
+
+        var refused = result.Rows.Single();
+        refused.Status.Should().Be(BulkWriteRowStatus.Rejected);
+        refused.Code.Should().Be(code);
+        refused.Column.Should().Be(LandingColumns.Source);
+        refused.IsLasting.Should().Be(lasting);
+        fake.Calls.Should().BeEmpty();
+        (await ledger.ReadAsync(BatchId, Table)).Should().HaveCount(lasting ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task WriteAsync_TableWithoutTheOriginColumn_UpdatesAsBefore()
+    {
+        var fake = new FakeDataverse();
+        fake.Columns.Remove(LandingColumns.Source);
+        fake.Existing("SRC-00000", OriginOf(null));
+
+        var result = await NewWriter(fake).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Updated);
+        fake.Calls.Single().Targets.Single().Contains(LandingColumns.Source).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WriteAsync_OriginChangedAfterTheKeyedRead_ConflictsAndIsComparedAgainByTheNextRun()
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00000");
+        fake.AfterKeyedRead = () => fake.EditByUser("SRC-00000", LandingColumns.Source, new OptionSetValue(0));
+        var request = Request(Rows(1));
+
+        var first = await NewWriter(fake).WriteAsync(request);
+        fake.AfterKeyedRead = null;
+        var second = await NewWriter(fake).WriteAsync(request);
+
+        first.Rows.Single().Code.Should().Be(BulkWriteCodes.ConcurrentEdit);
+        second.Rows.Single().Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
+        fake.WriteCounts.Should().NotContainKey("SRC-00000");
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    public async Task WriteAsync_AmbiguousCreateFindsARowWithAnotherOrNoOrigin_ReadAgainIsComparedAndNotReportedCreated(
+        int? stored, bool rowByRow)
+    {
+        var fake = new FakeDataverse { BulkUnsupported = rowByRow };
+        fake.AfterKeyedRead = () =>
+        {
+            // A row of this batch takes the key between the keyed read and the create.
+            fake.AfterKeyedRead = null;
+            fake.Existing("SRC-00000", OriginOf(stored));
+        };
+
+        var result = await NewWriter(fake).WriteAsync(Request(Rows(1)));
+
+        fake.KeyedReads.Should().HaveCount(2, "the ambiguous create is resolved by reading again");
+        var refused = result.Rows.Single();
+        refused.Status.Should().Be(BulkWriteRowStatus.Rejected);
+        refused.Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
+        refused.IsLasting.Should().BeTrue();
+        fake.WriteCounts.Should().NotContainKey("SRC-00000");
+    }
+
     [Fact]
     public async Task WriteAsync_CallerValuesForWriterColumns_AreReplaced()
     {
@@ -1258,7 +1487,6 @@ public class BulkRecordWriterTests
             ["sprk_name"] = "n",
             [LandingColumns.ImportBatch] = new EntityReference(LandingColumns.ImportBatchTable, OtherBatchId),
             [LandingColumns.SourceSystem] = "caller-system",
-            [LandingColumns.Source] = new OptionSetValue(0),
             [LandingColumns.SourceEtag] = "caller-etag",
         });
 
@@ -1750,6 +1978,10 @@ public class BulkRecordWriterTests
 
     private static Dictionary<string, object?> Values(string name) => new() { ["sprk_name"] = name };
 
+    /// <summary>The stored values of a row holding <paramref name="option"/> as its origin; null: no origin.</summary>
+    private static Dictionary<string, object?> OriginOf(int? option) =>
+        new() { [LandingColumns.Source] = option is { } value ? new OptionSetValue(value) : null };
+
     private static ColumnMetadata SourceColumn(params int[] options) =>
         new(LandingColumns.Source, "Picklist", true, false, null, OptionValues: options);
 
@@ -1858,6 +2090,8 @@ public class BulkRecordWriterTests
         public bool PermissionReadFails { get; init; }
 
         /// <summary>A stored row holding <paramref name="sourceId"/>, written by this test's batch.</summary>
+        /// <remarks>Like every row the writer creates, it holds the Migration origin unless <paramref name="values"/> says otherwise
+        /// (a null origin: the row holds none).</remarks>
         public void Existing(string sourceId, IReadOnlyDictionary<string, object?>? values = null) => Store(sourceId, values, BatchId);
 
         /// <summary>A stored row holding <paramref name="sourceId"/>, written by <paramref name="batch"/> (null: by no batch).</summary>
@@ -1868,9 +2102,14 @@ public class BulkRecordWriterTests
             lock (_sync)
             {
                 var stored = new Stored { Id = Guid.NewGuid(), Batch = batch };
+                stored.Values[LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue);
                 foreach (var (name, value) in values ?? new Dictionary<string, object?>())
                 {
                     stored.Values[name] = value;
+                    if (value is null && name == LandingColumns.Source)
+                    {
+                        stored.Values.Remove(name); // Dataverse returns no attribute for an empty column
+                    }
                 }
 
                 _rows[sourceId] = [stored];

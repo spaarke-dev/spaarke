@@ -77,7 +77,7 @@ public class BulkRecordWriterRegistryInputTests
         fake.Existing("SRC-STORED", FieldMappingFixture.Batch);
         var registry = Admitting.Everything();
         (string, object?)[] columns =
-            [("sprk_description", "d"), ("sprk_blank", " "), ("sprk_flag", false), (LandingColumns.Source, new OptionSetValue(0))];
+            [("sprk_description", "d"), ("sprk_blank", " "), ("sprk_flag", false), (LandingColumns.SourceEtag, "caller-etag")];
 
         await WriteAsync(fake, registry, Under(Row, columns), Under("SRC-STORED", columns));
 
