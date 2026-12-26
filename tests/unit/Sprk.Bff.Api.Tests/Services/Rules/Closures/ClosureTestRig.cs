@@ -220,6 +220,9 @@ internal sealed class ClosureTestRig
 
     public ClaimStore Claims { get; } = new();
 
+    /// <summary>Task 405d: the kinds of notice on a right the close knows (production's, unless a test gives others).</summary>
+    public RightNoticeKinds NoticeKinds { get; set; } = RightNoticeKinds.Declared;
+
     /// <summary>When set, the next bulk write finds this row changed (the row version moved) and throws as Dataverse does.</summary>
     public Guid? ChangeBeforeWrite { get; set; }
 
@@ -437,6 +440,7 @@ internal sealed class ClosureTestRig
             RightSource = rightSource ?? ClosureRight.Over(Dataverse.Object, ServiceLogger),
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(release ?? Release()),
             AfterWriteLimit = AfterWriteLimit,
+            NoticeKinds = NoticeKinds,
         };
 
     /// <summary>Makes the source Action one a person recorded: none of the columns only the engine writes, and its right the link people set.</summary>

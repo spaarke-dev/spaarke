@@ -234,6 +234,28 @@ public sealed class RenewalGuardTests
             RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
     }
 
+    [Fact(DisplayName = "405ah: a not paid period beside the planned one counts as recorded without a payment, never as an outcome this build does not know; on the planned period's own row the period is finished and the inputs changed")]
+    public void ANotPaidNeighbour_CountsAsRecorded()
+    {
+        var plan = _world.Make();
+        var none = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        RenewalInputsRead With(int period, long? outcome) => none with { Rows = [(period, new IpRenewalDecisionRow { Id = Guid.NewGuid(), RightId = RenewalWorld.RightId, PeriodNumber = period, Outcome = outcome })] };
+        var (beside, own) = (With(RenewalWorld.Period - 1, IpFactCodes.OutcomeNotPaid), With(RenewalWorld.Period, IpFactCodes.OutcomeNotPaid));
+        RenewalInputs PlannedFrom(RenewalInputsRead read) => RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId, _ => read)!;
+
+        Ask(PlannedFrom(none), beside).Should().Be(RenewalInputsAnswer.Changed);
+        Ask(PlannedFrom(beside), beside).Should().Be(RenewalInputsAnswer.Equal);
+        Ask(PlannedFrom(beside), With(RenewalWorld.Period - 1, IpFactCodes.OutcomeAbandoned)).Should().Be(RenewalInputsAnswer.Equal, "on another period only that it is recorded and not paid counts");
+        Ask(PlannedFrom(beside), With(RenewalWorld.Period - 1, IpFactCodes.OutcomePaid)).Should().Be(RenewalInputsAnswer.Changed);
+        Ask(PlannedFrom(none), own).Should().Be(RenewalInputsAnswer.Changed);
+
+        // Must not fire: a value this build does not know is no recorded period.
+        Ask(PlannedFrom(none), With(RenewalWorld.Period - 1, 100000009)).Should().Be(RenewalInputsAnswer.NeighbourUnknown);
+
+        static RenewalInputsAnswer Ask(RenewalInputs stored, RenewalInputsRead now) =>
+            RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now).Inputs;
+    }
+
     // ── The look-up ──
 
     [Theory(DisplayName = "405n G1 must-fire: each member of a period, open, closed or inactive under an older rule version, is the period's Task; a must-not-fire: it is no other member's")]

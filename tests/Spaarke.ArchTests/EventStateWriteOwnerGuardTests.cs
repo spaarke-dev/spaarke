@@ -105,6 +105,8 @@ public sealed class EventStateWriteOwnerGuardTests
                 // ── Creates of sprk_event in an event-writer folder (no marker needed: see EventWriterFolders) ──
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CreateTaskHandler.cs"] =
                     (1, Create + " (the engine CreateTask claim columns: an engine Task's working due date, written once by the engine creator; spaarke-rules-engine-r1 task 404 part 1)."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/RightNotice.cs"] =
+                    (1, Create + " (a notice on a right: its working due date as its caller gave it, written once by the engine creator; spaarke-rules-engine-r1 task 405d)."),
                 // ── The engine route's update of an engine Task's working due date (an SDK conditional update, not a Web API PATCH) ──
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"] =
                     (4, "Not hand-written columns: each payload is BUILT by the owner and only TRANSLATED from its Web API shapes into SDK values for the engine's conditional writes. "

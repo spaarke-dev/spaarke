@@ -22,9 +22,9 @@ public sealed class RenewalComparisonTests
     private const string SlotKey = "US-PAT-MAINT-FEE";
     private const string OtherSlot = "US-TM-RENEWAL";
     private const string TaskMissing = "task_missing";
-    private const int N = 2;
+    internal const int N = 2;
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 6, 0, 0, TimeSpan.Zero);
-    private static readonly LocalDate Due = new(2027, 8, 18);
+    internal static readonly LocalDate Due = new(2027, 8, 18);
     private static readonly LocalDate GraceEnd = new(2028, 2, 18);
     private static readonly LocalDate Instruct = new(2027, 5, 18);
     private static readonly RenewalMemory RememberedN = new() { ExpectedPeriod = N };
@@ -49,20 +49,20 @@ public sealed class RenewalComparisonTests
     private static ExpectedRenewalResult PlannedAs(int period) =>
         new() { Slot = SlotKey, Status = ExpectedRenewalStatus.Planned, Code = ExpectedRenewalCodes.Planned, Period = period, DueDate = Due };
 
-    private static readonly ExpectedRenewalResult Usual =
+    internal static readonly ExpectedRenewalResult Usual =
         Planned(Plan("due", Due), Plan("grace", GraceEnd), Plan("instruction", Instruct));
 
     private static readonly ExpectedRenewalResult DoNotRenew = Planned(
         Plan("do-not-pay", Due, PlanAlternative.DoNotPayRecord), Plan("due", Due, PlanAlternative.OpenTasks), Plan("grace", GraceEnd, PlanAlternative.OpenTasks));
 
-    private static ExpectedRenewalResult None(string code, ExpectedRenewalStatus status = ExpectedRenewalStatus.NothingDue, params string[] missing) =>
+    internal static ExpectedRenewalResult None(string code, ExpectedRenewalStatus status = ExpectedRenewalStatus.NothingDue, params string[] missing) =>
         new() { Slot = SlotKey, Status = status, Code = code, MissingFacts = missing };
 
     // ── what is stored ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    private static Guid Id(int n) => new(n, 0, 0, new byte[8]);
+    internal static Guid Id(int n) => new(n, 0, 0, new byte[8]);
 
-    private static RenewalTaskRow Task(string member, LocalDate? due, int id, int period = N) => new()
+    internal static RenewalTaskRow Task(string member, LocalDate? due, int id, int period = N) => new()
     {
         Id = Id(id),
         Slot = SlotKey,
@@ -77,13 +77,13 @@ public sealed class RenewalComparisonTests
         RuleKey = "US-PAT-MAINT-FEE",
     };
 
-    private static readonly RenewalTaskRow DueTask = Task("due", Due, 1);
-    private static readonly RenewalTaskRow GraceTask = Task("grace", GraceEnd, 2);
-    private static readonly RenewalTaskRow InstructionTask = Task("instruction", Instruct, 3);
-    private static readonly RenewalRowState Row = new() { Id = Id(100), Period = N, PeriodsCovered = null, Trusted = true, Outcome = RenewalPeriodOutcome.NoOutcome, DueDate = Due };
+    internal static readonly RenewalTaskRow DueTask = Task("due", Due, 1);
+    internal static readonly RenewalTaskRow GraceTask = Task("grace", GraceEnd, 2);
+    internal static readonly RenewalTaskRow InstructionTask = Task("instruction", Instruct, 3);
+    internal static readonly RenewalRowState Row = new() { Id = Id(100), Period = N, PeriodsCovered = null, Trusted = true, Outcome = RenewalPeriodOutcome.NoOutcome, DueDate = Due };
 
     /// <summary>The usual period, wholly there and agreeing.</summary>
-    private static readonly RenewalComparisonInput Whole = new()
+    internal static readonly RenewalComparisonInput Whole = new()
     {
         Expected = Usual,
         RightClosed = false,
@@ -99,29 +99,29 @@ public sealed class RenewalComparisonTests
         Remembered = RememberedN,
     };
 
-    private static readonly RenewalComparisonInput Nothing = Whole with { Tasks = [], Rows = [] };
+    internal static readonly RenewalComparisonInput Nothing = Whole with { Tasks = [], Rows = [] };
 
     private static readonly RenewalRunState Applied = new() { InProgress = false, Created = ["row", "due", "grace", "instruction"] };
 
     private static RenewalComparisonOutcome Compare(RenewalComparisonInput input, DateTimeOffset? now = null) => RenewalComparison.Compare(input, now ?? Now);
 
-    private static RenewalCheckResult Only(string code, RenewalComparisonInput input, DateTimeOffset? now = null)
+    internal static RenewalCheckResult Only(string code, RenewalComparisonInput input, DateTimeOffset? now = null)
     {
         var result = Assert.Single(Compare(input, now).Results);
         Assert.Equal(code, result.Code);
         return result;
     }
 
-    private static IEnumerable<string> Codes(RenewalComparisonInput input) => Compare(input).Results.Select(r => r.Code);
+    internal static IEnumerable<string> Codes(RenewalComparisonInput input) => Compare(input).Results.Select(r => r.Code);
 
-    private static RenewalTaskRow[] Closed(params RenewalTaskRow[] tasks) => Closed(ContentCompletionOutcome.Completed, tasks);
+    internal static RenewalTaskRow[] Closed(params RenewalTaskRow[] tasks) => Closed(ContentCompletionOutcome.Completed, tasks);
 
     private static RenewalTaskRow[] Cancelled(params RenewalTaskRow[] tasks) => Closed((ContentCompletionOutcome?)null, tasks);
 
-    private static RenewalTaskRow[] Closed(ContentCompletionOutcome? outcome, params RenewalTaskRow[] tasks) =>
+    internal static RenewalTaskRow[] Closed(ContentCompletionOutcome? outcome, params RenewalTaskRow[] tasks) =>
         tasks.Select(t => t with { State = RenewalTaskState.Closed, Outcome = outcome }).ToArray();
 
-    private static RenewalTaskRow Native(RenewalTaskRow task) => task with { State = RenewalTaskState.CompletedNatively };
+    internal static RenewalTaskRow Native(RenewalTaskRow task) => task with { State = RenewalTaskState.CompletedNatively };
 
     // ── the results for the expected period ─────────────────────────────────────────────────────────────────────────
 

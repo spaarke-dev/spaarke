@@ -252,7 +252,7 @@ internal static class IntentText
             PlanDiagnosticKind.ContentDefect => "Content defect",
             PlanDiagnosticKind.NotStarted => "Not started (information only, not for review)",
             PlanDiagnosticKind.ScopeOff => "Renewal planning is off (information only, not for review)",
-            PlanDiagnosticKind.Abandoned => "Renewals ended by an abandoned period (information only, not for review)",
+            PlanDiagnosticKind.Abandoned => "Renewals ended by a period that was abandoned or not paid (information only, not for review)",
             PlanDiagnosticKind.SeriesComplete => "Renewal series complete (information only, not for review)",
             PlanDiagnosticKind.OutsideRuleRange => "Outside the dates of the rule (information only, not for review)",
             PlanDiagnosticKind.RuleNotMatched => "Rule does not apply (information only, not for review)",

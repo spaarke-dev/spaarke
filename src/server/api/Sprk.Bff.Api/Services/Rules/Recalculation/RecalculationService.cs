@@ -886,9 +886,10 @@ internal sealed class RecalculationService
         // Action's CreateTask key AND this application created it. A typed engine row with a member key that fails either (a Task re-pointed
         // here through sprk_sourceaction, a person's row with copied stamps) is never selected or written, and is counted, never dropped silently.
         // Task 405h: a row whose seal is missing or different is never selected either, and is always counted.
-        bool Selected(VerifiedEngineRow r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId);
+        // Task 405d: a notice on a right comes from code, not from the plan, so it is neither the plan's nor counted here.
+        bool Selected(VerifiedEngineRow r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId) && !RightNoticeKinds.IsNotice(r);
         diff.Unselected.AddRange(verdicts
-            .Where(v => v.Verdict.IsSealReason || IsTypedEngineRow(v.Row) && !(v.Verdict.Verified is { } own && Selected(own)))
+            .Where(v => v.Verdict.IsSealReason || IsTypedEngineRow(v.Row) && !(v.Verdict.Verified is { } own && (Selected(own) || RightNoticeKinds.IsNotice(own))))
             .Select(v => (v.Row.Id, v.Verdict.IsSealReason ? v.Verdict.Reason : null)));
         var matched = verified.Where(Selected).GroupBy(r => (r.RuleKey, MemberKey: r.MemberKey!)).ToDictionary(g => g.Key, g => g.ToList());
 

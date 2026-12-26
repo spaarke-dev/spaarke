@@ -1418,6 +1418,7 @@ public class RecalculationRenewalGuardTests
         {
             data.Add(switchedOn, "paid", ExecutorCodes.PeriodSettled);
             data.Add(switchedOn, "abandoned", ExecutorCodes.PeriodSettled);
+            data.Add(switchedOn, "not paid", ExecutorCodes.PeriodSettled);
             data.Add(switchedOn, "standing", ExecutorCodes.PeriodStandingAbandoned);
             data.Add(switchedOn, "unknown", ExecutorCodes.PeriodOutcomeUnknown);
             data.Add(switchedOn, "untrusted", ExecutorCodes.PeriodRowUntrusted);
@@ -1433,6 +1434,7 @@ public class RecalculationRenewalGuardTests
         {
             case "paid": row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
             case "abandoned": row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned); break;
+            case "not paid": row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "standing":
                 row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
                 row[IpRenewalDecisionRules.DecisionColumn] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionAbandon);

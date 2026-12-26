@@ -21,5 +21,8 @@ public static partial class RulesModule
         // path (task 405).
         services.TryAddScoped<CompletionActionEnqueuer>();
         services.TryAddScoped<UndoService>();
+
+        // Task 405d: a notice on a right, made from code. No caller yet; each later one is pinned (RightNoticeGuardTests).
+        services.TryAddScoped<RightNotice>();
     }
 }

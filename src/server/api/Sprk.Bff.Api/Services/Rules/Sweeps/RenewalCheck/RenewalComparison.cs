@@ -445,7 +445,7 @@ internal static class RenewalComparison
     /// <summary>The reason of <see cref="RenewalCheckCodes.RunNotApplied"/> for a run still in progress after <see cref="RunStoppedAfter"/>.</summary>
     internal const string RunNotFinishedReason = "run_not_finished";
 
-    /// <summary>The reason of <see cref="RenewalCheckCodes.Equal"/> when IP's own row already decides the period (not payable, cancelled): nothing is expected at it.</summary>
+    /// <summary>The reason of <see cref="RenewalCheckCodes.Equal"/> when IP's own row already decides the period (not payable, cancelled, not paid): nothing is expected at it.</summary>
     internal const string PeriodDecidedReason = "period_decided";
 
     /// <summary>The reason of <see cref="RenewalCheckCodes.OpenTasksLeft"/> when the right's reinstatements leave the period behind.</summary>
@@ -591,7 +591,17 @@ internal static class RenewalComparison
         }
 
         /// <summary>The row has no outcome or is on hold (as <c>IpFactCodes.IsOpenOutcome</c> counts it), and the right's reinstatements do not leave it behind.</summary>
-        private bool IsOpenRow(RenewalRowState row) => row.Outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold && !IsLeftBehind(row);
+        private bool IsOpenRow(RenewalRowState row) => row.Outcome is { } outcome && IsOpen(outcome) && !IsLeftBehind(row);
+
+#pragma warning disable CS8524 // Unnamed enum values only, which IpRenewalRowReader.OutcomeOf never gives. A new member does not build (CS8509) until it is named here (task 405ah).
+        private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome switch
+        {
+            RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold => true,
+            RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable
+                or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled
+                or RenewalPeriodOutcome.NotPaid => false,
+        };
+#pragma warning restore CS8524
 
         /// <summary>IP's own rule about a row (<see cref="IpRenewalHistory.IsSkipped"/>), with the last period it covers.</summary>
         private bool IsLeftBehind(RenewalRowState row) => IsLeftBehind(row.Id, row.Period, row.PeriodsCovered);
@@ -682,10 +692,6 @@ internal static class RenewalComparison
                     && (work.Count > 0 || (!doNotRenew && tasks.Any(t => t.Member == RenewalMembers.DoNotPay && t.State != RenewalTaskState.Open))));
         }
 
-        // As IpFactCodes.IsPaidOutcome counts it.
-        private static bool IsPaid(RenewalPeriodOutcome outcome) =>
-            outcome is RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation;
-
         /// <summary>
         /// IP's row and the outcomes the period's due and grace Tasks were closed with say opposite things: one result for the period. Not for a period that the
         /// right's reinstatements leave behind.
@@ -705,24 +711,27 @@ internal static class RenewalComparison
 
         /// <summary>
         /// The closed Tasks that contradict the row's outcome. Paid: those closed as not applicable, extended, waived or abandoned, unless another one was
-        /// completed, which explains the payment. Abandoned, not payable, cancelled or lapsed: those closed as completed, and those completed with no
+        /// completed, which explains the payment. Abandoned, not payable, cancelled, lapsed or not paid: those closed as completed, and those completed with no
         /// engine outcome, because the fee may have been paid. An open Task claims nothing.
         /// </summary>
         private static IEnumerable<RenewalTaskRow> Against(RenewalPeriodOutcome outcome, List<RenewalTaskRow> work)
         {
             var closed = work.Where(t => t.State == RenewalTaskState.Closed);
-            if (IsPaid(outcome))
+#pragma warning disable CS8524 // Unnamed enum values only, which IpRenewalRowReader.OutcomeOf never gives. A new member does not build (CS8509) until it is named here (task 405ah).
+            return outcome switch
             {
-                return work.Any(t => t.State == RenewalTaskState.CompletedNatively || t.Outcome == ContentCompletionOutcome.Completed)
-                    ? []
-                    : closed.Where(t => t.Outcome is ContentCompletionOutcome.NotApplicable or ContentCompletionOutcome.Extended
-                        or ContentCompletionOutcome.Waived or ContentCompletionOutcome.Abandoned);
-            }
-
-            return outcome is RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.NotPayable
-                or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.Lapsed
-                    ? work.Where(t => t.State == RenewalTaskState.CompletedNatively || (t.State == RenewalTaskState.Closed && t.Outcome == ContentCompletionOutcome.Completed))
-                    : [];
+                // As IpFactCodes.IsPaidOutcome counts it.
+                RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation =>
+                    work.Any(t => t.State == RenewalTaskState.CompletedNatively || t.Outcome == ContentCompletionOutcome.Completed)
+                        ? []
+                        : closed.Where(t => t.Outcome is ContentCompletionOutcome.NotApplicable or ContentCompletionOutcome.Extended
+                            or ContentCompletionOutcome.Waived or ContentCompletionOutcome.Abandoned),
+                RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Cancelled
+                    or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid =>
+                    work.Where(t => t.State == RenewalTaskState.CompletedNatively || (t.State == RenewalTaskState.Closed && t.Outcome == ContentCompletionOutcome.Completed)),
+                RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold => [],
+            };
+#pragma warning restore CS8524
         }
 
         /// <summary>

@@ -125,6 +125,8 @@ public sealed class HeldChangeAcceptRenewalTests
     [InlineData("release", false)]
     [InlineData("paid", true)]
     [InlineData("paid", false)]
+    [InlineData("not paid", true)]
+    [InlineData("not paid", false)]
     public async Task Changed_IsOutOfDate_OrNoted(string change, bool switchedOn)
     {
         var (world, held) = await HeldAsync(switchedOn);
@@ -133,7 +135,7 @@ public sealed class HeldChangeAcceptRenewalTests
         else if (change == "release")
             world.InForce = W.Release1;
         else
-            world.AddPeriod(4, outcome: 100000001);
+            world.AddPeriod(4, outcome: change == "paid" ? 100000001 : 100000006);
 
         var result = await AcceptAsync(world, held);
 

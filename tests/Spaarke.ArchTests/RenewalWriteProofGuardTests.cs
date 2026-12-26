@@ -151,6 +151,9 @@ public sealed class RenewalWriteProofGuardTests
                 "System.Collections.Generic.Dictionary`2<System.Guid,System.Nullable`1<System.Guid>>", Token)] = new("the TaskMissed Action, never a Task"),
             [Sig(ExecutionNs + ".Outcomes.Fields.HeldFieldChange", "RaiseAsync", Route, ExecutionNs + ".Outcomes.Fields.HeldFieldChangeRequest", Token)] =
                 new("a held change: the date is written when a person accepts it, which is a listed way of its own"),
+            [Sig(ExecutionNs + ".Outcomes.Events.RightNotice", "CreateOnceAsync", Route, ExecutionNs + ".Outcomes.Events.RightNoticeRequest",
+                ExecutionNs + ".EngineEventCreate", Token)] =
+                new("a notice on a right (task 405d): its member key is never a renewal period's"),
             [Sig(Recalculation + ".RecalculationService", "ClaimAsync", Route, Recalculation + ".ChangeSetItem", "System.Guid", "System.String", "System.String", Token)] =
                 new("a row that holds a claim, with no member, Task type or date"),
         },

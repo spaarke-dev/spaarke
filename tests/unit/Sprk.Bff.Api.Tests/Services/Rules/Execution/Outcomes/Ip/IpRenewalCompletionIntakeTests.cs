@@ -964,7 +964,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
 
     private Task<IpRenewalCompletionResult> RaiseAsync(IpRenewalCompletion raise) => Intake().RaiseAsync(raise, "corr-405b2", CancellationToken.None);
 
-    private static IpRenewalCompletionIntake Over(RenewalClosureTestRig rig) => new(
+    internal static IpRenewalCompletionIntake Over(RenewalClosureTestRig rig) => new(
         rig.Rig.Dataverse.Object, rig.Rig.Writer(),
         new CompletionActionEnqueuer(rig.Rig.Dataverse.Object, rig.Rig.Claims, rig.Rig.Jobs.Object,
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
@@ -975,7 +975,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
         },
         rig.Switch, NullLogger<IpRenewalCompletionIntake>.Instance);
 
-    private static IpRenewalCompletion Raise(IpRenewalOutcomeKind kind = IpRenewalOutcomeKind.Completed, int period = N) => new(
+    internal static IpRenewalCompletion Raise(IpRenewalOutcomeKind kind = IpRenewalOutcomeKind.Completed, int period = N) => new(
         "1.6.0", IpRenewalRowId.RowIdOf(Right, null, period), Right, null, period, kind,
         kind == IpRenewalOutcomeKind.Completed ? "PAID" : kind == IpRenewalOutcomeKind.NotPayable ? "NOT_PAYABLE" : "ABANDONED",
         new LocalDate(2027, 1, 14), "USER", kind == IpRenewalOutcomeKind.NotPayable ? CloseRecord : null, Instant.FromUtc(2027, 1, 14, 9, 0));
@@ -1006,7 +1006,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
     }
 
     /// <summary>A RaiseRenewal intent's claim row as the executor writes it: the stamps, the member key and its own intent key, and no type code.</summary>
-    private static Entity ClaimRow(Guid id, int period, Guid right, Guid source, Guid creator) => EventOutcomeTestData.EngineRow(id,
+    internal static Entity ClaimRow(Guid id, int period, Guid right, Guid source, Guid creator) => EventOutcomeTestData.EngineRow(id,
         (EngineEventColumns.MemberKey, $"period:{period}"),
         (EngineEventColumns.IntentKey, IntentId.Compute(source.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.RaiseRenewal, $"period:{period}")),
         (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, source)),

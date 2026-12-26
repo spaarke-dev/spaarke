@@ -44,20 +44,21 @@ public class EngineRightStampGuardTests
 
     /// <summary>The reviewed create sites (uac-r2 ruling C). Named, never a namespace.</summary>
     private static readonly Type[] CreateSites =
-        [typeof(PlanExecutor), typeof(ClaimOnlyRow), typeof(CompletionActionEnqueuer), typeof(HeldFieldChange)];
+        [typeof(PlanExecutor), typeof(ClaimOnlyRow), typeof(CompletionActionEnqueuer), typeof(HeldFieldChange),
+         typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.RightNotice)]; // task 405d: a notice on a right; who gives it the right is pinned in RightNoticeGuardTests
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
     // ── 1. Who names the right ──
 
-    [Fact(DisplayName = "411c condition 4: only the four reviewed create sites build an engine create (and so name its engine right); none re-points it")]
+    [Fact(DisplayName = "411c condition 4: only the reviewed create sites build an engine create (and so name its engine right); none re-points it")]
     public void OnlyTheReviewedSites_NameTheEngineRight()
     {
         var builders = Builders(BffTypes.Value);
 
         Assert.True(builders.All(CreateSites.Contains),
-            "An engine create's EngineRightId is bound as sprk_engineright, set once. Only PlanExecutor, ClaimOnlyRow, HeldFieldChange and " +
-            "CompletionActionEnqueuer may build one (uac-r2 ruling C). Found:\n" + string.Join("\n", builders.Where(b => !CreateSites.Contains(b)).Select(b => b.FullName)));
+            "An engine create's EngineRightId is bound as sprk_engineright, set once. Only PlanExecutor, ClaimOnlyRow, HeldFieldChange, " +
+            "CompletionActionEnqueuer and RightNotice may build one (uac-r2 ruling C). Found:\n" + string.Join("\n", builders.Where(b => !CreateSites.Contains(b)).Select(b => b.FullName)));
         Assert.True(CreateSites.All(builders.Contains), "every reviewed site is found building a create (the allowance is not stale)");
         Assert.Empty(RightSetters(BffTypes.Value));
     }
@@ -239,8 +240,10 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/SourceDeletedAction.cs", // task 405h (uac-r2 2026-12-23): the sealed values with the candidate source Action; compares, never writes
         "Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs", // task 405n: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
+        "Services/Rules/Execution/Outcomes/Events/RightNotice.cs", // task 405d: hands its caller's right to the creator and finds the right's notices by the stamp (the check follows)
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
         "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
+        "Services/Rules/Execution/Outcomes/Ip/EngineRenewalCloseInProgress.cs", // task 405ad: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs", // task 405b part 2: reads by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
@@ -469,6 +472,7 @@ public class EngineRightStampGuardTests
         typeof(EngineEventRegardingLock), // task 405ag: an Action may go back only to the right all its verified rows are sealed to
         typeof(CompletionActionEnqueuer), typeof(CompletionRegarding), typeof(TaskMissedRegarding),
         typeof(EngineRenewalTaskConfirmation), typeof(IpRenewalCompletionIntake),
+        typeof(EngineRenewalCloseInProgress), // task 405ad: a Task counts for the asked right only when it is sealed to it; it reads, and writes nothing
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.EngineOpenBlockReader),
         typeof(RecalculationService),
         typeof(SourceDeletedAction), // task 405h: the right the key is for, and the one its answer gives the run (its readers: EngineRowSealGuardTests)

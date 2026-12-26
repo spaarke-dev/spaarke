@@ -2123,6 +2123,8 @@ public sealed class RenewalHeldItemTests
     [InlineData("the period is abandoned under a standing instruction", true, "rules.renewal.held_item_not_needed")]
     [InlineData("the plan is empty and the period is paid", true, "rules.renewal.held_item_not_needed")]
     [InlineData("the plan is empty and the period is abandoned", true, "rules.renewal.held_item_not_needed")]
+    [InlineData("the period was not paid in time", true, "rules.renewal.held_item_not_needed")]
+    [InlineData("the period was not paid in time", false, "rules.renewal.held_item_not_needed")]
     [InlineData("the plan is for another period", true, "rules.renewal.held_item_not_planned")]
     [InlineData("the plan is empty", true, "rules.renewal.held_item_not_planned")]
     [InlineData("the plan is empty", false, "rules.renewal.held_item_not_planned")]
@@ -2140,7 +2142,10 @@ public sealed class RenewalHeldItemTests
         }
         else if (kind != "the plan is for another period")
         {
-            SetOutcome(kind.Contains("paid", StringComparison.Ordinal));
+            if (kind == "the period was not paid in time")
+                _world.Write(_world.Renewal, IpRenewalDecisionRules.OutcomeColumn, new OptionSetValue((int)IpFactCodes.OutcomeNotPaid));
+            else
+                SetOutcome(kind.Contains("paid", StringComparison.Ordinal));
             plan = Held(_world.Make().Only(Due));
         }
 

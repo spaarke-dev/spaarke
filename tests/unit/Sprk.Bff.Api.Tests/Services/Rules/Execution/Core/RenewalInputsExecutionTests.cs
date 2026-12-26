@@ -230,6 +230,7 @@ public sealed class RenewalInputsExecutionTests
     [Theory(DisplayName = "405n must-fire: another period's row that changes after the plan was made supersedes it, whatever fact names it")]
     [InlineData("it is paid")]
     [InlineData("it is recorded with no payment")]
+    [InlineData("it was not paid")]
     [InlineData("it is new")]
     public async Task AnotherPeriodsRow_ThatChanges_SupersedesThePlan(string change)
     {
@@ -239,7 +240,7 @@ public sealed class RenewalInputsExecutionTests
         if (change == "it is new")
             await RaisePeriod3Async();
         else
-            SetOutcome(3, change == "it is paid" ? IpFactCodes.OutcomePaid : IpRenewalDecisionRules.OutcomeNotPayable);
+            SetOutcome(3, change == "it is paid" ? IpFactCodes.OutcomePaid : change == "it was not paid" ? IpFactCodes.OutcomeNotPaid : IpRenewalDecisionRules.OutcomeNotPayable);
 
         var result = await _world.RunAsync(plan, NewRun);
 

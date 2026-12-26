@@ -41,10 +41,11 @@ public sealed class RenewalPlannerPairTests
         new(2, "754b1fb04b2329aa238d83d5f1467f19", "Two more cases, no other plan: a rule's range that is the cycle date alone, and an open period that is not the first term of its payment."),
         new(3, "9099d888fdce99b85f46a8538a35f32b", "A reinstated right: its limit, its day and the periods passed over, and the two states that stop its plan. No other plan of the cases before."),
         new(4, "d25f31289c17d0a76b4bda306be1e4cf", "A period that is not payable: the plan starts after it, also after a reinstatement. No other plan of the cases before."),
+        new(5, "56c0b0296f49fe76a5df62bd36e8b368", "A period that was not paid is recorded with no payment, as an abandoned one: nothing after it, unless a reinstatement left it behind. Three more cases, no other plan of the cases before."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (4, "85a9a7ce9969338e9e96512ab1b6c817");
+    private static readonly (int Lines, string Chain) Pin = (5, "2c276cace45d3d8fe614aa42b274dfdb");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -519,6 +520,11 @@ public sealed class RenewalPlannerPairTests
         yield return ("reinstated, a not payable period at the limit, seen after the next one's last payable day", Case(
             Reinstated(Patent("2018-12-11").NotPayable(1), 1, "2026-12-01"), asOf: new(2026, 12, 18)));
         yield return ("reinstated, an open period after a not payable one", Case(Reinstated(lapsed, null, "2026-12-15").NotPayable(1).With("asset.renewal.openPeriodNumber", Whole(2))));
+
+        // A period that was not paid (task 405ah) is recorded with no payment: nothing after it, unless a reinstatement left it behind.
+        yield return ("period 1 not paid, period 2 open", Case(third.Recorded(1, null).With("asset.renewal.openPeriodNumber", Whole(2))));
+        yield return ("the last period not paid", Case(inGrace.Recorded(3, 2)));
+        yield return ("reinstated, a not paid period below the limit", Case(Reinstated(third.Recorded(1, null), 2)));
     }
 
     private const string ReinstatementFact = "asset.renewal.reinstatement.";

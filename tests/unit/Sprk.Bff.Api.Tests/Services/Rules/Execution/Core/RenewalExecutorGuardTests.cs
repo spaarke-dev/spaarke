@@ -291,6 +291,7 @@ public sealed class RenewalExecutorGuardTests
     [InlineData(IpFactCodes.OutcomePaid, true)]
     [InlineData(IpRenewalDecisionRules.OutcomeNotPayable, true)]
     [InlineData(IpRenewalDecisionRules.OutcomeCancelled, true)]
+    [InlineData(IpFactCodes.OutcomeNotPaid, true)]
     [InlineData(IpFactCodes.OutcomeOnHold, false)]
     [InlineData(null, false)]
     public async Task AFinishedPeriod_GetsNoTask(long? outcome, bool finished)

@@ -20,6 +20,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// <para><b>Switch (uac-r2, 2026-12-22).</b> <see cref="IpRenewalsOptions"/>, the one <see cref="RaiseRenewalHandler"/> reads. Off: nothing is read and
 /// nothing is refused, so completing a Task behaves exactly as before this check. Each caller hands over the options it was given; one that has none asks
 /// as if the switch were on, so a path that forgets them is never the path that lets a renewal Task through.</para>
+/// <para><b>Notices on a right (task 405d).</b> A Task that <c>RightNotice</c> made is refused too, with a code and words of its own, in both positions of the
+/// switch: its close is recorded by the closure route only. While the switch is off, the row is read only once a kind of notice is declared.</para>
 /// <para><b>Asked by.</b> The complete core (<c>EventsCapability.CompleteCoreAsync</c>: the REST route and the MCP tool), the External event PATCH,
 /// and the generic update writers that can carry a status: the update core (playbook node, action seam), the output-mapping handler, the re-file core
 /// (the Assistant's update tool and the browser's child routes) and the field-mapping push.</para>
@@ -31,7 +33,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// before, and the refusal tells nobody that an unreadable Task is a renewal Task.</para>
 /// <para><b>Fail closed.</b> A read fault, or no app-only reader, is <see cref="CheckUnavailableCode"/> (503). A missing row is not refused: the path
 /// answers its own not-found.</para>
-/// <para><b>Not covered</b> (#4428 keeps the general case): a renewal Task set to another status than Completed, and any other engine Task.</para>
+/// <para><b>Not covered</b> (#4428 keeps the general case): a renewal Task or a notice set to another status than Completed, and any other engine Task.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventRegardingLock"/> (the same callers, by column name:
 /// it never sees a value) and the closure route. (2) Extension: the lock would have to refuse every status change, not only a completion. (3) Cost of
 /// doing nothing: #4428, a renewal Task shown Completed whose next period is never planned.</para>
@@ -40,6 +42,20 @@ internal static class RenewalTaskCloseGuard
 {
     /// <summary>The Task is a renewal due or grace Task: complete it on the closure route. HTTP 409.</summary>
     internal const string UseClosureRouteCode = "rules.close.use_closure_route";
+
+    /// <summary>
+    /// Task 405d: the Task is a notice on a right (<see cref="Outcomes.Events.RightNotice"/>): complete it on the closure route, whose close is recorded. HTTP
+    /// 409. It starts with <see cref="UseClosureRouteCode"/>, so a caller that sorts refusals by that code sorts this one with them.
+    /// </summary>
+    internal const string UseClosureRouteNoticeCode = UseClosureRouteCode + ".notice";
+
+    /// <summary>The title of an HTTP answer with <see cref="UseClosureRouteNoticeCode"/>.</summary>
+    internal const string UseClosureRouteNoticeTitle = "Task closed in the docket";
+
+    private const string NoticeReason = "this task is completed in the docket task list with Close, so that its close is recorded";
+
+    private const string NoticeActionGoneReason =
+        "this task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it";
 
     /// <summary>Whether the Task is a renewal Task could not be read; nothing was written. HTTP 503.</summary>
     internal const string CheckUnavailableCode = UseClosureRouteCode + ".check_unavailable";
@@ -63,18 +79,22 @@ internal static class RenewalTaskCloseGuard
     private const string CheckUnavailableReason = "whether this task may be completed here could not be checked; try again";
 
     /// <summary>
-    /// Null when <paramref name="eventId"/> may be completed by the asking path (always, with nothing read, while <paramref name="renewals"/> is off);
+    /// Null when <paramref name="eventId"/> may be completed by the asking path (always, with nothing read, while <paramref name="renewals"/> is off and there
+    /// is no kind of notice);
     /// otherwise the refusal, and nothing may be written. For a path that has already checked the caller's access to the row. The reason says where the Task
     /// is completed, or that it cannot be closed any more (<see cref="ActionIsGone"/>).
     /// </summary>
+    /// <param name="notices">Test seam: the kinds of notice (null, production: <see cref="Outcomes.Events.RightNoticeKinds.Declared"/>).</param>
     internal static async Task<RecordOwnerResolution?> RefuseCompletionAsync(
-        IGenericEntityService? appOnlyEntities, IOptions<IpRenewalsOptions>? renewals, Guid eventId, ILogger logger, CancellationToken ct)
+        IGenericEntityService? appOnlyEntities, IOptions<IpRenewalsOptions>? renewals, Guid eventId, ILogger logger, CancellationToken ct,
+        Outcomes.Events.RightNoticeKinds? notices = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
-        if (renewals is { Value.Enabled: false })
+        var renewalsOff = renewals is { Value.Enabled: false };
+        if (renewalsOff && (notices ?? Outcomes.Events.RightNoticeKinds.Declared).IsEmpty)
             return null;
 
-        bool actionGone;
+        bool actionGone, isNotice;
         try
         {
             if (appOnlyEntities is null)
@@ -84,13 +104,26 @@ internal static class RenewalTaskCloseGuard
             query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.Equal, eventId);
             var answer = await appOnlyEntities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The read of the Task's stamps gave no answer.");
-            if (answer.Entities.FirstOrDefault() is not { } row || !RenewalTaskMember.IsDueOrGraceTask(row))
+            if (answer.Entities.FirstOrDefault() is not { } row)
+                return null;
+
+            // Task 405d: a notice is refused in both positions of the switch, whatever its kind; a renewal Task only while it is on.
+            isNotice = EngineEventColumns.IsEngineStamped(row)
+                       && Outcomes.Events.RightNoticeKinds.IsNoticeMember(row.GetAttributeValue<string>(EngineEventColumns.MemberKey));
+            if (!isNotice && (renewalsOff || !RenewalTaskMember.IsDueOrGraceTask(row)))
                 return null;
             actionGone = (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id ?? Guid.Empty) == Guid.Empty;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return Unavailable(eventId, ex, logger);
+        }
+
+        if (isNotice)
+        {
+            logger.LogInformation("Completing {Entity} {RecordId} refused: a notice on a right is completed on the closure route ({Code}). Nothing was written.",
+                EngineEventColumns.Table, eventId, UseClosureRouteNoticeCode);
+            return RecordOwnerResolution.Refused(UseClosureRouteNoticeCode, actionGone ? NoticeActionGoneReason : NoticeReason);
         }
 
         logger.LogInformation("Completing {Entity} {RecordId} refused: a renewal due or grace Task is completed on the closure route ({Code}). Nothing was written.",
@@ -102,7 +135,7 @@ internal static class RenewalTaskCloseGuard
     internal static bool ActionIsGone(RecordOwnerResolution refusal)
     {
         ArgumentNullException.ThrowIfNull(refusal);
-        return string.Equals(refusal.Reason, ActionGoneReason, StringComparison.Ordinal);
+        return refusal.Reason is ActionGoneReason or NoticeActionGoneReason;
     }
 
     /// <summary>
@@ -112,10 +145,10 @@ internal static class RenewalTaskCloseGuard
     /// </summary>
     internal static async Task<RecordOwnerResolution?> RefuseUpdateAsync(
         IGenericEntityService? appOnlyEntities, IOptions<IpRenewalsOptions>? renewals, string? table, Guid recordId, IEnumerable<KeyValuePair<string, object?>> fields,
-        Func<CancellationToken, Task<bool>>? personCanRead, ILogger logger, CancellationToken ct)
+        Func<CancellationToken, Task<bool>>? personCanRead, ILogger logger, CancellationToken ct, Outcomes.Events.RightNoticeKinds? notices = null)
     {
         if (!SetsCompleted(table, fields)
-            || await RefuseCompletionAsync(appOnlyEntities, renewals, recordId, logger, ct).ConfigureAwait(false) is not { } refusal)
+            || await RefuseCompletionAsync(appOnlyEntities, renewals, recordId, logger, ct, notices).ConfigureAwait(false) is not { } refusal)
         {
             return null;
         }
