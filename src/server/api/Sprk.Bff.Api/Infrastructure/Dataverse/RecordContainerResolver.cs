@@ -50,7 +50,11 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// carries no copy), — task 156 — <c>container_ancestor_stale</c> (409: a child's copy of its intermediate's root
 /// differs from that intermediate's LIVE root; the stale row is enqueued for re-stamping); and
 /// <c>secure_flag_unreadable</c> (503, task 150: <c>sprk_issecure</c> came back absent on the record or a root above
-/// it — the field-secured value was masked from this identity).</para>
+/// it — the field-secured value was masked from this identity); and <c>container_ip_secure_family_not_supported</c> (409,
+/// spaarke-ip-module-r1 task 032c: the record is, or belongs to, a SECURE IP family or right, whose own container is the
+/// owner's option 2b, not built). An ORDINARY IP family is an ordinary root (owner 2026-12-09, option 1a): it resolves to its
+/// own business unit's container, exactly like an ordinary matter (see <see cref="IpFamilyBusinessUnitUnreadable"/> for its
+/// one extra fail-closed check).</para>
 ///
 /// <para>Registered <b>Scoped</b> and <b>unconditionally</b> (Program.cs, beside
 /// <see cref="IDocumentStorageResolver"/>). Unconditional registration is deliberate: a feature-gated
@@ -327,6 +331,11 @@ public sealed partial class RecordContainerResolver
 
         var isSecurable = securability == EntitySecurability.Securable;
 
+        // spaarke-ip-module-r1 task 032c (owner 2026-12-09, option 1a): an IP family is an ORDINARY root — it resolves through
+        // its own owning business unit, like a matter, below. It never takes the zero-read shortcut, so its business unit is
+        // always read and checked (uac-r2 condition (a): IpFamilyBusinessUnitUnreadable).
+        var isIpFamily = Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(normalizedEntity);
+
         // CHILD records (task 155, owner C10 part 2: "every child of a secure record is secure"). A to-do, event
         // or invoice filed under a SECURE project / matter / work assignment must store its content in that
         // root's OWN container — whether or not the child's entity can carry sprk_issecure itself. Until task
@@ -359,7 +368,7 @@ public sealed partial class RecordContainerResolver
                 statusCode: 409);
         }
 
-        if (!isSecurable && ancestorLinks is null)
+        if (!isSecurable && ancestorLinks is null && !isIpFamily)
         {
             // An entity that cannot carry sprk_issecure AND whose own row names no project / matter / work
             // assignment by any column (account, …) cannot be secure by any route, so there is no securability
@@ -519,6 +528,20 @@ public sealed partial class RecordContainerResolver
 
             isSecure = record.GetAttributeValue<bool>(SecurableEntityRegistry.SecureFlagAttribute);
             ownContainerId = record.GetAttributeValue<string>(ContainerColumn);
+        }
+
+        // spaarke-ip-module-r1 task 032c: a SECURE IP family or right has no container of its own until option 2b; refused with
+        // its own code before anything else is consulted (no shared container is ever in scope for it).
+        if (isSecure && IsIpSecureTable(normalizedEntity))
+        {
+            throw IpSecureFamilyNotSupported(normalizedEntity, recordId, via: null);
+        }
+
+        // spaarke-ip-module-r1 task 030: the family is a non-grant root; ResolveCoreAsync added its owning business unit to the read.
+        var isIpFamily = Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(normalizedEntity);
+        if (isIpFamily && !HasOwningBusinessUnit(record))
+        {
+            throw IpFamilyBusinessUnitUnreadable(normalizedEntity, recordId, via: null);
         }
 
         // ebilling-r1 task 026 (FR-05, D-94 condition 4): an invoice line names exactly ONE root (its own core lookup). A line
@@ -765,6 +788,57 @@ public sealed partial class RecordContainerResolver
     internal const string AncestorStaleCode = "container_ancestor_stale";
 
     /// <summary>
+    /// Problem code (spaarke-ip-module-r1 task 032c; owner decision 2026-12-09): the record IS, or its walk reaches, a SECURE
+    /// IP family or right. An ordinary family stores its content in its business unit's container like an ordinary matter
+    /// (option 1a); a secure family's OWN container is option 2b, not built, and families cannot be made secure in R1. So a
+    /// secure one is refused (409, permanent for the inbound processor), never given a business-unit or any other container.
+    /// </summary>
+    internal const string IpSecureFamilyNotSupportedCode = "container_ip_secure_family_not_supported";
+
+    /// <summary>The tables whose own <c>sprk_issecure</c> means "secure IP record" for <see cref="IpSecureFamilyNotSupportedCode"/>:
+    /// the family and the right (both carry the flag, neither carries <c>sprk_containerid</c>; #3980).</summary>
+    private static bool IsIpSecureTable(string entity)
+        => string.Equals(entity, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(entity, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The <see cref="IpSecureFamilyNotSupportedCode"/> refusal for <paramref name="entity"/> <paramref name="recordId"/>,
+    /// which is (<paramref name="via"/> null) or is filed under (<paramref name="via"/>) a secure IP family or right.</summary>
+    private SdapProblemException IpSecureFamilyNotSupported(string entity, Guid recordId, string? via)
+    {
+        _logger.LogWarning(
+            "[SECURE-CONTAINER] REFUSED {Entity} {RecordId}: it is or belongs to a SECURE IP family or right ({Via}). A secure "
+            + "family's own container (option 2b) does not exist yet, and its content is never stored in a shared container ({Code}).",
+            entity, recordId, via ?? "the record itself", IpSecureFamilyNotSupportedCode);
+        return new SdapProblemException(
+            code: IpSecureFamilyNotSupportedCode,
+            title: "Secure IP family has no storage container",
+            detail: $"This {entity} is or belongs to a secure IP family. A secure IP family has no storage container of its own "
+                    + "yet, and its content cannot be stored in a shared container, so this operation is refused.",
+            statusCode: 409);
+    }
+
+    /// <summary>Whether <paramref name="row"/> carries a non-empty <c>owningbusinessunit</c> (it must have been requested).</summary>
+    private static bool HasOwningBusinessUnit(Entity row)
+        => row.GetAttributeValue<EntityReference>(OwningBusinessUnitColumn) is { Id: var id } && id != Guid.Empty;
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 032c, uac-r2 condition (a): an IP family is user/team-owned, so it always has an owning
+    /// business unit, and that unit's container is where an ordinary family's content goes. A family whose
+    /// <c>owningbusinessunit</c> comes back absent (unreadable, masked or missing) cannot be placed, so the record — the family
+    /// itself (<paramref name="via"/> null) or a record filed under it — is refused as undecidable,
+    /// <see cref="AncestorUnresolvedCode"/> 409 (permanent for the inbound processor), never given another container.
+    /// </summary>
+    private SdapProblemException IpFamilyBusinessUnitUnreadable(string entity, Guid recordId, string? via)
+        => AncestorUnresolved(
+            entity, recordId,
+            via is null
+                ? "This IP family has no readable owning business unit, so where its content belongs cannot be determined."
+                : "The IP family it belongs to has no readable owning business unit, so where its content belongs cannot be "
+                  + "determined.",
+            statusCode: 409,
+            logDetail: $"{via ?? "the record itself"}: the IP family's owningbusinessunit is absent");
+
+    /// <summary>
     /// How many root hops ABOVE the record the walk follows (task 155 f4). The deepest live shape spaarkedev1 can hold
     /// is three — a to-do → its work assignment → that work assignment's project → (through the project's polymorphic
     /// pair) a matter — so four leaves one hop of slack. A chain that needs more is REFUSED, never truncated into "no
@@ -877,13 +951,18 @@ public sealed partial class RecordContainerResolver
                     continue;
                 }
 
+                // spaarke-ip-module-r1 task 032c (owner 2026-12-09, option 1a): an IP family on the walk (directly, through the
+                // family stamp, or through a right) is an ordinary root — read for its flag like a matter (a SECURE one refuses,
+                // NoteSecureFlag) and, always, for its owning business unit (uac-r2 condition (a)).
+                var isIpFamilyHop = Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(hop.Entity);
+
                 var classification = await _securableEntities
                     .ClassifyEntityAsync(hop.Entity, ct)
                     .ConfigureAwait(false);
 
                 var hopLinks = ChildAncestorLinks.For(hop.Entity);
 
-                if (classification == EntitySecurability.NotSecurable && hopLinks is null)
+                if (classification == EntitySecurability.NotSecurable && hopLinks is null && !isIpFamilyHop)
                 {
                     // Cannot carry sprk_issecure in this org (reading the flag would fault) AND its row names nothing
                     // above it, so it can be neither a secure root nor the way to one: never read. Derived from
@@ -921,12 +1000,22 @@ public sealed partial class RecordContainerResolver
                     columns.AddRange(hopLinks.AllColumns);
                 }
 
+                if (isIpFamilyHop)
+                {
+                    columns.Add(OwningBusinessUnitColumn);
+                }
+
                 walk.Reads++;
                 var row = await ReadHopAsync(hop, [.. columns], normalizedEntity, recordId, ct).ConfigureAwait(false);
 
                 if (isSecurableHop)
                 {
                     NoteSecureFlag(walk, row, hop, normalizedEntity, recordId);
+                }
+
+                if (isIpFamilyHop && !HasOwningBusinessUnit(row))
+                {
+                    throw IpFamilyBusinessUnitUnreadable(normalizedEntity, recordId, hop.Via);
                 }
 
                 if (hopLinks is not null)
@@ -1081,6 +1170,13 @@ public sealed partial class RecordContainerResolver
 
         if (row.GetAttributeValue<bool>(SecurableEntityRegistry.SecureFlagAttribute))
         {
+            // spaarke-ip-module-r1 task 032c: a SECURE IP family or right above the record has no container to give it (option
+            // 2b is not built); refused at once with its own code rather than as a secure root without a container.
+            if (IsIpSecureTable(hop.Entity))
+            {
+                throw IpSecureFamilyNotSupported(normalizedEntity, recordId, hop.Via);
+            }
+
             walk.SecureRoots.Add((hop, row.GetAttributeValue<string>(ContainerColumn)));
         }
     }
@@ -1121,6 +1217,32 @@ public sealed partial class RecordContainerResolver
     {
         var walkRecordEntity = walk.RecordEntity;
         var walkRecordId = walk.RecordId;
+
+        // spaarke-ip-module-r1 task 032c, uac-r2 condition (a): a right's family is walked for its flag and business unit (FR-09:
+        // every right belongs to exactly one family; the stamp always equals it); an ordinary right then takes its OWN business
+        // unit's container, as a matter's child does. A right naming no family, or two different ones (a stale stamp too: the
+        // restamper does not re-derive a right's own family copy, DEF-15, so a retryable "stale" would never converge), has no
+        // family to check, so the record is refused as undecidable — never given the right's own business unit's container.
+        if (string.Equals(rowEntity, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase))
+        {
+            var families = rowLinks.FollowedLinks
+                .Where(l => Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(l.Target))
+                .Select(l => row.GetAttributeValue<EntityReference>(l.LinkColumn)?.Id ?? Guid.Empty)
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .Count();
+            if (families != 1)
+            {
+                throw AncestorUnresolved(
+                    walkRecordEntity, walkRecordId,
+                    viaPrefix is null
+                        ? "This IP right does not name exactly one IP family, so where its content belongs cannot be determined."
+                        : "The IP right it belongs to does not name exactly one IP family, so where its content belongs cannot "
+                          + "be determined.",
+                    statusCode: 409,
+                    logDetail: $"{Via(viaPrefix, rowEntity, $"{Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.FamilyColumn}, {Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.StampColumn}")} -> {families} families");
+            }
+        }
 
         // Every link the row sets. The pair's identity rule (rule 3) still sees all of them, including a back-reference.
         var allSetIntermediates = SetLinks(row, rowLinks.IntermediateColumns);
@@ -2138,6 +2260,18 @@ public sealed partial class RecordContainerResolver
                 // ebilling-r1 task 026 (D-94): the Invoice Line names its root through its own typed sprk_matter /
                 // sprk_project and sprk_regardingworkassignment (live 2026-10-16).
                 ["sprk_billingevent"] = RecordKind.Intermediate,
+                // spaarke-ip-module-r1 task 030 (lockstep with CoreAncestorResolver): the IP family is a core root and the
+                // right, its links, inventor links and ownership rows hang off it. Task 032c (owner 2026-12-09, option 1a): an
+                // ordinary family is an ordinary root (its business unit's container, like a matter); the family has no
+                // sprk_containerid, so a SECURE family refuses (IpSecureFamilyNotSupportedCode) until option 2b gives it one.
+                ["sprk_ipfamily"] = RecordKind.Root,
+                ["sprk_ipright"] = RecordKind.Intermediate,
+                ["sprk_iprightlink"] = RecordKind.Intermediate,
+                ["sprk_ipinventorlink"] = RecordKind.Intermediate,
+                ["sprk_ipownership"] = RecordKind.Intermediate,
+                // task 051 (lockstep with CoreAncestorResolver): a trademark class row and a design item are stamped from their right.
+                ["sprk_iptrademarkclass"] = RecordKind.Intermediate,
+                ["sprk_ipdesignitem"] = RecordKind.Intermediate,
 
                 ["contact"] = RecordKind.Party,
                 ["account"] = RecordKind.Party,
@@ -2154,6 +2288,15 @@ public sealed partial class RecordContainerResolver
         /// for ACCESS, but it cannot carry <c>sprk_issecure</c> and it hangs off a matter / project / work assignment —
         /// and because it is core, nothing is copied from it, so it stays HELD (task 156).
         /// </summary>
+        /// <summary>spaarke-ip-module-r1 task 030: the typed IP regarding lookups (task 015, live) on the five activity tables:
+        /// the family (a root, followed) and the right (an intermediate, compared), in lockstep with CoreAncestorResolver.
+        /// Declared before its readers: static initialisers run in textual order.</summary>
+        private static readonly (string Column, string Target)[] IpRegardingLinks =
+        [
+            ("sprk_regardingipfamily", "sprk_ipfamily"),
+            ("sprk_regardingipright", "sprk_ipright"),
+        ];
+
         private static readonly (string Column, string Target)[] SharedRegardingLinks =
         [
             ("sprk_regardingproject", "sprk_project"),
@@ -2167,6 +2310,7 @@ public sealed partial class RecordContainerResolver
             ("sprk_regardingagreement", "sprk_agreement"),
             ("sprk_regardingbudget", "sprk_budget"),
             ("sprk_regardingreportcard", "sprk_reportcard"),
+            .. IpRegardingLinks,
         ];
 
         private static readonly IReadOnlyDictionary<string, ChildAncestorLinks> ByEntity =
@@ -2192,6 +2336,7 @@ public sealed partial class RecordContainerResolver
                     ("sprk_regardingdocument", "sprk_document"), ("sprk_regardingevent", "sprk_event"),
                     ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingagreement", "sprk_agreement"),
                     ("sprk_regardingbudget", "sprk_budget"), ("sprk_reportcard", "sprk_reportcard"),
+                    .. IpRegardingLinks,
                 ], parties: CoreAncestorResolver.PartyRegardingColumns["sprk_memo"]),
                 // Typed sprk_project / sprk_matter are its OWN root links; sprk_regardingagreement is an intermediate
                 // (f3). An invoice carries no copy, so a set sprk_regardingagreement stays HELD (task 156). Task 150 (owner
@@ -2249,6 +2394,7 @@ public sealed partial class RecordContainerResolver
                     ("sprk_regardingservicerequest", "sprk_servicerequest"), ("sprk_regardingevent", "sprk_event"),
                     ("sprk_regardinganalysis", "sprk_analysis"), ("sprk_regardingbudget", "sprk_budget"),
                     ("sprk_regardingreportcard", "sprk_reportcard"),
+                    .. IpRegardingLinks,
                 ], parties: CoreAncestorResolver.PartyRegardingColumns["sprk_communication"]),
                 // Task 156 (live sweep 2026-10-02, 36 lookups). Its copy comes from budget / communication / document /
                 // invoice; its NOT NULL sprk_documentid (the document it ANALYSES) and sprk_outputfileid (the document it
@@ -2262,7 +2408,36 @@ public sealed partial class RecordContainerResolver
                     ("sprk_regardingservicerequest", "sprk_servicerequest"),
                     ("sprk_regardingbudget", "sprk_budget"), ("sprk_regardingcommunication", "sprk_communication"),
                     ("sprk_regardingdocument", "sprk_document"), ("sprk_regardinginvoice", "sprk_invoice"),
+                    .. IpRegardingLinks,
                 ], carriers: [("sprk_documentid", "sprk_document"), ("sprk_outputfileid", "sprk_document")]),
+                // spaarke-ip-module-r1 task 030 (docs/data-model; live spaarkedev1), in lockstep with CoreAncestorResolver: each
+                // IP row's family columns are FOLLOWED to the family; a row on a right compares its right (the restamper's
+                // source). No pair on any of them. A right's parent right and a link's other right are not filing.
+                ["sprk_ipright"] = new(polymorphic: false,
+                [
+                    ("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily"),
+                ]),
+                ["sprk_iprightlink"] = new(polymorphic: false,
+                [
+                    ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_fromrightid", "sprk_ipright"),
+                ]),
+                // task 051: the family stamp (followed to the family) and the right (the restamper's source, compared); no pair.
+                ["sprk_iptrademarkclass"] = new(polymorphic: false,
+                [
+                    ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
+                ]),
+                ["sprk_ipdesignitem"] = new(polymorphic: false,
+                [
+                    ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
+                ]),
+                ["sprk_ipinventorlink"] = new(polymorphic: false,
+                [
+                    ("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
+                ]),
+                ["sprk_ipownership"] = new(polymorphic: false,
+                [
+                    ("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
+                ]),
                 // Task 156 (live sweep 2026-10-02, 50 lookups). Its record links are the CANONICAL document link
                 // vocabulary (Spaarke.Dataverse.DocumentLinkFields — the one declaration, guarded by the ArchTests
                 // DocumentLinkVocabularyGuardTests), classified by target through KindByEntity: a link to a root (typed

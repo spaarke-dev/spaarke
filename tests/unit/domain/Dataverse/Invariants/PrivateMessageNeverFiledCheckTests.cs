@@ -31,7 +31,8 @@ public class PrivateMessageNeverFiledCheckTests
     {
         "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingservicerequest",
         "sprk_regardinganalysis", "sprk_regardingbudget", "sprk_regardingevent", "sprk_regardinginvoice",
-        "sprk_regardingreportcard", "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount",
+        "sprk_regardingreportcard", "sprk_regardingipright", "sprk_regardingipfamily", "sprk_regardingperson", "sprk_regardingorganization",
+        "sprk_regardingaccount",
         "sprk_regardingrecordid", "sprk_regardingrecordtype", "sprk_regardingrecordname", "sprk_regardingrecordnumber",
         "sprk_regardingrecordurl",
     };
@@ -225,11 +226,11 @@ public class PrivateMessageNeverFiledCheckTests
     }
 
     [Theory]
-    [InlineData("sprk_regardingipright")]
-    [InlineData("sprk_regardingipfamily")]
-    public async Task AStoredPrivateMessage_SentAnIpLookup_IsRefused_ByTheStampRule(string column)
+    [InlineData("sprk_regardingipright", "sprk_ipright")]
+    [InlineData("sprk_regardingipfamily", "sprk_ipfamily")]
+    public async Task AStoredPrivateMessage_SentAnIpLookup_IsRefused_ByTheStampRule(string column, string target)
     {
-        var decision = await Decide(Update([(column, Ref("sprk_ipright"))], [(Marker, Ref())]));
+        var decision = await Decide(Update([(column, Ref(target))], [(Marker, Ref())]));
 
         decision.Code.Should().Be(CoreAncestorStampCheck.UnsupportedRegardingTableCode);
         decision.Column.Should().Be(column);

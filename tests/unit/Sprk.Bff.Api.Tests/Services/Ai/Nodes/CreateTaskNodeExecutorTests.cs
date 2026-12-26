@@ -251,6 +251,7 @@ public class CreateTaskNodeExecutorTests
         // 194b V-fix: a document regarding is now refused (no sprk_event column; see the test above), so a supported type.
         var context = CreateValidContext(config);
 
+
         SetupMockPassThrough();
 
         // Act
@@ -331,10 +332,13 @@ public class CreateTaskNodeExecutorTests
         var nodeId = Guid.NewGuid();
         var actionId = Guid.NewGuid();
 
+        // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user writes nothing, so these
+        // mapping tests are system runs (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
         return new NodeExecutionContext
         {
             RunId = Guid.NewGuid(),
             PlaybookId = Guid.NewGuid(),
+            StartedBy = PlaybookRunStartedBy.System,
             Node = new PlaybookNodeDto
             {
                 Id = nodeId,

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -558,7 +559,8 @@ public class IpActionEntryTests
     {
         var rig = await Rig.CreateAsync(Filing);
         var raised = await rig.RaiseAsync(IpActionTrigger.Created);
-        rig.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(IpCreatingActionColumns.RightTable, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+        // Task 405a: the job reads the right's lifecycle first (Q-IP-4043, its own retryable code); the fault here is the base-date read's.
+        rig.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(IpCreatingActionColumns.RightTable, It.IsAny<Guid>(), It.Is<string[]>(c => !c.Contains(IpStatus.LifecycleColumn)), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("down"));
 
         var outcome = await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None);
@@ -579,9 +581,13 @@ public class IpActionEntryTests
 
         (await rig.Eval.Handler().ProcessAsync(rig.Submitted.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
 
-        rig.Eval.Rows.Mock.Invocations
+        // Task 405a: the job also reads the right's lifecycle once (Q-IP-4043, the Closed skip), a separate read before this check; it is
+        // counted apart so the base-date reads are still exactly two.
+        var rightReads = rig.Eval.Rows.Mock.Invocations
             .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == IpCreatingActionColumns.RightTable)
-            .Should().HaveCount(2, "once at the raise, once in the job");
+            .ToList();
+        rightReads.Where(i => !((string[])i.Arguments[2]).Contains(IpStatus.LifecycleColumn)).Should().HaveCount(2, "once at the raise, once in the job");
+        rightReads.Where(i => ((string[])i.Arguments[2]).SequenceEqual([IpStatus.LifecycleColumn])).Should().ContainSingle("the job's Closed check");
         rig.Eval.Rows.Mock.Invocations
             .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == IpCreatingActionColumns.FilingTypeTable)
             .Should().HaveCount(2, "the creating code is re-read in the job (review F1), never taken from the Action");
@@ -637,7 +643,8 @@ public class IpActionEntryTests
 
         var fault = await Rig.CreateAsync(Filing);
         await fault.RaiseAsync(IpActionTrigger.Created);
-        fault.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(IpCreatingActionColumns.RightTable, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+        // Task 405a: the base-date read faults, not the lifecycle read before it (Q-IP-4043).
+        fault.Eval.Rows.Mock.Setup(e => e.RetrieveAsync(IpCreatingActionColumns.RightTable, It.IsAny<Guid>(), It.Is<string[]>(c => !c.Contains(IpStatus.LifecycleColumn)), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("secret detail"));
         var faultLog = new CapturingLogger<EvaluateActionJobHandler>();
         await fault.Eval.Handler(logger: faultLog).ProcessAsync(fault.Submitted.Single(), CancellationToken.None);

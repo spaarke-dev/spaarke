@@ -25,8 +25,10 @@ internal enum CaseRefs
 /// One must-fire or must-not-fire case of one diagnostic code. A must-fire case edits a valid 001 example (or uses an invalid one)
 /// so that exactly the rule of the code is broken, and expects that code at the pointer. A must-not-fire case is the neighbour on
 /// the other side of the boundary and expects the code absent. <see cref="Pointer"/> <c>*</c> means "any pointer".
+/// <see cref="Files"/> gives the same case as the content files of a release (the edited rule or map, and the reference data that fits the
+/// unedited one), which the release import's tests post (spaarke-rules-engine-r1 task 405t; linked into Sprk.Bff.Api.Tests).
 /// </summary>
-internal sealed record ValidatorCase(string Code, bool Fires, string Name, string Pointer, Func<RuleValidationReport> Run)
+internal sealed record ValidatorCase(string Code, bool Fires, string Name, string Pointer, Func<RuleValidationReport> Run, Func<IReadOnlyList<ReleaseFile>> Files)
 {
     internal string Id => Code + (Fires ? " fires: " : " quiet: ") + Name;
 }
@@ -53,24 +55,32 @@ internal static class ValidatorCases
 
     internal static IEnumerable<object[]> QuietRows() => All.Where(c => !c.Fires).Select(c => new object[] { c.Id });
 
-    private static ValidatorCase Fire(string code, string name, string example, Action<JsonObject>? edit, string pointer = "*", CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null) =>
-        new(code, true, name, pointer, () => Run(example, edit, refs, facts, integerParams));
+    private static ValidatorCase Fire(string code, string name, string example, Action<JsonObject>? edit, string pointer = "*", CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null, (string Task, string Outcome, string Action)[]? completions = null) =>
+        new(code, true, name, pointer, () => Run(example, edit, refs, facts, integerParams, completions), () => FilesOf(example, edit, refs, facts, integerParams, completions));
 
-    private static ValidatorCase Quiet(string code, string name, string example, Action<JsonObject>? edit = null, CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null) =>
-        new(code, false, name, "*", () => Run(example, edit, refs, facts, integerParams));
+    private static ValidatorCase Quiet(string code, string name, string example, Action<JsonObject>? edit = null, CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null, (string Task, string Outcome, string Action)[]? completions = null) =>
+        new(code, false, name, "*", () => Run(example, edit, refs, facts, integerParams, completions), () => FilesOf(example, edit, refs, facts, integerParams, completions));
 
-    private static RuleValidationReport Run(string example, Action<JsonObject>? edit, CaseRefs refs, (string Action, string Name, string Type)[]? facts, string[]? integerParams)
+    private static RuleValidationReport Run(string example, Action<JsonObject>? edit, CaseRefs refs, (string Action, string Name, string Type)[]? facts, string[]? integerParams, (string Task, string Outcome, string Action)[]? completions)
     {
         var rule = ValidatorTestSupport.Example(example);
         var context = refs switch
         {
             CaseRefs.None => null,
-            CaseRefs.Load => ReferenceFixtures.For(rule, facts ?? [], integerParams).Context(RuleValidationStage.Load),
-            CaseRefs.Publish => ReferenceFixtures.For(rule, facts ?? [], integerParams).Context(RuleValidationStage.Publish),
+            CaseRefs.Load => ReferenceFixtures.For(rule, facts ?? [], integerParams, completions).Context(RuleValidationStage.Load),
+            CaseRefs.Publish => ReferenceFixtures.For(rule, facts ?? [], integerParams, completions).Context(RuleValidationStage.Publish),
             _ => new RuleValidationContext { Stage = RuleValidationStage.Publish },
         };
         edit?.Invoke(rule);
         return ValidatorTestSupport.Validate(rule, context);
+    }
+
+    private static IReadOnlyList<ReleaseFile> FilesOf(string example, Action<JsonObject>? edit, CaseRefs refs, (string Action, string Name, string Type)[]? facts, string[]? integerParams, (string Task, string Outcome, string Action)[]? completions)
+    {
+        var rule = ValidatorTestSupport.Example(example);
+        var references = refs == CaseRefs.PublishBare ? [] : ReferenceFixtures.For(rule, facts ?? [], integerParams, completions).Files;
+        edit?.Invoke(rule);
+        return [new ReleaseFile(ReleaseArtifactKinds.Rule, rule.ToJsonString()), .. references];
     }
 
     private static Action<JsonObject> Set(string pointer, JsonNode? value) => r => JsonEdit.Set(r, pointer, value?.DeepClone());
@@ -89,6 +99,18 @@ internal static class ValidatorCases
 
     private static (string Action, string Name, string Type)[] MailDateFact() => [(TriggerAction, "mailDate", "date")];
 
+    private const string FeePaid = "US.PAT.FEE.PAID";
+    private const string FeeDeclined = "US.PAT.FEE.DECLINED";
+    private const string FeeNotPayable = "US.PAT.FEE.NOT_PAYABLE";
+
+    /// <summary>The due Task type of the cycle example records one Action when it is paid, another when it is abandoned, and has a notPayableAction.</summary>
+    private static (string Task, string Outcome, string Action)[] FeeOutcomes() => [.. PaidOrDeclined(), ("PAT.MAINT.FEE", ReferenceFixtures.NotPayable, FeeNotPayable)];
+
+    /// <summary>As <see cref="FeeOutcomes"/>, without a notPayableAction.</summary>
+    private static (string Task, string Outcome, string Action)[] PaidOrDeclined() => [("PAT.MAINT.FEE", "Completed", FeePaid), ("PAT.MAINT.FEE", "Abandoned", FeeDeclined)];
+
+    private static Action<JsonObject> Triggers(params string[] codes) => Set("/match/trigger", new JsonArray(codes.Select(c => (JsonNode)c).ToArray()));
+
     private static List<ValidatorCase> Build()
     {
         var cases = new List<ValidatorCase>();
@@ -96,6 +118,9 @@ internal static class ValidatorCases
         // ── RV00x: the shape of the document ─────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.SchemaViolation, "an unknown property", DeadlineFamily, Set("/bogus", 1)));
         cases.Add(Fire(DiagnosticCodes.SchemaViolation, "assurance verified is not in the closed set", DeadlineFamily, Set("/assurance", "verified"), "/assurance"));
+        cases.Add(Fire(DiagnosticCodes.SchemaViolation, "a trigger list of one code", Cycle, Triggers("US.PAT.GRANTED"), "/match/trigger"));
+        cases.Add(Fire(DiagnosticCodes.SchemaViolation, "an empty trigger list", Cycle, Triggers(), "/match/trigger"));
+        cases.Add(Fire(DiagnosticCodes.SchemaViolation, "a trigger list that repeats a code", Cycle, Triggers("US.PAT.GRANTED", "US.PAT.GRANTED"), "/match/trigger"));
         cases.Add(Quiet(DiagnosticCodes.SchemaViolation, "property order does not matter", DeadlineFamily, r =>
         {
             var version = r["version"]!.DeepClone();
@@ -110,6 +135,7 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.PatternViolation, "a non-canonical period P12M", DeadlineFamily, Set("/members/0/formula/1/period", "P12M"), "/members/0/formula/1/period"));
         cases.Add(Fire(DiagnosticCodes.PatternViolation, "a label where a code value belongs", DeadlineFamily, Set("/match/tests/0/values/0", "Not final"), "/match/tests/0/values/0"));
         cases.Add(Fire(DiagnosticCodes.PatternViolation, "a lower-case trigger", DeadlineFamily, Set("/match/trigger", "us.pat.oa"), "/match/trigger"));
+        cases.Add(Fire(DiagnosticCodes.PatternViolation, "a lower-case code second in a trigger list", Cycle, Triggers("US.PAT.GRANTED", "us.pat.paid"), "/match/trigger/1"));
         cases.Add(Fire(DiagnosticCodes.PatternViolation, "a slot with a space", DeadlineFamily, Set("/slot", "US PAT"), "/slot"));
         cases.Add(Quiet(DiagnosticCodes.PatternViolation, "the longest canonical periods P1Y11M and P9999D", DeadlineFamily, All2(Set("/members/0/formula/1/period", "P1Y11M"), Set("/members/1/formula/1/period", "P9999D"))));
         cases.Add(Quiet(DiagnosticCodes.PatternViolation, "a code value with the allowed punctuation", DeadlineFamily, Set("/match/tests/0/values/0", "A1_b.c:d/e-f")));
@@ -206,6 +232,19 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.RollCalendarMismatch, "a roll of mode none with a calendar", DeadlineFamily, Set("/members/5/formula/2/calendar", "USPTO"), "/members/5/formula/2/calendar"));
         cases.Add(Quiet(DiagnosticCodes.RollCalendarMismatch, "a roll of mode none without a calendar", DeadlineFamily));
 
+        // ── A trigger that is a list (task 405ad, rule 18) ───────────────────────────────────────────────────────────────
+        cases.Add(Fire(DiagnosticCodes.TriggerListNotAllowed, "ListOnAnotherRuleType_IsRefused: a DeadlineFamily", DeadlineFamily, Triggers(TriggerAction, "US.PAT.FEE.PAID"), "/match/trigger"));
+        cases.Add(Fire(DiagnosticCodes.TriggerListNotAllowed, "ListOnAnotherRuleType_IsRefused: a Watch", Watch, Triggers("WO.DES.IR.PUBLISHED", "US.PAT.FEE.PAID"), "/match/trigger"));
+        cases.Add(Fire(DiagnosticCodes.TriggerListNotAllowed, "a next-fee rule whose list also names the Action of an abandoned fee", Cycle, Triggers(FeePaid, FeeDeclined), "/match/trigger/1", CaseRefs.Load, null, null, FeeOutcomes()));
+        cases.Add(Fire(DiagnosticCodes.TriggerListNotAllowed, "a next-fee rule whose list also names an Action its due Task type does not record", Cycle, Triggers("US.PAT.GRANTED", FeeNotPayable), "/match/trigger/0", CaseRefs.Load, null, null, FeeOutcomes()));
+        cases.Add(Fire(DiagnosticCodes.TriggerListNotAllowed, "a third code after the paid and the Not payable Action", Cycle, Triggers(FeePaid, FeeNotPayable, FeeDeclined), "/match/trigger/2", CaseRefs.Load, null, null, FeeOutcomes()));
+        cases.Add(Fire(DiagnosticCodes.TriggerListNotAllowed, "a list where the due Task type has no notPayableAction", Cycle, Triggers(FeePaid, FeeDeclined), "/match/trigger/1", CaseRefs.Load, null, null, PaidOrDeclined()));
+        cases.Add(Fire(DiagnosticCodes.TriggerListNotAllowed, "a CycleSchedule whose due Task type records no paid or filed Action", Cycle, Triggers("US.PAT.GRANTED", FeeDeclined), "/match/trigger/0", CaseRefs.Load, null, null, [("PAT.MAINT.FEE", "Abandoned", FeeDeclined)]));
+        cases.Add(Quiet(DiagnosticCodes.TriggerListNotAllowed, "a next-fee rule whose list holds the paid and the Not payable Action", Cycle, Triggers(FeePaid, FeeNotPayable), CaseRefs.Load, null, null, FeeOutcomes()));
+        cases.Add(Quiet(DiagnosticCodes.TriggerListNotAllowed, "the same list in the other order", Cycle, Triggers(FeeNotPayable, FeePaid), CaseRefs.Load, null, null, FeeOutcomes()));
+        cases.Add(Quiet(DiagnosticCodes.TriggerListNotAllowed, "a code of the list that the catalog does not define is RV050's", Cycle, Triggers(FeePaid, "US.PAT.NOT.IN.CATALOG"), CaseRefs.Load, null, null, FeeOutcomes()));
+        cases.Add(Quiet(DiagnosticCodes.TriggerListNotAllowed, "a single trigger on any rule", DeadlineFamily, null, CaseRefs.Load));
+
         // ── RV04x: match tests ───────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.TestShapeInvalid, "a range with no bound", FieldDerivation, Set("/match/tests/1", Step("""{ "attr": "asset.dates.filing", "test": "range" }""")), "/match/tests/1"));
         cases.Add(Fire(DiagnosticCodes.TestShapeInvalid, "a min without minInclusive", FieldDerivation, Remove("/match/tests/1/minInclusive"), "/match/tests/1/minInclusive"));
@@ -214,13 +253,17 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.RuleReadsTask, "task.status", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "task.status", "test": "in", "values": ["OPEN"] }""")), "/match/tests/2/attr"));
         cases.Add(Quiet(DiagnosticCodes.RuleReadsTask, "an asset fact whose name starts with task", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "asset.taskNote", "test": "isNull", "value": true }"""))));
         cases.Add(Fire(DiagnosticCodes.UnknownFact, "an Action fact the trigger does not declare", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.noSuchFact", "test": "isNull", "value": true }""")), "/match/tests/2/attr", CaseRefs.Load, MailDateFact()));
+        cases.Add(Fire(DiagnosticCodes.UnknownFact, "an Action fact the second trigger of a list does not declare", Cycle, All2(Triggers(FeeNotPayable, FeePaid), Set("/match/tests/0", Step("""{ "attr": "action.period", "test": "isNull", "value": true }"""))), "/match/tests/0/attr", CaseRefs.Load, [(FeeNotPayable, "period", "integer")], null, FeeOutcomes()));
+        cases.Add(Quiet(DiagnosticCodes.UnknownFact, "an Action fact both triggers of a list declare", Cycle, All2(Triggers(FeeNotPayable, FeePaid), Set("/match/tests/0", Step("""{ "attr": "action.period", "test": "isNull", "value": true }"""))), CaseRefs.Load, [(FeeNotPayable, "period", "integer"), (FeePaid, "period", "integer")], null, FeeOutcomes()));
         cases.Add(Quiet(DiagnosticCodes.UnknownFact, "a declared Action fact", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.mailDate", "test": "isNull", "value": true }""")), CaseRefs.Load, MailDateFact()));
         cases.Add(Fire(DiagnosticCodes.FactTypeMismatch, "a code test on a date fact", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.mailDate", "test": "in", "values": ["X"] }""")), "/match/tests/2/attr", CaseRefs.Load, MailDateFact()));
+        cases.Add(Fire(DiagnosticCodes.FactTypeMismatch, "a fact whose type under the second trigger of a list does not fit the test", Cycle, All2(Triggers(FeeNotPayable, FeePaid), Set("/match/tests/0", Step("""{ "attr": "action.period", "test": "in", "values": [3] }"""))), "/match/tests/0/attr", CaseRefs.Load, [(FeeNotPayable, "period", "integer"), (FeePaid, "period", "code")], null, FeeOutcomes()));
         cases.Add(Fire(DiagnosticCodes.FactTypeMismatch, "an integer range on a date fact", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.mailDate", "test": "range", "min": 5, "minInclusive": true }""")), "/match/tests/2/attr", CaseRefs.Load, MailDateFact()));
         cases.Add(Quiet(DiagnosticCodes.FactTypeMismatch, "a date range on a date fact", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.mailDate", "test": "range", "min": "2020-01-01", "minInclusive": true }""")), CaseRefs.Load, MailDateFact()));
 
         // ── RV05x: references ────────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.UnknownActionType, "an unknown trigger", DeadlineFamily, Set("/match/trigger", "US.PAT.NOT.IN.CATALOG"), "/match/trigger", CaseRefs.Load));
+        cases.Add(Fire(DiagnosticCodes.UnknownActionType, "an unknown code second in a trigger list", Cycle, Triggers(FeePaid, "US.PAT.NOT.IN.CATALOG"), "/match/trigger/1", CaseRefs.Load, null, null, FeeOutcomes()));
         cases.Add(Fire(DiagnosticCodes.UnknownActionType, "an unknown closing Action", DeadlineFamily, Set("/closureGroups/0/closingActions/0/actionTypeCode", "US.PAT.NO.SUCH.ACTION"), "/closureGroups/0/closingActions/0/actionTypeCode", CaseRefs.Load));
         cases.Add(Fire(DiagnosticCodes.UnknownActionType, "an unknown lapse Action", Watch, Set("/watch/lapseAction", "SYS.NO.SUCH.ACTION"), "/watch/lapseAction", CaseRefs.Load));
         cases.Add(Quiet(DiagnosticCodes.UnknownActionType, "every Action type defined", DeadlineFamily, null, CaseRefs.Load));
@@ -290,6 +333,11 @@ internal static class ValidatorCases
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a month grace counted from the due date", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/graceAndWindowFrom", "due"))));
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a grace in days and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/grace/period", "P30D"), Remove("/cycle/windowOpenBefore"))));
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with no grace and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Remove("/cycle/grace"), Remove("/cycle/windowOpenBefore"))));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "a cycle that sets the service-start flag, load stage", Cycle, Set("/cycle/paidOtherChannelBeforeServiceStart", true), RuleValidator.ServiceStartPointer, CaseRefs.Load));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "a cycle that sets the service-start flag, publish stage", Cycle, Set("/cycle/paidOtherChannelBeforeServiceStart", true), RuleValidator.ServiceStartPointer, CaseRefs.Publish));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "the Helios example, which shows every parameter", HeliosCycle, null, RuleValidator.ServiceStartPointer));
+        cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "a cycle without the service-start flag", Cycle, refs: CaseRefs.Publish));
+        cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "the Helios example without the flag: the other half of parameter 14 stays allowed", HeliosCycle, Remove("/cycle/paidOtherChannelBeforeServiceStart")));
 
         // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.OutcomeGateInvalid, "an external Email that is not a draft", "rule.invalid.external-email-auto.json", null, "/outcomes/1/gate"));

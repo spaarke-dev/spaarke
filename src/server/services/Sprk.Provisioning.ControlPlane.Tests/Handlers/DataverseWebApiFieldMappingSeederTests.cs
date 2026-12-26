@@ -615,14 +615,16 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             $"the pair has another profile: {older["sprk_fieldmappingprofileid"]!.GetValue<string>()}, {newer["sprk_fieldmappingprofileid"]!.GetValue<string>()})");
     }
 
-    /// <summary>Must not fire: an inactive profile of the pair, and an active one of the opposite pair, do not count.</summary>
+    /// <summary>Must not fire: an inactive profile of the pair, an active one of the opposite pair, and one with a Purpose Key do not count.</summary>
     [Theory]
-    [InlineData("sprk_matter", "sprk_event", 1)]
-    [InlineData("sprk_event", "sprk_matter", 0)]
-    public async Task SeedAsync_AProfileThatDoesNotApplyToThePair_TheSeedProfileIsCreated(string source, string target, int stateCode)
+    [InlineData("sprk_matter", "sprk_event", 1, null)]
+    [InlineData("sprk_event", "sprk_matter", 0, null)]
+    [InlineData("sprk_matter", "sprk_event", 0, "a-purpose")]
+    public async Task SeedAsync_AProfileThatDoesNotApplyToThePair_TheSeedProfileIsCreated(
+        string source, string target, int stateCode, string? purposeKey)
     {
         var fake = new FakeDataverse();
-        fake.Profiles.Add(PairProfile("another", TeamId, source, target, stateCode));
+        fake.Profiles.Add(PairProfile("another", TeamId, source, target, stateCode, purposeKey: purposeKey));
 
         var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
 
@@ -664,7 +666,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
 
     private static JsonObject PairProfile(
         string name, Guid owner, string source = "sprk_matter", string target = "sprk_event", int stateCode = 0,
-        string createdOn = "2026-01-01T00:00:00Z") => new()
+        string createdOn = "2026-01-01T00:00:00Z", string? purposeKey = null) => new()
         {
             ["sprk_fieldmappingprofileid"] = Guid.NewGuid().ToString("D"),
             ["sprk_name"] = name,
@@ -673,6 +675,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             ["_sprk_targetrecordtype_value"] = RecordTypeIds[target],
             ["statecode"] = stateCode,
             ["createdon"] = createdOn,
+            ["sprk_purposekey"] = purposeKey,
         };
 
     // ---------- T3b rule existence lookup filters on the lookup's _value form (#1318, FR-05c) ----------
@@ -1033,7 +1036,8 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             return Rows(Profiles
                 .Where(p => p["_sprk_sourcerecordtype_value"]!.GetValue<string>() == source
                     && p["_sprk_targetrecordtype_value"]!.GetValue<string>() == target
-                    && p["statecode"]!.GetValue<int>() == 0)
+                    && p["statecode"]!.GetValue<int>() == 0
+                    && (!query.Contains("sprk_purposekey eq null", StringComparison.Ordinal) || p["sprk_purposekey"] is null))
                 .OrderBy(p => p["createdon"]!.GetValue<string>(), StringComparer.Ordinal)
                 .ToList());
         }

@@ -155,7 +155,8 @@ internal static class SuiteInputs
             .Where(rule => rule["ruleType"]!.GetValue<string>() == "DeadlineFamily")
             .ToList();
 
-    internal static string Trigger(JsonObject rule) => rule["match"]!["trigger"]!.GetValue<string>();
+    /// <summary>Every Action type code the rule answers: its trigger is one code, or a list of them (task 405ad).</summary>
+    internal static IReadOnlyList<string> Triggers(JsonObject rule) => ((ActionTypeTrigger)RuleJson.Parse(rule.ToJsonString()).Match.Trigger).Codes;
 
     /// <summary>
     /// Weekend-only office calendars (Saturday and Sunday) under <paramref name="ids"/>, covering 1990 to 2090, with

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="056" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Phase 2 deploy: schema source sync, BFF through the uac-r2 gate, wizard code page, verification</title>
+    <phase>2 Trademarks and designs (deploy)</phase>
+    <gate>050-055 complete; 048 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and post-deploy verification.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Procedural deployment with existing skills.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W15</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deploys the BFF and shared web resources; runs alone.</parallel-reason>
+    <deps>050, 051, 052, 053, 054, 055, 048</deps>
+    <tags>deploy, dataverse, solution, frontend, e2e-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy Phase 2 to dev: sync SpaarkeMaster source for the class and design tables, forms, views and areas; request the BFF deploy from the uac-r2 gate session; deploy sprk_ipfamilywizard; run the Phase 2 integration tests and ui-tests.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse solution management and deployment.</role>
+  <goal>Phase 2 runs on dev; the trademark and design worked examples pass end to end; the 100-designation and 50-design fixtures complete; results in notes/phase2-verification.md.</goal>
+
+  <context>
+    <background>spec.md Success Criteria 1-2 (trademark with Madrid and design with Hague and EU multi-design created through the BFF; FR-12 negatives refused), NFR-02; project CLAUDE.md §5 (BFF deploys via /bff-deploy requested from the uac-r2 gate session only; every live write needs owner OK). Task 046 is the source-sync procedure, 047 the BFF request, 048 the code-page deploy: repeat them for Phase 2.</background>
+    <relevant-files>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/ (class and design tables, forms, views, areas, version bump)</file>
+      <file role="output">projects/spaarke-ip-module-r1/notes/phase2-verification.md</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/tasks/047-deploy-phase1-bff-and-verify.poml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="055" status="pending">Wizard UI.</dependency>
+      <dependency task="048" status="pending">Phase 1 code pages live.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: BFF deployment. Request from the uac-r2 gate session; never run az webapp deploy from this session.</constraint>
+    <constraint source="ADR-027">Scope: SpaarkeMaster. Unpacked source, version bump, no ZIP in git; non-IP drift reported, not committed.</constraint>
+    <constraint source="project">Scope: live writes. Each import and code-page deploy needs the owner's OK; test records removed afterwards with the owner's OK.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: the BFF build. Publish size ≤ 60 MB, delta recorded.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Export, unpack and review the solution diff; bump the version; owner OK; verify import into dev.</step>
+    <step order="2">/conflict-check; build and measure; write the deploy request for the uac-r2 gate session; wait for confirmation.</step>
+    <step order="3">Owner OK; deploy sprk_ipfamilywizard with code-page-deploy.</step>
+    <step order="4">Run the Phase 2 integration tests and the ui-tests of tasks 054 and 055; record results and timings.</step>
+    <step order="5">Owner OK; remove the test records.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the gate session declines or defers the deploy, STOP and report; do not deploy another way.</trigger>
+    <trigger>If the solution export contains non-IP changes, STOP and report before committing.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Phase 2 UI regression">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={matter-management-app-id}</url>
+      <steps>
+        <step>Run the ui-tests of tasks 054 and 055 in order</step>
+        <step>Check the console for errors on every page</step>
+      </steps>
+      <expected>All pass</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Repeat in dark mode</step>
+      </steps>
+      <expected>Semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/</output>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/phase2-verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The solution source holds the Phase 2 components with a bumped version, and the import into dev succeeds.</criterion>
+    <criterion testable="true">The gate session confirms the BFF deploy; sprk_ipfamilywizard is redeployed.</criterion>
+    <criterion testable="true">Trademark-with-Madrid and design-with-Hague-and-EU worked examples pass on dev; the bulk fixtures complete; FR-12 negatives are refused with their codes.</criterion>
+    <criterion testable="true">ui-tests of 054 and 055 pass, including dark mode.</criterion>
+    <criterion testable="true">Negative: no az webapp deploy from this session; no ZIP in git; no deploy without owner OK.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

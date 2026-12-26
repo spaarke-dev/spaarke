@@ -63,9 +63,28 @@ describe('BFF child-record writes (task 147 r1)', () => {
         // Field-mapping task 020 (FR-15): the Matter and Project roots are created through the same route.
         'sprk_matter',
         'sprk_project',
+        // spaarke-ip-module-r1 task 042 (FR-07): the IP create wizard creates the right through the same route. Only the
+        // right: the other IP data tables stay server-only (ribbon-only in ChildRecordCreateTablesAgreementTests).
+        'sprk_ipright',
       ].sort()
     );
   });
+
+  it.each([
+    'sprk_ipfamily',
+    'sprk_iprightlink',
+    'sprk_ipinventor',
+    'sprk_ipinventorlink',
+    'sprk_ipownership',
+    // task 051: the class rows and design items are created by the BFF only (no wizard of theirs yet).
+    'sprk_iptrademarkclass',
+    'sprk_ipdesignitem',
+  ])(
+    'must not fire: %s (an IP table with no wizard of its own yet) is not a client create table',
+    table => {
+      expect(isBffChildCreateTable(table)).toBe(false);
+    }
+  );
 
   // ebilling-r1 task 096b (EB-D-201): invoices are created only by submission.
   it.each(['sprk_invoice', 'sprk_billingevent'])(

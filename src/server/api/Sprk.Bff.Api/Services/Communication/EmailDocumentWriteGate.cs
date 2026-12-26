@@ -236,7 +236,10 @@ public sealed class EmailDocumentWriteGate
 
     /// <summary>The filing links with no communication column (notes §3): every <see cref="DocumentLinkFields.All"/> column that is
     /// neither one <see cref="EmailDocumentFilingMap.OwnedColumns"/> maps nor an identity link, plus <c>sprk_canonicaldocument</c>
-    /// (<c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c>, <c>sprk_relatedvendororg</c>, <c>sprk_canonicaldocument</c>).</summary>
+    /// (<c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c>, <c>sprk_relatedvendororg</c>, <c>sprk_canonicaldocument</c>, and the
+    /// IP links <c>sprk_relatedipfamily</c> and <c>sprk_relatedipright</c>). Accepted (uac-r2, 2026-12-17): a generic update that sets an
+    /// IP link on an email document is refused as <see cref="EmailDocumentWriteRefusal.NonMappable"/>, as the agreement and to-do links
+    /// are; an email document is filed through its communication.</summary>
     public static readonly IReadOnlySet<string> NonMappableColumns = DocumentLinkFields.LogicalNames
         .Where(c => !EmailDocumentFilingMap.OwnedColumns.Contains(c, StringComparer.OrdinalIgnoreCase) && !IdentityLinkColumns.Contains(c))
         .Append(CanonicalDocumentColumn)

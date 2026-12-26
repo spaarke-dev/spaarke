@@ -12,6 +12,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
@@ -29,6 +30,7 @@ using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Closures;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Auth.Rules;
@@ -38,8 +40,7 @@ namespace Sprk.Bff.Api.Tests.Auth.Rules;
 /// <c>POST /api/rules/tasks/close-bulk</c> over the real <see cref="RulesEndpoints.MapRulesEndpoints"/>, the real filters (internal callers, then the
 /// caller's Write on the Task) and the real <see cref="ClosureService"/> → <see cref="EngineEventWriter"/> and <see cref="CompletionActionEnqueuer"/>
 /// over an in-memory <c>sprk_event</c> table (<see cref="ClosureTestRig"/>), so "nothing was written" is a count. The caller's rights are a per-record
-/// table behind the probe seam; the caller's identity is a resolver double. The right source is the test seam (Matches) unless a test asks for the
-/// production one.
+/// table behind the probe seam; the caller's identity is a resolver double. The right source is production's own (task 408b B1).
 /// </summary>
 public sealed class ClosureAuthTests : IAsyncLifetime
 {
@@ -51,7 +52,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     private static readonly Guid E4 = Guid.Parse("40900000-0000-4000-8000-0000000001e4");
     private static readonly Guid Absent = Guid.Parse("40900000-0000-4000-8000-0000000001ff");
 
-    private readonly ClosureTestRig _rig = new();
+    private ClosureTestRig _rig = new();
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
@@ -60,8 +61,8 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     /// <summary>Who the caller is: internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
     private string Caller { get; set; } = "internal";
 
-    /// <summary>Whether the service is built as production builds it (no right source).</summary>
-    private bool Production { get; set; }
+    /// <summary>Whether the service is built without a right source (every other test runs production's own, task 408b B1).</summary>
+    private bool Unwired { get; set; }
 
     public async Task InitializeAsync()
     {
@@ -97,6 +98,8 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         builder.Services.AddSingleton(callers.Object);
         builder.Services.AddSingleton(identities.Object);
         builder.Services.AddSingleton(_rig.Dataverse.Object);
+        if (_clock is not null)
+            builder.Services.AddSingleton(_clock);
         builder.Services.AddOptions<ClosureOptions>().Configure(o => o.BulkCap = 3);
         // The aggregator maps every Rules area; the other areas' handlers only need their parameters to be services (never built here).
         builder.Services.AddScoped<ReleaseImporter>(_ => throw new NotSupportedException("not under test"));
@@ -104,7 +107,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         builder.Services.AddScoped<ReleaseRulesReader>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped<ProvenanceService>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped<ReportByVersionService>(_ => throw new NotSupportedException("not under test"));
-        builder.Services.AddScoped(_ => Production ? _rig.ProductionService() : _rig.Service());
+        builder.Services.AddScoped(_ => Unwired ? _rig.UnwiredService() : _rig.Service());
 
         builder.WebHost.UseTestServer();
         _app = builder.Build();
@@ -221,6 +224,136 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         NothingTouched();
     }
 
+    // ── Task 405b: a renewal Task (the caller's Write comes before the read of IP's renewal row, the closure record and IP's outcome) ──
+
+    [Fact(DisplayName = "405b auth: with Read but not Write on a renewal Task the close is 403, and nothing is read at IP, no closure record opened, nothing told to IP")]
+    public async Task RenewalTask_ReadWithoutWrite_Is403_BeforeAnyRenewalStep()
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read);
+
+        (await CloseAsync(RenewalClosureTestRig.DueTask)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        renewal.StateReads.Should().BeEmpty();
+        renewal.Rig.ConfirmRuns.Should().BeEmpty();
+        renewal.Rig.Writes.Should().BeEmpty();
+        (renewal.IpReads, renewal.IpWrites).Should().Be((0, 0));
+    }
+
+    [Fact(DisplayName = "405b auth: a renewal Task the caller cannot read answers Completed and Abandoned with the uniform 404, as an absent Task")]
+    public async Task RenewalTask_NoRights_IsTheUniform404()
+    {
+        var renewal = await WithRenewalsAsync();
+        var absent = await Normalised(await CloseAsync(Absent));
+
+        foreach (var outcome in new[] { "Completed", "Abandoned" })
+        {
+            var response = await CloseAsync(RenewalClosureTestRig.DueTask, outcome);
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await Normalised(response)).Should().Be(absent);
+        }
+
+        renewal.StateReads.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b auth: with Write the renewal Task closes, the record's closer is the caller's own systemuser, and the answer carries no IP fact")]
+    public async Task RenewalTask_Writer_Closes()
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read | AccessRights.Write);
+
+        var response = await CloseAsync(RenewalClosureTestRig.DueTask, on: ClosureTestRig.Today);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        renewal.Record(RenewalClosureTestRig.DueTask)!.Closure!.ClosedBy.Should().Be(ClosureTestRig.Person);
+        renewal.PaidAtIp.Should().BeTrue();
+        (await response.Content.ReadAsStringAsync()).Should().NotContainAny("lastPaidPeriod", "renewal", "paid", RenewalClosureTestRig.Renewal.ToString("D"));
+    }
+
+    [Theory(DisplayName = "405b auth: each renewal refusal is its status, its code and IP's code alone; no fact value, no person, no renewal id")]
+    [InlineData("abandoned", 400, ClosureCodes.RenewalDecisionRequired)]
+    [InlineData("state unreadable", 503, ClosureCodes.RenewalStateUnavailable)]
+    [InlineData("no renewal row", 409, ClosureCodes.RenewalMissing)]
+    [InlineData("paid and not applicable", 409, ClosureCodes.RenewalAlreadyPaid)]
+    [InlineData("ip unavailable", 503, ClosureCodes.RenewalNotRecorded)]
+    [InlineData("ip refuses", 422, ClosureCodes.RenewalRefused)]
+    [InlineData("period abandoned", 409, ClosureCodes.RenewalEnded)]
+    [InlineData("no date", 400, ClosureCodes.CompletedDateRequired)]
+    public async Task RenewalRefusals_CarryCodesOnly(string how, int status, string code)
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read | AccessRights.Write);
+        renewal.FailStateReads = how == "state unreadable";
+        if (how == "paid and not applicable")
+            renewal.PaidByAnotherChannel();
+        if (how == "no renewal row")
+            renewal.RenewalRow = null;
+        if (how == "period abandoned")
+            renewal.RenewalRow!["sprk_outcome"] = new Microsoft.Xrm.Sdk.OptionSetValue(100000003);
+        renewal.FailIpReads = how == "ip unavailable";
+        if (how == "ip refuses")
+            renewal.Rig.OnWritten = () => renewal.RenewalRow = null; // gone between the close's check and IP's own
+
+        var response = await CloseAsync(RenewalClosureTestRig.DueTask, how switch
+        {
+            "abandoned" => "Abandoned",
+            "paid and not applicable" => "NotApplicable",
+            _ => "Completed",
+        }, on: how == "no date" ? null : ClosureTestRig.Today);
+
+        ((int)response.StatusCode).Should().Be(status);
+        (await ErrorCode(response)).Should().Be(code);
+        (await response.Content.ReadAsStringAsync()).Should().NotContainAny(
+            "secret-77", "2027-01-10", RenewalClosureTestRig.Renewal.ToString("D"), ClosureTestRig.Person.ToString("D"));
+    }
+
+    private TimeProvider? _clock;
+
+    /// <summary>The same host over a rig with IP's side of a renewal attached and the renewals switch on.</summary>
+    private async Task<RenewalClosureTestRig> WithRenewalsAsync()
+    {
+        var renewal = new RenewalClosureTestRig();
+        await DisposeAsync();
+        _rig = renewal.Rig;
+        _clock = renewal.Clock; // a close as Completed names a date, which is not after the caller's today
+        await InitializeAsync();
+        return renewal;
+    }
+
+    [Theory(DisplayName = "405b item 7: a bulk close whose request is cancelled during a Task finishes that Task, tells IP and records its Action, and starts no other")]
+    [InlineData("in its access check")]
+    [InlineData("right after its write")]
+    public async Task Bulk_Cancelled_StopsBeforeTheNextTask(string when)
+    {
+        var renewal = await WithRenewalsAsync();
+        Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        using var request = new CancellationTokenSource();
+        if (when == "in its access check")
+            Probe.OnAsked = request.Cancel;
+        else
+            renewal.Rig.OnWritten = request.Cancel;
+        using var scope = _app.Services.CreateScope();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider, RequestAborted = request.Token };
+        http.Request.Headers.Authorization = "Bearer caller-token";
+        http.Items[RulesEndpoints.CloserItemKey] = ClosureTestRig.Person;
+        var body = new TaskBulkCloseRequest(
+        [
+            new TaskBulkCloseItem(RenewalClosureTestRig.DueTask, "Completed", ClosureTestRig.Right, ClosureTestRig.Today),
+            new TaskBulkCloseItem(E1, "Completed", ClosureTestRig.Right, null),
+        ]);
+
+        await FluentActions.Awaiting(() => RulesEndpoints.CloseTasksInBulk(
+                body, http, scope.ServiceProvider.GetRequiredService<IOptions<ClosureOptions>>(), request.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        renewal.Rig.Status(RenewalClosureTestRig.DueTask).Should().Be(EventStatusCode.Completed);
+        renewal.PaidAtIp.Should().BeTrue();
+        renewal.Rig.Submitted.Should().ContainSingle();
+        renewal.Rig.Status(E1).Should().Be(EventStatusCode.Open);
+        Probe.Calls.Should().NotContain(c => c.Id == E1);
+    }
+
     // ── Decision 3: a sibling the caller cannot write ──
 
     [Fact(DisplayName = "409a D3 auth: Write on the Task but only Read on a sibling it would close is 403 sibling_not_writable, and NOTHING is written")]
@@ -306,6 +439,31 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Submitted.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405b auth must-fire: source_action_deleted is told only to a caller who may write the Task, single and bulk; one who cannot read it gets the uniform 404 and one who can only read it the 403")]
+    public async Task DeletedSourceAction_IsToldOnlyToAWriterOfTheTask()
+    {
+        foreach (var id in new[] { E1, E2, E3 })
+            _rig.Rows[id].Attributes.Remove(EngineEventColumns.SourceAction);
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E2, AccessRights.Read);
+
+        var writer = await CloseAsync(E1);
+        var reader = await CloseAsync(E2);
+        var hidden = await CloseAsync(E3);
+        var bulk = JsonNode.Parse(await (await BulkAsync(E1, E2, E3)).Content.ReadAsStringAsync())!["items"]!.AsArray();
+
+        writer.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCode(writer)).Should().Be(ClosureCodes.SourceActionDeleted);
+        reader.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        hidden.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Normalised(hidden)).Should().Be(await Normalised(await CloseAsync(Absent)));
+        bulk.Select(i => i!["result"]!.GetValue<string>()).Should().Equal("failed", "forbidden", "notFound");
+        bulk[0]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.SourceActionDeleted);
+        bulk.Skip(1).Select(i => i!["errorCode"]!.GetValue<string>()).Should().NotContain(ClosureCodes.SourceActionDeleted);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "409c: a bulk close mixing Tasks under an Action the caller cannot change with one they can closes only that one, and asks about the refused Action once")]
     public async Task Bulk_RefusedAction_IsAskedOnce_AndTheOthersGoOn()
     {
@@ -355,10 +513,10 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         }
     }
 
-    [Fact(DisplayName = "409c auth: with the production right source, a caller who cannot change the source Action is 403, not the 503 of the right seam")]
-    public async Task ProductionRightSource_SourceActionWithoutWrite_Is403()
+    [Fact(DisplayName = "409c auth: with no right source, a caller who cannot change the source Action is 403, not the 503 of the right seam")]
+    public async Task NoRightSource_SourceActionWithoutWrite_Is403()
     {
-        Production = true;
+        Unwired = true;
         await DisposeAsync();
         await InitializeAsync();
         Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
@@ -371,12 +529,46 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Writes.Should().BeEmpty();
     }
 
-    // ── Decision B2: the production right source ──
+    // ── Task 408b B1: the right ──
 
-    [Fact(DisplayName = "409a B2 auth: with the production right source, the filters still answer first (404/403), then every close is 503 and nothing is written")]
-    public async Task ProductionRightSource_IsReachedOnlyAfterTheFilters()
+    [Fact(DisplayName = "408b B1 auth: a Task and an Action on different rights are 422 right_link_mismatch, single and per bulk item, only for a caller the filters pass; the other items close; the body names no right")]
+    public async Task RightLinkMismatch_IsToldOnlyAfterTheCallerChecks()
     {
-        Production = true;
+        var other = Guid.Parse("40900000-0000-4000-8000-0000000000f8");
+        _rig.Rows[E1][EngineEventColumns.EngineRight] = new Microsoft.Xrm.Sdk.EntityReference(EngineEventColumns.EngineRightTable, other);
+        _rig.Rows[E1].Sealed();
+        Probe.Grant(E2, AccessRights.Read | AccessRights.Write);
+
+        (await CloseAsync(E1)).StatusCode.Should().Be(HttpStatusCode.NotFound, "no Read on the Task");
+        Probe.Grant(E1, AccessRights.Read);
+        (await CloseAsync(E1)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "no Write on the Task");
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read);
+        (await ErrorCode(await CloseAsync(E1))).Should().Be(ClosureCodes.SourceActionNotWritable, "409c's check is asked before the right");
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read | AccessRights.Write);
+
+        var single = await CloseAsync(E1);
+        Repoint(E3, _rig.AddOtherAction()); // an Action the caller has no rights on
+        Probe.Grant(E3, AccessRights.Read | AccessRights.Write);
+        var bulk = await BulkAsync(E1, E2, E3);
+
+        single.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCode(single)).Should().Be(ClosureCodes.RightLinkMismatch);
+        (await single.Content.ReadAsStringAsync()).Should().NotContainAny(other.ToString("D"), ClosureTestRig.Right.ToString("D"), ClosureTestRig.SourceAction.ToString("D"));
+        var items = JsonNode.Parse(await bulk.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        (items[0]!["status"]!.GetValue<int>(), items[0]!["errorCode"]!.GetValue<string>()).Should().Be((422, ClosureCodes.RightLinkMismatch));
+        items[2]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.SourceActionNotWritable);
+        _rig.Status(E1).Should().Be(EventStatusCode.Open);
+        _rig.Status(E2).Should().Be(EventStatusCode.Completed);
+        _rig.Writes.Should().ContainSingle();
+    }
+
+    // ── Decision B2: no right source ──
+
+    [Fact(DisplayName = "409a B2 auth: with no right source, the filters still answer first (404/403), then every close is 503 and nothing is written")]
+    public async Task NoRightSource_IsReachedOnlyAfterTheFilters()
+    {
+        Unwired = true;
         await DisposeAsync();
         await InitializeAsync();
 
@@ -392,10 +584,10 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Submitted.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "409a B2 auth (uac-r2 extra): a bulk close under the production right source is 503 per authorized item; nothing is written and no sibling is read")]
-    public async Task Bulk_ProductionRightSource_Is503PerItem()
+    [Fact(DisplayName = "409a B2 auth (uac-r2 extra): a bulk close with no right source is 503 per authorized item; nothing is written and no sibling is read")]
+    public async Task Bulk_NoRightSource_Is503PerItem()
     {
-        Production = true;
+        Unwired = true;
         await DisposeAsync();
         await InitializeAsync();
         Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
@@ -641,10 +833,10 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         ConfirmNothingTouched();
     }
 
-    [Fact(DisplayName = "409b B2 auth: with the production right source the filters still answer first, then every confirmation is 503 and nothing is written")]
-    public async Task Confirm_ProductionRightSource_IsReachedOnlyAfterTheFilters()
+    [Fact(DisplayName = "409b B2 auth: with no right source the filters still answer first, then every confirmation is 503 and nothing is written")]
+    public async Task Confirm_NoRightSource_IsReachedOnlyAfterTheFilters()
     {
-        Production = true;
+        Unwired = true;
         Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read);
 
         (await ConfirmAsync(ClosureTestRig.HeldItem)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -716,11 +908,11 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     private void Repoint(Guid task, Guid action) =>
         _rig.Repoint(task, action, _rig.Rows[task].GetAttributeValue<string>(EngineEventColumns.MemberKey));
 
-    private async Task<HttpResponseMessage> CloseAsync(Guid task, bool authenticated = true)
+    private async Task<HttpResponseMessage> CloseAsync(Guid task, string outcome = "Completed", bool authenticated = true, DateOnly? on = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/tasks/{task:D}/close")
         {
-            Content = JsonContent.Create(new { outcome = "Completed", rightId = ClosureTestRig.Right }),
+            Content = JsonContent.Create(new { outcome, rightId = ClosureTestRig.Right, completedDate = on }),
         };
         return await SendAsync(request, authenticated);
     }
@@ -787,11 +979,16 @@ public sealed class ClosureAuthTests : IAsyncLifetime
 
         public Dictionary<Guid, Exception> Faults { get; } = new();
 
+        /// <summary>Runs each time a record is asked about.</summary>
+        public Action? OnAsked { get; set; }
+
         public void Grant(Guid id, AccessRights rights) => _rights[id] = rights;
 
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
         {
             Calls.Add((entitySet, recordId, !string.IsNullOrEmpty(callerBearerToken)));
+            OnAsked?.Invoke();
+            ct.ThrowIfCancellationRequested();
             if (Faults.TryGetValue(recordId, out var fault))
                 return Task.FromException<AccessRights>(fault);
 

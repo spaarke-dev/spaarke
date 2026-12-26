@@ -5,6 +5,7 @@ using Moq;
 using Sprk.Bff.Api.Tests.Finance.Files;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Signals;
@@ -207,7 +208,7 @@ public class ChangeSetStoreTests
 
         foreach (var text in rig.BlobTexts().Concat(rig.Files.Dataverse.Rows.Values.SelectMany(r => r.Attributes.Values).Select(v => v?.ToString() ?? "")))
         {
-            text.Should().NotContain("4093").And.NotContain("7919").And.NotContainEquivalentOf("secure").And.NotContainEquivalentOf("waiting");
+            text.Should().NotMatchRegex("(?<![0-9a-fA-F-])4093(?![0-9a-fA-F])").And.NotMatchRegex("(?<![0-9a-fA-F-])7919(?![0-9a-fA-F])").And.NotContainEquivalentOf("secure").And.NotContainEquivalentOf("waiting");
         }
 
         // And the bytes are exactly those of the same change set with no secure partition: nothing of it reached the report.
@@ -238,6 +239,86 @@ public class ChangeSetStoreTests
         set.Items.Single(i => i.Column == "sprk_finalduedate").Before.Should().BeNull("an empty before-value round-trips as empty");
         set.Items.Single(i => i.Kind == ChangeSetItemKind.ClaimOnly).NewStamp(set.ReleaseId)
             .Should().Be(saved.Items.Single(i => i.Kind == ChangeSetItemKind.ClaimOnly).NewStamp(saved.ReleaseId), "D10/D11: a claim-only line round-trips with its full new stamp");
+    }
+
+    /// <summary>The mixed set as a release's, with what period 4 of its source Action was made from.</summary>
+    private static RecalculationChangeSet WithRenewals() => ChangeSets.Mixed() with
+    {
+        Origin = ChangeSetOrigin.Release,
+        Renewals =
+        [
+            new ActionRenewalInputs(ChangeSets.SourceAction, Guid.Parse("413a2000-0000-4000-8000-0000000000f1"), ChangeSets.NewHash,
+                new RenewalInputs(1, 1, "ASSET.GRANT.RECORDED", "2026-01-01", Guid.Parse("413a2000-0000-4000-8000-0000000000b1"), "asset.dates.grant",
+                    [new RenewalPeriodInput("EP-PAT-ANNUITY", "RENEWAL", 4, "sha256:" + new string('c', 64))])),
+        ],
+    };
+
+    [Fact(DisplayName = "405n: the origin and the renewal inputs per Action round-trip; a set without them is stored as before and loads as one that does not say")]
+    public async Task RoundTrip_OfTheOriginAndTheRenewalInputs()
+    {
+        var saved = WithRenewals();
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(saved);
+        var loaded = (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).ChangeSet!;
+        loaded.Origin.Should().Be(ChangeSetOrigin.Release);
+        loaded.Renewals.Should().BeEquivalentTo(saved.Renewals);
+        loaded.Items.Should().Equal(saved.Items);
+
+        var earlier = new ChangeSetStoreRig();
+        await earlier.SaveAsync(ChangeSets.Mixed());
+        earlier.BlobTexts().Single().Should().NotContain("origin").And.NotContain("renewals", "a report without them is the report an earlier build wrote");
+        var without = (await earlier.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).ChangeSet!;
+        (without.Origin, without.Renewals.Count).Should().Be((null, 0), "missing is not recorded, never a value");
+    }
+
+    [Fact(DisplayName = "405n: an unchanged item round-trips beside the claim of the same Task and is in no count of the row; a set without one is stored as before")]
+    public async Task RoundTrip_OfAnUnchangedItem()
+    {
+        var saved = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSets.Unchanged(1), ChangeSets.Unchanged(1, "sprk_finalduedate")]);
+        var rig = new ChangeSetStoreRig();
+        (await rig.SaveAsync(saved)).Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+
+        var loaded = (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).ChangeSet!;
+
+        loaded.Items.Should().Equal(saved.Items);
+        (loaded.ChangedTaskCount, loaded.UnchangedCount, loaded.ClaimOnlyCount).Should().Be((0, 0, 1));
+        var earlier = new ChangeSetStoreRig();
+        await earlier.SaveAsync(ChangeSets.Mixed());
+        earlier.BlobTexts().Single().Should().NotContain("unchanged");
+    }
+
+    [Theory(DisplayName = "405n must-fire: a report with a line of a kind this build does not know (what an earlier build meets in an unchanged line), or an unchanged line that is not whole, is refused whole")]
+    [InlineData("\"kind\":\"unchanged\"", "\"kind\":\"ofALaterBuild\"")]
+    [InlineData("\"before\":\"2027-02-04\"", "\"before\":\"2027-02-05\"")]
+    [InlineData("\"column\":\"sprk_duedate\"", "\"column\":null")]
+    public async Task AnUnchangedLineThatCannotBeRead_IsInvalid(string stored, string changed)
+    {
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(ChangeSets.Of([ChangeSets.Unchanged(1)]));
+        var text = rig.BlobTexts().Single();
+        text.Should().Contain(stored);
+        ReplaceReport(rig, Encoding.UTF8.GetBytes(text.Replace(stored, changed, StringComparison.Ordinal)));
+
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.Invalid);
+    }
+
+    [Theory(DisplayName = "405n must-fire: a report whose origin or renewal inputs this build cannot read, or that has a member it does not know (what an earlier build meets in a report of this one), is refused whole")]
+    [InlineData("\"origin\":\"release\"", "\"origin\":\"import\"")]
+    [InlineData("\"origin\":\"release\"", "\"origin\":\"release\",\"renewalsOfALaterBuild\":[]")]
+    [InlineData("\"slot\":\"RENEWAL\"", "\"slot\":\"\"")]
+    [InlineData("\"slot\":\"RENEWAL\"", "\"slot\":\"RENEWAL\",\"more\":1")]
+    [InlineData("\"actionBaseDate\":\"2026-01-01\"", "\"actionBaseDate\":null")]
+    public async Task AReportThisBuildCannotReadWhole_IsInvalid(string stored, string changed)
+    {
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(WithRenewals());
+        var text = rig.BlobTexts().Single();
+        text.Should().Contain(stored);
+        ReplaceReport(rig, Encoding.UTF8.GetBytes(text.Replace(stored, changed, StringComparison.Ordinal)));
+
+        var loaded = await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None);
+
+        (loaded.Outcome, loaded.ChangeSet).Should().Be((ChangeSetLoadOutcome.Invalid, null), "nothing can be applied or rolled back from it");
     }
 
     [Fact]

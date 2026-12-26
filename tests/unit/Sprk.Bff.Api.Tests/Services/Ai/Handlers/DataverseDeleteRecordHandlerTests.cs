@@ -101,7 +101,9 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
         var data = new TheoryData<string, bool>();
         foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation", "sprk_docketreminder",
             // spaarke-rules-engine-r1 task 418 (uac-r2 ruling A.1): registered for their columns, with the generic delete refused.
-            "sprk_policy", "sprk_policyversion" })
+            "sprk_policy", "sprk_policyversion",
+            // spaarke-ip-module-r1 task 025: a link is removed only by its typed route.
+            "sprk_iprightlink" })
         {
             data.Add(table, true);
             data.Add(table, false);
@@ -147,6 +149,7 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
+    [InlineData("sprk_iprightlink")]
     [InlineData("sprk_policy")]
     [InlineData("sprk_policyversion")]
     public void TheMessage_IsPlainOffChat_AndTheModelsOnChat(string table)

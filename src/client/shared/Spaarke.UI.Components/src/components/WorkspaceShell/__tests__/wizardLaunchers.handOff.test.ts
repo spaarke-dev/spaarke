@@ -120,6 +120,16 @@ describe('the published opener — routing through the registered host', () => {
     await expect(result).resolves.toBe('closed');
   });
 
+  it('opens sprk_createiprightwizard (Create IP Right is a default in-app name, spaarke-ip-module-r1 task 042)', async () => {
+    host = fakeHost();
+    unpublish = publishInAppWizardOpener(window);
+    const result = readOpener()!.open('sprk_createiprightwizard', 'ipType=patent');
+    await Promise.resolve();
+    expect(host.requests.map(r => r.webresourceName)).toEqual(['sprk_createiprightwizard']);
+    host.closeLast();
+    await expect(result).resolves.toBe('closed');
+  });
+
   it('a second launch while one is open opens nothing and reports "busy"', async () => {
     host = fakeHost();
     unpublish = publishInAppWizardOpener(window);

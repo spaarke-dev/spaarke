@@ -44,10 +44,10 @@ internal static class BundleScaler
         var root = JsonNode.Parse(bundle)!.AsObject();
         var artifacts = root["artifacts"]!.AsArray();
         var rules = artifacts.OfType<JsonObject>().Where(a => (string?)a["kind"] == "rule").ToList();
-        var sources = rules.Where(eligible).Where(r => r["content"]!["match"]!["trigger"] is JsonValue).ToList();
+        var sources = rules.Where(eligible).Where(r => r["content"]!["match"]!["trigger"] is JsonValue or JsonArray).ToList();
         long entries = rules.Sum(Entries);
 
-        var candidates = keyCount is { } key ? rules.Count(r => Applies(r, key.Office, key.IpType) && r["content"]!["match"]!["trigger"] is JsonValue) : 0;
+        var candidates = keyCount is { } key ? rules.Count(r => Applies(r, key.Office, key.IpType) && r["content"]!["match"]!["trigger"] is JsonValue or JsonArray) : 0;
         onKept?.Invoke(candidates);
 
         var added = new List<JsonObject>();
@@ -85,7 +85,7 @@ internal static class BundleScaler
     private static long Entries(JsonObject artifact)
     {
         var content = artifact["content"]!.AsObject();
-        if (content["match"]!["trigger"] is not JsonValue)
+        if (content["match"]!["trigger"] is not (JsonValue or JsonArray))
         {
             return 0;
         }

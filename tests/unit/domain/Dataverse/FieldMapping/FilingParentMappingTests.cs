@@ -164,7 +164,7 @@ public class FilingParentMappingTests
 
         result.Fill.Should().BeEmpty();
         result.AccessModelColumns.Should().BeEquivalentTo("sprk_issecure", "sprk_vendororg");
-        var plan = FilingParentMapping.PlanSource(setup.Rules, setup.SourceColumns!);
+        var plan = FilingParentMapping.PlanSource("sprk_matter", setup.Rules, setup.SourceColumns!);
         plan.Copyable.Should().BeEmpty();
         plan.AccessModelTargets.Should().Equal("a", "b");
     }
@@ -444,10 +444,30 @@ public class FilingParentMappingTests
         result.Targets.Should().Equal(LeftOut(RecordColumnSets.EventSourceColumn, FieldMappingReason.NoValue));
     }
 
+    /// <summary>spaarke-ip-module-r1 (owner 2026-12-25): the column is not planned and need not be described; from a family it is as before.</summary>
+    [Fact]
+    public void AColumnNeverCopiedFromARight_IsNotPlanned_AndItsRuleIsNotApplied()
+    {
+        var mixed = Rule("sprk_issecure", "sprk_flag");
+        var plain = Rule("name", "held");
+        var columns = Columns([TextColumn("name"), TextColumn("sprk_issecure") with { IsSecured = null }]);
+
+        var right = FilingParentMapping.PlanSource("sprk_ipright", [mixed, plain], columns);
+        right.Copyable.Should().Equal("name");
+        right.AppliedRules.Should().Equal(plain);
+        right.AccessModelColumns.Should().Equal("sprk_issecure");
+        right.AccessModelTargets.Should().Equal("sprk_flag");
+
+        var family = FilingParentMapping.PlanSource("sprk_ipfamily", [mixed, plain], columns);
+        (family.Copyable, family.UnknownColumn).Should().Be((null, "sprk_issecure"));
+        family.AppliedRules.Should().Equal(mixed, plain);
+    }
+
     private sealed class Setup
     {
         public string Table { get; init; } = Event;
         public Entity Row { get; } = new(Event, Guid.Parse("0154d400-0000-4000-8000-000000000009"));
+        public string SourceTable { get; init; } = "sprk_matter";
         public Entity Source { get; } = new("sprk_matter", MatterId);
         public List<FieldMappingRuleEntity> Rules { get; init; } = [];
         public Dictionary<string, ColumnMetadata>? SourceColumns { get; init; }
@@ -469,6 +489,7 @@ public class FilingParentMappingTests
         {
             Table = setup.Table,
             Row = setup.Row,
+            SourceTable = setup.SourceTable,
             Source = setup.Source,
             Rules = setup.Rules,
             SourceColumns = setup.SourceColumns ?? Columns([.. setup.Source.Attributes.Keys.Select(TextColumn)]),

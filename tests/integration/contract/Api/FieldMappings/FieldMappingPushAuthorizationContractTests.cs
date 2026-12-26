@@ -143,6 +143,31 @@ public partial class FieldMappingPushAuthorizationContractTests
             Times.Never, "the app-only child query (and its double-prefix bug) is no longer on this path");
     }
 
+    [Theory(DisplayName = "rules-engine 405b: a push that would set a renewal Task to Completed is refused for that child by the route itself while renewals are on; while they are off it is written as before and its stamps are never read")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_CompletingARenewalTask_FollowsTheSwitch(bool renewalsOn)
+    {
+        var stamps = new Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads { RenewalsOn = renewalsOn };
+        stamps.MemberKeys[ChildA] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RenewalDue;
+        await using var host = await PushHost.StartAsync(configure: services => services.AddSingleton(stamps.Renewals));
+        stamps.On(host.Entities);
+        host.Probe.Rights = AccessRights.Read;
+        host.ExtraSourceAttributes.Add("statuscode");
+        host.ArrangeHappyPathData(
+            rules: [PushHost.Rule("statuscode", FieldMappingFieldType.OptionSet, "statuscode", FieldMappingFieldType.OptionSet)],
+            extraSourceColumns: new() { ["statuscode"] = JsonSerializer.SerializeToElement(EventStatusCode.Completed) });
+
+        var response = await host.SendAsync(Authenticated(PushBody()));
+        var text = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        JsonNode.Parse(text)!["updatedCount"]!.GetValue<int>().Should().Be(renewalsOn ? 1 : 2, text);
+        host.UpdateOnlyWrites.Select(w => w.Id).Should().BeEquivalentTo(renewalsOn ? [ChildB] : new[] { ChildA, ChildB });
+        text.Contains("rules.close.use_closure_route", StringComparison.Ordinal).Should().Be(renewalsOn);
+        stamps.Asked.Should().HaveCount(renewalsOn ? 2 : 0);
+    }
+
     [Fact]
     public async Task Push_ChildrenTheCallerCannotSee_NeverEnterTheResult()
     {

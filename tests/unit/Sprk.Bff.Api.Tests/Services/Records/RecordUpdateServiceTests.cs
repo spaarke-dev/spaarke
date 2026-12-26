@@ -95,6 +95,28 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
         _user.Calls.Should().Equal($"GET {MatterMetadataPath}", $"PATCH(version=42) {MatterPatch}");
     }
 
+    /// <summary>spaarke-ip-module-r1 DEF-58 (#4661): an edit of an inventor link or ownership row marks it local in the same versioned
+    /// PATCH when the edited column follows the family, and in no other case; the outcome names the caller's own columns.</summary>
+    [Theory]
+    [InlineData("sprk_ipinventorlink", "sprk_asfiledname", true)]
+    [InlineData("sprk_ipownership", "sprk_recordedatofficedate", true)]
+    [InlineData("sprk_ipinventorlink", "sprk_name", false)]
+    [InlineData("sprk_ipownership", "sprk_name", false)]
+    public async Task ApplyAsync_CopilotVersioned_AnEditOfAPartyRow_ClearsTheInheritedFlag_InTheVersionedPatch(string table, string column, bool marked)
+    {
+        var metadataPath = $"EntityDefinitions(LogicalName='{table}')?$select=EntitySetName,PrimaryIdAttribute";
+        ScriptMetadata(metadataPath, $"{table}s", $"{table}id");
+
+        var outcome = await Service().ApplyAsync(
+            Request(table, Matter, $$"""{"{{column}}":"2026-01-15"}"""), RecordUpdateConcurrency.CopilotVersioned(42), CancellationToken.None);
+
+        outcome.Kind.Should().Be(RecordUpdateOutcomeKind.Written, outcome.Message);
+        outcome.Item!.Columns.Should().Equal(column);
+        var mark = marked ? ",\"sprk_inheritedfromfamily\":false" : string.Empty;
+        _user.Calls.Should().Equal(
+            $"GET {metadataPath}", $"PATCH(version=42) {table}s({Matter}) {{\"{column}\":\"2026-01-15\"{mark}}}");
+    }
+
     [Fact]
     public async Task ApplyAsync_CopilotVersioned_A412_IsRecordChanged_AndNoAfterWriteStepRuns()
     {
@@ -306,6 +328,7 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
     public static TheoryData<string, string, string> RefusedPayloads => new()
     {
         { "sprk_signal", """{"sprk_corerecordid":"x"}""", "record_update.fixed_after_create" },
+        { "sprk_ipinventorlink", """{"sprk_asfiledname":"x","sprk_inheritedfromfamily":false}""", "record_update.fixed_after_create" },
         { "sprk_communication", """{"sprk_sentby":"x"}""", "sdap.access.communication_bff_column_server_only" },
         { "sprk_signal", """{"sprk_name":"x"}""", "record_update.changed_only_by_its_writer" },
         { "sprk_invoice", """{"sprk_billingexport":"x"}""", "record_update.changed_only_by_its_writer.column" },

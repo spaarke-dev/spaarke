@@ -63,8 +63,8 @@
 // may extend the seeded defaults (add more rules, tweak execution order),
 // and a re-run of this seeder (e.g. on an idempotency retry) must never
 // clobber that. When no profile has the seed's name but the source/target
-// pair already has an ACTIVE profile (a renamed seed row, or the customer's
-// own), nothing is created for that pair: the BFF applies the oldest active
+// pair already has an ACTIVE profile with a blank Purpose Key (a renamed
+// seed row, or the customer's own), nothing is created for that pair: the BFF applies the oldest active
 // profile, so a second one's rules would do nothing (#4683). That profile is
 // left as it is — no rules, no owner — and named in the result with its
 // owner. If neither is found: POST a new profile bound via
@@ -638,12 +638,13 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// #4683: the active profiles the pair already has under another name, as the outcome that names them (the first is the one
     /// the BFF applies), or null when there is none. A lookup that fails or cannot be read is a failure, never "none".
     /// </summary>
-    /// <remarks>Filter and order are the BFF's own (DataverseWebApiService, FieldMappingColumns.ProfileOrder). When the BFF's pair
-    /// reads take blank Purpose Keys only, this filter needs the same <c>sprk_purposekey eq null</c>.</remarks>
+    /// <remarks>Filter and order are the BFF's own (DataverseWebApiService, FieldMappingColumns.ProfileOrder). A profile with a
+    /// Purpose Key does not count: the BFF's pair reads take blank keys only (<c>sprk_purposekey eq null</c>), so that pair still needs its
+    /// general profile. The column is in SpaarkeMaster since 1.3.7.0.</remarks>
     private async Task<(string? Outcome, AppConfigSeederResult? Failure)> FindOtherProfileOfPairAsync(
         Uri envUri, string bearerToken, string sourceRecordTypeId, string targetRecordTypeId, Guid teamId, CancellationToken cancellationToken)
     {
-        var filter = $"_sprk_sourcerecordtype_value eq {sourceRecordTypeId} and _sprk_targetrecordtype_value eq {targetRecordTypeId} and statecode eq 0";
+        var filter = $"_sprk_sourcerecordtype_value eq {sourceRecordTypeId} and _sprk_targetrecordtype_value eq {targetRecordTypeId} and statecode eq 0 and sprk_purposekey eq null";
         var getUri = new Uri(envUri,
             $"/api/data/v9.2/sprk_fieldmappingprofiles?$filter={Uri.EscapeDataString(filter)}" +
             "&$select=sprk_fieldmappingprofileid,_ownerid_value&$orderby=createdon%20asc,sprk_fieldmappingprofileid%20asc");

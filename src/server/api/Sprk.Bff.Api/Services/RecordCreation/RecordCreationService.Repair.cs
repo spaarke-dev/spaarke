@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 using RestrictedContentOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam;
 using SecureRecordOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam;
 
@@ -68,9 +69,15 @@ internal sealed partial class RecordCreationService
     /// columns; a run row is created, owned and changed by <c>PlaybookRunRecordStore</c> alone.
     /// spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): and <c>sprk_policy</c> / <c>sprk_policyversion</c>, registered only for the columns that
     /// decide which rule is in force; their rows are created, owned and changed by their typed writers alone.
+    /// <para>spaarke-ip-module-r1 task 021 (FR-04): and the IP reference tables (<see cref="RecordTableRules.IpReferenceTables"/>),
+    /// registered only so a create is refused and their Spaarke-maintained columns are fixed. They are organisation-owned seed data:
+    /// Repair has no owner, mapping or stamp to give them.</para>
+    /// <para>spaarke-ip-module-r1 task 063b: and <c>sprk_iprenewal</c>, registered for its user update allow-list and its create and delete
+    /// refusals. Its rows are created only by the BFF's app-only writers (W3 and onboarding's import), which set the owner through
+    /// <c>RecordOwnershipResolver</c> and the family stamp themselves.</para>
     /// </summary>
     internal static readonly IReadOnlySet<string> NotCreatedHereTables =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion" };
+        new HashSet<string>(["sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion", "sprk_iprenewal", .. RecordTableRules.IpReferenceTables], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair
@@ -200,6 +207,7 @@ internal sealed partial class RecordCreationService
             }
         }
 
+        MappingSource? copiedFrom = null;
         if (owner.MappingBlocked is { } blocked)
         {
             _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: nothing was mapped ({Reason})", table, id, blocked);
@@ -207,7 +215,8 @@ internal sealed partial class RecordCreationService
         }
         else
         {
-            await RepairMappingAsync(table, rule, row, ownerParents, patch, mapped, report, warnings, pass, ct).ConfigureAwait(false);
+            copiedFrom = await RepairMappingAsync(table, rule, row, ownerParents, patch, mapped, report, warnings, pass, ct)
+                .ConfigureAwait(false);
         }
 
         // No search-index step (task 041, FR-40): the index follows the content type, so Repair writes neither column.
@@ -266,9 +275,13 @@ internal sealed partial class RecordCreationService
         }
 
         // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create, so
-        // a mapping into one is skipped with the code (an unreadable origin fails the row); nothing is written either way.
+        // a mapping into one is skipped with the code (an unreadable origin fails the row); nothing is written either way. Task 405ag: and an Action
+        // deadlines were made from keeps them too, except its right's own family. Repair runs as nobody, so there is no person's read to ask first.
+        var acceptedChange = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
         if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                _entities, table, id, patch.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
+                _entities, table, id, patch.Select(f => KeyValuePair.Create(f.Key, (object?)f.Value)), personCanRead: null, _logger, ct,
+                accepted: acceptedChange)
+                .ConfigureAwait(false) is { } lockRefusal)
         {
             // uac-r2 pass 1 (F1-a): a row gone since it was read is Repair's usual not-found answer, nothing written.
             if (lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound)
@@ -279,11 +292,24 @@ internal sealed partial class RecordCreationService
                 : Outcome(RecordRepairStatus.Skipped, lockRefusal.RefusalCode);
         }
 
+        // "Last changed by" (ruling 1): Repair is no person's change. It fills empty columns only, so a watched column of a right in the patch
+        // is always a real change, and the name is cleared in the same write.
+        if (string.Equals(table, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
+            && patch.Keys.Any(Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.WatchedColumns.Contains))
+        {
+            Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.Clear(patch);
+        }
+
+        AddFamilyValues(table, row, copiedFrom, mapped, patch);
+
         var ownerWritten = patch.ContainsKey(OwnerColumn);
         var plannedOwner = ownerWritten ? patch[OwnerColumn] as EntityReference : null;
         try
         {
             await _entities.UpdateIfRowVersionMatchesAsync(table, id, version, patch, ct).ConfigureAwait(false);
+
+            // Rules-engine task 405ag: the row is written, so the engine rows of an Action the repair changed are read once more.
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, _logger);
         }
         catch (DBConcurrencyException ex)
         {
@@ -1138,9 +1164,10 @@ internal sealed partial class RecordCreationService
     /// tables' column metadata is read app-only first — task 067: a field-secured column of the source (the row's filing parent)
     /// is copied too, except an access-model column (<see cref="AccessModelSourceColumns"/>), which is neither read for mapping nor
     /// copied; a mapped value its column cannot take is not written, Money columns get a Money (#2124), and metadata that
-    /// cannot be read maps nothing.
+    /// cannot be read maps nothing. Answers the source the values in <paramref name="patch"/> were mapped from; <c>null</c> when
+    /// nothing was mapped.
     /// </summary>
-    private async Task RepairMappingAsync(
+    private async Task<MappingSource?> RepairMappingAsync(
         string table, RecordTableRule rule, Entity row, IReadOnlyList<RecordOwnershipParent> ownerParents,
         Dictionary<string, object> patch, HashSet<string> mappedColumns, List<RecordRepairField> report, List<string> warnings,
         RecordRepairPassContext? pass, CancellationToken ct)
@@ -1148,7 +1175,7 @@ internal sealed partial class RecordCreationService
         if (!rule.MappingApplies)
         {
             report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingExcluded));
-            return;
+            return null;
         }
 
         var mappedHere = new List<string>(); // the patch's mapping columns, removed again on a fault (the owner may be in it)
@@ -1173,7 +1200,7 @@ internal sealed partial class RecordCreationService
                     report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingSourceNone));
                 }
 
-                return;
+                return null;
             }
 
             // Review F1-e (i): the source must be a record the owner step resolved over. The pair can name ANY table and is
@@ -1184,7 +1211,7 @@ internal sealed partial class RecordCreationService
                 _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: the mapping source {Source} {SourceId} is not what the owner was " +
                                    "decided over; nothing was mapped", table, row.Id, source.EntityLogicalName, source.RecordId);
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingSourceUndetermined));
-                return;
+                return null;
             }
 
             FieldMappingProfileEntity? profile;
@@ -1204,14 +1231,17 @@ internal sealed partial class RecordCreationService
                                        "nothing was mapped", source.EntityLogicalName, table, row.Id);
                 warnings.Add(MappingConfigurationUnreadable);
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingUnavailable));
-                return;
+                return null;
             }
 
             var rules = (profile?.Rules ?? []).Select(NormalizedRule).ToList();
+            // spaarke-ip-module-r1: a rule that reads a right's value record is not applied, and its target is named.
+            warnings.AddRange(rules.Where(IpFamilyValues.IsReadBy).Select(r => IpFamilyValues.RuleSkippedWarning(r.TargetField)));
+            rules.RemoveAll(IpFamilyValues.IsReadBy);
             if (rules.Count == 0)
             {
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingNoRules));
-                return;
+                return null;
             }
 
             // Task 052a: both tables' column metadata, read app-only before anything is read from the source (owner decision
@@ -1220,13 +1250,13 @@ internal sealed partial class RecordCreationService
                     .ConfigureAwait(false) is not { } sourceAnswer)
             {
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingSourceMetadataUnavailable));
-                return;
+                return null;
             }
 
             if (await ColumnMetadataForRepairAsync(table, row.Id, pass, ct).ConfigureAwait(false) is not { } targetColumns)
             {
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingTargetMetadataUnavailable));
-                return;
+                return null;
             }
 
             // The source's own secure status (review F1-e (ii)) and, task 022c, its Access Permission (where its table carries
@@ -1246,14 +1276,14 @@ internal sealed partial class RecordCreationService
                 // K4: the probe's warning addresses a caller ("not available to you"); Repair runs as the system principal.
                 warnings.Add(RepairSourceUnreadableWarning);
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingSourceUnreadable));
-                return;
+                return null;
             }
 
             var copyDecision = await SourceMayBeCopiedAsync(table, row, source, read.Record, ct).ConfigureAwait(false);
             if (copyDecision.Verdict != MappingSourceCopyVerdict.Allowed)
             {
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingSourceSecure));
-                return;
+                return null;
             }
 
             // Task 022c (the Restricted-source rule, as the create applies it): values mapped from a Restricted source, or from a
@@ -1267,14 +1297,14 @@ internal sealed partial class RecordCreationService
                                        "is not Restricted; nothing was mapped", table, row.Id, source.EntityLogicalName,
                     source.RecordId, sourceAccess);
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingSourceRestricted));
-                return;
+                return null;
             }
 
             // The shared member decides what is filled; Repair adds what only it can say. UAC-r2 condition (b) F1-1: the columns
             // Repair never maps on any table, with their reasons, then Create's protected set (unchanged). Review R3 (FR-38), task 041
             // (FR-40): on a search-indexed table both index columns are server-owned, so a rule that targets either never copies the
             // parent's index. Kept here, not in ProtectedFromMapping: create's step 3 drops a mapped index itself.
-            var neverFilled = new Dictionary<string, string>(ColumnsRepairNeverMaps(table), StringComparer.OrdinalIgnoreCase);
+            var neverFilled = new Dictionary<string, string>(ColumnsRepairNeverMaps(table, row), StringComparer.OrdinalIgnoreCase);
             foreach (var column in ProtectedFromMapping(table, rule, serverSetLookupColumns: null)
                          .Concat(rule.SearchIndexed ? RecordColumnSets.SearchIndexColumns : []))
             {
@@ -1292,6 +1322,7 @@ internal sealed partial class RecordCreationService
                 {
                     Table = table,
                     Row = row,
+                    SourceTable = source.EntityLogicalName,
                     Source = read.Record,
                     Rules = rules,
                     SourceColumns = sourceAnswer.SourceColumns,
@@ -1339,6 +1370,7 @@ internal sealed partial class RecordCreationService
 
             // #2247: what the write asks the app-only refusal over (a fault above maps nothing, so adds nothing).
             mappedColumns.UnionWith(mappedHere);
+            return mappedHere.Count > 0 ? source : null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1352,6 +1384,7 @@ internal sealed partial class RecordCreationService
             report.RemoveAll(f => f.Part == RecordRepairPart.Mapping);
             warnings.Add(MappingFaulted);
             report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingUnavailable));
+            return null;
         }
     }
 
@@ -1399,7 +1432,7 @@ internal sealed partial class RecordCreationService
         if (await ColumnMetadataForRepairAsync(sourceTable, rowId, pass, ct).ConfigureAwait(false) is not { } columns)
             return null;
 
-        var plan = FilingParentMapping.PlanSource(rules, columns);
+        var plan = FilingParentMapping.PlanSource(sourceTable, rules, columns);
         if (plan.Copyable is not { } copyable)
         {
             _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: the metadata of the mapping source column {Source}.{Column} does not " +
@@ -1414,7 +1447,7 @@ internal sealed partial class RecordCreationService
             _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the access-model source column(s) {Columns} of {Source} are not " +
                                    "copied", table, rowId, string.Join(", ", plan.AccessModelColumns), sourceTable);
             foreach (var target in plan.AccessModelTargets)
-                warnings.Add(AccessModelSourceColumns.NotCopiedByRepairWarning(target));
+                warnings.Add(AccessModelSourceColumns.NotCopiedWarning(target));
         }
 
         return new RepairSourceColumns(copyable, columns);
@@ -1482,8 +1515,10 @@ internal sealed partial class RecordCreationService
     /// maps nothing (fail closed). Task 032b-1: the table's display copies
     /// (<see cref="MembershipOptionsDefaults.DisplayCopyColumns"/>) are never filled either
     /// (<see cref="RecordRepairReason.MappedValueIsDisplayCopy"/>). Internal so a seam test can ask it directly.
+    /// spaarke-ip-module-r1 DEF-31: with the <paramref name="row"/> of an IP right as read, also the columns that were emptied on it
+    /// (<see cref="RecordRepairReason.MappedValueEmptiedOnTheRight"/>), after every reason above.
     /// </summary>
-    internal IReadOnlyDictionary<string, string> ColumnsRepairNeverMaps(string table)
+    internal IReadOnlyDictionary<string, string> ColumnsRepairNeverMaps(string table, Entity? row = null)
     {
         // A column → reason map of what is NOT written (never a payload): built from column lists.
         var columns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1514,7 +1549,70 @@ internal sealed partial class RecordCreationService
                 columns.TryAdd(column, RecordRepairReason.MappedValueIsDisplayCopy);
         }
 
+        // spaarke-ip-module-r1 task 030 (task 021 K1): an IP family's or right's key fields are fixed after create and change only
+        // through the typed key-field change (IpKeyFieldChange), which runs the IP checks; every generic update path refuses them
+        // (RecordTableRules.RefuseFixedAfterCreateColumns). Repair runs after create, so it never fills one, even where empty.
+        // Review (adversarial pass 1): every IP table that carries the family stamp too (its link, inventor link and ownership
+        // rows), so a row's family lookup is never filled by a mapping either.
+        if (RecordTableRules.Find(table) is { } ipRule
+            && (Sprk.Bff.Api.Services.Ip.IpKeyFieldChange.Tables.Contains(table, StringComparer.OrdinalIgnoreCase)
+                || ipRule.FixedAfterCreateColumns.Contains(Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.StampColumn)))
+        {
+            foreach (var column in ipRule.FixedAfterCreateColumns)
+                columns.TryAdd(column, RecordRepairReason.MappedValueFixedAfterCreate);
+        }
+
+        foreach (var column in ColumnsEmptiedOnTheRight(table, row))
+            columns.TryAdd(column, RecordRepairReason.MappedValueEmptiedOnTheRight);
+
         return columns;
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 DEF-31: the columns of an IP right that its value record (<see cref="IpFamilyValues"/>) says the family gave a value
+    /// and that hold none now: a person emptied them. None on another table, and none for a column with no entry or an entry of "nothing".
+    /// </summary>
+    private static IEnumerable<string> ColumnsEmptiedOnTheRight(string table, Entity? row)
+    {
+        if (row is null || !IpFamilyValues.Tracks(table))
+            return [];
+
+        var entries = IpFamilyValues.Parse(row.GetAttributeValue<string>(IpFamilyValues.Column));
+        return entries.Keys.Where(column => IpFamilyValues.WasGivenAValue(row.Id, column, entries) && !FilingParentMapping.HoldsValue(row, column));
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 DEF-31: adds the value record's new text to the <paramref name="patch"/> of an IP right, so that a filled value and its
+    /// entry are written together or not at all. Entries only for the columns the mapping fills in this patch, over the entries of the row as
+    /// read; a patch that fills none, or whose values came from any record but a family (<paramref name="copiedFrom"/>, the source the mapping
+    /// answered), is left as it is.
+    /// </summary>
+    private void AddFamilyValues(
+        string table, Entity row, MappingSource? copiedFrom, IReadOnlySet<string> mapped, Dictionary<string, object> patch)
+    {
+        if (!IpFamilyValues.Tracks(table) || !MappingSourceReadProbe.IsIpFamilySource(copiedFrom?.EntityLogicalName))
+            return;
+
+        var entries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in patch.Keys.Where(mapped.Contains))
+        {
+            if (IpFamilyValues.Canonical(patch[column]) is { } given)
+                entries[column] = IpFamilyValues.Fingerprint(row.Id, column, given);
+        }
+
+        if (entries.Count == 0)
+            return;
+
+        var stored = row.GetAttributeValue<string>(IpFamilyValues.Column);
+        var (text, leftOut) = IpFamilyValues.Merge(stored, entries);
+        if (leftOut.Count > 0)
+        {
+            _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: no record of the family's value for ({Columns}): it does not fit", table, row.Id,
+                string.Join(", ", leftOut));
+        }
+
+        if (text is not null && text != stored)
+            patch[IpFamilyValues.Column] = text;
     }
 
     /// <summary>The source columns Repair reads to tell whether it may copy from it (review F1-e (ii)): the shared
@@ -1890,6 +1988,14 @@ internal static class RecordRepairReason
 
     /// <summary>Task 052b (owner 2026-11-08): <c>task</c> and <c>account</c> are never repaired (read or written).</summary>
     internal const string TableExcluded = "record_repair.table_excluded";
+
+    /// <summary>spaarke-ip-module-r1 task 030: the mapped column is an IP key field, fixed after create (it changes only through
+    /// the typed key-field change); Repair never fills it.</summary>
+    internal const string MappedValueFixedAfterCreate = "record_repair.mapped_value_fixed_after_create";
+
+    /// <summary>spaarke-ip-module-r1 DEF-31: the family gave this column of an IP right a value and the column is empty now: a person emptied
+    /// it, so Repair does not fill it again. An answer, not a fault: the row is not asked again.</summary>
+    internal const string MappedValueEmptiedOnTheRight = "record_repair.mapped_value_emptied_on_the_right";
 
     /// <summary>Task 052b (forward-only): the row was created before the pass's go-live instant, or its <c>createdon</c> could not
     /// be read — the pass never writes it.</summary>

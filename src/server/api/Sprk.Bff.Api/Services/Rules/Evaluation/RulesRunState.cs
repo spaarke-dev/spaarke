@@ -36,10 +36,14 @@ public enum RunDiagnosticSeverity
 /// <param name="Severity">What it asks of a person.</param>
 /// <param name="RuleKey">The rule concerned, when one is.</param>
 /// <param name="MemberKey">The member concerned, when one is.</param>
-/// <param name="MissingFacts">The missing fact names, when the kind is a missing fact.</param>
+/// <param name="MissingFacts">The missing fact names, when the kind is a missing fact; the fact that is not counted, for a renewal period's review (task 405n).</param>
 /// <param name="ActionTypeCode">A not-started diagnostic's start Action type code.</param>
 /// <param name="StageCode">A not-started diagnostic's right stage.</param>
 /// <param name="StartStageCodes">A not-started diagnostic's start stages.</param>
+/// <param name="Code">Task 405n: why a renewal period is shown, an executor code (<c>rules.exec.*</c>); task 405h: why a completion Action stays refused.</param>
+/// <param name="RowIds">Task 405n: the renewal rows a person looks at; never what they hold. Task 405h: the completion Action.</param>
+/// <param name="RightUnproven">Task 405h: true when the run's right (<see cref="RulesRunState.RightId"/>) comes from a stamp that is not proven, so a person
+/// checks it before relying on it; null otherwise.</param>
 public sealed record RunDiagnostic(
     string Kind,
     RunDiagnosticSeverity Severity,
@@ -48,17 +52,68 @@ public sealed record RunDiagnostic(
     IReadOnlyList<string>? MissingFacts = null,
     string? ActionTypeCode = null,
     string? StageCode = null,
-    IReadOnlyList<string>? StartStageCodes = null);
+    IReadOnlyList<string>? StartStageCodes = null,
+    string? Code = null,
+    IReadOnlyList<Guid>? RowIds = null,
+    bool? RightUnproven = null);
 
 /// <summary>What the executor did with the plan (<see cref="PlanExecutionResult"/>), as the run records it.</summary>
-/// <param name="State">The execution state name, or <c>NothingToExecute</c> when the plan has no intent.</param>
-/// <param name="Code">The executor's stable code, when it gave one.</param>
+/// <param name="State">The execution state name, or <c>NothingToExecute</c> when the plan has no intent, or <c>Skipped</c> (task 405a,
+/// Q-IP-4043) when the run's right is Closed and nothing was evaluated.</param>
+/// <param name="Code">The executor's stable code, when it gave one; <c>rules.subject.inactive</c> for a Skipped run.</param>
 /// <param name="Intents">Task 402: each intent's state in plan order (the partial state a retry resumes from). Null when nothing ran.</param>
 /// <param name="IntentsTruncated">True when <see cref="Intents"/> was cut to fit the run record (the applied ones are dropped first).</param>
 public sealed record RunExecution(string State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, bool IntentsTruncated = false);
 
+/// <summary>
+/// Task 405h (slice 5): the engine rows a run met and did not use because they are not verified. A row that is secure, or of which that cannot be told, is not
+/// in it, so it never says that there is one. <see cref="RowIds"/> stays on the server (uac-r2, 2026-12-24): an endpoint, an export or a screen shows the
+/// code and the count at most, and one that returned the stored state as it is would have to leave the ids out.
+/// </summary>
+/// <param name="Code"><c>rules.exec.seal_refused</c>.</param>
+/// <param name="Count">How many rows, each once.</param>
+/// <param name="RowIds">Their ids, <see cref="MaxRowIds"/> at most: what a later delivery of the run compares its own with. Left out when the result would be too long.</param>
+public sealed record RunRefusedRows(string Code, int Count, IReadOnlyList<Guid>? RowIds = null)
+{
+    /// <summary>The most ids a run keeps. Above it a later delivery cannot tell every row, so the count then stays at the larger of the two: never a row twice.</summary>
+    public const int MaxRowIds = 50;
+
+    /// <summary><paramref name="stored"/> with the rows of <paramref name="met"/> it does not have yet; null when there are none.</summary>
+    internal static RunRefusedRows? Of(RunRefusedRows? stored, IEnumerable<Guid> met)
+    {
+        var ids = (stored?.RowIds ?? []).Union(met.Order()).ToList();
+        var count = stored is null || stored.Count == (stored.RowIds?.Count ?? 0) ? ids.Count : Math.Max(stored.Count, ids.Count);
+        return count == 0 ? null : new RunRefusedRows(Execution.Core.ExecutorCodes.SealRefused, count, ids.Count == 0 ? null : ids.Take(MaxRowIds).ToList());
+    }
+
+    /// <summary>These without <paramref name="row"/>, a row that is verified now; null when none is left.</summary>
+    internal RunRefusedRows? Without(Guid row) =>
+        RowIds is null || !RowIds.Contains(row) ? this
+        : Count == 1 ? null
+        : this with { Count = Count - 1, RowIds = RowIds.Where(id => id != row).ToList() };
+}
+
 /// <summary>Task 409b: the confirmation a confirmation row records: who (the authenticated caller's systemuser), which intent and Task, and the intent's version and plan at that moment.</summary>
-public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid TaskId, string RuleKey, string RuleVersion, string? PlanHash);
+public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid TaskId, string RuleKey, string RuleVersion, string? PlanHash)
+{
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-24): the note the confirmation went on with (a <see cref="RenewalItemCodes"/> code): the renewal switch is off, and what the item was
+    /// planned from is no longer so, the period's outcome included, or could not be read. Null: none. It is no part of which confirmation this is.
+    /// </summary>
+    public string? Note { get; init; }
+}
+
+/// <summary>
+/// Task 405b: the close a closure record records: the renewal Task, the member key its intent key binds, the outcome's catalog name, the completion
+/// date (<c>yyyy-MM-dd</c>) and the closer (the checked caller's systemuser, never the request's). The right is <see cref="RulesRunState.RightId"/>.
+/// </summary>
+/// <param name="RenewalRowProblem">
+/// Set when the close went through as another outcome than Completed although IP's renewal row of the period was missing or not trusted: the stable code
+/// that says which (<c>rules.closure.renewal_missing</c>, <c>rules.closure.renewal_untrusted</c>). Such a close says nothing about whether the period is
+/// paid. It is recorded only when that close replaces an open closure record; where no record exists the close's log line and its answer name the code.
+/// Null on a record: the row was read and trusted when the close was recorded.
+/// </param>
+public sealed record RunClosure(Guid TaskId, string MemberKey, string Outcome, string CompletedOn, Guid ClosedBy, string? RenewalRowProblem = null);
 
 /// <summary>
 /// The stored form of one rules run (<c>sprk_processingjob.sprk_result</c>, job type RulesEvaluation; FR-17, task 106's constraint: the
@@ -68,7 +123,8 @@ public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid Tas
 /// <remarks>
 /// <para><b>One run is about one right.</b> Its row is owned through the owner resolver over the source Action (uac-r2 absent-record
 /// rule 2), so the plan is as walled as the Action is. It stores no total over other rights (rule 1: counts are computed per reader at
-/// read time); the diagnostic and intent counts are those of this run's own plan and are not stored: read them from the plan.</para>
+/// read time); the diagnostic and intent counts are those of this run's own plan and are not stored: read them from the plan.
+/// <see cref="RefusedRows"/> counts the rows this run met itself, and never a secure one.</para>
 /// <para><b>Size.</b> The column holds 50,000 characters. A plan that does not fit is left out (<see cref="PlanStored"/> false) and the hash
 /// and the compact diagnostics stay, so a run is never lost for being large; the executor still received the whole plan.</para>
 /// </remarks>
@@ -104,7 +160,7 @@ public sealed class RulesRunState
     /// <summary>The right the Action is about.</summary>
     public Guid RightId { get; init; }
 
-    /// <summary>The family the Action names, when it names one.</summary>
+    /// <summary>The family the Action named when the run was made, when it named one: a record, which decides nothing (task 405ag).</summary>
     public Guid? FamilyId { get; init; }
 
     /// <summary>The pass key (what distinguishes this evaluation of the Action from another).</summary>
@@ -155,14 +211,29 @@ public sealed class RulesRunState
     /// <summary>True when the plan or the run had more diagnostics than <see cref="MaxDiagnostics"/>.</summary>
     public bool DiagnosticsTruncated { get; set; }
 
+    /// <summary>
+    /// Task 405n: what the plan's renewal parts were made from, written with the plan before its execution starts. Null when the plan has none, and on
+    /// a run stored before this existed. It stays when the plan is dropped for size.
+    /// </summary>
+    public RenewalInputs? RenewalInputs { get; set; }
+
     /// <summary>What the executor did with the plan.</summary>
     public RunExecution? Execution { get; set; }
+
+    /// <summary>Task 405h: the engine rows the run did not use because they are not verified. Null when there are none.</summary>
+    public RunRefusedRows? RefusedRows { get; set; }
 
     /// <summary>
     /// Task 409b (binding for 406, ip-contract-alignment 19.1): who confirmed a held intent. Present only on a confirmation row written by
     /// <see cref="RunRecorder.BeginConfirmationAsync"/>; an evaluation run never holds one.
     /// </summary>
-    public RunConfirmation? Confirmation { get; init; }
+    public RunConfirmation? Confirmation { get; set; }
+
+    /// <summary>
+    /// Task 405b: the close a renewal Task was closed with. Present only on a closure record, which <see cref="RunRecorder"/> alone writes
+    /// (<see cref="RunRecorder.OpenClosureAsync"/>, <see cref="RunRecorder.ClosureCompletion"/>).
+    /// </summary>
+    public RunClosure? Closure { get; set; }
 
     /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
     public string? ErrorCode { get; set; }
@@ -185,17 +256,29 @@ public sealed class RulesRunState
         Plan = null;
         Diagnostics = null;
         DiagnosticsTruncated = false;
+        RenewalInputs = null;
         Execution = null;
+        RefusedRows = null;
         ErrorCode = null;
     }
 
-    /// <summary>The JSON stored in <c>sprk_result</c>. Drops the plan, then trims diagnostics, until it fits <see cref="MaxLength"/>.</summary>
+    /// <summary>The JSON stored in <c>sprk_result</c>. Drops the ids of the refused rows, then the plan, then trims diagnostics, until it fits <see cref="MaxLength"/>.</summary>
     public string Serialize()
     {
         var json = JsonSerializer.Serialize(this, Options);
         if (json.Length <= MaxLength)
         {
             return json;
+        }
+
+        if (RefusedRows is { RowIds: not null } refused)
+        {
+            RefusedRows = refused with { RowIds = null };
+            json = JsonSerializer.Serialize(this, Options);
+            if (json.Length <= MaxLength)
+            {
+                return json;
+            }
         }
 
         PlanStored = false;

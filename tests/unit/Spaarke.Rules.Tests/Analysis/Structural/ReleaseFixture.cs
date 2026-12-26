@@ -98,6 +98,16 @@ internal sealed class ReleaseFixture
         Catalog["taskTypes"]!.AsArray().Add(new JsonObject { ["code"] = code, ["label"] = "Test task " + code, ["category"] = "other", ["completionOutcomes"] = list });
     }
 
+    /// <summary>The Action by which the fee of <c>PAT.MAINT.FEE</c> is not payable, once <see cref="AddNotPayable"/> gave the Task type one.</summary>
+    internal const string NotPayableAction = "US.PAT.MAINT_FEE.NOT_PAYABLE";
+
+    /// <summary>Adds the completion Action type <see cref="NotPayableAction"/> and makes it the notPayableAction of <c>PAT.MAINT.FEE</c> (task 405ad, rule 19).</summary>
+    internal void AddNotPayable(string[]? offices = null)
+    {
+        AddAction(NotPayableAction, "completion", offices);
+        Catalog["taskTypes"]!.AsArray().Single(t => t!["code"]!.GetValue<string>() == "PAT.MAINT.FEE")!["notPayableAction"] = NotPayableAction;
+    }
+
     internal void AddSignalEntry(string id, string value, string actionTypeCode)
     {
         var entry = SignalMap["entries"]![0]!.DeepClone().AsObject();

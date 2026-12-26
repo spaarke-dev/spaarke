@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "description": "The tables the 'IP Record Owner' role holds Read on, at User (Basic) depth, so that Dataverse accepts the memberless 'Spaarke IP Record Owners' team as the OWNER of a non-secure IP row (task 038, the uac-r2 ruling of 2026-12-11; RecordOwnershipResolver.IpOwnerTableSet). The team is created in the customer top business unit that holds 'Spaarke IP Users' (R1), never in the root and never in the Secure Record unit, its ancestors or its descendants. The role is created once in the root (Dataverse copies it into every child unit) and the customer unit's copy is assigned to that unit's team. Dataverse refuses an owner whose roles lack Read on the table (0x80040299), and the BFF refuses the write with record_owner_ip_owner_team_unresolved when the answer unit has no single memberless IP owner team or lies outside the subtree of the unit holding 'Spaarke IP Users'. Walled (secure-if-any) IP rows go to Secure Record Owners instead. This file is the ONE list. scripts/Set-CustomerOwnerTeams.ps1, the control plane (CustomerOwnerRoleSet) and IpOwnerRoleGuardTests read it. Do not copy it anywhere else.",
+  "howToExtend": [
+    "The tables are exactly RecordOwnershipResolver.IpOwnerTables, which IpOwnerRoleGuardTests ties to the SpaarkeMaster sprk_ip* UserOwned entities, the IP tables in SecureChildLineage and the guard's pending list. Add or remove a table there first (an owner ruling), then here; the guard fails the build while they differ.",
+    "'privilegeName' is the Read privilege's name from metadata (EntityDefinitions(LogicalName='x')/Privileges, PrivilegeType eq 'Read'). The casing follows the schema name. The script checks it against metadata and refuses a mismatch.",
+    "Provisioning (task 038b): this file is not yet a declared role file of scripts/Set-CustomerOwnerTeams.ps1 or the control plane. 038b declares it once a published SpaarkeMaster release carries all 10 IP tables; then run, for the customer top business unit that holds 'Spaarke IP Users': scripts/Set-CustomerOwnerTeams.ps1 (dry run), then -Apply (owner go), then -Verify, and scripts/Set-IpPartySchema.ps1 -Verify. Until then a non-secure IP create refuses record_owner_ip_owner_team_unresolved; never make the team or role by hand.",
+    "Never add a depth, an access type or a member here. The role grants Read at User (Basic) depth and nothing else; the team has no members, ever, and holds no other role. People read IP rows through IP User (held through 'Spaarke IP Users'), never through this role."
+  ],
+  "teamName": "Spaarke IP Record Owners",
+  "roleName": "IP Record Owner",
+  "businessUnit": "customer",
+  "access": "Read",
+  "depth": "Basic",
+  "tables": [
+    {
+      "logicalName": "sprk_ipfamily",
+      "privilegeName": "prvReadsprk_ipfamily",
+      "reason": "The family root. Its non-secure owner is this team in the record-first unit (RecordOwnershipResolver.IpOwnerTableSet, task 038), in place of the unit's default team, which holds no IP privilege.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is §8 of the task 038 design.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_ipright",
+      "privilegeName": "prvReadsprk_ipright",
+      "reason": "A right under a family; its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is §8 of the task 038 design.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_iprightlink",
+      "privilegeName": "prvReadsprk_iprightlink",
+      "reason": "A link between rights; its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is §8 of the task 038 design.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_ipinventor",
+      "privilegeName": "prvReadsprk_ipinventor",
+      "reason": "A person filed under nothing (SecureChildLineage); never secure. Its owner is this team in the acting user's unit (task 038).",
+      "evidence": "Not in config/secure-record-owner-role.json (never secure, Q2). The name follows the SpaarkeMaster entity's lower-case schema name, as for the other IP tables; the script checks it against metadata and refuses a mismatch.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_ipinventorlink",
+      "privilegeName": "prvReadsprk_ipinventorlink",
+      "reason": "An inventor's link to a right; its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is §8 of the task 038 design.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_ipownership",
+      "privilegeName": "prvReadsprk_ipownership",
+      "reason": "An ownership row under a right or family; its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is §8 of the task 038 design.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_iptrademarkclass",
+      "privilegeName": "prvReadsprk_iptrademarkclass",
+      "reason": "A trademark class under a right; its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is §8 of the task 038 design.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_ipdesignitem",
+      "privilegeName": "prvReadsprk_ipdesignitem",
+      "reason": "A design item under a right; its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is §8 of the task 038 design.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_iprenewal",
+      "privilegeName": "prvReadsprk_iprenewal",
+      "reason": "A renewal under a right (created from task 063); its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "PENDING: the table's Entity.xml is not yet in SpaarkeMaster; the name is the codified target, as in config/secure-record-owner-role.json. The script checks it against metadata and refuses a mismatch.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    },
+    {
+      "logicalName": "sprk_ipwizardrun",
+      "privilegeName": "prvReadsprk_ipwizardrun",
+      "reason": "A wizard run row (task 037); nobody reads it natively (K7). Its non-secure owner is this team in the family's unit (task 038).",
+      "evidence": "PENDING: the table is created by the task 037 run schema apply; the name is the codified target, as in config/secure-record-owner-role.json on that branch. The script checks it against metadata and refuses a mismatch.",
+      "addedBy": "spaarke-ip-module-r1 task 038"
+    }
+  ]
+}

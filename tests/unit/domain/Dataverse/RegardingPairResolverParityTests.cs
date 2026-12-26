@@ -29,6 +29,9 @@ public sealed class RegardingPairResolverParityTests
     private static readonly Guid TypedId = Guid.Parse("33960000-0000-4000-8000-0000000000d3");
     private static readonly Guid OtherId = Guid.Parse("33960000-0000-4000-8000-0000000000d4");
     private static readonly Guid MatterTypeRef = Guid.Parse("33960000-0000-4000-8000-0000000000d5");
+
+    /// <summary>spaarke-ip-module-r1 task 032c: the family every right in this harness names (FR-09).</summary>
+    private static readonly Guid FamilyOfEveryRight = Guid.Parse("33960000-0000-4000-8000-0000000000d6");
     private const string BusinessUnitContainer = "b!parity-business-unit-container-000";
 
     private static readonly IReadOnlyList<RecordContainerResolver.RegardingPairTable> Tables =
@@ -99,6 +102,8 @@ public sealed class RegardingPairResolverParityTests
         refusal.Should().NotBeNull($"{tableName}.{column} set and the pair naming another record is a row the walk cannot follow");
         if (baseline is null)
         {
+            // spaarke-ip-module-r1 task 032c (option 1a): a link to an ordinary IP family resolves like a matter link, so it
+            // takes this branch too.
             refusal!.Code.Should().Be(RecordContainerResolver.AncestorAmbiguousCode, $"{tableName}.{column}: rule 4");
         }
         else
@@ -158,6 +163,13 @@ public sealed class RegardingPairResolverParityTests
             ["sprk_issecure"] = false,
             [link.Column] = new EntityReference(link.Target, TypedId),
         };
+
+        if (link.Target == "sprk_ipright")
+        {
+            // spaarke-ip-module-r1 task 032c: a row on a right carries the right's family as its (fresh) stamp, as the restamper
+            // writes it; the right itself names that family (Project).
+            row["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", FamilyOfEveryRight);
+        }
 
         if (pair is { } id)
         {
@@ -226,6 +238,17 @@ public sealed class RegardingPairResolverParityTests
         else if (entity == "sprk_recordtype_ref")
         {
             row = new Entity(entity, id) { ["sprk_recordlogicalname"] = "sprk_matter" };
+        }
+        else if (entity == "sprk_ipright")
+        {
+            // spaarke-ip-module-r1 task 032c: every right names exactly one family (FR-09); the resolver refuses one that names none.
+            row = new Entity(entity, id)
+            {
+                ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId),
+                ["sprk_issecure"] = false,
+                ["sprk_familyid"] = new EntityReference("sprk_ipfamily", FamilyOfEveryRight),
+                ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", FamilyOfEveryRight),
+            };
         }
         else
         {

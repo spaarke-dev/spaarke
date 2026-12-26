@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
@@ -287,11 +288,18 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             new RecordCreationPayload.Mapped(item)), item, "event") is not null).Should().Be(refused, body);
     }
 
-    [Fact]
-    public async Task NonEngineSystemCreate_NamingAStamp_IsRefusedAsWriterOnly()
+    [Theory]
+    [InlineData("sprk_rulekey")]
+    [InlineData("sprk_engineseal")] // task 405h
+    public async Task NonEngineSystemCreate_NamingAStamp_IsRefusedAsWriterOnly(string stamp)
     {
         TheSourceActionUnder(OrdinaryMatter);
-        var request = await MappedRequest("sprk_event", new { sprk_eventname = "Forged", sprk_rulekey = "X", sprk_regardingevent = Lookup("sprk_event", ParentEvent) });
+        var request = await MappedRequest("sprk_event", new Dictionary<string, object?>
+        {
+            ["sprk_eventname"] = "Forged",
+            [stamp] = "X",
+            ["sprk_regardingevent"] = Lookup("sprk_event", ParentEvent),
+        });
 
         var outcome = await Service().CreateAsync(request, RecordCreationPrincipal.ForSystem(), CancellationToken.None);
 
@@ -389,10 +397,13 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     public async Task ReleaseClaim_OfARowThisRunDoesNotHold_IsFalse_AndDeletesNothing(string which)
     {
         var reads = new Mock<Spaarke.Dataverse.IGenericEntityService>();
-        var holder = new Entity(EngineEventColumns.Table, which == "other-event" ? Guid.NewGuid() : ClaimRow)
-        {
-            [EngineEventColumns.RunId] = which == "other-run" ? Guid.NewGuid().ToString("D") : EngineRunId.ToString("D"),
-        };
+        var holder = TheClaimRow();
+        if (which == "other-event")
+            holder.Id = Guid.NewGuid();
+        else if (which == "other-run")
+            holder[EngineEventColumns.RunId] = Guid.NewGuid().ToString("D");
+        holder.Sealed();
+        reads.Setup(r => r.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(EngineApp);
         reads.Setup(r => r.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(which == "no-holder" ? [] : [holder]));
 
@@ -407,13 +418,27 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     {
         var reads = new Mock<Spaarke.Dataverse.IGenericEntityService>();
         reads.Setup(r => r.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection([new Entity(EngineEventColumns.Table, ClaimRow) { [EngineEventColumns.RunId] = EngineRunId.ToString("D") }]));
+            .ReturnsAsync(new EntityCollection([TheClaimRow()]));
+        reads.Setup(r => r.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(EngineApp);
 
         var released = await Creator(reads).ReleaseClaimAsync(EngineRoute, ClaimRow, EngineIntentKey, CancellationToken.None);
 
         released.Should().BeTrue();
         reads.Verify(r => r.DeleteAsync(EngineEventColumns.Table, ClaimRow, It.IsAny<CancellationToken>()), Times.Once());
     }
+
+    /// <summary>The claim row as this run's create left it (task 405h: with its seal).</summary>
+    private static Entity TheClaimRow() => new Entity(EngineEventColumns.Table, ClaimRow)
+    {
+        [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
+        [EngineEventColumns.RunId] = EngineRunId.ToString("D"),
+        [EngineEventColumns.IntentKey] = EngineIntentKey,
+        [EngineEventColumns.RuleKey] = EngineStamp.RuleKey,
+        [EngineEventColumns.RuleVersion] = EngineStamp.RuleVersion,
+        [EngineEventColumns.ReleaseId] = EngineStamp.ReleaseId,
+        [EngineEventColumns.ContentHash] = EngineStamp.ContentHash,
+        ["createdby"] = new EntityReference("systemuser", EngineApp),
+    }.Sealed();
 
     private static int? IntOf(IReadOnlyDictionary<string, object?> fields, string key) =>
         fields.TryGetValue(key, out var value)

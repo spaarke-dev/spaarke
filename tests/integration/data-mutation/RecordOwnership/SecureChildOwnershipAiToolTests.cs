@@ -807,9 +807,19 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             ["sprk_analysisplaybook"] = "sprk_analysisplaybooks",
             // Task 031 fix round 1 (F3): the typed event route's event-type lookup target (user-owned live: Deep Read grants).
             ["sprk_eventtype_ref"] = "sprk_eventtype_refs",
-            // rules-engine task 408b (uac-r2 pass 1, F3): the IP module's right and family an event is filed under (IP task 015).
-            ["sprk_ipright"] = "sprk_iprights",
+            // spaarke-ip-module-r1 task 021 (and rules-engine task 408b, uac-r2 pass 1 F3: the right and family an event is filed under): an IP right, its family, and the organization-owned office and filing type it names.
             ["sprk_ipfamily"] = "sprk_ipfamilies",
+            ["sprk_ipright"] = "sprk_iprights",
+            ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
+            ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs",
+            ["sprk_ipstage_ref"] = "sprk_ipstage_refs",
+            ["sprk_ipclosedreason_ref"] = "sprk_ipclosedreason_refs",
+            // task 035 (uac-r2 review F3): the party rows an edit marks local, driven through the child-records update.
+            ["sprk_ipinventorlink"] = "sprk_ipinventorlinks",
+            ["sprk_ipownership"] = "sprk_ipownerships",
+            // task 037b b3a: a caller-made right link and the organization-owned link type it names (the creator-person seam test).
+            ["sprk_iprightlink"] = "sprk_iprightlinks",
+            ["sprk_iplinktype_ref"] = "sprk_iplinktype_refs",
         };
 
         /// <summary>
@@ -817,7 +827,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         /// 2026-10-07: the ADR-024 record-type catalog and the matter-type / practice-area reference tables. Dataverse
         /// refuses RetrievePrincipalAccess on these (400 0x80040800); appending to one costs the table's AppendTo PRIVILEGE.
         /// </summary>
-        private static readonly HashSet<string> OrganizationOwned = new() { "sprk_mattertype_ref", "sprk_recordtype_ref", "sprk_practicearea_ref", "transactioncurrency" };
+        private static readonly HashSet<string> OrganizationOwned = new() { "sprk_mattertype_ref", "sprk_recordtype_ref", "sprk_practicearea_ref", "transactioncurrency",
+            "sprk_countryregion_ref", "sprk_ipfilingtype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref", // IP task 021: docs/data-model (organization-owned)
+            "sprk_iplinktype_ref" }; // IP task 037b b3a: docs/data-model/sprk_iplinktype_ref.md (organization-owned)
 
         /// <summary>
         /// Ontology task 126 (#1399): the tables whose metadata declares BUSINESS ownership — live, spaarkedev1 2026-10-08 and
@@ -851,6 +863,39 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         /// <summary>table → (lookup column, target table, navigation property).</summary>
         private static readonly Dictionary<string, (string Column, string Target, string Navigation)[]> Lookups = new()
         {
+            // spaarke-ip-module-r1 task 021: a right's family, office and filing type (navigation properties as
+            // scripts/Set-IpRecordSchema.ps1 creates them).
+            ["sprk_ipright"] = new[]
+            {
+                ("sprk_familyid", "sprk_ipfamily", "sprk_FamilyId"),
+                ("sprk_officeid", "sprk_countryregion_ref", "sprk_OfficeId"),
+                ("sprk_filingtypeid", "sprk_ipfilingtype_ref", "sprk_FilingTypeId"),
+                // a member's procedural parent, bound by IpWizardMemberWriter (Set-IpRecordSchema.ps1's navigation property).
+                ("sprk_parentrightid", "sprk_ipright", "sprk_ParentRightId"),
+                // task 023: the stage and closed reason a right is created at (Set-IpRecordSchema.ps1's navigation properties).
+                ("sprk_stageid", "sprk_ipstage_ref", "sprk_StageId"),
+                ("sprk_closedreasonid", "sprk_ipclosedreason_ref", "sprk_ClosedReasonId"),
+                // task 030: the family stamp, bound in the create body (Set-IpRecordSchema.ps1's navigation property).
+                ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
+                // task 037b: the family wizard member's matter (FR-28), bound by IpWizardMemberWriter (Set-IpRecordSchema.ps1's navigation property).
+                ("sprk_matterid", "sprk_matter", "sprk_MatterId"),
+                // DEF-40 (uac-r2, 2026-12-22): the filing approver a right created at Approved to file carries (Set-IpRecordSchema.ps1's navigation properties).
+                ("sprk_approvedbyuserid", "systemuser", "sprk_ApprovedByUserId"),
+                ("sprk_keychangebyid", "systemuser", "sprk_KeyChangeById"),
+                ("sprk_approvedbycontactid", "contact", "sprk_ApprovedByContactId"),
+                // DEF-31: a lookup a mapped value is only copied into after the caller's own checks.
+                ("sprk_assignedto", "contact", "sprk_AssignedTo"),
+            },
+            // task 037b b3a: a right link's lookups (scripts/Set-IpLinkSchema.ps1's navigation properties), its creator person included.
+            ["sprk_iprightlink"] = new[]
+            {
+                ("sprk_fromrightid", "sprk_ipright", "sprk_FromRightId"),
+                ("sprk_torightid", "sprk_ipright", "sprk_ToRightId"),
+                ("sprk_linktypeid", "sprk_iplinktype_ref", "sprk_LinkTypeId"),
+                ("sprk_outsideofficeid", "sprk_countryregion_ref", "sprk_OutsideOfficeId"),
+                ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
+                ("sprk_createdbyperson", "systemuser", "sprk_CreatedByPerson"),
+            },
             ["sprk_todo"] = new[]
             {
                 ("sprk_regardingmatter", "sprk_matter", "sprk_RegardingMatter"),

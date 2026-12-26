@@ -235,8 +235,21 @@ export type DirtyFields = Record<string, unknown>;
 export interface ISaveEventResult {
   success: boolean;
   error?: string;
+  /** True when `error` is already worded for the person: the pane shows it as it is (`saveFailureMessage`). */
+  showErrorAsIs?: boolean;
   /** Fields that were saved */
   savedFields?: string[];
+}
+
+/**
+ * The event's two type columns. A changed type goes with the filing through the BFF's event filing route, which takes
+ * them beside the filing columns or alone (spaarke-rules-engine-r1 task 405ag). A lookup is sent under its navigation
+ * name, whose casing is the schema name's, so the comparison ignores case.
+ */
+const EVENT_TYPE_COLUMNS: readonly string[] = ["sprk_eventtypecode", "sprk_eventtype_ref"];
+
+function isEventTypeKey(key: string): boolean {
+  return EVENT_TYPE_COLUMNS.includes(key.replace(/@odata\.bind$/, "").toLowerCase());
 }
 
 /**
@@ -342,29 +355,41 @@ export async function saveEvent(
     payload[field] = value === undefined ? null : value;
   }
 
-  // Split the payload into the event's FILING (its `sprk_regarding…` lookups and regarding fields) and everything else.
-  // UAC-r2 task 147 r1c (owner round 36): the filing goes through the BFF's ONE event re-file route, which takes nothing
-  // else; every other field — scalars and the other lookups (completed by, approved by, …) — stays the caller's own
-  // Xrm.WebApi update. ONE rule for which key is filing: the seam's `splitFilingPayload` (the server's IsFilingColumn).
-  const { filing, rest } = splitFilingPayload(payload);
-  const filingFields = Object.keys(filing);
+  // Split the payload into the event's FILING (its `sprk_regarding…` lookups and regarding fields), its TYPE and
+  // everything else. UAC-r2 task 147 r1c (owner round 36) and rules-engine task 405ag: the filing and the type go through
+  // the BFF's ONE event re-file route, which takes nothing else; every other field — scalars and the other lookups
+  // (completed by, approved by, …) — stays the caller's own Xrm.WebApi update. ONE rule for which key is filing: the
+  // seam's `splitFilingPayload` (the server's IsFilingColumn).
+  const { filing, rest: notFiling } = splitFilingPayload(payload);
+  const type: Record<string, unknown> = {};
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(notFiling)) {
+    (isEventTypeKey(key) ? type : rest)[key] = value;
+  }
+  const routed = { ...filing, ...type };
+  const routedFields = Object.keys(routed);
   const restFields = Object.keys(rest);
 
-  console.log(`[EventService] Saving ${filingFields.length + restFields.length} field(s):`, [...filingFields, ...restFields]);
+  console.log(`[EventService] Saving ${routedFields.length + restFields.length} field(s):`, [...routedFields, ...restFields]);
 
-  // The FILING FIRST, through the BFF (UAC-r2 task 147, owner rounds 28 and 36): a change to what the event is filed under
-  // is a re-file — its owner is re-derived (the Secure Record Owners team under a secure record), F3 applies to a move out
-  // of one, and what is filed under the event follows it. Task 147 r1c-v1 (verifier item 6): the seam's order
-  // (`updateFilingThenRest`) — a refused or failed re-file writes NOTHING, so the pane never leaves the other fields saved
-  // around a filing the server refused.
-  if (filingFields.length > 0) {
+  // The FILING AND TYPE FIRST, through the BFF (UAC-r2 task 147, owner rounds 28 and 36): a change to what the event is
+  // filed under is a re-file — its owner is re-derived (the Secure Record Owners team under a secure record), F3 applies
+  // to a move out of one, and what is filed under the event follows it. The server also decides whether the type may
+  // change (task 405ag). Task 147 r1c-v1 (verifier item 6): the seam's order (`updateFilingThenRest`) — a refused or
+  // failed request writes NOTHING, so the pane never leaves the other fields saved around a change the server refused.
+  if (routedFields.length > 0) {
     try {
-      await refileEventThroughBff(normalizedId, filing);
-      console.log("[EventService] Filing saved");
-    } catch (filingError) {
-      const filingMsg = messageOf(filingError);
-      console.error("[EventService] Filing save failed; nothing was saved:", filingMsg);
-      return { success: false, error: filingMsg, savedFields: [] };
+      await refileEventThroughBff(normalizedId, routed);
+      console.log("[EventService] Filing and type saved");
+    } catch (routeError) {
+      const routeMsg = messageOf(routeError);
+      console.error("[EventService] Filing or type save failed; nothing was saved:", routeMsg);
+      return {
+        success: false,
+        error: routeMsg,
+        ...(isServerAnswer(routeError) && { showErrorAsIs: true }),
+        savedFields: [],
+      };
     }
   }
 
@@ -376,12 +401,21 @@ export async function saveEvent(
     } catch (restError) {
       const restMsg = messageOf(restError);
       console.error("[EventService] Failed to save event fields:", restMsg);
+      if (routedFields.length === 0) {
+        return { success: false, error: restMsg, savedFields: [] };
+      }
+      const saved =
+        Object.keys(type).length === 0
+          ? "What the event is filed under was saved"
+          : Object.keys(filing).length === 0
+            ? "The event's type was saved"
+            : "What the event is filed under and its type were saved";
       return {
         success: false,
-        error: filingFields.length > 0
-          ? `What the event is filed under was saved, but the other changes were not: ${restMsg}`
-          : restMsg,
-        savedFields: filingFields,
+        // Worded here, so that the pane's rewording of a Dataverse error never replaces what was saved.
+        error: `${saved}, but the other changes were not: ${parseWebApiError(new Error(restMsg))}`,
+        showErrorAsIs: true,
+        savedFields: routedFields,
       };
     }
   }
@@ -390,8 +424,19 @@ export async function saveEvent(
 
   return {
     success: true,
-    savedFields: [...filingFields, ...restFields],
+    savedFields: [...routedFields, ...restFields],
   };
+}
+
+/** Whether the BFF answered with a refusal or failure, whose message is the server's own sentence (read by shape). */
+function isServerAnswer(error: unknown): boolean {
+  const { name, status } = (error ?? {}) as { name?: unknown; status?: unknown };
+  return name === "ChildRecordWriteError" && typeof status === "number" && status > 0;
+}
+
+/** What the pane shows for a failed save: a sentence already worded for the person as it is, any other reworded. */
+export function saveFailureMessage(result: ISaveEventResult): string {
+  return result.showErrorAsIs && result.error ? result.error : parseWebApiError(new Error(result.error));
 }
 
 /** The message of a failed write: the server's (or Dataverse's) own words when there are any. */

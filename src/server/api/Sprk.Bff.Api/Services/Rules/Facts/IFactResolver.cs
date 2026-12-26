@@ -23,6 +23,7 @@ public interface IFactResolver
 {
     /// <summary>Resolves the facts of <see cref="FactRequest.RightId"/> as the caller in <see cref="FactRequest.Caller"/>.</summary>
     /// <exception cref="Spaarke.Rules.Evaluation.FactContractVersionException">The source answered in a MAJOR contract version other than 1 (escalate, do not adapt).</exception>
+    /// <exception cref="IpFamilyUnreadException">The right's family cannot be read now: try again. Never for a caller who may not read the right and its family.</exception>
     Task<FactResolution> ResolveAsync(FactRequest request, CancellationToken cancellationToken = default);
 }
 
@@ -42,8 +43,9 @@ public sealed record FactRequest
     public required FactCaller Caller { get; init; }
 
     /// <summary>
-    /// The family the Action is about, when it names one. A right that is not in that family is <see cref="FactResolution.NotFound"/>
-    /// (a family id never widens what the caller can read).
+    /// The family a person names in a request, compared with the right's family now: a right that is not in it is
+    /// <see cref="FactResolution.NotFound"/> (a family id never widens what the caller can read). A family of a job's payload or of a stored run is a record
+    /// and is never put here: those reads name the right alone, and its family is the one in the facts (task 405ag).
     /// </summary>
     public Guid? FamilyId { get; init; }
 

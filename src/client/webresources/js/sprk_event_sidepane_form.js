@@ -9,8 +9,14 @@
  * - Function: Spaarke.EventSidePaneForm.onLoad
  * - Pass execution context as first parameter: Yes
  *
+ * On every Event form that shows the Base Date (sprk_basedate), add a second OnLoad handler. It makes the
+ * Base Date read-only on an event the rules engine made, and runs without the side pane behaviour above:
+ * - Library: sprk_event_sidepane_form.js
+ * - Function: Spaarke.EventSidePaneForm.onLoadBaseDateLock
+ * - Pass execution context as first parameter: Yes
+ *
  * @namespace Spaarke.EventSidePaneForm
- * @version 1.30.0
+ * @version 1.31.0
  */
 var Spaarke = window.Spaarke || {};
 Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
@@ -29,6 +35,75 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
   var lastEventsPageState = null;
   var lastSelectedPane = null;
 
+  var BASE_DATE_COLUMN = "sprk_basedate";
+  // sprk_event.sprk_source of an event the rules engine made
+  var ENGINE_SOURCE = 5;
+  // Set on a control this script disabled, so a later load can tell it from one the form disabled
+  var BASE_DATE_LOCK_MARK = "sprkBaseDateLocked";
+
+  /**
+   * Form OnLoad handler: the Base Date is read-only on an engine event (sprk_source = 5).
+   * The forms do not carry sprk_source, so it is read from the row. The field is disabled first and enabled
+   * again only when the read succeeds and the value is not 5. A new record is left as the form has it, and a
+   * control the form itself disabled stays disabled. Starts none of the side pane behaviour of onLoad.
+   *
+   * @param {Object} executionContext - Form execution context
+   */
+  ns.onLoadBaseDateLock = function (executionContext) {
+    try {
+      var formContext = executionContext.getFormContext();
+      var attribute = formContext.getAttribute(BASE_DATE_COLUMN);
+      if (!attribute) {
+        return;
+      }
+
+      // The same form can load another record: start again from the form's own state
+      releaseBaseDate(attribute);
+
+      var recordId = currentRecordId(formContext);
+      if (!recordId) {
+        return; // Not saved yet: no engine origin
+      }
+
+      attribute.controls.forEach(function (control) {
+        if (!control.getDisabled()) {
+          control.setDisabled(true);
+          control[BASE_DATE_LOCK_MARK] = true;
+        }
+      });
+
+      Xrm.WebApi.retrieveRecord("sprk_event", recordId, "?$select=sprk_source").then(
+        function (row) {
+          // A late answer for a record the form has since left changes nothing
+          if (row && row.sprk_source !== undefined && row.sprk_source !== ENGINE_SOURCE &&
+              currentRecordId(formContext) === recordId) {
+            releaseBaseDate(attribute);
+          }
+        },
+        function (error) {
+          console.warn("[EventSidePaneForm] v1.31.0 Origin not read, Base Date stays read-only:", error);
+        }
+      );
+    } catch (e) {
+      console.warn("[EventSidePaneForm] v1.31.0 Base Date read-only check error:", e);
+    }
+  };
+
+  /** The saved record's id without braces, or "" for a record that is not saved yet */
+  function currentRecordId(formContext) {
+    return (formContext.data.entity.getId() || "").replace(/[{}]/g, "").toLowerCase();
+  }
+
+  /** Enable again the Base Date controls this script disabled, and no others */
+  function releaseBaseDate(attribute) {
+    attribute.controls.forEach(function (control) {
+      if (control[BASE_DATE_LOCK_MARK]) {
+        control.setDisabled(false);
+        control[BASE_DATE_LOCK_MARK] = false;
+      }
+    });
+  }
+
   /**
    * Form OnLoad handler
    * Injects floating Save/Open buttons and hides form selector in side pane context
@@ -38,7 +113,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
   ns.onLoad = function (executionContext) {
     var formContext = executionContext.getFormContext();
 
-    console.log("[EventSidePaneForm] v1.30.0 onLoad triggered");
+    console.log("[EventSidePaneForm] v1.31.0 onLoad triggered");
 
     // Always inject styles (to hide form selector, toolbar, share, OVERVIEW tab)
     injectStyles();
@@ -66,7 +141,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
   function setupCleanup() {
     // Generate unique instance ID for this form
     instanceId = "form_" + Date.now() + "_" + Math.random().toString(36).substr(2, 9);
-    console.log("[EventSidePaneForm] v1.30.0 Instance ID:", instanceId);
+    console.log("[EventSidePaneForm] v1.31.0 Instance ID:", instanceId);
 
     // Store instance ID on the button container when created
     // Clean up on window unload
@@ -84,7 +159,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
     cleanupInterval = setInterval(function() {
       try {
         if (!window.parent || !window.parent.document) {
-          console.log("[EventSidePaneForm] v1.30.0 No parent document, stopping interval");
+          console.log("[EventSidePaneForm] v1.31.0 No parent document, stopping interval");
           if (cleanupInterval) {
             clearInterval(cleanupInterval);
             cleanupInterval = null;
@@ -108,7 +183,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
         // Case B: Buttons exist but belong to another form instance
         if (container.dataset.instanceId && container.dataset.instanceId !== instanceId) {
           // Another form has taken over - stop OUR interval, don't touch their buttons
-          console.log("[EventSidePaneForm] v1.30.0 Buttons owned by another instance, stopping our interval");
+          console.log("[EventSidePaneForm] v1.31.0 Buttons owned by another instance, stopping our interval");
           if (cleanupInterval) {
             clearInterval(cleanupInterval);
             cleanupInterval = null;
@@ -131,7 +206,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
         // ═══════════════════════════════════════════════════════════════════════
         var eventPaneOpen = isEventPaneOpen();
         if (!eventPaneOpen) {
-          console.log("[EventSidePaneForm] v1.30.0 Event pane closed/hidden, cleaning up OUR buttons");
+          console.log("[EventSidePaneForm] v1.31.0 Event pane closed/hidden, cleaning up OUR buttons");
           cleanup();
           return;
         }
@@ -139,14 +214,14 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
         // Check if Events page is still present (user navigated away)
         var eventsPagePresent = isEventsPagePresent();
         if (!eventsPagePresent) {
-          console.log("[EventSidePaneForm] v1.30.0 Events page gone, cleaning up and closing pane");
+          console.log("[EventSidePaneForm] v1.31.0 Events page gone, cleaning up and closing pane");
           closeSidePaneAndCleanup();
           return;
         }
 
       } catch (e) {
         // Cross-origin or other error - don't clean up aggressively on errors
-        console.warn("[EventSidePaneForm] v1.30.0 Interval check error:", e);
+        console.warn("[EventSidePaneForm] v1.31.0 Interval check error:", e);
       }
     }, 500);
   }
@@ -175,7 +250,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       // If pane doesn't exist at all, it was closed
       if (!pane) {
         if (lastPaneOpenState !== false) {
-          console.log("[EventSidePaneForm] v1.30.0 Pane closed (not in registry)");
+          console.log("[EventSidePaneForm] v1.31.0 Pane closed (not in registry)");
           lastPaneOpenState = false;
         }
         return false;
@@ -190,14 +265,14 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
 
           // Only log when selection changes
           if (lastSelectedPane !== selectedId) {
-            console.log("[EventSidePaneForm] v1.30.0 Selected pane changed:", selectedId);
+            console.log("[EventSidePaneForm] v1.31.0 Selected pane changed:", selectedId);
             lastSelectedPane = selectedId;
           }
 
           // If another pane is selected (e.g., Calendar), hide our buttons
           if (selectedId !== "eventDetailPane" && selectedId !== "event_detail_pane") {
             if (lastPaneOpenState !== false) {
-              console.log("[EventSidePaneForm] v1.30.0 Event pane deselected, another pane is active");
+              console.log("[EventSidePaneForm] v1.31.0 Event pane deselected, another pane is active");
               lastPaneOpenState = false;
             }
             return false;
@@ -210,13 +285,13 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
 
       // Pane exists and is selected (or we couldn't determine selection)
       if (lastPaneOpenState !== true) {
-        console.log("[EventSidePaneForm] v1.30.0 Event pane open and selected");
+        console.log("[EventSidePaneForm] v1.31.0 Event pane open and selected");
         lastPaneOpenState = true;
       }
       return true;
     } catch (e) {
       // v1.30.0: Be CONSERVATIVE on errors - keep buttons visible
-      console.warn("[EventSidePaneForm] v1.30.0 isEventPaneOpen error:", e);
+      console.warn("[EventSidePaneForm] v1.31.0 isEventPaneOpen error:", e);
       return true;
     }
   }
@@ -230,7 +305,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
     try {
       if (!window.parent || !window.parent.document) {
         if (lastEventsPageState !== false) {
-          console.log("[EventSidePaneForm] v1.30.0 No parent document, Events page gone");
+          console.log("[EventSidePaneForm] v1.31.0 No parent document, Events page gone");
           lastEventsPageState = false;
         }
         return false;
@@ -251,7 +326,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
         for (var i = 0; i < otherEntities.length; i++) {
           if (parentUrl.toLowerCase().indexOf(otherEntities[i]) !== -1) {
             if (lastEventsPageState !== false) {
-              console.log("[EventSidePaneForm] v1.30.0 Navigated away to", otherEntities[i]);
+              console.log("[EventSidePaneForm] v1.31.0 Navigated away to", otherEntities[i]);
               lastEventsPageState = false;
             }
             return false;
@@ -276,7 +351,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
         // But double-check URL before concluding
         if (!isEventsUrl) {
           if (lastEventsPageState !== false) {
-            console.log("[EventSidePaneForm] v1.30.0 No Events iframe and not Events URL");
+            console.log("[EventSidePaneForm] v1.31.0 No Events iframe and not Events URL");
             lastEventsPageState = false;
           }
           return false;
@@ -290,7 +365,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       }
       return true;
     } catch (e) {
-      console.warn("[EventSidePaneForm] v1.30.0 isEventsPagePresent error:", e);
+      console.warn("[EventSidePaneForm] v1.31.0 isEventsPagePresent error:", e);
       // Error checking - be aggressive, assume navigated away
       return false;
     }
@@ -310,7 +385,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
    * v1.30.0: Only remove buttons if they belong to THIS instance (prevents removing new form's buttons)
    */
   function cleanup() {
-    console.log("[EventSidePaneForm] v1.30.0 Cleanup called for instance:", instanceId);
+    console.log("[EventSidePaneForm] v1.31.0 Cleanup called for instance:", instanceId);
 
     // Clear interval
     if (cleanupInterval) {
@@ -326,18 +401,18 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
           // v1.30.0: Check if container belongs to another instance - if so, DON'T remove it
           var containerInstanceId = container.dataset.instanceId;
           if (containerInstanceId && containerInstanceId !== instanceId) {
-            console.log("[EventSidePaneForm] v1.30.0 Container belongs to another instance (" + containerInstanceId + "), NOT removing");
+            console.log("[EventSidePaneForm] v1.31.0 Container belongs to another instance (" + containerInstanceId + "), NOT removing");
             buttonContainer = null;
             return; // Don't remove - let the new form instance keep its buttons
           }
 
           // Container belongs to us or has no instance ID - safe to remove
           container.parentNode.removeChild(container);
-          console.log("[EventSidePaneForm] v1.30.0 Removed button container (owned by this instance)");
+          console.log("[EventSidePaneForm] v1.31.0 Removed button container (owned by this instance)");
         }
       }
     } catch (e) {
-      console.warn("[EventSidePaneForm] v1.30.0 Cleanup error:", e);
+      console.warn("[EventSidePaneForm] v1.31.0 Cleanup error:", e);
     }
 
     buttonContainer = null;
@@ -360,18 +435,18 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       // Try multiple sources for dimensions
       var dims = getDimensionsFromAllSources();
 
-      console.log("[EventSidePaneForm] v1.30.0 Poll #" + attempts + ": " + dims.width + " x " + dims.height + " (source: " + dims.source + ")");
+      console.log("[EventSidePaneForm] v1.31.0 Poll #" + attempts + ": " + dims.width + " x " + dims.height + " (source: " + dims.source + ")");
 
       if (dims.height > 100 && dims.width > 100) {
         // Form has rendered with valid dimensions
-        console.log("[EventSidePaneForm] v1.30.0 Form rendered, injecting buttons");
+        console.log("[EventSidePaneForm] v1.31.0 Form rendered, injecting buttons");
         callback();
       } else if (attempts < maxAttempts) {
         // Keep polling
         setTimeout(checkDimensions, interval);
       } else {
         // Timeout - inject anyway with fallback positioning
-        console.log("[EventSidePaneForm] v1.30.0 Timeout waiting for dimensions, using fallback");
+        console.log("[EventSidePaneForm] v1.31.0 Timeout waiting for dimensions, using fallback");
         callback();
       }
     }
@@ -501,7 +576,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       style.id = "sprk-sidepane-styles";
       style.textContent = styleContent;
       document.head.appendChild(style);
-      console.log("[EventSidePaneForm] v1.30.0 Styles injected into form document");
+      console.log("[EventSidePaneForm] v1.31.0 Styles injected into form document");
     }
 
     // Also inject into parent document (side pane chrome elements may be there)
@@ -512,11 +587,11 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
           parentStyle.id = "sprk-sidepane-styles";
           parentStyle.textContent = styleContent;
           window.parent.document.head.appendChild(parentStyle);
-          console.log("[EventSidePaneForm] v1.30.0 Styles injected into parent document");
+          console.log("[EventSidePaneForm] v1.31.0 Styles injected into parent document");
         }
       }
     } catch (e) {
-      console.warn("[EventSidePaneForm] v1.30.0 Could not inject styles into parent:", e);
+      console.warn("[EventSidePaneForm] v1.31.0 Could not inject styles into parent:", e);
     }
 
     // Log what elements we found to help debug
@@ -628,7 +703,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       "OVERVIEW-label": '[aria-label="OVERVIEW"], [title="OVERVIEW"]'
     };
 
-    console.log("[EventSidePaneForm] v1.30.0 DOM element search results:");
+    console.log("[EventSidePaneForm] v1.31.0 DOM element search results:");
     for (var name in selectors) {
       var el = document.querySelector(selectors[name]);
       console.log("  " + name + ": " + (el ? "FOUND" : "not found"));
@@ -637,14 +712,14 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
     // Also check parent
     try {
       if (window.parent && window.parent.document && window.parent !== window) {
-        console.log("[EventSidePaneForm] v1.30.0 Parent DOM element search:");
+        console.log("[EventSidePaneForm] v1.31.0 Parent DOM element search:");
         for (var name2 in selectors) {
           var el2 = window.parent.document.querySelector(selectors[name2]);
           console.log("  " + name2 + ": " + (el2 ? "FOUND" : "not found"));
         }
       }
     } catch (e) {
-      console.warn("[EventSidePaneForm] v1.30.0 Could not search parent DOM");
+      console.warn("[EventSidePaneForm] v1.31.0 Could not search parent DOM");
     }
   }
 
@@ -665,7 +740,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       if (window.parent && window.parent.document) {
         var existing = window.parent.document.getElementById("sprk-sidepane-save-container");
         if (existing) {
-          console.log("[EventSidePaneForm] v1.30.0 Button container exists in parent, removing old one");
+          console.log("[EventSidePaneForm] v1.31.0 Button container exists in parent, removing old one");
           existing.parentNode.removeChild(existing);
         }
       }
@@ -681,7 +756,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
     // v1.30.0: Record injection time for grace period checking
     buttonsInjectedAt = Date.now();
 
-    console.log("[EventSidePaneForm] v1.30.0 Creating buttons for instance:", instanceId);
+    console.log("[EventSidePaneForm] v1.31.0 Creating buttons for instance:", instanceId);
 
     // Create Open button (opens record in modal)
     var openBtn = document.createElement("button");
@@ -787,13 +862,13 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       // Get the parent window's visible viewport height
       var parentViewportHeight = window.parent.innerHeight || window.parent.document.documentElement.clientHeight;
 
-      console.log("[EventSidePaneForm] v1.30.0 Found side pane. Rect:", JSON.stringify({
+      console.log("[EventSidePaneForm] v1.31.0 Found side pane. Rect:", JSON.stringify({
         width: sidePaneRect.width,
         height: sidePaneRect.height,
         top: sidePaneRect.top,
         left: sidePaneRect.left
       }));
-      console.log("[EventSidePaneForm] v1.30.0 Parent viewport height:", parentViewportHeight);
+      console.log("[EventSidePaneForm] v1.31.0 Parent viewport height:", parentViewportHeight);
 
       // Calculate position: fixed at bottom of visible viewport, aligned with side pane
       var containerWidth = sidePaneRect.width;
@@ -805,7 +880,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       var visibleBottom = Math.min(sidePaneRect.bottom, parentViewportHeight);
       var containerTop = visibleBottom - containerHeight;
 
-      console.log("[EventSidePaneForm] v1.30.0 Calculated position: left=" + containerLeft + ", top=" + containerTop + ", width=" + containerWidth);
+      console.log("[EventSidePaneForm] v1.31.0 Calculated position: left=" + containerLeft + ", top=" + containerTop + ", width=" + containerWidth);
 
       // Use fixed positioning in the parent window's coordinate system
       container.style.cssText = [
@@ -828,12 +903,12 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       // Append to parent document body (not the side pane) for fixed positioning to work
       window.parent.document.body.appendChild(container);
       buttonContainer = container; // Store reference for cleanup
-      console.log("[EventSidePaneForm] v1.30.0 Appended to parent body with fixed positioning");
+      console.log("[EventSidePaneForm] v1.31.0 Appended to parent body with fixed positioning");
 
       // Verify final position
       setTimeout(function() {
         var finalRect = container.getBoundingClientRect();
-        console.log("[EventSidePaneForm] v1.30.0 Final button rect:", JSON.stringify({
+        console.log("[EventSidePaneForm] v1.31.0 Final button rect:", JSON.stringify({
           width: finalRect.width,
           height: finalRect.height,
           top: finalRect.top,
@@ -842,7 +917,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       }, 100);
     } else {
       // Fallback: append to document body with fixed positioning at bottom
-      console.log("[EventSidePaneForm] v1.30.0 Side pane not found, using body fallback");
+      console.log("[EventSidePaneForm] v1.31.0 Side pane not found, using body fallback");
 
       // Use fixed position as last resort
       container.style.cssText = [
@@ -868,7 +943,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
 
       // Log body dimensions for debugging
       var bodyRect = document.body.getBoundingClientRect();
-      console.log("[EventSidePaneForm] v1.30.0 Body rect:", JSON.stringify({
+      console.log("[EventSidePaneForm] v1.31.0 Body rect:", JSON.stringify({
         width: bodyRect.width,
         height: bodyRect.height,
         scrollHeight: document.body.scrollHeight
@@ -877,7 +952,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
 
     // Log final position for debugging
     var rect = container.getBoundingClientRect();
-    console.log("[EventSidePaneForm] v1.30.0 Buttons injected. Container rect:", JSON.stringify({
+    console.log("[EventSidePaneForm] v1.31.0 Buttons injected. Container rect:", JSON.stringify({
       width: rect.width,
       height: rect.height,
       top: rect.top,
@@ -892,14 +967,14 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
   function findSidePaneContainer() {
     try {
       if (!window.parent || window.parent === window) {
-        console.log("[EventSidePaneForm] v1.30.0 No parent window");
+        console.log("[EventSidePaneForm] v1.31.0 No parent window");
         return null;
       }
 
       var parentDoc = window.parent.document;
 
       // Log what we can see in parent DOM for debugging
-      console.log("[EventSidePaneForm] v1.30.0 Searching parent DOM...");
+      console.log("[EventSidePaneForm] v1.31.0 Searching parent DOM...");
 
       // Strategy 1: Try multiple data-id patterns Dataverse might use
       var dataIdSelectors = [
@@ -918,7 +993,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
         pane = parentDoc.querySelector(dataIdSelectors[i]);
         if (pane) {
           var rect = pane.getBoundingClientRect();
-          console.log("[EventSidePaneForm] v1.30.0 Found by '" + dataIdSelectors[i] + "', rect:", rect.width + "x" + rect.height);
+          console.log("[EventSidePaneForm] v1.31.0 Found by '" + dataIdSelectors[i] + "', rect:", rect.width + "x" + rect.height);
           if (rect.width > 100 && rect.height > 100) {
             return pane;
           }
@@ -929,7 +1004,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
       pane = parentDoc.querySelector('[aria-label*="Event"], [title*="Event"]');
       if (pane) {
         var rect = pane.getBoundingClientRect();
-        console.log("[EventSidePaneForm] v1.30.0 Found by aria/title, rect:", rect.width + "x" + rect.height);
+        console.log("[EventSidePaneForm] v1.31.0 Found by aria/title, rect:", rect.width + "x" + rect.height);
         if (rect.width > 100 && rect.height > 100) {
           return pane;
         }
@@ -952,7 +1027,7 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
           var el = elements[k];
           var rect = el.getBoundingClientRect();
           if (rect.width > 300 && rect.height > 300) {
-            console.log("[EventSidePaneForm] v1.30.0 Found by '" + classSelectors[j] + "', rect:", rect.width + "x" + rect.height);
+            console.log("[EventSidePaneForm] v1.31.0 Found by '" + classSelectors[j] + "', rect:", rect.width + "x" + rect.height);
             return el;
           }
         }
@@ -960,23 +1035,23 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
 
       // Strategy 4: Find the iframe we're in and get its parent container with valid dimensions
       var iframes = parentDoc.querySelectorAll('iframe');
-      console.log("[EventSidePaneForm] v1.30.0 Checking " + iframes.length + " iframes in parent");
+      console.log("[EventSidePaneForm] v1.31.0 Checking " + iframes.length + " iframes in parent");
 
       for (var m = 0; m < iframes.length; m++) {
         try {
           if (iframes[m].contentWindow === window) {
-            console.log("[EventSidePaneForm] v1.30.0 Found our iframe at index " + m);
+            console.log("[EventSidePaneForm] v1.31.0 Found our iframe at index " + m);
 
             // Log iframe's own dimensions
             var iframeRect = iframes[m].getBoundingClientRect();
-            console.log("[EventSidePaneForm] v1.30.0 Iframe rect:", iframeRect.width + "x" + iframeRect.height + " at (" + iframeRect.left + "," + iframeRect.top + ")");
+            console.log("[EventSidePaneForm] v1.31.0 Iframe rect:", iframeRect.width + "x" + iframeRect.height + " at (" + iframeRect.left + "," + iframeRect.top + ")");
 
             // Walk up to find a container with valid dimensions
             var iframeParent = iframes[m].parentElement;
             var level = 0;
             while (iframeParent && iframeParent.tagName !== 'BODY' && level < 10) {
               var parentRect = iframeParent.getBoundingClientRect();
-              console.log("[EventSidePaneForm] v1.30.0 Parent level " + level + " (" + iframeParent.tagName + "." + (iframeParent.className || "").substring(0, 30) + "): " + parentRect.width + "x" + parentRect.height);
+              console.log("[EventSidePaneForm] v1.31.0 Parent level " + level + " (" + iframeParent.tagName + "." + (iframeParent.className || "").substring(0, 30) + "): " + parentRect.width + "x" + parentRect.height);
 
               if (parentRect.width > 300 && parentRect.height > 300) {
                 return iframeParent;
@@ -990,10 +1065,10 @@ Spaarke.EventSidePaneForm = Spaarke.EventSidePaneForm || {};
         }
       }
 
-      console.log("[EventSidePaneForm] v1.30.0 Side pane container not found");
+      console.log("[EventSidePaneForm] v1.31.0 Side pane container not found");
       return null;
     } catch (e) {
-      console.error("[EventSidePaneForm] v1.30.0 Error finding side pane:", e);
+      console.error("[EventSidePaneForm] v1.31.0 Error finding side pane:", e);
       return null;
     }
   }

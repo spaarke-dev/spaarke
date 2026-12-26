@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
@@ -165,6 +166,6 @@ public sealed class OfficeTimeZoneReaderTests
         };
         if (zone is not null)
             row[EngineEventColumns.OfficeTimeZone] = zone;
-        return row;
+        return row.Sealed();
     }
 }

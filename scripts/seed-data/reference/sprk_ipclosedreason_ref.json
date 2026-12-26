@@ -1,0 +1,196 @@
+{
+  "table": "sprk_ipclosedreason_ref",
+  "entitySet": "sprk_ipclosedreason_refs",
+  "primaryKey": "sprk_ipclosedreason_refid",
+  "columns": [
+    "sprk_code",
+    "sprk_contentversion",
+    "sprk_continuedinlaterfilings",
+    "sprk_name",
+    "sprk_nonroutine",
+    "sprk_sourcenote",
+    "sprk_st27state"
+  ],
+  "rows": [
+    {
+      "sprk_ipclosedreason_refid": "1e963aea-36f3-f111-a5ed-002248359bb2",
+      "sprk_code": "REFUSED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Refused / rejected",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Office refusal; appeal or reinstatement may still be possible, so Not active. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490001
+    },
+    {
+      "sprk_ipclosedreason_refid": "21963aea-36f3-f111-a5ed-002248359bb2",
+      "sprk_code": "EXPIRED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Expired",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. End of term; cannot be restored. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "26963aea-36f3-f111-a5ed-002248359bb2",
+      "sprk_code": "STOP_PROSECUTION",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Stop prosecution",
+      "sprk_nonroutine": true,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. v0.4.2. A pending right the client instructs the firm to let go (an abandonment). Non-routine: a Decision. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490001
+    },
+    {
+      "sprk_ipclosedreason_refid": "27963aea-36f3-f111-a5ed-002248359bb2",
+      "sprk_code": "NO_EXAM_REQUEST",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "No request for examination",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. v0.4.2. A pending right deemed withdrawn because no examination request was filed; may be restorable, so Not active. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490001
+    },
+    {
+      "sprk_ipclosedreason_refid": "33623dee-36f3-f111-a5ed-7c1e5269f3f9",
+      "sprk_code": "NOT_VALIDATED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Not validated / not entered",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. A validation or national-phase entry that was started but did not take effect; the right never took effect at the office, so Unspecified. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490003
+    },
+    {
+      "sprk_ipclosedreason_refid": "4a623dee-36f3-f111-a5ed-7c1e5269f3f9",
+      "sprk_code": "NON_PROVISIONAL_FILED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": true,
+      "sprk_name": "Non-provisional filed",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. v0.4.2. US-PAT-PROV whose benefit a later filing claims. A completed route, not a loss. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "90738fec-36f3-f111-a5ed-7ced8dda31f8",
+      "sprk_code": "WITHDRAWN",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Withdrawn",
+      "sprk_nonroutine": true,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Applicant withdrawal; not restorable, so Terminated. Non-routine: a Decision. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "92738fec-36f3-f111-a5ed-7ced8dda31f8",
+      "sprk_code": "LAPSED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Lapsed (fee not paid)",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Office confirmed lapse for an unpaid fee; restoration may be possible, so Not active. Set through W2 after the office confirms (FR-22). ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490001
+    },
+    {
+      "sprk_ipclosedreason_refid": "9d738fec-36f3-f111-a5ed-7ced8dda31f8",
+      "sprk_code": "NATIONAL_PHASE_FILED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": true,
+      "sprk_name": "National phase filed",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. v0.4.2 (Helios review R-03). WO-PAT-PCT once its national and regional phases are entered. A completed route, not a loss. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "9f2ccfea-36f3-f111-a5ed-00224829aef9",
+      "sprk_code": "REVOKED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Revoked / cancelled / invalidated",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Removed by an office or court decision; Terminated. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "a02ccfea-36f3-f111-a5ed-00224829aef9",
+      "sprk_code": "SURRENDERED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Surrendered",
+      "sprk_nonroutine": true,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Owner surrender; cannot be restored. Non-routine: a Decision. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "a12ccfea-36f3-f111-a5ed-00224829aef9",
+      "sprk_code": "CONVERTED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Converted, transformed or replaced",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Replaced by another filing or registration; Terminated. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "a1738fec-36f3-f111-a5ed-7ced8dda31f8",
+      "sprk_code": "PCT_FILED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": true,
+      "sprk_name": "PCT filed",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. v0.4.2. A first filing (provisional or national) continued by the PCT that claims it. A completed route, not a loss. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "a32ccfea-36f3-f111-a5ed-00224829aef9",
+      "sprk_code": "VALIDATIONS_FILED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": true,
+      "sprk_name": "Validations filed",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. v0.4.2. EP-PAT-APP or EP-PAT-EPCT closed after grant and validation. A completed route, not a loss. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "cf4f0bec-36f3-f111-a5ed-00224820fd20",
+      "sprk_code": "NOT_FILED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Not filed",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. v0.4.2. A Planned right the client decided not to file; the right never reached an office, so Unspecified. ST.27 stage Unspecified. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490003
+    },
+    {
+      "sprk_ipclosedreason_refid": "e60c37eb-36f3-f111-a5ed-000d3a9c9c16",
+      "sprk_code": "ABANDONED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Abandoned",
+      "sprk_nonroutine": true,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Deliberate abandonment; an office may revive it, so Not active. Non-routine: a Decision. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490001
+    },
+    {
+      "sprk_ipclosedreason_refid": "ec45c5ea-36f3-f111-a5ed-7c1e528151de",
+      "sprk_code": "MERGED",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Merged",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Merged into another record; Terminated. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490002
+    },
+    {
+      "sprk_ipclosedreason_refid": "f20c37eb-36f3-f111-a5ed-000d3a9c9c16",
+      "sprk_code": "TRANSFERRED_OUT",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Transferred out (no longer managed)",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2026-12 (draft, no counsel gate, NFR-08): design v0.4.3 5.5.5 closed reasons. Moved to another firm or owner; the office state is not known to the system, so Unspecified. ST.27 state follows the design rule (Not active where the office may restore, Terminated where it cannot, Unspecified where the right never reached an office) [Counsel].",
+      "sprk_st27state": 659490003
+    }
+  ]
+}

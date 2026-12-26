@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405o" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Daily renewal check 4: start missing evaluations, second attempts, rate limit and catch-up</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405l, 405m, 405n and 405b merged; IP's 064c-4 codes known. Turning Raise on in any environment is a LIVE STEP on the owner's go. Required before the renewal switch.</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api, security: a person-less producer of evaluations. FR-04, FR-17.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Attempt identity, stored-plan freshness and loop safety.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits the evaluate job and the RenewalCheck area; nothing else may be in those files.</parallel-reason>
+    <deps>405l, 405m, 405n, 405b</deps>
+    <tags>bff-api, security</tags>
+  </metadata>
+
+  <prompt>Let the daily check start work in Raise mode. It only ever queues the existing rules.evaluate job: for an Action that never ran, for a failed run whose facts have not changed, or as a check pass for a period that was not raised. 405n already records what each plan was made from and guards every write; decide from that what to start. Limit the rate and show the catch-up until it is finished.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10, Dataverse write paths and the rules engine. Follow the ADRs strictly.</role>
+  <goal>A renewal period that should exist and does not gets exactly one new attempt per set of facts, produces one row and one set of Tasks, and otherwise is shown to a person.</goal>
+
+  <context>
+    <background>A run id is a hash of Action, right and pass key (RunRecorder.RunIdFor :204), and a completed run ignores a repeat (EvaluateActionJobHandler :455-460), so a second attempt needs its own pass key. A failed run that began executing resumes its STORED plan (ResumeStoredPlanAsync :782), which may be days old. A person can re-drive such a run from the dead-letter queue (DeadLetterQueueService.RedriveMessagesAsync). Line numbers are those of the 405c branch at c7977310b1. Code written by 405b is cited by symbol only. Check each before editing.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckStarter.cs (the producer), RenewalCheckPassKey.cs, RenewalAttemptRules.cs (pure table), RenewalCatchUp.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckService.cs, RenewalCheckOptions.cs, RenewalCheckStore.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/EvaluateActionJobHandler.cs (the request :929 gets CheckPeriod from the pass key; the pass that applied nothing)</file>
+      <file role="modify">tests/Spaarke.ArchTests/EvaluateActionProducerGuardTests.cs (Producers :36; caller pin as in IpActionEntryCallerGuardTests.cs)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Sweeps/RenewalCheck/RenewalCheckStarterTests.cs, RenewalAttemptRulesTests.cs, RenewalCheckPassKeyTests.cs, RenewalCatchUpTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Evaluation (the job handler's and run state's tests)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/Ip/IpActionEntry.cs (a pinned producer; InProgressStaleAfter :307); EvaluateActionJobHandler.CreateJob :260, PassKeyMaxLength :192, IsReservedPassKey :195, PassKeyPattern :1224; src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/RaiseRenewalHandler.cs (ResultOf); src/server/shared/Spaarke.Rules/Evaluation/Cycles/RenewalInputsFingerprint.cs (405k)</file>
+    </relevant-files>
+    <dependencies>405k's results and fingerprint, 405l's table and paging, 405m's findings, 405n's guards and CheckPeriod, 405b's closure record. 405p and 405q build on this.</dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="producer">RenewalCheckStarter is one more reviewed entry in Producers, called by the check only (caller pin with a must-fire and a must-not-fire control). It starts work only in Raise with the renewal switch on. The check itself writes no renewal row and no renewal Task.</constraint>
+    <constraint source="usable Action">Created by this application for nobody (an engine Action, or IP's creating Action at its computed id), about this right by the trusted read, on an active right. A milestone Action (grant, registration) only when its date EQUALS the stored date; otherwise it is never rerun and a person is shown.</constraint>
+    <constraint source="what is queued">(1) Action, no run: that Action with the normal key "evaluate". (2) Failed run: see "failed run". (3) Completed run that could not raise N, or held it while the switch was off: the same Action with a check pass key. (4) No usable Action: 405q; until then a finding. (5) A pending held item for the period that was planned from other facts: the item's OWN Action (the one it was made from, never another Action of the right) with a check pass key, and the pass updates the item (405n, 405ae). An item its own Action can't renew is listed for a person. If the plan no longer has the period, or it has an outcome, nothing is queued and the item is shown as no longer needed (rules.renewal.held_item_not_needed) for a person to close. Actions and runs are read active and inactive alike, with no filter on statecode; an inactive one is not "no usable Action" and not "no run". A run that is tampered with or has lost its plan: show.</constraint>
+    <constraint source="failed run (uac-r2 ruling)">A failed run is sent again ONLY when today's fingerprint equals the one its plan was made from. Different, or none recorded: a check pass instead. Re-sending counts as an attempt: once a day, at most 3 for one fingerprint, shown from the first repeat. A failure that is not retryable is shown.</constraint>
+    <constraint source="where the fingerprint is stored">405n records RulesRunState.RenewalInputs (slot, period, 405k's fingerprint, and the plan's own Action) and the check reads it from trusted run rows. For the check's own decision about a failed run it compares both: today's fingerprint for the run's period, and the Action's type, base date and right. Add no second copy. A fingerprint that cannot be computed is a retryable fault, never "fresh" and never "equal".</constraint>
+    <constraint source="re-drive by hand (uac-r2 ruling)">405n's guard compares under the lease on every path, a re-drive included, whatever the run's age or status, so this slice adds no comparison of its own. On a stale re-drive only the renewal parts are skipped (rules.exec.renewal_superseded), the rest resumes as today, the run ends CompletedWithDiagnostics, and the check decides about the period.</constraint>
+    <constraint source="check pass key">rnwchk:p{period, 3 digits}:{fingerprint, 32 hex}:{attempt}: 46 characters, limit 48. The attempt is one digit, 1 to 9. Reserved: no request, preview or commit may supply it. The job computes today's fingerprint per slot; the slot that matches the key gives CheckPeriod (the period and that slot's rule keys). No slot matches: see "pass that applied nothing". One pass is one period and creates nothing for other periods or rules. Several missing periods of a right mean several passes, one after another, earliest due first: the next starts only when the last has ended. Before a pass, a created Task or row that is gone is shown as deleted, not recreated.</constraint>
+    <constraint source="attempts by refusal code">ip_renewal.standing_mismatch (also given for a missing standing decision): once per fingerprint, then show. right_closed, or skipped for a closed right: once the right is open and active. period_not_open (another open period, or a not payable or cancelled row at this id with other values): once the fingerprint changes. busy, changed (also W3's answer when the row differs from the state 405n passed), standing_pending, unavailable (a read fault): attempt + 1, once a day, at most 3, shown from the first repeat. owner_unresolved: show, and once more when the finding is completed. scope_off: no; when scope changes, yes. right_unavailable (missing, inactive, not an IP right): final, show. period_recorded (either cause), after_abandon, id_foreign, payload_invalid, design_item_unsupported, unverified claim: show. closed_period_replanned is a warning: read PeriodStanding, not the outcome. Any other code: show.</constraint>
+    <constraint source="pass that applied nothing (uac-r2; facts A, B, A)">When no slot matches, the facts changed after the pass was queued. It applies nothing and ends CompletedWithDiagnostics with stored Execution state NothingToExecute and Execution.Code rules.run.check_pass_not_current. That code is its own: a stale re-drive, which may have applied part of its plan, never gets it. The check recognises such a run ONLY by that code on a trusted run row, never from missing Tasks or timing. It does not use up its fingerprint: the next pass for the same fingerprint takes the next attempt number, and it does not count towards the 3 real attempts. The next number is one above the highest run found by reading the computed run ids of attempts 1 to 9; real attempts are those without the code. After attempt 9 nothing is queued and the period is shown to a person.</constraint>
+    <constraint source="completed pass, Tasks removed later (uac-r2)">A pass that completed properly and whose Tasks were removed afterwards follows the deleted-Task rule: shown to a person and not recreated by the check. It is never a reason for a new attempt number.</constraint>
+    <constraint source="undo (uac-r2)">Undoing a completion whose run ended Failed answers rules.undo.evaluation_pending (UndoService.DecideAsync). It clears when a re-drive ends with its renewal parts skipped: CompletedWithDiagnostics is a completed run there. If a test shows it does not clear, correct UndoService; never mark such a run differently to suit it.</constraint>
+    <constraint source="no loop">The same fingerprint gives no new real attempt except the transient codes above.</constraint>
+    <constraint source="same day">Later ticks look at the runs the check started. A run in progress under 90 minutes is looked at again later that day; an older one is treated as failed.</constraint>
+    <constraint source="rate">At most 200 starts per tick (setting), nearest due date first. The rest wait and are counted.</constraint>
+    <constraint source="catch-up">Finished means all three: a pass that began after the switch went on is complete; nothing is left to start; every run it started has ended. Until then one Task "Renewal catch-up in progress", with the counts, is open for the named person (405m's setting and writer) and the job closes it. Earlier closes that wait for a person are counted beside it. The switch-on moment comes from the run-state row, never from configuration dates.</constraint>
+    <constraint source="queue">The queue's duplicate handling works on the run id (IdempotencyKey, CreateJob :275). Prove that a re-sent failed run is delivered.</constraint>
+    <constraint source="public repository">This repository is public. Code comments, notes, test names and the PR say what is required and what was built. They never describe a gap in a live environment. Settle any access question in the uac-r2 review, not here.</constraint>
+    <constraint source="ADR-015">Logs carry ids, counts and stable codes only: no names, titles, dates of a client's right or free text.</constraint>
+    <constraint source="component rules (bff-extensions.md, ADR-010, project CLAUDE.md)">Placement: the BFF, because this is the rules engine's Dataverse and job code. Register only in the area's own RulesModule.{Area}.cs, concrete types, no new package. New surface beyond this brief needs its own three justification answers in the notes.</constraint>
+    <constraint source="tests (ADR-038)">Write each test first and see it fail for the reason it names. Assert outcomes, not calls. A must-fire test has a must-not-fire partner. No DI-registration or constructor-null tests.</constraint>
+    <constraint source="checks to run">Build with -warnaserror -p:NuGetAudit=false (this lineage). Then Spaarke.Rules.Tests, BFF unit tests filtered to Services.Rules and Services.Ip, the Rules seam and auth tests, and the full Spaarke.ArchTests. Run one heavy suite at a time. Then dotnet format whitespace . --folder --include with the changed files, dotnet list package --vulnerable, and the publish-size delta against a fresh base build (+5 MB needs a reason; 60 MB is a stop).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-401-evaluation-job.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/ip-064-answers.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern>.claude/patterns/api/scheduled-jobs.md</pattern>
+      <pattern>.claude/patterns/CAPABILITY-INDEX.md</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the job's resume path, RunRecorder.ResumeAsync (:635) and 405c's final-delivery change.</step>
+    <step order="2">End-to-end tests of a failed run, a stale re-drive and undo over 405n's guard.</step>
+    <step order="3">Pass key and attempt table as pure code.</step>
+    <step order="4">Starter, guard entry, rate; then same-day look and catch-up.</step>
+    <step order="5">End-to-end tests on in-memory rows: refusal, second attempt, one row, one set of Tasks.</step>
+    <step order="6">Checks, notes with the live steps.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">A period with its due Task but no grace Task is filled in by the check pass, with no second due Task.</criterion>
+    <criterion testable="true">A right missing two periods gets two passes, the second only after the first ended; neither creates a Task of another period, slot or rule.</criterion>
+    <criterion testable="true">A fingerprint that cannot be computed is retried, in the check and on a re-drive; nothing is applied.</criterion>
+    <criterion testable="true">A check pass whose facts changed after it was queued applies nothing.</criterion>
+    <criterion testable="true">No run at all: the Action is queued once with the normal key; a second tick queues nothing.</criterion>
+    <criterion testable="true">A failed run with UNCHANGED facts is re-sent and gives one row and one set of Tasks.</criterion>
+    <criterion testable="true">A failed run with CHANGED facts is not re-sent; a check pass starts and gives the new dates once. The same when the run has no fingerprint.</criterion>
+    <criterion testable="true">A manual re-drive of an old plan after the facts changed never writes the old dates. A run that stopped before a non-renewal Task gets that Task on the stale re-drive, and no renewal row; it ends CompletedWithDiagnostics with renewal_superseded on each skipped intent and without check_pass_not_current. With unchanged facts it completes as today. A normal redelivery with unchanged facts resumes as today, also after the first delivery wrote the row.</criterion>
+    <criterion testable="true">Undo of a completion whose run ended Failed answers evaluation pending. After a stale re-drive that ends with its renewal parts skipped, it no longer does, and undo decides as for any completed run.</criterion>
+    <criterion testable="true">standing_mismatch, then agreement: one row and one set of Tasks. Twice: no third run, one finding. With a new rule version in between: no second Task.</criterion>
+    <criterion testable="true">Two starts at the same moment give one set of Tasks. A stranded claim gets its row.</criterion>
+    <criterion testable="true">One test per refusal code in the table, including an unknown code, which is shown. A transient code stops after three attempts.</criterion>
+    <criterion testable="true">An out-of-date held item gets one check pass, stays one item with the new dates, and the next pass starts nothing. One that is no longer needed starts nothing, is shown, and is not closed or set inactive.</criterion>
+    <criterion testable="true">With two Actions of one right, the check pass for an out-of-date held item is one of the item's own Action, also when the other Action was evaluated last (405ae).</criterion>
+    <criterion testable="true">A held item that its own Action can't renew is listed for a person and nothing is queued for it: also the item of a milestone Action whose date differs from the stored one, and an item whose own Action was deleted (405ae).</criterion>
+    <criterion testable="true">Held while the switch was off: the pass writes the row and the existing Tasks stay as they are.</criterion>
+    <criterion testable="true">A correction of the row at the period's own id changes the key and gives a new attempt.</criterion>
+    <criterion testable="true">Facts A, B, A: a pass queued under A that finds B applies nothing and stores rules.run.check_pass_not_current. When the facts are A again, the next pass uses the next attempt and creates the Tasks exactly once; a further pass creates nothing.</criterion>
+    <criterion testable="true">Three passes that applied nothing, then a transient refusal: that refusal is real attempt 1 of 3. After attempt 9 no pass is queued and the period is shown. A run without the code, or with it on a row that is not trusted, is not treated as "applied nothing".</criterion>
+    <criterion testable="true">A pass completed properly and its Tasks were removed later: shown as deleted, no new attempt, nothing recreated, also after the facts changed and came back.</criterion>
+    <criterion testable="true">A milestone Action with an old date is never rerun, and is shown.</criterion>
+    <criterion testable="true">A deleted Task is shown, and a check pass never recreates it or another period's Task.</criterion>
+    <criterion testable="true">Off, ReportOnly, or the switch off: no job is queued. A pass key from a request is refused.</criterion>
+    <criterion testable="true">201 rights give 200 starts, nearest due first, and one on the next tick.</criterion>
+    <criterion testable="true">Catch-up is not shown as finished while one started run is open, or work is left, or the pass began before the switch-on; then its Task closes. The count of earlier closes is on it.</criterion>
+    <criterion testable="true">The guard fails for a probe producer and a probe caller of the starter.</criterion>
+    <criterion testable="true">Test scope: every test added protects one criterion above or one constraint; the notes list them by criterion.</criterion>
+    <criterion testable="true">Build 0/0 and every suite under "checks to run" green; vulnerable-package scan and publish-size delta recorded in the notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>IP's codes differ from this table when 064c-4 lands.</trigger>
+    <trigger>Skipping only the renewal intents changes how any other intent of the plan resumes.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>EvaluateActionJobHandler evaluates; IpActionEntry and CompletionActionEnqueuer produce its jobs; RulesRunState records runs, with 405n's inputs.</existing>
+    <extension>Both producers are bound to one kind of new Action and to a check in front of it, so neither can take up an existing Action. No table, column or run-state field is added.</extension>
+    <cost-of-doing-nothing>A refused or missed renewal period would stay missing, and an old plan could be executed on changed facts.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">build, test, format</tool>
+  </tools>
+
+  <outputs>
+    <output>The starter, attempt rules, pass key, and catch-up with tests</output>
+    <output>Written steps for the first raising pass (not executed)</output>
+    <output>projects/spaarke-rules-engine-r1/notes/task-405o-renewal-check-start-evaluations.md (results, consumer list, known limits)</output>
+  </outputs>
+
+  <notes>Review: two uac-r2 passes. Before the first raising pass: a complete, reviewed report-only pass; then the switch; then Raise. The renewal switch is not relied on until catch-up is finished.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

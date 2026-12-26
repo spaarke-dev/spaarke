@@ -67,8 +67,12 @@ internal static class JsonEdit
     private static string[] Segments(string pointer) => pointer.Split('/', StringSplitOptions.RemoveEmptyEntries);
 }
 
-/// <summary>Reference data (catalog, parameters, calendars, field allow-list) generated to fit one rule document.</summary>
-internal sealed record ReferenceData(CatalogSet Catalog, IReadOnlyList<ParametersDocument> Parameters, CalendarSet Calendars, IReadOnlyCollection<string> Fields)
+/// <summary>One content file of a release: its artifact kind (<see cref="ReleaseArtifactKinds"/>) and its text.</summary>
+internal sealed record ReleaseFile(string Kind, string Json);
+
+/// <summary>Reference data (catalog, parameters, calendars, field allow-list) generated to fit one rule document; <c>Files</c> is the text it was loaded from.</summary>
+internal sealed record ReferenceData(
+    CatalogSet Catalog, IReadOnlyList<ParametersDocument> Parameters, CalendarSet Calendars, IReadOnlyCollection<string> Fields, IReadOnlyList<ReleaseFile> Files)
 {
     internal RuleValidationContext Context(RuleValidationStage stage = RuleValidationStage.Load) => new()
     {
@@ -87,10 +91,22 @@ internal sealed record ReferenceData(CatalogSet Catalog, IReadOnlyList<Parameter
 /// </summary>
 internal static class ReferenceFixtures
 {
-    internal static ReferenceData For(JsonNode rule, (string Action, string Name, string Type)[] facts, string[]? integerParams = null)
+    /// <summary>In the place of an outcome of <c>completions</c>: the Action is the Task type's notPayableAction.</summary>
+    internal const string NotPayable = "notPayableAction";
+
+    /// <param name="rule">The rule the data fits.</param>
+    /// <param name="facts">The facts an Action type declares.</param>
+    /// <param name="integerParams">Integer parameters to add.</param>
+    /// <param name="completions">
+    /// The Action a Task type records when it closes with an outcome; an Action or outcome named here is added. <see cref="NotPayable"/> in the
+    /// place of the outcome makes the Action the Task type's notPayableAction (task 405ad), and the Task type a maintenance one.
+    /// </param>
+    internal static ReferenceData For(
+        JsonNode rule, (string Action, string Name, string Type)[] facts, string[]? integerParams = null, (string Task, string Outcome, string Action)[]? completions = null)
     {
         var refs = new Refs();
         Walk(rule, null, refs);
+        refs.Actions.UnionWith((completions ?? []).Select(c => c.Action));
 
         var actionTypes = new JsonArray();
         foreach (var code in refs.Actions.Order(StringComparer.Ordinal))
@@ -114,13 +130,31 @@ internal static class ReferenceFixtures
         var taskTypes = new JsonArray();
         foreach (var code in refs.Tasks.Order(StringComparer.Ordinal))
         {
-            taskTypes.Add(new JsonObject
+            var outcomes = new JsonArray();
+            var notPayable = (completions ?? []).Where(c => c.Task == code && c.Outcome == NotPayable).Select(c => c.Action).SingleOrDefault();
+            foreach (var (_, outcome, action) in (completions ?? []).Where(c => c.Task == code && c.Outcome != NotPayable))
+            {
+                outcomes.Add(new JsonObject { ["outcome"] = outcome, ["completionAction"] = action });
+            }
+
+            if (!outcomes.Any(o => o!["outcome"]!.GetValue<string>() == "Completed"))
+            {
+                outcomes.Insert(0, new JsonObject { ["outcome"] = "Completed" });
+            }
+
+            var taskType = new JsonObject
             {
                 ["code"] = code,
                 ["label"] = "Test task " + code,
-                ["category"] = "other",
-                ["completionOutcomes"] = new JsonArray(new JsonObject { ["outcome"] = "Completed" }),
-            });
+                ["category"] = notPayable is null ? "other" : "maintenance",
+                ["completionOutcomes"] = outcomes,
+            };
+            if (notPayable is not null)
+            {
+                taskType["notPayableAction"] = notPayable;
+            }
+
+            taskTypes.Add(taskType);
         }
 
         var catalogJson = new JsonObject
@@ -185,7 +219,18 @@ internal static class ReferenceFixtures
             throw new InvalidOperationException("The generated test parameters did not load: " + string.Join("; ", loaded.Diagnostics.Select(d => d.ToString())));
         }
 
-        return new ReferenceData(catalog.Value, [loaded.Value], CalendarsFor(refs), refs.Fields.ToList());
+        var calendars = CalendarSourcesFor(refs);
+        var set = CalendarSet.Load(calendars);
+        return new ReferenceData(
+            catalog.Value,
+            [loaded.Value],
+            set.Value ?? throw new InvalidOperationException("The generated test calendars did not load: " + string.Join("; ", set.Diagnostics.Select(d => d.ToString()))),
+            refs.Fields.ToList(),
+            [
+                new ReleaseFile(ReleaseArtifactKinds.Catalog, catalogJson),
+                new ReleaseFile(ReleaseArtifactKinds.Parameters, parametersJson),
+                .. calendars.Select(c => new ReleaseFile(ReleaseArtifactKinds.Calendar, c.Json)),
+            ]);
     }
 
     /// <summary>One office calendar per calendar the rule names, defining every notification fiction the rule names on it.</summary>
@@ -195,7 +240,7 @@ internal static class ReferenceFixtures
     /// <summary>The code of the fiction every generated calendar defines as deemed up to 2023-10-31 and excess from 2023-11-01.</summary>
     internal const string MixedFictionCode = "TEST.MIXED";
 
-    private static CalendarSet CalendarsFor(Refs refs)
+    private static List<CatalogSource> CalendarSourcesFor(Refs refs)
     {
         var sources = new List<CatalogSource>();
         foreach (var id in refs.Calendars.Order(StringComparer.Ordinal))
@@ -265,8 +310,7 @@ internal static class ReferenceFixtures
             sources.Add(new CatalogSource("test-calendar-" + id + ".json", calendar.ToJsonString()));
         }
 
-        var set = CalendarSet.Load(sources);
-        return set.Value ?? throw new InvalidOperationException("The generated test calendars did not load: " + string.Join("; ", set.Diagnostics.Select(d => d.ToString())));
+        return sources;
     }
 
     private sealed class Refs

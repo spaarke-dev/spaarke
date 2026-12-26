@@ -63,6 +63,11 @@ public class ExternalDocumentNarrowingGuardTests
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
+    /// <summary>The types the 191b ratchet reads: the BFF's and those of the shared library its table lists live in
+    /// (<c>src/server/shared/Spaarke.Dataverse</c>).</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> TableListTypes =
+        new(() => [.. BffTypes.Value, .. typeof(Spaarke.Dataverse.CoreAncestorTaxonomy).Assembly.GetTypes()]);
+
     [Fact(DisplayName = "Task 188: every external document surface reaches THE document narrowing (or is listed)")]
     public void EveryExternalDocumentSurface_ReachesTheNarrowing()
     {
@@ -1401,6 +1406,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
+        ["Sprk.Bff.Api.Services.Ip.IpStageChange::WriteStageAsync"] =
+            "spaarke-ip-module-r1 DEF-40 (c): writes a sprk_ipright's 8 stage-change columns only (IpStageChange.StageChangeColumns: stage, closed reason, derived status, approval; ParseChange refuses any other column), after the caller's rights are checked; never a document.",
+        ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
+            "spaarke-ip-module-r1 B4: writes a sprk_ipright's two base dates only (sprk_filingdate, sprk_nationalphaseentrydate; ParseChange refuses any other column) and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
         // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
         // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
@@ -1483,6 +1492,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::UpdateAsync"] =
             "Writes only sprk_event's engine stamps and sprk_finalduedate (EngineEventColumns constants) on an engine-stamped Task, under the " +
             "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
+        // Task 405n (slice 2e): the same writer's other single-row write, for the same reason. EngineEventWriterCallerGuardTests pins its one caller.
+        ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::PlanHeldItemAgainAsync"] =
+            "Writes only sprk_event's run and rule stamps, its seal (EngineEventColumns constants) and its description on a held renewal Task that verifies, " +
+            "under the version the caller read (UpdateIfRowVersionMatchesAsync); never a document.",
         // spaarke-rules-engine-r1 #4473: the reminder table's one conditional write. sprk_docketreminder is writer-only, and this is its writer.
         ["Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore::UpdateIfUnchangedAsync"] =
             "Writes only sprk_docketreminder (Table, a constant), columns that ReminderStore's own three callers build from its constants, under the " +
@@ -1544,6 +1557,12 @@ public class ExternalDocumentNarrowingGuardTests
             "fm 056: writes only clears (DBNull) of a private sprk_communication's filing columns (DirectMessageOwnerStep." +
             "PrivateFilingColumns), built in this member, conditioned on the row version; never a document, a link value or an " +
             "Access Permission.",
+        ["Sprk.Bff.Api.Services.Ip.IpFamilyValueWriter::MarkAsync"] = "Writes sprk_ipright only (IpFieldOwnership.RightTable): its record of the family's values, the one key of its payload; no document column.",
+        ["Sprk.Bff.Api.Services.Ip.IpFamilyValueWriter::RecordAsync"] = "Writes sprk_ipright only (IpFieldOwnership.RightTable): its record of the family's values, the one key of its payload; no document column.",
+        ["Sprk.Bff.Api.Services.Ip.IpWizardRunWriter::UpdateProgressAsync"] =
+            "spaarke-ip-module-r1 task 037b (b1): writes only a wizard run row's progress (status, counts, members JSON, links-pending, " +
+            "attempts, reason code, the completing user, the completion time) on its own writer-only table (sprk_ipwizardrun, " +
+            "CreatedOnlyByItsWriter), conditioned on the row version; never a link value, an owner or an Access Permission.",
         ["Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer::ReownAsync"] =
             "uac-r2 task 191c: writes only ownerid (the team a flagged owner's row's own I-6 question gives), conditioned on the " +
             "row version read with the owner check; never a link column.",
@@ -1865,59 +1884,275 @@ public class ExternalDocumentNarrowingGuardTests
     // ── uac-r2 191b: the lineage registry is the ONE table → external-marker map ─────────────────────────────────────
 
     /// <summary>
-    /// Types whose STATIC initializer names a communication-content table (<see cref="SecureChildLineage.NeverExternalTables"/>)
-    /// for a purpose other than external visibility, each with its reason (the 191b ratchet: a new type fails until it is
-    /// reviewed and listed here, or derives its list from the registry; an entry that stops naming one is stale).
+    /// The static members (a field, or an auto-property's backing field) whose INITIALIZER names a communication-content table
+    /// (<see cref="SecureChildLineage.NeverExternalTables"/>) for a purpose other than external visibility, each with the EXACT
+    /// set of Never tables it may name and its reason. The 191b ratchet, per member (spaarke-ip-module-r1 task 032 fix, uac-r2
+    /// review F3): an exemption covers one member and one set of names, never a whole type, so a NEW map added beside an exempt
+    /// one fails, and so does an exempt map that starts or stops naming a Never table. Scanned: the BFF and the shared
+    /// <c>Spaarke.Dataverse</c> library (DEF-59, #4663).
     /// </summary>
-    private static readonly IReadOnlyDictionary<string, string> OtherTableListsNamingNeverTables = new Dictionary<string, string>
-    {
-        ["Sprk.Bff.Api.Services.Communication.Access.DirectThreadAccessService"] =
-            "Task 198: the content rows of a Direct-team-owned message that are granted to its participants (table → its " +
-            "message lookup); a share list, not an external-visibility map.",
-        ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission"] =
-            "#2253: the access-deciding columns per table that an app-only generic write refuses; a write guard, not an " +
-            "external-visibility map.",
-        ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges"] =
-            "The record-family edge registry (child → parent per lookup) and its display-only DetailTables; edges, not an " +
-            "external-visibility map.",
-        ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader"] =
-            "The display-name column of each family table (display data only); not an external-visibility map.",
-        ["Sprk.Bff.Api.Services.Access.RestrictedFilingShareBar"] =
-            "A message's content rows (table → its message lookup), the same set task 198 Part B grants, barred on a " +
-            "Restricted filing; a share bar, not an external-visibility map.",
-        ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson"] =
-            "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not " +
-            "an external-visibility map.",
-    };
+    /// <remarks>
+    /// <para><b>Maintenance procedure.</b> When <see cref="NoSecondTableToInternalOnlyMap_OutsideTheRegistry"/> fails:</para>
+    /// <list type="number">
+    /// <item><b>NEW member</b>: a static initializer now names a Never table. If the list decides what an external caller sees,
+    /// derive it from <see cref="SecureChildLineage"/> (<c>ExternalMarker</c> / <c>NeverExternalTables</c>) instead; nothing is
+    /// added here. Otherwise add one entry: the member key the failure prints (<c>{outermost type}::{member}</c>), the exact
+    /// names it prints, and one sentence saying what the list is for and why it is not an external-visibility map.</item>
+    /// <item><b>CHANGED names</b>: an exempt member gained or lost a Never table (a new IP or content table, a table dropped from
+    /// it). Re-read the member. Still not about external visibility: update its names to the set the failure prints and, when
+    /// the purpose moved, its reason. Otherwise derive it from the registry and remove the entry.</item>
+    /// <item><b>STALE member</b>: an exempt member no longer names a Never table (or was renamed or removed). Remove its entry;
+    /// a rename is a removal plus a NEW member.</item>
+    /// <item>A table newly marked Never in <see cref="SecureChildLineage"/> makes every list that names it fail here: review each
+    /// one by the steps above, in the same change that marks it.</item>
+    /// </list>
+    /// <para>Attribution: a string loaded by a static constructor belongs to the first static field stored after it (each
+    /// initializer is compiled as one expression ending in that store). A string with no store after it is attributed to
+    /// <c>{type}.&lt;static constructor&gt;</c>.</para>
+    /// </remarks>
+    private static readonly IReadOnlyDictionary<string, NeverTableExemption> OtherTableListsNamingNeverTables =
+        new Dictionary<string, NeverTableExemption>(StringComparer.Ordinal)
+        {
+            ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::IpOwnerTableSet"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass", "sprk_ipwizardrun"],
+                "IP task 038: the IP owner rule's table set (which rows the IP owner team owns); an ownership rule, not an external-visibility map. IpOwnerRoleGuardTests ties it to the role file and the lineage. sprk_ipwizardrun is named since task 037b made the run table a Never lineage child: its run row is owned by the IP owner team (non-secure) or Secure Record Owners (walled), and its external visibility stays the registry's."),
+            ["Sprk.Bff.Api.Api.ChildRecordEndpoints::CreateTables"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "Task 030: the create route's table census names the IP tables it creates; a route census, not an external-visibility map."),
+            ["Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver::ChildAncestorLinks.ByEntity"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "Task 030: the storage resolver's ancestor links (the ADR-034 lockstep) name the IP tables; a storage walk, not an external-visibility map."),
+            ["Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver::ChildAncestorLinks.IpRegardingLinks"] = new(
+                ["sprk_ipright"],
+                "Task 030: the storage resolver's ancestor links (the ADR-034 lockstep) name the IP tables; a storage walk, not an external-visibility map."),
+            ["Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver::ChildAncestorLinks.KindByEntity"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "Task 030: the storage resolver's ancestor links (the ADR-034 lockstep) name the IP tables; a storage walk, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Access.RestrictedFilingShareBar::ContentRows"] = new(
+                ["sprk_emailreviewlog"],
+                "A message's content rows (table -> its message lookup), the same set task 198 Part B grants, barred on a Restricted filing; a share bar, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ai.Handlers.EmailDraftToolHandler::RegardingLookupColumns"] = new(
+                ["sprk_ipright"],
+                "Task 032: the mirror of CommunicationService.RegardingLookupMap names the IP right; a regarding write map, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ai.Nodes.TaskActionCore::RegardingFieldByEntity"] = new(
+                ["sprk_ipright"],
+                "Task 032: the task's (sprk_event) regarding lookups name the IP right; a regarding write map, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Communication.Access.DirectThreadAccessService::DirectContentRows"] = new(
+                ["sprk_emailreviewlog"],
+                "Task 198: the content rows of a Direct-team-owned message granted to its participants (table -> its message lookup); a share list, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver::IpRegardingEntries"] = new(
+                ["sprk_ipright"],
+                "Task 033: the inbound engine's regarding pair names the IP right beside RegardingFieldMap.All until task 032b adds it there; a regarding write map, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Communication.CommunicationService::RegardingLookupMap"] = new(
+                ["sprk_ipright"],
+                "Task 032: the regarding table -> typed lookup and entity set names the IP right; a regarding write map, not an external-visibility map. The external post refuses Never tables itself (IsNeverAnExternalThreadPostTarget, uac-r2 review F4)."),
+            ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::AccessColumns"] = new(
+                ["sprk_emailreviewlog"],
+                "#2253: the access-deciding columns per table that an app-only generic write refuses; a write guard, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson::StampedChildTables"] = new(
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_iprenewal", "sprk_iprightlink", "sprk_ipwizardrun"],
+                "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not an external-visibility map. IP task 037b b3a added the right link (owner-approved column); IP task 063 the renewal period (the W3 writer's table; the column stays empty on its rows)."),
+            ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson::ProvenanceOnlyTables"] = new(
+                ["sprk_iprenewal", "sprk_iprightlink"],
+                "IP task 037b b3a (uac-r2 condition c): the stamped tables whose creator person is provenance only, so no access reader trusts it (CreatorPersonProvenanceOnlyGuardTests); a narrowing of the creator column's trust, not an external-visibility map. IP task 063 (uac-r2 ruling 1) added the renewal period."),
+            ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges::DetailTables"] = new(
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog"],
+                "The record family's display-only detail tables; display data, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader::NameColumnsBeyondTheRegardingMap"] = new(
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_iprightlink", "sprk_iptrademarkclass", "sprk_ipwizardrun"],
+                "The display-name column of each family table (display data only); not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService::NotCreatedHereTables"] = new(
+                ["sprk_iprenewal"],
+                "IP task 063b: the registered tables the generic create path never creates, which Repair therefore never re-owns, maps or stamps; the renewal period is created only by its app-only writers (W3, the import). A repair exclusion, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::SecureOnlyLookups"] = new(
+                ["sprk_ipright", "sprk_iprightlink"],
+                "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog::IpFamilyWizardDefinitions"] = new(
+                ["sprk_ipright"],
+                "Task 037a: the family wizard's Decision Record action names its basis right as a Lookup parameter (server-written only); a catalog parameter, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::SourceOnlyTables"] = new(
+                ["sprk_ipright"],
+                "Task 046 (022b, uac-r2 approved 2026-12-11): the tables whose sprk_accesspermission is read only as a field-mapping source; an access-column list for the Restricted-source check, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::EntitySetByTable"] = new(
+                ["sprk_ipright"],
+                "Task 030: the typed key-field change's tables (the right and the family); a write path, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::FieldsByTable"] = new(
+                ["sprk_ipright"],
+                "Task 030: the typed key-field change's tables (the right and the family); a write path, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpPartyChange::EntitySetByTable"] = new(
+                ["sprk_ipinventorlink", "sprk_ipownership"],
+                "Task 035: the typed party change's tables (an inventor link and an ownership row); a write path, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpPartyChange::Fields"] = new(
+                ["sprk_ipinventorlink", "sprk_ipownership"],
+                "Task 035: the typed party change's tables (an inventor link and an ownership row); a write path, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder::RegardingLookupByEntity"] = new(
+                ["sprk_ipright"],
+                "Task 032: the To Do's regarding lookups name the IP right; a regarding write map, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder::DecisionRecordRegardingLookupByEntity"] = new(
+                ["sprk_ipright"],
+                "Task 023 c4: the Decision Record's subject lookups name the IP right (server-written only); a regarding write map, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpKeyChangePerson::WatchedColumns"] = new(
+                ["sprk_ipright"],
+                "Last changed by: the right's columns whose change names the person (its key columns are looked up by the right's table); a list of columns, not an external-visibility map."),
+
+            // ── The shared library (src/server/shared/Spaarke.Dataverse), DEF-59 (#4663) ──
+            // CoreAncestorTaxonomy.cs
+            ["Spaarke.Dataverse.CoreAncestorTaxonomy::ChildRecordEntities"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "The stamp taxonomy: the child tables that inherit their core record's rights through the stamp; not an external-visibility map."),
+            ["Spaarke.Dataverse.CoreAncestorTaxonomy::CoreCopyColumns"] = new(
+                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright"],
+                "The typed family column each IP table copies its stamp from; a stamp source, not an external-visibility map."),
+            ["Spaarke.Dataverse.CoreAncestorTaxonomy::IntermediateRootColumns"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "The columns on each intermediate that name its root, which a child's stamp is derived from; not an external-visibility map."),
+            ["Spaarke.Dataverse.CoreAncestorTaxonomy::StampSourceColumns"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "The lookups on each stamped table that name the record its stamp is copied from; a stamp source, not an external-visibility map."),
+            ["Spaarke.Dataverse.CoreAncestorTaxonomy::RootRequiredIntermediates"] = new(
+                ["sprk_ipright"],
+                "The intermediates that always name a root (a right always has its family), so a create under one without it is refused; a stamp rule, not an external-visibility map."),
+            // FieldMapping/AccessModelSourceColumns.cs
+            ["Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns::NeverCopied"] = new(
+                ["sprk_ipright"],
+                "The columns no field-mapping rule copies when the named table is the source; a mapping rule, not an external-visibility map."),
+            // Models.cs
+            ["Spaarke.Dataverse.DocumentLinkFields::All"] = new(
+                ["sprk_ipright"],
+                "The document's record-link columns, each with the table it names; a column vocabulary, not an external-visibility map."),
+            // Invariants/OwnershipParents.cs
+            ["Spaarke.Dataverse.Invariants.OwnershipParents::Tables"] = new(
+                ["sprk_ipright"],
+                "The tables a row can be filed under for ownership; an ownership rule, not an external-visibility map."),
+            ["Spaarke.Dataverse.Invariants.OwnershipParents::Citations"] = new(
+                ["sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipright", "sprk_ipwizardrun"],
+                "The lookups that cite a record rather than file the row under it; an ownership rule, not an external-visibility map."),
+            // Invariants/RecordFilingLookups.cs
+            ["Spaarke.Dataverse.Invariants.RecordFilingLookups::ByTable"] = new(
+                ["sprk_ipright"],
+                "The filing lookups of the event, the communication and the document; what a row is filed under, not an external-visibility map (the registry reads it for its parents and sets each marker itself)."),
+            // Ip/IpInvariants.cs
+            ["Spaarke.Dataverse.Ip.IpInvariants::Entries"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "The registry of IP invariants, one rule per table and order; a rule registry, not an external-visibility map."),
+            ["Spaarke.Dataverse.Ip.IpSecondPassColumns::ByTable"] = new(
+                ["sprk_ipright"],
+                "The one column of each table the import's second pass may set; a write allow-list, not an external-visibility map."),
+            // Ip/IpLanding.cs
+            ["Spaarke.Dataverse.Ip.IpLanding::Tables"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "The IP tables that carry the import's landing columns; import provenance, not an external-visibility map."),
+            // Ip/IpLookupIdCheck.cs
+            ["Spaarke.Dataverse.Ip.IpLookupIdCheck::ColumnsByTable"] = new(
+                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink"],
+                "The lookups that must carry an id before an IP rule decides on them; a row check, not an external-visibility map."),
+        };
+
+    /// <summary>One exempt member: the exact Never tables it may name, and why it is not an external-visibility map.</summary>
+    private sealed record NeverTableExemption(string[] Names, string Reason);
 
     [Fact(DisplayName = "uac-r2 191b: no type but the lineage registry lists the communication-content (Never) tables, except the listed other-purpose lists")]
     public void NoSecondTableToInternalOnlyMap_OutsideTheRegistry()
     {
-        var found = NeverTableListers(BffTypes.Value);
-
-        var problems = found.Keys.Where(k => !OtherTableListsNamingNeverTables.ContainsKey(k)).Order(StringComparer.Ordinal)
-            .Select(k => $"NEW list of Never tables in {k} ({string.Join(", ", found[k].Order())}): derive it from " +
-                         "SecureChildLineage (ExternalMarker / NeverExternalTables), or list it with its reason if it is not about " +
-                         "external visibility.")
-            .Concat(OtherTableListsNamingNeverTables.Keys.Where(k => !found.ContainsKey(k)).Order(StringComparer.Ordinal)
-                .Select(k => $"STALE entry {k}: it no longer names a Never table — remove it (the ratchet)."))
-            .ToList();
+        var problems = NeverTableProblems(NeverTableListers(TableListTypes.Value), OtherTableListsNamingNeverTables);
         Assert.True(problems.Count == 0, string.Join("\n", problems));
     }
 
-    [Fact(DisplayName = "uac-r2 191b: negative control — a static list naming a Never table is found; a registry-derived list and an instance method's mention are not")]
+    [Fact(DisplayName = "uac-r2 191b: negative control — a static list naming a Never table is found; a registry-derived list, an instance method's mention and a comment are not")]
     public void NeverTableListDetector_MustFireAndMustNotFire()
     {
         var fixtures = new[]
         {
             typeof(NeverTableControlStaticList), typeof(NeverTableControlDerivedFromTheRegistry),
-            typeof(NeverTableControlInstanceMention),
+            typeof(NeverTableControlInstanceMention), typeof(NeverTableControlCommentOnly),
         };
 
         var found = NeverTableListers(fixtures.SelectMany(IlCallScan.WithNested));
 
-        Assert.Equal(new[] { typeof(NeverTableControlStaticList).FullName }, found.Keys.ToArray());
-        Assert.Contains("sprk_emailartifact", found[typeof(NeverTableControlStaticList).FullName!]);
+        var hidden = MemberKey(typeof(NeverTableControlStaticList), nameof(NeverTableControlStaticList.Hidden));
+        Assert.Equal(new[] { hidden }, found.Keys.ToArray());
+        Assert.Contains("sprk_emailartifact", found[hidden]);
+    }
+
+    [Fact(DisplayName = "uac-r2 191b: must fire — a NEW map in an exempt type, and an exempt map whose names change, both fail; the listed set passes")]
+    public void NeverTableRatchet_IsPerMember_MustFireAndMustNotFire()
+    {
+        var found = NeverTableListers(IlCallScan.WithNested(typeof(NeverTableControlExemptTypeWithASecondMap)));
+        var exempt = MemberKey(typeof(NeverTableControlExemptTypeWithASecondMap), nameof(NeverTableControlExemptTypeWithASecondMap.Exempt));
+        var added = MemberKey(typeof(NeverTableControlExemptTypeWithASecondMap), nameof(NeverTableControlExemptTypeWithASecondMap.AddedLater));
+        Assert.Equal(new[] { added, exempt }, found.Keys.Order(StringComparer.Ordinal).ToArray());
+
+        // MUST FIRE: only the first map is listed, so the second map in the SAME type is reported as new.
+        var onlyTheFirst = new Dictionary<string, NeverTableExemption>
+        {
+            [exempt] = new(["sprk_emailartifact"], "control"),
+        };
+        Assert.Contains(NeverTableProblems(found, onlyTheFirst), p => p.StartsWith($"NEW list of Never tables in {added}", StringComparison.Ordinal));
+
+        // MUST FIRE: a listed member whose found set differs, in either direction (a table added; a table removed).
+        var both = new Dictionary<string, NeverTableExemption>
+        {
+            [exempt] = new(["sprk_emailartifact", "sprk_ipright"], "control"), // lists one it does not name
+            [added] = new([], "control"),                                       // lists none of the one it names
+        };
+        var changed = NeverTableProblems(found, both);
+        Assert.Contains(changed, p => p.StartsWith($"CHANGED names in {exempt}", StringComparison.Ordinal) && p.Contains("removed: sprk_ipright"));
+        Assert.Contains(changed, p => p.StartsWith($"CHANGED names in {added}", StringComparison.Ordinal) && p.Contains("added: sprk_iprightlink"));
+
+        // MUST FIRE: an entry for a member that names nothing is stale.
+        var stale = new Dictionary<string, NeverTableExemption>(both) { ["Nobody::Nothing"] = new(["sprk_emailartifact"], "control") };
+        Assert.Contains(NeverTableProblems(found, stale), p => p.StartsWith("STALE entry Nobody::Nothing", StringComparison.Ordinal));
+
+        // MUST NOT FIRE: each member listed with exactly the names it holds.
+        var exact = new Dictionary<string, NeverTableExemption>
+        {
+            [exempt] = new(["sprk_emailartifact"], "control"),
+            [added] = new(["sprk_iprightlink"], "control"),
+        };
+        Assert.Empty(NeverTableProblems(found, exact));
+    }
+
+    [Fact(DisplayName = "uac-r2 191b: must fire — a list in the shared library that has no entry fails, also beside a listed one in the same file")]
+    public void NeverTableRatchet_ReadsTheSharedLibrary()
+    {
+        const string tables = "Spaarke.Dataverse.Invariants.OwnershipParents::Tables";
+        const string citations = "Spaarke.Dataverse.Invariants.OwnershipParents::Citations";
+        var found = NeverTableListers(TableListTypes.Value);
+        var withoutOne = OtherTableListsNamingNeverTables.Where(e => e.Key != citations).ToDictionary(e => e.Key, e => e.Value);
+        Assert.Contains(tables, withoutOne.Keys);
+
+        var problem = Assert.Single(NeverTableProblems(found, withoutOne));
+        Assert.StartsWith($"NEW list of Never tables in {citations}", problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>The ratchet's comparison: NEW members, CHANGED name sets (added and removed), and STALE entries.</summary>
+    private static List<string> NeverTableProblems(
+        IReadOnlyDictionary<string, HashSet<string>> found, IReadOnlyDictionary<string, NeverTableExemption> exemptions)
+    {
+        var problems = new List<string>();
+        foreach (var member in found.Keys.Order(StringComparer.Ordinal))
+        {
+            if (!exemptions.TryGetValue(member, out var exemption))
+            {
+                problems.Add($"NEW list of Never tables in {member} ({string.Join(", ", found[member].Order(StringComparer.Ordinal))}): " +
+                             "derive it from SecureChildLineage (ExternalMarker / NeverExternalTables), or list it with its exact names " +
+                             "and reason if it is not about external visibility (the maintenance procedure above).");
+                continue;
+            }
+
+            var listed = new HashSet<string>(exemption.Names, StringComparer.OrdinalIgnoreCase);
+            var added = found[member].Where(n => !listed.Contains(n)).Order(StringComparer.Ordinal).ToList();
+            var removed = listed.Where(n => !found[member].Contains(n)).Select(n => n.ToLowerInvariant()).Order(StringComparer.Ordinal).ToList();
+            if (added.Count > 0 || removed.Count > 0)
+            {
+                problems.Add($"CHANGED names in {member} (added: {string.Join(", ", added)}; removed: {string.Join(", ", removed)}): " +
+                             "review it and update its names, or derive it from the registry (the maintenance procedure above).");
+            }
+        }
+
+        problems.AddRange(exemptions.Keys.Where(k => !found.ContainsKey(k)).Order(StringComparer.Ordinal)
+            .Select(k => $"STALE entry {k}: it no longer names a Never table — remove it (the ratchet)."));
+        return problems;
     }
 
     [Fact(DisplayName = "uac-r2 191b: the AI guard's two lists ARE the registry's (Never markers; document-text markers)")]
@@ -1931,26 +2166,60 @@ public class ExternalDocumentNarrowingGuardTests
     }
 
     /// <summary>
-    /// Every outermost BFF type (other than the registry) whose STATIC constructor loads the name of a
-    /// <see cref="SecureChildLineage.NeverExternalTables"/> table: a static table list that includes communication content,
-    /// the shape a second "internal-only" map takes. Case-insensitive.
+    /// Every static MEMBER of a scanned type (other than the registry) whose initializer, compiled into the static constructor, loads
+    /// the name of a <see cref="SecureChildLineage.NeverExternalTables"/> table: a static table list that includes communication
+    /// content, the shape a second "internal-only" map takes. Keyed <c>{outermost type}::{member}</c>
+    /// (<see cref="MemberKey(Type, string)"/>); a string is attributed to the first static field stored after it. Case-insensitive.
     /// </summary>
     private static IReadOnlyDictionary<string, HashSet<string>> NeverTableListers(IEnumerable<Type> types)
     {
         var found = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var (caller, method, value) in IlCallScan.StringLoads(types))
+        foreach (var type in types)
         {
-            if (method is not ConstructorInfo { IsStatic: true } || !SecureChildLineage.NeverExternalTables.Contains(value))
+            if (IlCallScan.Outermost(type) == typeof(SecureChildLineage))
                 continue;
-            var key = IlCallScan.Outermost(caller).FullName!;
-            if (key == typeof(SecureChildLineage).FullName)
-                continue;
-            if (!found.TryGetValue(key, out var names))
-                found[key] = names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            names.Add(value.ToLowerInvariant());
+
+            foreach (var cctor in type.GetConstructors(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            {
+                var instructions = IlCallScan.Instructions(cctor);
+                for (var i = 0; i < instructions.Count; i++)
+                {
+                    if (instructions[i].OpCode != System.Reflection.Emit.OpCodes.Ldstr)
+                        continue;
+
+                    var value = cctor.Module.ResolveString(instructions[i].Operand);
+                    if (!SecureChildLineage.NeverExternalTables.Contains(value))
+                        continue;
+
+                    var store = instructions.Skip(i + 1).FirstOrDefault(n => n.OpCode == System.Reflection.Emit.OpCodes.Stsfld);
+                    var member = store.OpCode == System.Reflection.Emit.OpCodes.Stsfld
+                        && IlCallScan.Resolve(cctor, store.Operand, (module, token, ta, ma) => module.ResolveField(token, ta, ma)) is { } field
+                        ? MemberKey(field.DeclaringType ?? type, field.Name)
+                        : MemberKey(type, "<static constructor>");
+
+                    if (!found.TryGetValue(member, out var names))
+                        found[member] = names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    names.Add(value.ToLowerInvariant());
+                }
+            }
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// The ratchet's key for a static member: <c>{outermost type}::{member}</c>, the member prefixed by its nested type's name when
+    /// it is declared on one, and an auto-property's backing field (<c>&lt;Name&gt;k__BackingField</c>) named by its property.
+    /// </summary>
+    private static string MemberKey(Type declaringType, string fieldName)
+    {
+        var name = fieldName.StartsWith('<') && fieldName.Contains(">k__BackingField", StringComparison.Ordinal)
+            ? fieldName[1..fieldName.IndexOf('>')]
+            : fieldName;
+        var outermost = IlCallScan.Outermost(declaringType);
+        return declaringType == outermost
+            ? $"{outermost.FullName}::{name}"
+            : $"{outermost.FullName}::{declaringType.Name}.{name}";
     }
 }
 
@@ -1974,6 +2243,21 @@ internal sealed class NeverTableControlInstanceMention
     internal string Set() => "sprk_emailartifact";
 }
 
+/// <summary>MUST NOT FIRE (191b): a static list of other tables whose comment names sprk_ipright.</summary>
+internal static class NeverTableControlCommentOnly
+{
+    // sprk_ipright and sprk_emailartifact are named in this comment only.
+    internal static readonly IReadOnlySet<string> Other = new HashSet<string> { "sprk_matter", "sprk_todo" };
+}
+
+/// <summary>MUST FIRE (191b, per member): an exempt map and a SECOND map added beside it in the same type. Listing the first
+/// does not exempt the second (spaarke-ip-module-r1 task 032 fix, uac-r2 review F3).</summary>
+internal static class NeverTableControlExemptTypeWithASecondMap
+{
+    internal static readonly IReadOnlySet<string> Exempt = new HashSet<string> { "sprk_emailartifact", "sprk_matter" };
+
+    internal static readonly IReadOnlyDictionary<string, string> AddedLater = new Dictionary<string, string> { ["sprk_iprightlink"] = "x" };
+}
 // Compiled control fixtures for ExternalDocumentNarrowingGuardTests.Detector_MustFireAndMustNotFire. Top-level types (the
 // scan attributes nested types to their outermost one). Never run; only their IL is read.
 

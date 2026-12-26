@@ -59,6 +59,7 @@
 - [Dataverse Word templates](dataverse-word-templates-storage-merge-2026-08-13.md) — documenttemplate vs template
 
 ## Dataverse / Power Platform / MDA
+- [IP record architecture](ip-record-architecture-2026-12-07.md) — REC one typed sprk_ipright + family + link table; vendors publish no schema; alt-key `/` trap
 - [User BU change semantics](dataverse-user-bu-change-semantics-2026-10-28.md) — roles stripped, owned records move (defaults)
 - [T191a flagged-external baseline](uac191a-flagged-external-dataverse-baseline-2026-10-21.md) — hierarchy off; matrix on; root default team
 - [Dataverse cascade delete](dataverse-cascade-delete-2026-10-18.md) — Delete opts Cascade/RemoveLink/Restrict

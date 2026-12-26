@@ -202,20 +202,45 @@ internal sealed class RuleDomainNameConverter : JsonConverter<RuleDomainName>
         writer.WriteStringValue(value.Value);
 }
 
-/// <summary>A string is an Action type code; any other JSON value is kept as an <see cref="UnrecognizedTrigger"/>.</summary>
+/// <summary>
+/// A string is an Action type code and an array of strings is a list of them, refused when it is empty, has one code or repeats one (one
+/// trigger has one written form, so equal rules have equal bytes). Any other JSON value is kept as an <see cref="UnrecognizedTrigger"/>.
+/// </summary>
 internal sealed class RuleTriggerConverter : JsonConverter<RuleTrigger>
 {
-    public override RuleTrigger Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        reader.TokenType == JsonTokenType.String
-            ? new ActionTypeTrigger(reader.GetString()!)
-            : new UnrecognizedTrigger(JsonElement.ParseValue(ref reader));
+    public override RuleTrigger Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            return new ActionTypeTrigger(reader.GetString()!);
+        }
+
+        var value = JsonElement.ParseValue(ref reader);
+        if (value.ValueKind != JsonValueKind.Array || value.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String))
+        {
+            return new UnrecognizedTrigger(value);
+        }
+
+        return ActionTypeTrigger.TryOfList(value.EnumerateArray().Select(item => item.GetString()!).ToList(), out var trigger, out var problem)
+            ? trigger
+            : throw new JsonException(problem);
+    }
 
     public override void Write(Utf8JsonWriter writer, RuleTrigger value, JsonSerializerOptions options)
     {
         switch (value)
         {
-            case ActionTypeTrigger action:
-                writer.WriteStringValue(action.Code);
+            case ActionTypeTrigger { IsList: false } action:
+                writer.WriteStringValue(action.Codes[0]);
+                break;
+            case ActionTypeTrigger list:
+                writer.WriteStartArray();
+                foreach (var code in list.Codes)
+                {
+                    writer.WriteStringValue(code);
+                }
+
+                writer.WriteEndArray();
                 break;
             case UnrecognizedTrigger raw:
                 raw.Raw.WriteTo(writer);

@@ -32,6 +32,9 @@ src/client/external-spa/scripts/*.mjs text eol=lf
 # (core.autocrlf=true) would fail that comparison, so keep these LF on every platform. Storage is LF; no churn.
 src/accelerators/practices/*/evals/corpus/*.md text eol=lf
 
+# The docketing migration reports are generated with LF, and a test compares them with the checkout byte for byte. A CRLF
+# checkout (core.autocrlf=true) would fail that comparison, so keep these LF on every platform. Storage is LF; no churn.
+content/docketing/migration/reports/*.json text eol=lf
 # CI runner scripts run on Linux (a CRLF shebang or heredoc breaks them), and cloud-init.yaml becomes the VM's custom
 # data. Keep these LF on every platform. (ci-self-hosting-r1 task 031)
 scripts/ci-runners/**/*.sh         text eol=lf
