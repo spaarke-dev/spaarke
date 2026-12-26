@@ -4,7 +4,7 @@
     <title>FR-17 + NFR-04: Intake mailbox — intake flag + default request type on sprk_communicationaccount; any sender → request + run; thread reply → new run; per-sender daily cap</title>
     <phase>2 Email and Copilot doors</phase>
     <gate>after:029</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and dataverse; modifies the inbound email processor (.cs) and adds Dataverse columns; depends on the whole Phase 1 chain via 029.</rigor-reason>
     <model-tier>opus</model-tier>

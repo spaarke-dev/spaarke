@@ -34,7 +34,7 @@
 | 024 | Run status API, internal + external (FR-16) | 1 | ✅ [done] (merged; notes/024-run-status-api.md; PR needs uac-r2 access read + #2393) | 013 | P1-E | opus / high |
 | 025 | Claim as a server-described capability of Decide-lane Work Items: row `claim`, plan `prerequisites`, `POST /api/v1/signals/{signalId}/claim` with a per-core-table handler; retires the intake claim route and 019's client Claim seams (FR-11; owner 2026-11-30; uac-r2 pins + ontology-r1 conditions in `notes/claim-capability-design.md`) | 1 | ✅ [done] | 017, 019 | P1-D (after 019) | opus / high |
 | 029 | Phase 1 dev deploy + end-to-end (owner OK per live action) | 1 | 🔲 [open] | 010–024 | P1-H | opus / high |
-| 040 | Intake mailbox: intake flag + default type, any sender, per-sender cap (FR-17) | 2 | 🔲 [open] | 029 | P2-A | opus / high |
+| 040 | Intake mailbox: intake flag + default type, any sender, per-sender cap (FR-17) | 2 | 🔄 [in progress] | 029 | P2-A | opus / high |
 | 041 | Job B "Submit as request" proposal, suggest-only (FR-18) | 2 | 🔲 [open] | 029, 040 | P2-B | opus / high |
 | 042 | Invoice-classification producer at intake mailboxes, enqueue-only (FR-19, #1920; redesigned 2026-12-10) | 2 | 🔲 [blocked: ebilling-r1 task 208 job on master] | 012, 040, ext |  P2-C | sonnet / high |
 | 043 | Email return: threaded reply from the shared legal mailbox (FR-20) | 2 | 🔲 [open] | 029, 006, 040 | P2-B | sonnet / high |

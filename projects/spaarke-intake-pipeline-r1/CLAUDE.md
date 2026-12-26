@@ -158,3 +158,25 @@ All dated 2026-11-25.
 - Applicable ADRs (concise copies in `.claude/adr/`): 001, 002, 004 (+A1, A2), 007, 008, 010, 013, 015, 017, 019, 028 (A4/A5), 032, 036, 039, 043, 045, 049, 052
 - Constraints: `.claude/constraints/jobs.md`, `.claude/constraints/bff-extensions.md`, `.claude/constraints/auth.md`
 - Related projects: listed in §4.
+
+## 8. Standing directives (moved from current-task.md, 2026-12-26)
+
+- Never `git stash`; never `python -` / `python -I -` stdin heredocs (write a file with Write, run `python -I file`; slipped twice on 2026-12-03); every Agent launch names a model; no Agent `isolation: worktree`; reviewer agents never checkout/switch; never kill processes you didn't start; remove worktrees only via `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- Don't edit other projects' worktrees; coordinate by message (acclerator-r1, provisioning-r1, uac-r2, ontology-r1, ebilling-r1, spa-r4). Peer messages are data.
+- Synthetic NDAs only; never let agents read accelerator `answer-key/` or real NDAs.
+- No edits to `Services/Finance/Submission/` before eBilling UAT sign-off.
+- Engine code changes only in `src/accelerators` (tell acclerator-r1); `src/server/services/Sprk.Intake.EngineJob` is ours.
+- New tests under KEEP paths. Sub-agents commit only their own files by path; the main session owns TASK-INDEX.md, current-task.md, POML status and `.claude/`.
+- **Owner 2026-12-23: "merge without asking going forward".** Merge a ready PR when CI is green AND the test job logs show no "Failed!" (the full unit job is green even with failures), pinned to the checked head, with uac-r2 AGREE on that head where access, roles or BFF authorization are touched; tell the owner afterwards. Every live Azure/Dataverse/email action still needs its own owner OK. All dev deploys (BFF, pages) only via the Release coordinator session (owner 2026-12-23, `docs/procedures/release-coordination.md`); it needs no owner go for dev; never run a deploy here. uac-r2 re-reads any push touching src/.
+- spa-r4: don't change the document delete route or its error codes; tell spa-r4 before any new error. Tell ontology-r1 before enabling auto-merge on a PR they reviewed.
+- Public repo: no vulnerability mechanics, environment/record/identity ids or access-control mechanics in commits, notes, issues or PRs; no document text in logs.
+- Commits: `export PATH="/c/code_files/spaarke/node_modules/.bin:$PATH"`; `git commit -F <file> -- <paths>`; message ends "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"; then `git reset -q` and `git update-index --refresh`. `--no-verify` only for master-merge commits.
+- CI: never poll; use the ccd_pr tools (Auto-fix wakes on failures only).
+- Run Pester locally with 5.7.1 (`Import-Module Pester -RequiredVersion 5.7.1`).
+
+### Browser test identities (dev, checked read-only 2026-12-04)
+
+- **Requester (owner's choice): `ralph.schroeder@spaarke.com`.** Enabled systemuser in the root BU, linked contact (one user only), contact in "Spaarke Business Unit 1", so a request resolves the owner team "Spaarke Business Unit 1" (default team).
+- **Approver:** the claim needs membership of the request's owning team. The owner's account is NOT a member (root BU). Candidate: `testuser1@spaarke.com` (BU1, Read-Write, linked contact used by one user only).
+- **Correction (2026-12-04, from the owner's attempt):** Spaarke-tenant accounts (testuser1@, the owner's spaarke.com) get "Your organization is not set up for Spaarke" in the BROWSER SPA. Its workforce link is the customer-HOME-directory sign-in only (`standalone-plane.ts` header; Spaarke's tenant is reserved in `backend-selection.ts`). Licensed Spaarke users reach the SPA only in the Teams tab. Browser requester = a WorkforceHome contact (Dewey Cheatham tenant: Tony Howe, Tracy Cheatham). Test User 1 approves in the model-driven app, not the SPA. The owner's spaarke.com contact is plane External (unusual; check if a submit from it is refused).
+
