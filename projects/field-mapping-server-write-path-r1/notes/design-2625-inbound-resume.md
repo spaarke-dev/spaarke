@@ -1,6 +1,6 @@
 # #2625 (DI-020): inbound mail, finish what was started. Design v2, 2026-12-25
 
-Status: no code yet. Agreed: messaging-communication-app-r4 (code owner, its points A to E are in), word-add-in-r1 (storage step, with the fixed document id), intake-pipeline-r1. unified-access-control-r2 agreed on access for v1 and its additions are in (v2.1); its word on v2's fixed ids, the 14 days and the #2246 check is still open. Its AGREE on the final head is needed before the merge. Start from master after PR #4702. Everything here comes from reading master; nothing was run. Access-related conditions agreed with unified-access-control-r2 are part of this design and are kept in the shared side-session notes, not here.
+Status: v2.2, design agreed by all four reviewers, no code yet. messaging-communication-app-r4 (code owner), word-add-in-r1 (storage step), intake-pipeline-r1, unified-access-control-r2 (access; its AGREE on the final head is needed before the merge). Start from master after PR #4702. Two Opus reviews of the code. Everything here comes from reading master; nothing was run. Access-related conditions are kept in the shared side-session notes.
 
 ## Defects
 
@@ -18,6 +18,7 @@ All kept 14 days, so that a dead-lettered email that an administrator resubmits 
 - `serversend` is written before `started`, and `started` just before the create, so `started` implies that the answer is known.
 - `file:{key}` is written after the document, its attachment row (not for the `.eml`) and its analysis and index enqueues, or when the file was filtered out. It also keeps a document that a person deleted from coming back.
 - `container:{key}` is written before an upload, so that bytes left without a row can be found and logged.
+- The stored name is hashed in the marker keys: no file name in the cache.
 - `finished` is the LAST write of the run; the code comment says so (intake task 040 runs its step before it).
 
 ### Lock
@@ -50,9 +51,10 @@ Step 3.5 and the lost create race use the same table when the row they find carr
 Per file, in this order:
 
 1. Marker: skip.
-2. **The document by its fixed id.** Present: nothing is uploaded or created, wherever its file is now (a refile moves it later, as a new item, and may rename it). A missing attachment row is added, looked up by `sprk_document`, never by item id; its owner is the email's owner at that moment if that is a team, else as created. Then the enqueues.
-3. Only when it is absent: the container from the row's present filing, through `ResolveContainerForContentAsync`. A permanent refusal (`IsPermanentContainerRefusal`) counts as done, as today; anything else is `Incomplete`.
-4. `GetDriveItemByPathAsync` on the planned path. Null means Graph's 404 only; every fault, a container that is not ours included, is `Incomplete`, never "no item". An item without a row gets its rows only, after the check the on-demand archive uses (#2246). No item: upload with `ConflictBehavior.Fail`, never replace. After a conflict: wait briefly for the other run's document, else `Incomplete`.
+2. **The document by its fixed id.** Only a real "does not exist" answer is absent; any other fault is `Incomplete`. Present counts as stored only when the row belongs to this email (`sprk_relatedcommunication`, or this email's attachment row names it); otherwise write nothing, `Incomplete`. Stored: nothing is uploaded or created, wherever its file is now (a refile moves it later, as a new item, and may rename it). A missing attachment row is added, looked up by `sprk_document`, never by item id; its owner is the email's owner at that moment if that is a team, else as created. Then the enqueues.
+   Absent: look at the attachment row by its fixed id. If it already names a document (the on-demand archive makes documents without the fixed id), the file is stored.
+3. Only then: the container from the row's present filing, through `ResolveContainerForContentAsync`. A permanent refusal (`IsPermanentContainerRefusal`) counts as done, as today; anything else is `Incomplete`.
+4. `GetDriveItemByPathAsync` on the planned path. Null means Graph's 404 only; every fault, a container that is not ours included, is `Incomplete`, never "no item". An item without a row gets its rows only, after both checks of the on-demand archive (`CommunicationAttachmentItemRefusalAsync`, and `ItemAlreadyBoundAsync` with its repair); a refusal is `Incomplete`, not done. The same for the `.eml`. No item: upload with `ConflictBehavior.Fail`, never replace. After a conflict: wait briefly for the other run's document, else `Incomplete`.
 5. `CreateEmailDocumentAsync`, unchanged, once. Owner and filing are read from the row again just before.
 
 **Content.** An attachment listed without content is fetched on its own. Fails: `Incomplete`. Really 0 bytes: done, logged.
@@ -107,6 +109,7 @@ New: one exception type and methods in the existing processor. Existing: the hol
 - Notice, arrived signal and enrichment run once; a resume where enrichment had not run still finds an attachment-only task.
 - An on-demand archive between the runs gives no second archive; a user's own `.eml` doesn't stop step 6.
 - "Not owned" and a Graph 403 on the path lookup are both `Incomplete`; all markers lost plus refiled or renamed stores no second copy; never judged with the server-send answer unknown; alert, dead-letter and log text hold no names.
+- A row under the fixed id that belongs to another email is not taken as stored; an on-demand archive of an attachment between the runs, then a refile, makes no second document.
 - A normal email behaves as before.
 
 ## Other branches on this file (checked 2026-12-25)
