@@ -1,0 +1,126 @@
+{
+  "oracle": {
+    "items": 184,
+    "right": 184,
+    "usable": 44,
+    "wrongAtHigh": 0,
+    "withoutAnswer": 0,
+    "groups": {
+      "US.PAT.ABANDONED.NOTICE": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.FILING.RECEIPT": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.ISSUE.NOTIFICATION": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.MAINTFEE.REMINDER.MAILED": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.MISSINGPARTS.MAILED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.NOA.MAILED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.OA.ADVISORY.MAILED": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.OA.FINAL.MAILED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.OA.NONFINAL.MAILED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.PAT.OA.RESTRICTION.MAILED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.TM.ABANDONED.NOTICE": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.TM.NOA.ISSUED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.TM.OA.FINAL.ISSUED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.TM.OA.NONFINAL.ISSUED": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.TM.POSTREG.OA.ISSUED": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "US.TM.PUBLICATION.NOTICE": {
+        "right": 8,
+        "rightAtHigh": 8,
+        "wrongAtHigh": 0
+      },
+      "US.TM.REGISTRATION.CERTIFICATE": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "US.TM.SUSPENSION.NOTICE": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "associate-report": {
+        "right": 10,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "client-instruction": {
+        "right": 10,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "marketing": {
+        "right": 8,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "office-lookalike": {
+        "right": 6,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      },
+      "other-court": {
+        "right": 6,
+        "rightAtHigh": 0,
+        "wrongAtHigh": 0
+      }
+    }
+  }
+}

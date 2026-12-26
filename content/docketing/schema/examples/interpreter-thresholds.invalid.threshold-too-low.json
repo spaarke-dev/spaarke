@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0",
+  "status": "provisional",
+  "actionCode": "docket-interpret",
+  "actionVersion": "0123456789abcdef",
+  "model": "example-model",
+  "modelTier": "Fast",
+  "gate": {
+    "high": 0.999,
+    "targetPrecision": 0.99,
+    "minPooled": 299,
+    "minPerType": 30
+  },
+  "highThresholds": {
+    "US.PAT.OA.FINAL.MAILED": 0.95
+  },
+  "redOnly": [
+    {
+      "actionTypeCode": "US.PAT.NOA.MAILED",
+      "samples": 8,
+      "reasons": ["tooFewSamples"]
+    }
+  ]
+}

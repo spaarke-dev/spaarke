@@ -115,10 +115,59 @@ public sealed class ActionRunner : IActionRunner
         return RunAsync(action, inputs, context, cancellationToken);
     }
 
-    public async Task<JsonElement> RunAsync(
+    public Task<JsonElement> RunAsync(
         AnalysisAction action,
         BoundInputs inputs,
         LinearRunContext context,
+        CancellationToken cancellationToken) =>
+        RunCoreAsync(
+            action, inputs, context,
+            async (prompt, schema, name, deployment, temperature) => Parse(await _openAi.GetStructuredCompletionRawAsync(
+                prompt,
+                schema,
+                name,
+                model: deployment,
+                maxOutputTokens: MaxOutputTokensCeiling,
+                temperature: temperature,
+                cancellationToken: cancellationToken)),
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ScoredActionOutput> RunScoredAsync(
+        AnalysisAction action,
+        BoundInputs inputs,
+        string scoredField,
+        LinearRunContext context,
+        CancellationToken cancellationToken) =>
+        RunCoreAsync(
+            action, inputs, context,
+            async (prompt, schema, name, deployment, temperature) =>
+            {
+                var completion = await _openAi.GetStructuredCompletionWithProbabilitiesAsync(
+                    prompt,
+                    schema,
+                    name,
+                    model: deployment,
+                    maxOutputTokens: MaxOutputTokensCeiling,
+                    temperature: temperature,
+                    cancellationToken: cancellationToken);
+                return new ScoredActionOutput(Parse(completion.Json), FieldProbability.Of(completion, scoredField));
+            },
+            cancellationToken);
+
+    private static JsonElement Parse(string rawJson)
+    {
+        using var doc = JsonDocument.Parse(rawJson);
+        // Clone so the JsonElement remains valid after `doc` is disposed.
+        return doc.RootElement.Clone();
+    }
+
+    /// <summary>Everything a run does before the completion (tier, grounding, $choices, prompt, schema); <paramref name="complete"/> makes the call.</summary>
+    private async Task<T> RunCoreAsync<T>(
+        AnalysisAction action,
+        BoundInputs inputs,
+        LinearRunContext context,
+        Func<string, BinaryData, string, string?, float?, Task<T>> complete,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(inputs);
@@ -196,18 +245,7 @@ public sealed class ActionRunner : IActionRunner
         // above via ModelTierDeploymentResolver (task 010 — completes the ADR-016 deferred enhancement
         // this comment used to describe). The output cap is still the fixed executor ceiling (see
         // MaxOutputTokensCeiling remarks — replaces the live per-consumer env override).
-        var rawJson = await _openAi.GetStructuredCompletionRawAsync(
-            prompt,
-            jsonSchema,
-            schemaName,
-            model: deploymentName,
-            maxOutputTokens: MaxOutputTokensCeiling,
-            temperature: temperature,
-            cancellationToken: cancellationToken);
-
-        using var doc = JsonDocument.Parse(rawJson);
-        // Clone so the JsonElement remains valid after `doc` is disposed.
-        return doc.RootElement.Clone();
+        return await complete(prompt, jsonSchema, schemaName, deploymentName, temperature);
     }
 
     /// <summary>

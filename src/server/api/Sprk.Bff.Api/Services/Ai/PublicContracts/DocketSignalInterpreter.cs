@@ -14,9 +14,9 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// <remarks>
 /// <para><b>The closed list is enforced here, not by the model.</b> The Action cannot declare a per-call enum (task 507), so a code that is not
 /// one of the request's candidates is refused after the call and is neither returned nor logged.</para>
-/// <para><b>No score yet, so nothing is yellow yet.</b> The only usable confidence is the token probability of the chosen code (task 013), and the
-/// spine does not return it; task 509 adds that read with its calibration. Until then <see cref="Score"/> is null and every result is red. The
-/// model's own <c>confidence</c> field was 1.0 on every probe answer, wrong ones included: it is never read.</para>
+/// <para><b>The score</b> is the token probability of the chosen code (task 013). An Action type is yellow only at or above its calibrated
+/// threshold; none is calibrated yet (task 509), so every result is still red. The model's own <c>confidence</c> field was 1.0 on every probe
+/// answer, wrong ones included: it is never read.</para>
 /// <para><b>Data sent.</b> The item's parts, the candidates, the right's office and type, the codes expected next, and an office number only when the
 /// item itself prints it: no identifier the notice does not already carry (ADR-015).</para>
 /// <para><b>Logs.</b> The source id, the chosen catalog code, check codes, counts and sizes. An exception is logged by type name only, because an
@@ -32,6 +32,9 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
 
     /// <summary>The Action's answer when no candidate fits.</summary>
     internal const string NoneCode = "NONE";
+
+    /// <summary>The output field that names the Action type; its token probability is the score.</summary>
+    internal const string CodeField = "actionTypeCode";
 
     /// <summary>Failure codes (stable, at most 50 characters).</summary>
     internal static class FailureCodes
@@ -64,9 +67,6 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>The calibrated score of a completion: none until task 509 (see the remarks).</summary>
-    private static double? Score => null;
-
     /// <inheritdoc />
     public async Task<DocketInterpretationResult> InterpretAsync(DocketInterpretationRequest request, CancellationToken cancellationToken = default)
     {
@@ -89,7 +89,8 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
         }
 
         var call = await DocketActionCall.RunAsync(
-            _actionResolver, _actionRunner, ConsumerType, _options.PinnedModelTier, () => BuildInput(request), request.TenantId, request.CorrelationId, cancellationToken)
+            _actionResolver, _actionRunner, ConsumerType, _options.PinnedModelTier, () => BuildInput(request), request.TenantId, request.CorrelationId, cancellationToken,
+            scoredField: CodeField)
             .ConfigureAwait(false);
         if (call.Failure != DocketActionFailure.None)
         {
@@ -97,7 +98,7 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
         }
 
         return ParseProposal(call.Output) is { } proposal
-            ? Finish(Decide(request, proposal, Score, _options))
+            ? Finish(Decide(request, proposal, call.Probability, _options))
             : Finish(DocketInterpretationResult.Unresolved(FailureCodes.MalformedOutput));
 
         DocketInterpretationResult Finish(DocketInterpretationResult result, Exception? ex = null)
@@ -107,7 +108,7 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
         }
     }
 
-    /// <summary>The result of a parsed answer: pure, so the band can be shown for any score (task 509 passes the calibrated one).</summary>
+    /// <summary>The result of a parsed answer: pure, so the band can be shown for any score (the eval harness of task 509 uses that).</summary>
     internal static DocketInterpretationResult Decide(
         DocketInterpretationRequest request, DocketInterpretationProposal proposal, double? score, DocketInterpreterOptions options)
     {
@@ -190,7 +191,7 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
     internal static DocketInterpretationProposal? ParseProposal(JsonElement output)
     {
         if (DocketExtractionAi.ParseProposal(output) is not { } fields
-            || !output.TryGetProperty("actionTypeCode", out var code)
+            || !output.TryGetProperty(CodeField, out var code)
             || code.ValueKind != JsonValueKind.String
             || code.GetString() is not { Length: > 0 } actionTypeCode)
         {
@@ -213,8 +214,8 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
     {
         _logger.Log(
             result.Outcome == DocketInterpretationOutcome.Unresolved ? LogLevel.Warning : LogLevel.Information,
-            "Docket interpretation for source {SourceId}: outcome={Outcome}, band={Band}, actionType={ActionTypeCode}, failure={FailureCode}, failedChecks=[{FailedChecks}], fields={FieldCount}, candidates={CandidateCount}, parts={PartCount}, chars={TotalChars}, exception={ExceptionType}.",
-            request.SourceId, result.Outcome, result.Band, result.ActionTypeCode ?? "none", result.FailureCode ?? "none", string.Join(",", result.FailedChecks),
+            "Docket interpretation for source {SourceId}: outcome={Outcome}, band={Band}, score={Score}, actionType={ActionTypeCode}, failure={FailureCode}, failedChecks=[{FailedChecks}], fields={FieldCount}, candidates={CandidateCount}, parts={PartCount}, chars={TotalChars}, exception={ExceptionType}.",
+            request.SourceId, result.Outcome, result.Band, result.Score, result.ActionTypeCode ?? "none", result.FailureCode ?? "none", string.Join(",", result.FailedChecks),
             result.Fields.Count, request.Candidates.Count, request.Parts.Count, chars, ex?.GetType().Name ?? "none");
     }
 }
