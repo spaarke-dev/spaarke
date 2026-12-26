@@ -11,7 +11,7 @@
 | **Status** | waiting (Acme update; owner answers) |
 | **Next Action** | 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A. |
 
-PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master e25dd1a715 (contains #4680) since 2026-12-26 02:51Z (run 51886207716; Release coordinator: all 66 public files match the build). Owed: a person opens the pane in Outlook and in Word and sees that it signs in (shared sign-in code changed, #4118; the coordinator asks the owner too). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
+PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master e25dd1a715 (contains #4680) since 2026-12-26 02:51Z (run 51886207716; Release coordinator: all 66 public files match the build). Sign-in after the shared sign-in change (#4118): the owner confirmed on 2026-12-26 that the pane signs in, in both Outlook and Word. Saves and the Email tab not checked there; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
 ### Critical Context
 169: uac-r2's stated line: filing, owners, Access Permission and every removal stay before the answer; the rest in a durable ADR-004 job. Existing safety nets: share job and email-alignment job every 2 min, stamp job every 5 min; the thread filing sweep is registered DISABLED and dry-run, so the thread step has no automatic repair today.
