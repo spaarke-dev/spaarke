@@ -39,6 +39,8 @@ using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Email;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Entity = Microsoft.Xrm.Sdk.Entity;
 using PointerWorld = TestRecordContainerResolver.DocumentPointerWorld;
@@ -74,12 +76,15 @@ internal sealed class InboundMailWorld
 
     public static readonly Guid Matter = Guid.Parse("26250000-0000-4000-8000-0000000000a1");
     public static readonly Guid SecureMatter = Guid.Parse("26250000-0000-4000-8000-0000000000a2");
+    public static readonly Guid OtherMatter = Guid.Parse("26250000-0000-4000-8000-0000000000a4");
     public static readonly Guid SecureMatterWithoutContainer = Guid.Parse("26250000-0000-4000-8000-0000000000a3");
     public static readonly Guid MatterOwner = Guid.Parse("26250000-0000-4000-8000-0000000000b1");
     public static readonly Guid SecureTeam = Guid.Parse("26250000-0000-4000-8000-0000000000b2");
     public static readonly Guid Reader = Guid.Parse("26250000-0000-4000-8000-0000000000d1");
     public static readonly Guid NonReader = Guid.Parse("26250000-0000-4000-8000-0000000000d2");
     public static readonly Guid Thread = Guid.Parse("26250000-0000-4000-8000-0000000000e1");
+    /// <summary>The default team of the matters' business unit, which owns what is filed to them (a mirrored world).</summary>
+    public static readonly Guid UnitTeam = Guid.Parse("26250000-0000-4000-8000-0000000000b3");
     private static readonly Guid BusinessUnit = Guid.Parse("26250000-0000-4000-8000-0000000000f1");
 
     private readonly Dictionary<Guid, long> _versions = new();
@@ -87,13 +92,18 @@ internal sealed class InboundMailWorld
     private int _stopAt = -1;
     private RunEnd _end;
     private long _version = 100;
+    private int _deletedCommunications;
 
-    public InboundMailWorld()
+    /// <param name="mirrored">The association engine writes as in production: around its write runs the real email-document mirror, and
+    /// a move of the regarding pair goes through the real owner step (<see cref="MirrorScopes"/>).</param>
+    public InboundMailWorld(bool mirrored = false)
     {
+        _mirrored = mirrored;
         Pointers = new PointerWorld { ArchiveContainerId = ArchiveDrive };
         Pointers.BusinessUnits[BusinessUnit] = (TestRecordContainerResolver.PointerWorldRootBusinessUnit, "b!bu");
         Pointers.SecureClaims[SecureDrive] = ("sprk_matter", SecureMatter);
         AddMatter(Matter, secure: false, container: null);
+        AddMatter(OtherMatter, secure: false, container: null);
         AddMatter(SecureMatter, secure: true, container: SecureDrive);
         AddMatter(SecureMatterWithoutContainer, secure: true, container: null);
         Seed(new Entity(CommunicationInternalOnlyFloor.ThreadEntity, Thread)
@@ -133,6 +143,19 @@ internal sealed class InboundMailWorld
 
     /// <summary>The message is no longer in the mailbox.</summary>
     public bool MessageGone { get; set; }
+
+    /// <summary>The 404 code Graph answers to the read of the message, when the mailbox itself cannot be read.</summary>
+    public string? MailboxNotFound { get; set; }
+
+    /// <summary>How many attachments the message itself lists; the rest is only in its attachment collection. A list that is cut names a
+    /// next page, except an empty one.</summary>
+    public int ListedWithTheMessage { get; set; } = int.MaxValue;
+
+    /// <summary>What the message says about having attachments; <see langword="null"/>: the truth.</summary>
+    public bool? SaysItHasAttachments { get; set; }
+
+    /// <summary>How many attachments one page of the attachment collection holds.</summary>
+    public int AttachmentPageSize { get; set; } = int.MaxValue;
 
     /// <summary>A fault for an operation by its name, before it does anything ("read sprk_document", "upload …_brief.docx").</summary>
     public Func<string, Exception?>? Fault { get; set; }
@@ -299,6 +322,7 @@ internal sealed class InboundMailWorld
         {
             if (value is null) row.Attributes.Remove(column);
             else row[column] = value;
+            if (column == "ownerid" && value is EntityReference { LogicalName: "team" }) row["owningteam"] = value; // Dataverse keeps the two alike
         }
 
         _versions[row.Id] = ++_version;
@@ -332,6 +356,14 @@ internal sealed class InboundMailWorld
         return copy;
     }
 
+    /// <summary>The row as a read answers it, with its version.</summary>
+    private Entity Read(Entity row, IEnumerable<string>? columns = null)
+    {
+        var copy = Copy(row, columns);
+        copy.RowVersion = _versions[row.Id].ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return copy;
+    }
+
     private static FaultException<OrganizationServiceFault> DataverseFault(int code, string message) =>
         new(new OrganizationServiceFault { ErrorCode = code, Message = message }, message);
 
@@ -340,7 +372,7 @@ internal sealed class InboundMailWorld
         await GateAsync($"read {table}", ct);
         if (!Rows.TryGetValue((table, id), out var row))
             throw DataverseFault(-2147220969, $"{table} With Id = {id} Does Not Exist");
-        var copy = Copy(row, columns);
+        var copy = Read(row, columns);
         if (columns.Contains("versionnumber"))
             copy["versionnumber"] = _versions[id];
         return copy;
@@ -356,6 +388,7 @@ internal sealed class InboundMailWorld
         stored.Id = id;
         if (!stored.Contains("statecode")) stored["statecode"] = new OptionSetValue(0);
         if (!stored.Contains("ownerid")) stored["ownerid"] = new EntityReference("systemuser", TestRecordContainerResolver.PointerWorldBffUser);
+        if (!stored.Contains("owningbusinessunit")) stored["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnit);
         Seed(stored);
         Effect($"create {row.LogicalName}");
         return id;
@@ -374,7 +407,7 @@ internal sealed class InboundMailWorld
     {
         await GateAsync($"query {query.EntityName}", ct);
         var matches = All(query.EntityName).Where(row => Holds(row, query.Criteria));
-        return new EntityCollection(matches.Take(query.TopCount ?? int.MaxValue).Select(r => Copy(r)).ToList());
+        return new EntityCollection(matches.Take(query.TopCount ?? int.MaxValue).Select(r => Read(r)).ToList());
     }
 
     private static bool Holds(Entity row, FilterExpression filter)
@@ -444,7 +477,7 @@ internal sealed class InboundMailWorld
             {
                 if (!string.IsNullOrWhiteSpace(internetId) && ByInternetId(internetId) is { } canonical)
                     return (canonical.Id, true);
-                row.Id = Guid.Parse($"26250000-0000-4000-8000-{All("sprk_communication").Count + 1:x12}");
+                row.Id = Guid.Parse($"26250000-0000-4000-8000-{All("sprk_communication").Count + _deletedCommunications + 1:x12}");
                 return (await CreateAsync(row, ct), false);
             });
         dv.Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -464,6 +497,24 @@ internal sealed class InboundMailWorld
             ["sprk_autocreaterecords"] = true,
             ["sprk_accounttype"] = new OptionSetValue(100000000),
         };
+    }
+
+    /// <summary>Markers an earlier run over this message left.</summary>
+    public async Task MarkAsync(params string[] markers)
+    {
+        using var scope = Provider.CreateScope();
+        var run = new InboundRun(scope.ServiceProvider.GetRequiredService<IIdempotencyService>(), GraphId, Guid.NewGuid(), NullLogger.Instance);
+        foreach (var marker in markers)
+            await run.MarkAsync(marker);
+    }
+
+    /// <summary>A row is deleted.</summary>
+    public void Delete(Entity row)
+    {
+        Rows.Remove((row.LogicalName, row.Id));
+        if (row.LogicalName == "sprk_communication")
+            _deletedCommunications++; // the next row gets an id of its own
+        Pointers.Rows.Remove((row.LogicalName, row.Id));
     }
 
     // ── Composition ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -577,7 +628,8 @@ internal sealed class InboundMailWorld
             new CommunicationAccountService(_dataverse, _dataverse, Mock.Of<IDistributedCache>(), Mock.Of<ILogger<CommunicationAccountService>>()),
             new IncomingAssociationResolver(
                 [rung.Object], _dataverse, _dataverse, AssociationTestSupport.Mapper(), CoreAncestorResolverFixtures.Inert(),
-                new RecordOwnershipResolverDouble(), new WorldLogger<IncomingAssociationResolver>(Log)),
+                new RecordOwnershipResolverDouble(), new WorldLogger<IncomingAssociationResolver>(Log),
+                scopes: _mirrored ? MirrorScopes() : null),
             new GraphMessageNormalizer(),
             new GraphMessageToEmlConverter(),
             Provider.GetRequiredService<IServiceScopeFactory>(),
@@ -612,6 +664,33 @@ internal sealed class InboundMailWorld
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(), Mock.Of<IServiceScopeFactory>(),
             NullLogger<CommunicationArrivedProducer>.Instance);
+    }
+
+    private readonly bool _mirrored;
+
+    /// <summary>The scope the mirror is resolved from, as the host composes it: the real mirror and the real owner resolver over this
+    /// world's rows. What runs after a re-file (shares, stamps) keeps to a world of its own.</summary>
+    private IServiceScopeFactory MirrorScopes()
+    {
+        Seed(new Entity("businessunit", BusinessUnit) { ["businessunitid"] = BusinessUnit, ["name"] = "Unit of the matter" });
+        Seed(new Entity("team", UnitTeam)
+        {
+            ["teamid"] = UnitTeam, ["name"] = "Unit of the matter", ["businessunitid"] = new EntityReference("businessunit", BusinessUnit),
+            ["isdefault"] = true, ["teamtype"] = new OptionSetValue(0),
+        });
+        var after = SecureChildShareWorld.Standard();
+        var children = SecureChildShareWorld.ReconcilerOver(
+            () => after, new FakeRecordShareTable(), null!);
+        var services = new ServiceCollection();
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver? owners = null;
+        services.AddScoped(_ => new EmailDocumentFilingMirror(
+            owners!, SecureChildShareWorld.RestamperOver(() => after), children,
+            _dataverse, new WorldLogger<EmailDocumentFilingMirror>(Log)));
+        var scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        owners = new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver(
+            _dataverse, new ConfigurationBuilder().Build(),
+            new WorldLogger<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver>(Log), scopes: scopes);
+        return scopes;
     }
 
     private SpeFileStore Spe()
@@ -713,11 +792,30 @@ internal sealed class InboundMailWorld
                 return Json(HttpStatusCode.OK, new { id = "patched" });
             }
 
-            await world.GateAsync(path.Contains("/attachments/", StringComparison.Ordinal) ? "fetch attachment" : "fetch message", cancellationToken);
+            var ofTheList = path.EndsWith("/attachments", StringComparison.Ordinal);
+            await world.GateAsync(
+                ofTheList ? "list attachments" : path.Contains("/attachments/", StringComparison.Ordinal) ? "fetch attachment" : "fetch message",
+                cancellationToken);
+            if (world.MailboxNotFound is { } code)
+                return Json(HttpStatusCode.NotFound, new { error = new { code, message = "no such mailbox" } });
             if (world.MessageGone)
                 return Json(HttpStatusCode.NotFound, new { error = new { code = "ErrorItemNotFound", message = "gone" } });
 
             var segments = path.Split('/');
+            if (ofTheList)
+            {
+                var query = request.RequestUri.Query;
+                var skip = query.Contains("page=", StringComparison.Ordinal) ? int.Parse(query[(query.IndexOf("page=", StringComparison.Ordinal) + 5)..]) : 0;
+                var page = world.Attachments.Skip(skip).Take(world.AttachmentPageSize).ToList();
+                var body = new Dictionary<string, object?>
+                {
+                    ["value"] = page.Select(a => Attachment(a, withContent: !a.ListedWithoutContent)).ToArray(),
+                };
+                if (skip + page.Count < world.Attachments.Count)
+                    body["@odata.nextLink"] = $"https://graph.microsoft.com/v1.0{path["/v1.0".Length..]}?page={skip + page.Count}";
+                return Json(HttpStatusCode.OK, body);
+            }
+
             if (path.Contains("/attachments/", StringComparison.Ordinal))
             {
                 var file = world.Attachments.Single(a => a.Id == Uri.UnescapeDataString(segments[^1]));
@@ -726,7 +824,7 @@ internal sealed class InboundMailWorld
                     : Json(HttpStatusCode.OK, Attachment(file, withContent: true));
             }
 
-            return Json(HttpStatusCode.OK, new Dictionary<string, object?>
+            var message = new Dictionary<string, object?>
             {
                 ["id"] = Uri.UnescapeDataString(segments[^1]),
                 ["internetMessageId"] = world.InternetMessageId,
@@ -736,9 +834,13 @@ internal sealed class InboundMailWorld
                 ["subject"] = Subject,
                 ["body"] = new { contentType = "text", content = "Please see the exhibits." },
                 ["receivedDateTime"] = "2026-12-20T09:00:00Z",
-                ["hasAttachments"] = world.Attachments.Count > 0,
-                ["attachments"] = world.Attachments.Select(a => Attachment(a, withContent: !a.ListedWithoutContent)).ToArray(),
-            });
+                ["hasAttachments"] = world.SaysItHasAttachments ?? world.Attachments.Count > 0,
+                ["attachments"] = world.Attachments.Take(world.ListedWithTheMessage)
+                    .Select(a => Attachment(a, withContent: !a.ListedWithoutContent)).ToArray(),
+            };
+            if (world.ListedWithTheMessage > 0 && world.ListedWithTheMessage < world.Attachments.Count)
+                message["attachments@odata.nextLink"] = "https://graph.microsoft.com/v1.0/next";
+            return Json(HttpStatusCode.OK, message);
         }
 
         private static Dictionary<string, object?> Attachment(MailFile file, bool withContent)
@@ -775,6 +877,9 @@ internal sealed class InboundMailWorld
         /// <summary>The cache cannot be reached for a key this answers true for.</summary>
         public Func<string, bool>? Down { get; set; }
 
+        /// <summary>A read of a key this answers true for fails; a write goes through.</summary>
+        public Func<string, bool>? ReadsDown { get; set; }
+
         /// <summary>The keys present now.</summary>
         public IReadOnlyList<string> Keys => _entries.Where(e => e.Value.Until > world.Clock.Now).Select(e => e.Key).ToList();
 
@@ -797,12 +902,13 @@ internal sealed class InboundMailWorld
         public byte[]? Get(string key)
         {
             Check(key, CancellationToken.None);
+            if (ReadsDown?.Invoke(key) == true) throw new TimeoutException("cache read timed out");
             return _entries.TryGetValue(key, out var entry) && entry.Until > world.Clock.Now ? entry.Value : null;
         }
 
         public Task<byte[]?> GetAsync(string key, CancellationToken token = default)
         {
-            Check(key, token);
+            token.ThrowIfCancellationRequested();
             return Task.FromResult(Get(key));
         }
 

@@ -239,11 +239,12 @@ public sealed class InboundMailResumeTests
         var last = await world.DeliverAsync(JobContract.MaxDeliveryCount);
 
         last.Status.Should().Be(JobStatus.Poisoned);
-        last.ErrorMessage.Should().Contain("1 file(s)").And.Contain(world.Communication.Id.ToString("D"));
+        last.ErrorMessage.Should().Contain("up to 1 file(s)").And.Contain(world.Communication.Id.ToString("D"));
         world.Log.Should().ContainSingle(l => l.Level == LogLevel.Error && l.Text.Contains("dead-lettered")
             && l.Text.Contains(world.Communication.Id.ToString()));
         world.Notices(Reader).Should().ContainSingle();
         world.Notices(NonReader).Should().ContainSingle();
+        world.Notices(Reader).Single().GetAttributeValue<string>("body").Should().Contain("up to 1 file(s)");
         world.Notices(Reader).Single().GetAttributeValue<string>("data").Should().Contain("actionUrl", "this person can read the email");
         world.Notices(NonReader).Single().GetAttributeValue<string>("data").Should()
             .NotContain("actionUrl").And.NotContain("regardingId", "nobody is linked to an email they cannot read");
@@ -533,6 +534,38 @@ public sealed class InboundMailResumeTests
         }
     }
 
+    /// <summary>The same through the write the host composes: the email-document mirror around it, and the owner step a move of the
+    /// regarding pair is routed through. A changed row keeps the other writer's filing and owner.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARowNeverJudged_IsFiledOnTheResume_ThroughTheMirrorAndTheOwnerStep(bool changedMeanwhile)
+    {
+        var world = new InboundMailWorld(mirrored: true) { Match = null };
+        world.EndAfter("create sprk_communication", RunEnd.ProcessDies);
+        await world.DeliverAsync();
+        world.Restart();
+        world.Match = new EntityReference("sprk_matter", Matter);
+        var teamOfTheOther = Guid.NewGuid();
+        world.During = operation =>
+        {
+            if (changedMeanwhile && operation == "associate") world.Refile(OtherMatter, teamOfTheOther);
+            return Task.CompletedTask;
+        };
+        var before = world.Effects.Count;
+
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        var filingWrites = world.Effects.Skip(before).Where(e => e.StartsWith("update sprk_communication ", StringComparison.Ordinal)
+            && (e.Contains("sprk_regarding") || e.Contains("ownerid") || e.Contains("sprk_associationstatus"))).ToList();
+        if (changedMeanwhile) filingWrites.Should().BeEmpty("the row was decided by somebody else");
+        else filingWrites.Should().NotBeEmpty();
+        world.Communication.GetAttributeValue<EntityReference>("sprk_regardingmatter").Id.Should().Be(changedMeanwhile ? OtherMatter : Matter);
+        world.Communication.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(changedMeanwhile ? teamOfTheOther : UnitTeam);
+        world.Communication.Contains("sprk_associationstatus").Should().Be(!changedMeanwhile);
+        world.Log.Should().NotContain(l => l.Level >= LogLevel.Error && l.Text.StartsWith("Association of resumed", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WithoutTheAnswerWhetherThisServerSentIt_NothingIsStored_AndItIsToldOnce()
     {
@@ -615,6 +648,90 @@ public sealed class InboundMailResumeTests
         large.ContentUnreadable = false;
         (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
         StoredFiles(world).Should().Contain("exhibit.pdf=9");
+    }
+
+    [Fact]
+    public async Task ContentFetchedOnItsOwn_IsInTheEmlToo()
+    {
+        var world = new InboundMailWorld { Attachments = [new("att-9", "exhibit.pdf", Bytes(9)) { ListedWithoutContent = true }] };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        FilesInTheEml(world).Should().Equal("exhibit.pdf=9");
+    }
+
+    [Theory]
+    [InlineData(0, 100)]
+    [InlineData(0, 3)]
+    [InlineData(2, 100)]
+    [InlineData(2, 1)]
+    public async Task AMessageThatDoesNotListAllItsAttachments_HasThemReadOnTheirOwn(int listed, int pageSize)
+    {
+        var world = new InboundMailWorld { ListedWithTheMessage = listed, AttachmentPageSize = pageSize };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().BeEquivalentTo(
+            "report.pdf=1", "report (2).pdf=2", "brief.docx=3", $"Archived: {Subject}=eml");
+        FilesInTheEml(world).Should().HaveCount(4, "the .eml holds every attachment, the filtered image too");
+    }
+
+    [Fact]
+    public async Task AnAttachmentListThatCannotBeRead_IsAFailure_AndTheNextRunStoresTheFilesAndAWholeEml()
+    {
+        var world = new InboundMailWorld { ListedWithTheMessage = 0, AttachmentPageSize = 3 };
+        var pages = 0;
+        world.Fault = operation => operation == "list attachments" && ++pages % 2 == 0 ? new HttpRequestException("page 2") : null;
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed, "a list that is read in part is not the list");
+        world.Files.Items.Should().BeEmpty("a file would be stored from half a list, and the .eml without its attachments");
+        world.Communication.Contains("sprk_associationstatus").Should().BeTrue("the email itself is filed");
+
+        world.Fault = null;
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+        StoredFiles(world).Should().HaveCount(4);
+        FilesInTheEml(world).Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task AMessageThatSaysItHasAttachmentsAndHasNone_Finishes()
+    {
+        var world = new InboundMailWorld { Attachments = [], SaysItHasAttachments = true };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().Equal($"Archived: {Subject}=eml");
+        world.Log.Should().ContainSingle(l => l.Text.Contains("its message holds none"));
+    }
+
+    [Fact]
+    public async Task AListInAnotherOrderOnTheNextRun_GivesEveryFileTheSameName()
+    {
+        var world = new InboundMailWorld();
+        world.Fault = operation => operation.StartsWith("upload", StringComparison.Ordinal) && operation.EndsWith("report (2).pdf", StringComparison.Ordinal)
+            ? new TimeoutException("storage unavailable")
+            : null;
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Fault = null;
+        world.Attachments.Reverse();
+        world.ListedWithTheMessage = 0;
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().BeEquivalentTo(
+            "report.pdf=1", "report (2).pdf=2", "brief.docx=3", $"Archived: {Subject}=eml");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task ABlankInternetMessageId_IsNone_AndTheEmlIsArchived(string internetId)
+    {
+        var world = new InboundMailWorld { InternetMessageId = internetId };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.Archives.Should().ContainSingle();
     }
 
     [Fact]
@@ -768,8 +885,175 @@ public sealed class InboundMailResumeTests
             .Which.GetAttributeValue<string>("title").Should().Be("Inbound email may be missing", "it has a text of its own");
     }
 
+    // ── The row was deleted, or the markers do not answer ─────────────────────────────────────────────────────────
+
+    /// <summary>What is marked as done was done for a row. The new row of an email whose row was deleted starts over, and a stop in
+    /// that second run is resumed like any other.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEmailWhoseRowWasDeleted_DeliveredAgain_GetsAllItsFilesAndNotices(bool stoppedHalfway)
+    {
+        var world = new InboundMailWorld();
+        await world.DeliverAsync();
+        world.Delete(world.Communication);
+        foreach (var document in world.Documents.Concat(world.AttachmentRows).ToList()) world.Delete(document);
+
+        if (stoppedHalfway)
+        {
+            world.EndAfter("upload", RunEnd.ProcessDies);
+            await world.DeliverAsync(jobId: Guid.NewGuid());
+            world.Documents.Should().BeEmpty();
+            world.Restart();
+        }
+
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().BeEquivalentTo(
+            "report.pdf=1", "report (2).pdf=2", "brief.docx=3", $"Archived: {Subject}=eml");
+        world.Documents.Should().OnlyContain(
+            d => d.GetAttributeValue<EntityReference>("sprk_relatedcommunication").Id == world.Communication.Id);
+        world.AttachmentRows.Should().HaveCount(3);
+        world.Arrived.Should().HaveCount(2).And.Contain(world.Communication.Id);
+        world.Notices(MatterOwner).Should().HaveCount(2, "one per row");
+    }
+
     [Fact]
-    public async Task AMessageThatLeftTheMailbox_EndsWithAnError_AndNoRetry()
+    public async Task WhatAnEarlierRunAnsweredAboutADeletedRow_IsForgottenByTheNewOne()
+    {
+        var world = new InboundMailWorld();
+        await world.MarkAsync(InboundRun.ServerSendYes, InboundRun.Finished);
+        world.EndAfter("create sprk_communication", RunEnd.ProcessDies);
+        await world.DeliverAsync();
+
+        world.Restart();
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task AnEmailWhoseStartCannotBeRecorded_IsNotCreated_AndIsToldAtTheEnd()
+    {
+        var world = new InboundMailWorld();
+        world.Cache.Down = _ => true;
+
+        for (var delivery = 1; delivery < JobContract.MaxDeliveryCount; delivery++)
+            (await world.DeliverAsync(delivery)).Status.Should().Be(JobStatus.Failed);
+        (await world.DeliverAsync(JobContract.MaxDeliveryCount)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.All("sprk_communication").Should().BeEmpty();
+        world.Notices(Reader).Should().ContainSingle()
+            .Which.GetAttributeValue<string>("title").Should().Be("Inbound email not processed");
+
+        world.Cache.Down = null;
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+        StoredFiles(world).Should().HaveCount(4);
+    }
+
+    /// <summary>A marker read that fails answers "no marker". The unfinished email is not left for that.</summary>
+    [Theory]
+    [InlineData(":started")]
+    [InlineData(":serversend:no")]
+    public async Task AMarkerReadThatFailsOnce_IsReadAgain_AndTheEmailIsFinished(string marker)
+    {
+        var world = WithoutBrief(new InboundMailWorld());
+        await world.DeliverAsync();
+        world.Fault = null;
+        var failed = false;
+        world.Cache.ReadsDown = key => !failed && key.EndsWith(marker, StringComparison.Ordinal) && (failed = true);
+
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        failed.Should().BeTrue();
+        StoredFiles(world).Should().Contain("brief.docx=3");
+        world.Notices(Reader).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("exists sprk_communication")] // before the state is read
+    [InlineData("fetch message")] // before the server-send answer is read
+    public async Task ACacheThatStopsAnsweringDuringARetry_MakesItRetryAgain_AndTheEmailIsFinished(string from)
+    {
+        var world = WithoutBrief(new InboundMailWorld());
+        await world.DeliverAsync();
+        world.Fault = null;
+        world.During = operation =>
+        {
+            if (operation == from) world.Cache.ReadsDown = _ => true;
+            return Task.CompletedTask;
+        };
+
+        var retry = await world.DeliverAsync(2);
+
+        retry.Status.Should().Be(JobStatus.Failed, "not known is not finished");
+        retry.ErrorMessage.Should().Contain("could not be read").And.Contain(world.Communication.Id.ToString("D"));
+        (world.During, world.Cache.ReadsDown) = (null, null);
+        world.Restart();
+        (await world.DeliverAsync(3)).Status.Should().Be(JobStatus.Completed);
+        StoredFiles(world).Should().Contain("brief.docx=3");
+        world.Notices(Reader).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ACacheThatIsDownForEveryRetry_EndsInADeadLetter_NotInSuccess()
+    {
+        var world = WithoutBrief(new InboundMailWorld());
+        await world.DeliverAsync();
+        world.Cache.Down = _ => true;
+
+        for (var delivery = 2; delivery < JobContract.MaxDeliveryCount; delivery++)
+            (await world.DeliverAsync(delivery)).Status.Should().Be(JobStatus.Failed);
+        (await world.DeliverAsync(JobContract.MaxDeliveryCount)).Status.Should().Be(JobStatus.Poisoned);
+
+        var notice = world.Notices(Reader).Should().ContainSingle().Subject;
+        notice.GetAttributeValue<string>("title").Should().Be("Inbound email may be incomplete");
+        notice.GetAttributeValue<string>("body").Should().Contain(world.Communication.Id.ToString("D"));
+    }
+
+    [Fact]
+    public async Task AStartMarkerTheCacheLost_IsWrittenAgainWhenTheRunEndsUnfinished()
+    {
+        var world = WithoutBrief(new InboundMailWorld());
+        world.Cache.Down = key => key.EndsWith(":started", StringComparison.Ordinal) || key.EndsWith(":serversend:no", StringComparison.Ordinal);
+        world.During = operation =>
+        {
+            if (operation == "create sprk_communication")
+            {
+                world.Has(InboundRun.Started).Should().BeFalse("the first write was lost");
+                world.Cache.Down = null;
+            }
+
+            return Task.CompletedTask;
+        };
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Fault = null;
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().Contain("brief.docx=3");
+    }
+
+    [Theory]
+    [InlineData("ErrorInvalidUser")]
+    [InlineData("MailboxNotEnabledForRESTAPI")]
+    public async Task AMailboxThatIsNotFound_SaysNothingAboutTheMessage_AndIsRetried(string code)
+    {
+        var world = WithoutBrief(new InboundMailWorld());
+        await world.DeliverAsync();
+        world.Fault = null;
+        world.MailboxNotFound = code;
+
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Failed);
+        world.Has(InboundRun.Finished).Should().BeFalse();
+
+        world.MailboxNotFound = null;
+        (await world.DeliverAsync(3)).Status.Should().Be(JobStatus.Completed);
+        StoredFiles(world).Should().Contain("brief.docx=3");
+    }
+
+    [Fact]
+    public async Task AMessageThatLeftTheMailbox_EndsWithAnError_AndNoRetry_AndIsToldOnce()
     {
         var world = WithoutBrief(new InboundMailWorld());
         await world.DeliverAsync();
@@ -781,6 +1065,10 @@ public sealed class InboundMailResumeTests
         world.Log.Should().Contain(l => l.Level == LogLevel.Error && l.Text.Contains("no longer in the mailbox")
             && l.Text.Contains(world.Communication.Id.ToString()));
         world.Has(InboundRun.Finished).Should().BeTrue();
+
+        await world.DeliverAsync(3);
+        world.Notices(Reader).Should().ContainSingle()
+            .Which.GetAttributeValue<string>("body").Should().Contain("its message left the mailbox");
     }
 
     // ── Enrichment and the archive ─────────────────────────────────────────────────────────────────────────────────
@@ -834,6 +1122,24 @@ public sealed class InboundMailResumeTests
         (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
 
         world.Archives.Should().HaveCount(byTheServer ? 1 : 2, "a person's own copy is not the archive");
+    }
+
+    [Fact]
+    public async Task AnArchiveAPersonSavedWhoseFileIsGone_IsNoArchive()
+    {
+        var world = new InboundMailWorld();
+        world.EndAfter("create sprk_communication", RunEnd.ProcessDies);
+        await world.DeliverAsync();
+        world.Seed(new Entity("sprk_document", Guid.NewGuid())
+        {
+            ["sprk_relatedcommunication"] = world.Communication.ToEntityReference(), ["sprk_isemailarchive"] = true,
+            ["sprk_graphdriveid"] = ArchiveDrive, ["sprk_graphitemid"] = "item-deleted",
+        });
+
+        world.Restart();
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().HaveCount(5).And.Contain($"Archived: {Subject}=eml");
     }
 
     [Fact]
@@ -900,6 +1206,18 @@ public sealed class InboundMailResumeTests
             : Enumerable.Range(1, 9).FirstOrDefault(seed => bytes.SequenceEqual(Bytes((byte)seed))).ToString();
         return $"{document.GetAttributeValue<string>("sprk_documentname")}={content}";
     }).ToList();
+
+    /// <summary>Each attachment of the archived <c>.eml</c>, as "name=seed".</summary>
+    private static List<string> FilesInTheEml(InboundMailWorld world)
+    {
+        using var file = new MemoryStream(world.Files.BytesOf(world.Archives.Single().GetAttributeValue<string>("sprk_graphitemid"))!);
+        return MimeKit.MimeMessage.Load(file).Attachments.OfType<MimeKit.MimePart>().Select(part =>
+        {
+            using var content = new MemoryStream();
+            part.Content!.DecodeTo(content);
+            return $"{part.FileName}={Enumerable.Range(1, 9).FirstOrDefault(seed => content.ToArray().SequenceEqual(Bytes((byte)seed)))}";
+        }).ToList();
+    }
 
     private static string Plain(Entity row, string column) => row.Attributes.TryGetValue(column, out var value)
         ? value switch
