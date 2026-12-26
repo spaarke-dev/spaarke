@@ -429,7 +429,7 @@ internal sealed class ConnectorPoller
                 continue;
             }
 
-            var key = FormattableString.Invariant($"{officeEvent.Code}|{officeEvent.Date:yyyyMMdd}");
+            var key = officeEvent.Key;
             if (seen.Contains(key))
                 continue;
 

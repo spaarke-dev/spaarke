@@ -18,7 +18,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Access;
-using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
@@ -26,16 +26,16 @@ using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 
-namespace Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
+namespace Sprk.Bff.Api.Tests.Services.Rules.Connectors;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 502: the real rules module with only its edges replaced (Dataverse, Key Vault, the cache, the release load,
+/// spaarke-rules-engine-r1 tasks 502 and 503: one office poller over the real rules module with only its edges replaced (Dataverse, Key Vault, the cache, the release load,
 /// the clock and the HTTP transport). No request leaves the process. Application numbers are invented.
 /// </summary>
-internal sealed class OdpWorld : IDisposable
+internal abstract class FeedWorld : IDisposable
 {
     internal const string WatchedNumber = "99000001";
-    internal const string SecretName = "test-odp-secret-name";
+    internal const string SecretName = "test-office-secret-name";
     internal const string SentinelKey = "SENTINEL-value-that-must-never-be-logged";
 
     internal static readonly Guid Right = Guid.Parse("50200000-0000-4000-8000-000000000001");
@@ -47,15 +47,19 @@ internal sealed class OdpWorld : IDisposable
 
     private readonly ServiceProvider _provider;
 
-    internal OdpWorld(
-        bool enabled = true,
-        bool engineOn = true,
-        bool pollerOn = true,
-        ICandidateStore? candidates = null,
-        ITenantCache? cache = null,
-        InstantTime? time = null,
-        IDictionary<string, string?>? settings = null)
+    private readonly Type _job;
+
+    protected FeedWorld(
+        FeedUnderTest feed,
+        bool enabled,
+        bool engineOn,
+        bool pollerOn,
+        ICandidateStore? candidates,
+        ITenantCache? cache,
+        InstantTime? time,
+        IDictionary<string, string?>? settings)
     {
+        _job = feed.Job;
         Time = time ?? new InstantTime();
         Cache = cache ?? NewCache();
         Candidates = candidates ?? new InMemoryCandidateStore();
@@ -64,7 +68,7 @@ internal sealed class OdpWorld : IDisposable
         rows.Add(SettingsTestData.Version(1, SettingsTestData.With(s =>
         {
             s["killSwitches"]!["engine"] = engineOn;
-            s["killSwitches"]!["usptoOdpPoller"] = pollerOn;
+            s["killSwitches"]![feed.KillSwitch] = pollerOn;
         }), DateTime.UtcNow));
         rows.Add(SettingsTestData.Policy(SettingsTestData.VersionId(1)));
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
@@ -84,15 +88,15 @@ internal sealed class OdpWorld : IDisposable
             .ReturnsAsync(() => new EntityCollection(SecureTeams.ToList()));
         SecureUnits.Add(new Entity("businessunit", SecureUnit));
         SecureTeams.Add(new Entity("team", SecureTeam));
-        Rights.Add(RightRow(Right, WatchedNumber));
+        Rights.Add(RightRow(Right, WatchedNumber, feed.IpType));
 
         Secrets.Setup(s => s.GetSecretAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => Response.FromValue(new KeyVaultSecret(SecretName, KeyValue), Mock.Of<Response>()));
 
         var values = new Dictionary<string, string?>
         {
-            ["Rules:Connectors:Odp:Enabled"] = enabled ? "true" : "false",
-            ["Rules:Connectors:Odp:ApiKeySecretName"] = SecretName,
+            [feed.Section + ":Enabled"] = enabled ? "true" : "false",
+            [feed.Section + ":ApiKeySecretName"] = SecretName,
         };
         foreach (var (name, value) in settings ?? new Dictionary<string, string?>())
             values[name] = value;
@@ -115,7 +119,7 @@ internal sealed class OdpWorld : IDisposable
             ReleaseLoads++;
             return Task.FromResult(Release);
         });
-        services.AddHttpClient(OdpClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Office);
+        services.AddHttpClient(feed.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Office);
         _provider = services.BuildServiceProvider();
     }
 
@@ -160,10 +164,10 @@ internal sealed class OdpWorld : IDisposable
 
     internal IServiceProvider Services => _provider;
 
-    internal OdpPollerJob Job => _provider.GetRequiredService<OdpPollerJob>();
+    internal IScheduledJob Job => (IScheduledJob)_provider.GetRequiredService(_job);
 
     internal Task<JobRunResult> RunAsync() =>
-        Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-502", JobRunTrigger.ManualAdmin, new Dictionary<string, object>()), CancellationToken.None);
+        Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-poller", JobRunTrigger.ManualAdmin, new Dictionary<string, object>()), CancellationToken.None);
 
     internal static ITenantCache NewCache() =>
         new TenantCache(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<TenantCache>.Instance);
@@ -176,17 +180,11 @@ internal sealed class OdpWorld : IDisposable
         ["owningteam"] = new EntityReference("team", OrdinaryTeam),
     };
 
-    internal static string Fixture(string name) =>
-        File.ReadAllText(Path.Combine(OfficeNoticeTestSupport.Root, "tests/fixtures/docketing/signals/odp", name));
-
-    internal static string Transactions(string number, params (string Code, string Date)[] events) =>
-        $$"""
-        {"count":1,"patentFileWrapperDataBag":[{"applicationNumberText":"{{number}}","eventDataBag":[{{string.Join(",",
-            events.Select(e => $$"""{"eventCode":"{{e.Code}}","eventDate":"{{e.Date}}"}"""))}}]}]}
-        """;
-
     public void Dispose() => _provider.Dispose();
 }
+
+/// <summary>What sets one feed's world apart.</summary>
+internal sealed record FeedUnderTest(string Section, string KillSwitch, string HttpClientName, Type Job, int IpType);
 
 /// <summary>A clock whose delays end at once and are recorded: a wait is asserted, never slept.</summary>
 internal sealed class InstantTime : TimeProvider
@@ -229,7 +227,10 @@ internal sealed class FakeOffice : HttpMessageHandler
 
     internal int MostAtOnce { get; private set; }
 
-    internal IEnumerable<string> Numbers => Requests.Select(r => r.RequestUri!.Segments[^2].TrimEnd('/'));
+    internal IEnumerable<string> Numbers => Requests.Select(NumberIn);
+
+    /// <summary>The office number in a request's path, without the letters an office puts before it.</summary>
+    internal static string NumberIn(HttpRequestMessage request) => request.RequestUri!.Segments[^2].TrimEnd('/').TrimStart('s', 'n');
 
     internal static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };

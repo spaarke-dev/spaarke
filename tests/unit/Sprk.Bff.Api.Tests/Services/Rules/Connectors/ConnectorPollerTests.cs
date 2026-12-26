@@ -5,7 +5,6 @@ using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
-using Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Xunit;
 
@@ -444,7 +443,7 @@ public class ConnectorPollerTests
         {
             _rights = rights;
             _logs = new LoggerFactory([Log]);
-            Cache = new FaultableCache(OdpWorld.NewCache());
+            Cache = new FaultableCache(FeedWorld.NewCache());
             Cursors = new ConnectorCursorStore(Cache);
         }
 
