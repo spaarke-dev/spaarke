@@ -68,7 +68,8 @@ public class EmailReturnTests
     private readonly List<string> _events = new();
 
     private readonly List<SendCommunicationRequest> _sent = new();
-    private Exception? _markerRemovalFault;
+    /// <summary>The fault of a marker write, chosen by the value written (null: the removal).</summary>
+    private Func<string?, Exception?>? _markerFault;
 
     public EmailReturnTests()
     {
@@ -119,7 +120,9 @@ public class EmailReturnTests
         email.PinnedAttachments.Should().Equal(
             new CommunicationPostSendAttachment(External.ToString("D"), Approved, $"item-{External:N}"),
             new CommunicationPostSendAttachment(Clean.ToString("D"), Approved, $"item-{Clean:N}"));
-        _events.Should().Equal("transaction", $"marker:{EmailReturn.EmailMarker}=intake-return-email:{RunId:N}", "send");
+        _events.Should().Equal(
+            "transaction", $"marker:{EmailReturn.EmailMarker}=intake-return-email:{RunId:N}", "send",
+            $"marker:{EmailReturn.EmailMarker}=intake-return-email:{RunId:N}:sent");
         StoredLevel(Redline).Should().Be(InheritedAccessPermission.Restricted);
     }
 
@@ -218,6 +221,12 @@ public class EmailReturnTests
     [Theory]
     [InlineData("DAILY_SEND_LIMIT_REACHED", null)]
     [InlineData("GRAPH_SEND_FAILED", "NotSent")]
+    // The door's own pre-send refusals, one per family: attachments, storage check, record owner, reply parent, reply file size.
+    [InlineData("ATTACHMENT_DOWNLOAD_FAILED", null)]
+    [InlineData("document_storage_unverified", null)]
+    [InlineData("record_owner_parent_unresolved", null)]
+    [InlineData("sdap.communication.reply_parent_not_found", null)]
+    [InlineData("sdap.communication.reply_attachment_too_large", null)]
     public async Task AProvableRefusal_TakesTheMarkerBackAndHolds_ThenTheReDriveSendsOnce(string code, string? sendOutcome)
     {
         var door = Door();
@@ -248,7 +257,7 @@ public class EmailReturnTests
 
         held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         held.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
-        _markers.Should().ContainKey(EmailReturn.EmailMarker);
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId));
 
         door.SendFault = null;
         (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
@@ -260,11 +269,66 @@ public class EmailReturnTests
     {
         var door = Door();
         door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
-        _markerRemovalFault = new TimeoutException("Test: the run write timed out.");
+        _markerFault = value => value is null ? new TimeoutException("Test: the run write timed out.") : null;
 
         var held = await door.ReturnAsync(Context(), default);
 
         held.Detail.Should().Be(EmailReturn.Holds.MarkerNotReleased);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the send reports the stop as its own failure with an unknown outcome
+    public async Task ADeliveryStoppedDuringTheSend_IsHeldOnRedelivery_AndReturnedOnlyOnTheReDrive(bool reportedAsSendFailure)
+    {
+        using var stop = new CancellationTokenSource();
+        var door = Door();
+        door.OnSend = () =>
+        {
+            stop.Cancel();
+            throw reportedAsSendFailure ? Problem("GRAPH_SEND_FAILED", "Unknown") : new OperationCanceledException(stop.Token);
+        };
+
+        var interrupted = () => door.ReturnAsync(Context(), stop.Token);
+
+        await interrupted.Should().ThrowAsync<OperationCanceledException>();
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.EmailKey(RunId), "the marker stays as started");
+
+        var redelivered = await Door().ReturnAsync(Context(), default);
+
+        redelivered.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        redelivered.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId));
+
+        (await Door().ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        _sent.Should().BeEmpty("neither the redelivery nor the re-drive sends");
+    }
+
+    [Fact]
+    public async Task ASentEmailThatCannotBeRecorded_IsStillReturned()
+    {
+        _markerFault = value => value == EmailReturn.SentKey(RunId) ? new TimeoutException("Test: the run write timed out.") : null;
+
+        var outcome = await Door().ReturnAsync(Context(), default);
+
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+        _sent.Should().ContainSingle();
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.EmailKey(RunId));
+    }
+
+    [Fact]
+    public async Task AnUnknownOutcomeThatCannotBeRecorded_IsHeldAllTheSame()
+    {
+        _markerFault = value => value == EmailReturn.UnknownKey(RunId) ? new TimeoutException("Test: the run write timed out.") : null;
+        var door = Door();
+        door.SendFault = new TimeoutException("Test: the send timed out.");
+
+        var held = await door.ReturnAsync(Context(), default);
+
+        held.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+        var redelivered = await Door().ReturnAsync(Context(), default);
+        redelivered.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown, "a marker still read as started holds the run");
+        _sent.Should().BeEmpty();
     }
 
     // ── Holds that release and send nothing ─────────────────────────────────────────────────────────────────────
@@ -567,7 +631,7 @@ public class EmailReturnTests
         Markers = new Dictionary<string, string>(_markers, StringComparer.Ordinal),
         WriteMarkerAsync = (name, key, _) =>
         {
-            if (key is null && _markerRemovalFault is { } fault)
+            if (_markerFault?.Invoke(key) is { } fault)
                 throw fault;
             _events.Add($"marker:{name}={key ?? "null"}");
             if (key is null)
@@ -610,6 +674,9 @@ public class EmailReturnTests
 
         public Exception? SendFault { get; set; }
 
+        /// <summary>Runs as the send starts (a delivery stopped while it is under way).</summary>
+        public Action? OnSend { get; set; }
+
         /// <summary>When set, the door's send runs through it instead of being recorded.</summary>
         public CommunicationService? RealSend { get; set; }
 
@@ -626,6 +693,7 @@ public class EmailReturnTests
 
         internal override Task SendEmailAsync(SendCommunicationRequest email, CancellationToken ct)
         {
+            OnSend?.Invoke();
             if (SendFault is { } fault)
                 throw fault;
             test._events.Add("send");

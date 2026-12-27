@@ -24,8 +24,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// to, attachment sizes, an output a person kept restricted), so such a hold releases and sends nothing. Then the release, the marker
 /// (<c>intake-return-email:{runId}</c>), and the send.</para>
 /// <para><b>At most one email per run.</b> The marker is written before the send and taken back only when the email provably did not go
-/// out (<see cref="EbillingNotificationJobHandler.SendProvablyDidNotGoOut"/>), so a re-drive then sends it. Any other fault keeps the
-/// marker and holds the run.</para>
+/// out (<see cref="SendProvablyDidNotGoOut"/>), so a re-drive then sends it. Otherwise the marker stays, and its value is the send's
+/// state: <see cref="EmailKey"/> (started), <see cref="SentKey"/>, or <see cref="UnknownKey"/>. A delivery that finds it started holds
+/// the run; one that finds it sent, or unknown (an administrator re-drove it after looking), answers Returned and sends nothing.</para>
 /// <para><b>Text and logs (ADR-015).</b> Fixed text, the request number and the attorney's name; no document or clause text. Logs carry
 /// ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - the per-door Return slot (task 013), the shared release, and <see cref="CommunicationService.SendAsync"/>.
@@ -34,7 +35,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// </remarks>
 public class EmailReturn : IntakeDoorReturnBase
 {
-    /// <summary>The run marker of the return email (<c>intake-return-email:{runId}</c>).</summary>
+    /// <summary>The run marker of the return email; its value is the state of the send.</summary>
     public const string EmailMarker = "return-email";
 
     /// <summary>The email's fixed text (ADR-015: no content).</summary>
@@ -57,6 +58,27 @@ public class EmailReturn : IntakeDoorReturnBase
         public const string OutcomeUnknown = "message_outcome_unknown";
         public const string MarkerNotReleased = "marker_not_released";
     }
+
+    /// <summary>
+    /// This door's refusals that are raised only before the channel's send request, on top of the shared rule
+    /// (<see cref="EbillingNotificationJobHandler.SendProvablyDidNotGoOut"/>). A code belongs here only when every throw of it on the
+    /// send this door makes is before that request; the task note lists them.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> PreSendRefusalCodes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        // The attachments.
+        "ATTACHMENT_LIMIT_EXCEEDED", "ATTACHMENT_LOOKUP_FAILED", "ATTACHMENT_NOT_FOUND", "ATTACHMENT_MISSING_SPE_REF",
+        "ATTACHMENT_DOWNLOAD_FAILED", CommunicationService.AttachmentVersionUnavailableCode,
+        // The storage checks.
+        RecordContainerResolver.DocumentStorageUnverifiedCode, SpeContainerOwnershipGuard.NotOwnedErrorCode,
+        // The owner of the email's record.
+        RecordOwnerRefusal.ParentUnresolved, RecordOwnerRefusal.ParentUndetermined, RecordOwnerRefusal.SecureParentNotIsolated,
+        RecordOwnerRefusal.SecureOwnerTeamUnresolved, RecordOwnerRefusal.SecureBusinessUnitAmbiguous,
+        RecordOwnerRefusal.NoDefaultOwnerTeam, RecordOwnerRefusal.ActingUserUnresolved, RecordOwnerRefusal.NoOwnerSource,
+        RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved, RecordOwnerRefusal.IpOwnerTeamUnresolved,
+        // The threaded reply.
+        EmailChannelSender.ReplyParentNotFoundCode, EmailChannelSender.ReplyAttachmentTooLargeCode,
+    };
 
     private const string ContactEntity = "contact";
 
@@ -95,6 +117,16 @@ public class EmailReturn : IntakeDoorReturnBase
     /// <summary>The email marker's key for <paramref name="runId"/>: <c>intake-return-email:{runId:N}</c>.</summary>
     internal static string EmailKey(Guid runId) => IntakeRunJobHandler.MarkerKey(EmailMarker, runId);
 
+    /// <summary>The marker's value once the email was sent.</summary>
+    internal static string SentKey(Guid runId) => EmailKey(runId) + ":sent";
+
+    /// <summary>The marker's value once the run is held because the send's outcome is not known.</summary>
+    internal static string UnknownKey(Guid runId) => EmailKey(runId) + ":unknown";
+
+    /// <summary>True when this door's send is KNOWN to have failed before the email left.</summary>
+    internal static bool SendProvablyDidNotGoOut(SdapProblemException problem) =>
+        EbillingNotificationJobHandler.SendProvablyDidNotGoOut(problem) || PreSendRefusalCodes.Contains(problem.Code);
+
     /// <summary>Who the email goes to, who is Cc'd and named, where it goes from and what it replies to.</summary>
     private sealed record Addressing(
         string Requester, string AttorneyAddress, string AttorneyName, string Mailbox, string Parent, string Reference);
@@ -103,11 +135,18 @@ public class EmailReturn : IntakeDoorReturnBase
     public override async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (context.Markers.ContainsKey(EmailMarker))
+        if (context.Markers.TryGetValue(EmailMarker, out var state))
         {
-            // The email was sent, or its outcome is unknown: never again.
-            _logger.LogInformation("Email return of run {RunId}: the email marker is down; nothing more to do", context.RunId);
-            return IntakeDoorReturnOutcome.Returned;
+            // Never a second send. Sent, or re-driven by an administrator after an unknown outcome: the run is returned.
+            if (state == SentKey(context.RunId) || state == UnknownKey(context.RunId))
+            {
+                _logger.LogInformation("Email return of run {RunId}: the email marker is settled; nothing more to do", context.RunId);
+                return IntakeDoorReturnOutcome.Returned;
+            }
+
+            // Started: a delivery stopped before the send's answer.
+            await MarkOutcomeUnknownAsync(context, cancellationToken).ConfigureAwait(false);
+            return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutcomeUnknown);
         }
 
         // ADR-032: the email door's switch, as the mailbox step reads it.
@@ -270,15 +309,16 @@ public class EmailReturn : IntakeDoorReturnBase
         {
             await SendEmailAsync(email, ct).ConfigureAwait(false);
         }
-        catch (SdapProblemException problem) when (EbillingNotificationJobHandler.SendProvablyDidNotGoOut(problem))
+        catch (SdapProblemException problem) when (SendProvablyDidNotGoOut(problem))
         {
             _logger.LogWarning("Email return of run {RunId}: the email was not sent ({ProblemCode}); the run is held",
                 context.RunId, problem.Code);
             try
             {
-                await context.WriteMarkerAsync(EmailMarker, null, ct).ConfigureAwait(false);
+                // Nothing was sent: taken back even when the delivery is being stopped, so the next one can send.
+                await context.WriteMarkerAsync(EmailMarker, null, CancellationToken.None).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex)
             {
                 _logger.LogWarning("Email return of run {RunId}: the email marker could not be taken back ({ExceptionType})",
                     context.RunId, ex.GetType().Name);
@@ -289,15 +329,49 @@ public class EmailReturn : IntakeDoorReturnBase
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // An interrupted delivery leaves the marker as started (the send reports a cancellation as its own failure), so the
+            // next delivery holds the run.
+            ct.ThrowIfCancellationRequested();
+
             // The email may have gone out: the marker stays, and the run is held for an administrator.
             _logger.LogWarning("Email return of run {RunId}: the send faulted ({ProblemCode}, {ExceptionType}); its outcome is unknown",
                 context.RunId, (ex as SdapProblemException)?.Code ?? "none", ex.GetType().Name);
+            await MarkOutcomeUnknownAsync(context, ct).ConfigureAwait(false);
             return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutcomeUnknown);
         }
 
+        await MarkSentAsync(context).ConfigureAwait(false);
         _logger.LogInformation("Email return of run {RunId}: the return email was sent for request {RequestId} ({Count} attachments)",
             context.RunId, context.RequestId, attachments.Count);
         return IntakeDoorReturnOutcome.Returned;
+    }
+
+    /// <summary>Records the unknown outcome on the marker. A failed write leaves it as started; the run is held either way.</summary>
+    private async Task MarkOutcomeUnknownAsync(IntakeReturnContext context, CancellationToken ct)
+    {
+        try
+        {
+            await context.WriteMarkerAsync(EmailMarker, UnknownKey(context.RunId), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Email return of run {RunId}: the unknown outcome could not be recorded ({ExceptionType})",
+                context.RunId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Records on the marker that the email was sent. Never throws: the email has gone out.</summary>
+    private async Task MarkSentAsync(IntakeReturnContext context)
+    {
+        try
+        {
+            await context.WriteMarkerAsync(EmailMarker, SentKey(context.RunId), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Email return of run {RunId}: the sent email could not be recorded on the marker ({ExceptionType})",
+                context.RunId, ex.GetType().Name);
+        }
     }
 
     /// <summary>The body: the fixed sentence, the request number and the attorney's name, each encoded.</summary>

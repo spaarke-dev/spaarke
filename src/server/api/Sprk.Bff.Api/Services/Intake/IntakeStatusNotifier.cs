@@ -166,6 +166,13 @@ public class IntakeStatusNotifier
             return (IntakeStatusEmailOutcome.NotSent, null);
         }
 
+        // The email door's Return replies to the requester with the documents (task 043): that email says the request was returned.
+        if (change.Stage == IntakeRequestStages.Returned
+            && request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value == IntakeChannels.Email)
+        {
+            return (IntakeStatusEmailOutcome.NotSent, null);
+        }
+
         string? recipient;
         string? parent = null;
         string? mailbox = null;
