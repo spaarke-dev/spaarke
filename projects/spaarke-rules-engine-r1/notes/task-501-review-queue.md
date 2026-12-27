@@ -22,7 +22,7 @@ Code: `Services/Rules/Intake/ReviewQueue/`, `Api/Rules/RulesReviewQueueEndpoints
 4. **Source names.** A source's `signalRef` is returned only when it names a part the caller can read (otherwise the channel and date only); `sourceDocumentId` only when the caller can read that document.
 5. **A caller from whom any value is withheld** can neither confirm nor correct: 403 `rules.review.source_withheld`. A span a correction names is checked the same way. Dismiss follows the write check.
 6. **Confirm and correct** also need what an ordinary create of an event under the right needs: `prvCreatesprk_Event` and Read + AppendTo on the right (`RecordRouteAccessAuthorizationFilter.DecideDeclaredTargetAsync`, the decision `IEventsCapability.CreateAsync` asks). Write on the right is also still required.
-7. **The checked version.** The route's filter hands the version it checked to `ConfirmAsync` and `CorrectAsync`. A Pending candidate with another version is 409 `rules.candidate.conflict` and nothing is written; one already confirmed or corrected answers as before.
+7. **The version.** The card gives `version`, and all four decisions send it back (400 without it). A decision applies only when that is the stored version and the one the route's filter checked; otherwise 409 `rules.candidate.conflict` and nothing is written. Asked of a waiting candidate, and of one whose finishing was stopped, because confirming that one makes the caller its confirmer. A repeat of a decision that is stored is answered (`alreadyDone`), or resumed while it is being finished, whatever version it names. Details: `task-500b-candidate-adapters.md`, "The version of the card".
 8. **State** comes from the payload, never from a copied column.
 
 Reuse: `CandidateSourcePart` (the reference form), `CandidateFactVisibility`, `CandidateAuthorization`.
@@ -49,6 +49,8 @@ Reuse: `CandidateSourcePart` (the reference form), `CandidateFactVisibility`, `C
 - `needsOwner`: a waiting candidate with no owner, yellow or red (500b). The card checks the stored reviewer: `task-500b-candidate-adapters.md`, slice 2b.
 - Labelled examples need no store of their own: they are the Corrected candidates (`Original` against the correction).
 - The export carries an Action type code only when the applied release knows it, and a fact name only when that release or the extraction (`baseDate`, `assetNumber`) declares it; anything else is `unknown`. 503 when the release cannot be read (`ReleaseRulesReader.ReadCurrentContentAsync`). The committed releases declare no facts yet.
+
+- `stopReason` on the card: null while a `finishing` candidate is being finished; otherwise it was stopped and a person has to confirm it again (`right_changed`, `right_closed`, `right_gone`, `tries_spent`, `no_person`, or `stopped` for any other reason).
 
 ## Differences from the POML
 

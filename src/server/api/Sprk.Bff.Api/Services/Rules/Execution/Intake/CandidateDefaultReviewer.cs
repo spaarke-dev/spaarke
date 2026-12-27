@@ -20,6 +20,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Intake;
 /// is looked for.</para>
 /// <para><b>Fail closed, and never in the way.</b> A read that faults or a row that is not found gives no reviewer; the candidate is stored all the same. The log
 /// names the right and a reason, never a person.</para>
+/// <para><b>Under the lease.</b> The store asks this while it holds the lease of the create. A look-up slow enough to cost the lease ends in a refused confirm of
+/// the lease: nothing is created until the channel tries again.</para>
 /// <para>§11: <i>Existing</i> - the three parts named above. <i>Extension</i> - <see cref="AssignedToDefaults.ApplyAsync"/> writes a contact on an event and does
 /// not check that they may read it. <i>Cost of doing nothing</i> - every candidate waits for an administrator, and its notices reach nobody.</para>
 /// </remarks>
