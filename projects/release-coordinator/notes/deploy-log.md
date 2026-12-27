@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — System alerts table, views, form and menu entry on dev (admin-monitoring task 004, part A): LIVE
+
+- **Asked by:** admin monitoring. **Owner's go:** in that session, 21:09Z ("Yes both"), dev only, for commit `c0c97731af`, run by the coordinator. The commit is NOT on master (draft #4688): an exception the owner approved, no server code. Part B (role) waits for uac-r2.
+- **Steps:** `Set-SystemAlertSchema.ps1 -Apply` 21:23Z (table, 15 columns), `Deploy-SystemAlertUi.ps1 -Apply` 21:27Z (2 views, form, 1 ADMIN menu entry), the table added in the app designer without a menu entry and published ~21:40Z (`AddAppComponents` does nothing on dev).
+- **Read-back:** both `-Verify` PASS (21:43Z), both second applies 0 changes. The app gained this one table, lost none; menu 113 to 114 entries, order unchanged. The first UI read-back failed on two form texts: publishing delay, gone minutes later.
+- **Seen:** adding a table in the app designer switches its change tracking on (false before, true after).
+- **Way back:** menu, form and view backups in `C:\tmp\aml004\backup`; the empty table can stay. Alerts stay off (setting).
+
 ## 2026-12-27 — PCF CommunicationTimeline 1.0.17 at master `aee6f64718` (#4745): LIVE
 
 - **Asked by:** messaging, after the owner's "Yes merge" in its session. **Contents:** email replies from the reply box are linked to the conversation they answer. No server change.
