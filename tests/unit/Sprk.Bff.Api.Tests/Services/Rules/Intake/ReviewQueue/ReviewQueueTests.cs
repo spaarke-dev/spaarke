@@ -473,12 +473,13 @@ public sealed partial class ReviewQueueTests
         (mail.Candidate.Band, mail.Method, mail.Confidence).Should().Be(("yellow", "Ai", 0.95));
     }
 
-    [Fact(DisplayName = "500b must-fire: a corrected feed candidate is the same labelled example for either cause")]
-    public void ALabelledExample_IsTheSameForBothCauses()
+    [Fact(DisplayName = "500b must-fire: a corrected feed candidate is the same labelled example whatever its stored band, cause, method and confidence; must-not-fire: one from mail keeps them")]
+    public void ALabelledExample_IsTheSameForEveryFeedCandidate()
     {
-        static LabelledExample Of(RightMatch match, SignalMapTrust trust)
+        static LabelledExample Of(
+            RightMatch match, SignalMapTrust trust, ResolutionMethod method = ResolutionMethod.Code, double? confidence = null, CandidateChannel channel = CandidateChannel.OfficeFeed)
         {
-            var original = Cand.Candidate(Cand.Signal(match: match, trust: trust));
+            var original = Cand.Candidate(Cand.Signal(channel: channel, match: match, trust: trust, method: method, confidence: confidence, threshold: confidence is null ? null : 0.9));
             return LabelledExampleExporter.From(original with
             {
                 State = CandidateState.Corrected,
@@ -488,8 +489,16 @@ public sealed partial class ReviewQueueTests
             }, Words())!;
         }
 
-        JsonSerializer.Serialize(Of(RightMatch.Weak, SignalMapTrust.Green), JsonSerializerOptions.Web)
-            .Should().Be(JsonSerializer.Serialize(Of(RightMatch.Exact, SignalMapTrust.Red), JsonSerializerOptions.Web)).And.Contain("\"red\"").And.NotContain("rules.gate");
+        var feed = new[]
+        {
+            Of(RightMatch.Exact, SignalMapTrust.Green), Of(RightMatch.Weak, SignalMapTrust.Green), Of(RightMatch.Exact, SignalMapTrust.Red),
+            Of(RightMatch.Exact, SignalMapTrust.Green, ResolutionMethod.Title), Of(RightMatch.Exact, SignalMapTrust.Green, ResolutionMethod.Ai, 0.95),
+        }.Select(e => JsonSerializer.Serialize(e, JsonSerializerOptions.Web)).Distinct().ToList();
+        feed.Should().ContainSingle().Which.Should()
+            .Contain("\"band\":\"red\"").And.Contain("\"method\":null").And.Contain("\"confidence\":null").And.NotContain("rules.gate");
+
+        var mail = Of(RightMatch.Exact, SignalMapTrust.Green, ResolutionMethod.Ai, 0.95, CandidateChannel.Email);
+        (mail.Band, mail.Method, mail.Confidence).Should().Be(("yellow", "Ai", 0.95));
     }
 
     [Fact(DisplayName = "501 AC2, AC7: the card carries sources, spans, facts with grounding and the plan as a preview; evidence text is withheld")]
@@ -701,7 +710,7 @@ public sealed partial class ReviewQueueTests
     public void ALabelledExample_HoldsNoIdentifierOrValue()
     {
         var original = Cand.Candidate(Cand.Signal(
-            method: ResolutionMethod.Ai, confidence: 0.75, threshold: 0.9,
+            channel: CandidateChannel.Email, method: ResolutionMethod.Ai, confidence: 0.75, threshold: 0.9,
             facts: [Cand.Fact("assetNumber", "7654321"), Cand.Fact("kindCode", "B2"), Cand.Fact("dropped", "secret-1")]));
         var corrected = original with
         {
@@ -719,7 +728,7 @@ public sealed partial class ReviewQueueTests
 
         example.ActionTypeCode.Should().Be(Cand.Code);
         example.CorrectedActionTypeCode.Should().Be("US.PAT.OA.FINAL.MAILED");
-        example.Channels.Should().Equal("OfficeFeed");
+        example.Channels.Should().Equal("Email");
         example.Method.Should().Be("Ai");
         example.Confidence.Should().Be(0.75);
         example.Band.Should().Be(original.Band.ToString().ToLowerInvariant());

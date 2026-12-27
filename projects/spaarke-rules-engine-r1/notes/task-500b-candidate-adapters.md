@@ -225,7 +225,16 @@ It is in the BFF for the reasons under "BFF placement justification". The check 
 - **An event joins a decided candidate.** The event is marked seen when somebody was told, or, when nobody can be, once the entry says `EventNotTold`. Otherwise it stays unseen, and the next poll offers it again; the right's other events and its cursor go on. The intake then answers "unchanged", because the event has joined already, so the poller looks at unchanged events too. An event that joined before the day of the decision is not told: the person had it before them. A source keeps the day only, so an event that joined on the day of the decision counts as later. That can be one notice too many, never one too few. A candidate that was corrected and waits for a person again is not decided: nobody is told, and the run counts it as before.
 - **Setting off.** The store answers unavailable, so no case arises and nothing is sent.
 - **Tests.** `CandidateNoticeTests` (with `.Joined.cs`) over the real store, register, resumer, check, poller, intake and delivery. 42 conditions of the notices and of the two register changes were broken one at a time; for each a test failed.
-- **Not covered.** A confirmation whose row the check refuses is not told to anybody; it is a `rowRefused` case. An event nobody can be told of, on a decided candidate without a register entry that can be used, stays unseen, and each poll says that it was not successful until the entry is there.
+- **Not covered.** A confirmation whose row the check refuses is not told to anybody; it is a `rowRefused` case. An event nobody can be told of, on a decided candidate without a register entry that can be used, stays unseen. Each poll is not successful until the entry is there, and `nobodyTold` in its stored result counts it.
+
+## For an administrator
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `notAllShown` on the attention list | Rows are missing from the list: an open candidate whose register entry is gone, renamed, closed or changed by somebody else, or more rows than one read takes | Look for the warnings of the check's last run in the log; they give the count or the ids. Do not edit entries or candidates by hand: a changed one is not trusted again |
+| A log line that names an event that holds the key of a candidate, or a refused candidate row | A row looks like a candidate or holds its key, and is not one the application wrote unchanged. While it is there, candidates of that key, or for a refused row of that right, are not stored | Open the row by the id in the line. An event that a person made with the candidate type gets its right type. A candidate that somebody changed cannot be used again: enter its event as an Action first, then delete the row |
+| `nobodyTold` above 0 in a poll's result | An event joined a decided candidate, and neither the decider nor the reviewer can open the right | Give the right a reviewer who can open it; the next poll tells them |
+| `rules.candidate.earlier_correction` | Another correction was stored first and stands | Open the recorded Action and change it there |
 
 ### Component justification of this part (root CLAUDE.md section 11)
 
