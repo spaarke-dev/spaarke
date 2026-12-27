@@ -4,7 +4,7 @@
 
 > **Last Updated**: 2026-12-27 (uac-r2). **LIVE on dev: build 105 = bc95e5efb4224da8047ab79532bf6a1ee340ebe9 since 2026-12-27T12:28Z** (way back: 104 = 2671a192d2) (IP module; sealing started 2026-12-27T01:58:50Z; NO rollback to 102 or older). Deploys are with the Release coordinator.
 >
-> **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. PC busy: pushes can time out.
+> **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`.
 
 ## Quick Recovery (READ THIS FIRST)
 
