@@ -996,6 +996,67 @@ public sealed partial class IpRenewalDecisionWriterTests
         Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendAdministratorsOutcome(statement, Paid, "2")).AlreadyRecorded.Should().BeTrue();
     }
 
+    /// <summary>The same three kinds once an administrator settled them: the row no longer gives the statement's id, and its true outcome names it. Every reader says
+    /// that the period is settled: the form, the reinstatement, the same request again and another person's.</summary>
+    [Theory]
+    [InlineData("written by another identity", IpPeriodCloseRecords.NotTheWriterCode, Paid, null)]
+    [InlineData("written on behalf of somebody", IpPeriodCloseRecords.OnBehalfCode, OtherChannel, null)]
+    [InlineData("that names another right", IpPeriodCloseRecords.OtherRightCode, Paid, null)]
+    [InlineData("that names another right", IpPeriodCloseRecords.OtherRightCode, Abandoned, 4)]
+    public async Task AStatementsRecord_FoundOnlyByItsTrueOutcome_IsSettledOnEveryWay(string how, string why, string truth, int? lapsedAfter)
+    {
+        var statement = await AStatedMistake();
+        var record = _records[statement];
+        switch (how)
+        {
+            case "written by another identity": record["createdby"] = new EntityReference("systemuser", Person); break;
+            case "written on behalf of somebody": record["createdonbehalfby"] = new EntityReference("systemuser", Person); break;
+            default: record["sprk_regardingipright"] = new EntityReference("sprk_ipright", Guid.NewGuid()); break;
+        }
+
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendAdministratorsOutcome(statement, truth, "2")).AlreadyRecorded.Should().BeFalse();
+        LastMistakeRaise().StatementId.Should().Be(statement);
+
+        var statements = await StatementsNow();
+        (statements.InForce.Count, statements.Settled.Count, statements.Clashes.Count, statements.OfEarlierRows.Count).Should().Be((0, 0, 0, 0));
+        statements.SettledNotTrusted.Should().Equal(new IpSettledMistake(Right, statement, Renewal, null, 4)
+        {
+            TrueOutcome = truth,
+            AnswerId = _recordStore.Created[^1].Id,
+            SettledOn = Row.GetAttributeValue<DateTime>("sprk_decidedon"),
+            NotTrustedCode = why,
+            NotTrustedId = statement,
+        });
+        (await ShownNow()).Stated.Should().BeNull();
+        (await LapsedPeriodShown()).Should().Be(lapsedAfter);
+
+        var raises = _engine.Raises.Count;
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendAdministratorsOutcome(statement, truth, "2")).AlreadyRecorded.Should().BeTrue();
+        _engine.Raises.Count.Should().Be(raises + 1);
+        _caller.Person = Ben;
+        await IsRefusedWithNothingWritten(() => SendAdministratorsOutcome(statement, truth), 409, IpErrorCodes.RenewalTrueOutcomeRecorded);
+        await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, truth), 409, IpErrorCodes.RenewalTrueOutcomeRecorded);
+    }
+
+    /// <summary>The statement's record is not there any more: the period stays settled with its true outcome.</summary>
+    [Fact]
+    public async Task ASettledStatementThatIsNotThere_StaysSettled()
+    {
+        var statement = await AStatedMistake();
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, Paid));
+        TakeWhatWasRecorded();
+        _records.Remove(statement);
+        _recordStore.Created.RemoveAll(r => r.Id == statement);
+
+        var statements = await StatementsNow();
+        (statements.InForce.Count, statements.Settled.Count).Should().Be((0, 0));
+        var settled = statements.SettledNotTrusted.Should().ContainSingle().Subject;
+        (settled.StatementId, settled.TrueOutcome, settled.NotTrustedCode).Should().Be((statement, Paid, IpClosedByMistakeReader.StatementNotFoundCode));
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, Paid)).AlreadyRecorded.Should().BeTrue();
+        _caller.Person = Ben;
+        await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, Paid), 409, IpErrorCodes.RenewalTrueOutcomeRecorded);
+    }
+
     /// <summary>A known limit: the statement is not trusted, and neither is the record of its true outcome. An administrator is not sent to an administrator.</summary>
     [Fact]
     public async Task AStatementAndItsAnswerThatAreBothNotTrusted_HaveATextForAnAdministratorOfTheirOwn()
