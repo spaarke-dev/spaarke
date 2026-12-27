@@ -3549,3 +3549,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27 PR 4746 (intake email door): no AGREE at dcf41d27d3; eight points sent by message, new head and a second pass follow.
 - 2026-12-27 PR 4749 (IP profile script) AGREE 962ce914a0, merged 09c6bbb0d4. Application-store rows (405an, 500b, IP): one owner rule and one form of census entry, every new line comes to uac-r2.
 - 2026-12-27 application-store rows, final form: one method per store (rules mark in the delete's transaction, IP's store, RunRecorder.OpenCandidateAsync for 500b); each census line comes to uac-r2.
+- 2026-12-27 PR 4747 (word-add-in task 171) AGREE 5f41af89b0936075485025178dbdfcc5bea5ae6d, on clean checks. The older attachments-only adds are taken up in the email storage design.
+- 2026-12-27 application-store rows created alone: ONE shared method, built by rules 408b, used by 500b and IP (replaces the line on one method per store); two reasons in the census kind; the method comes to uac-r2 as its own commit.

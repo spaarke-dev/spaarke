@@ -16,11 +16,11 @@
 
 ## Awaited
 1. **Onboarding** (local_88c89de6): 035 exact head after its second pass; 033, 034, 037, 042 (second pass, with 047's role), 062, 063; live steps on DEV (merged SHA, dry-run list, members: owner's go here). The bulk load refuses IP tables until a rule exists.
-2. **IP** (local_81160a7a): joint head with rules for the pass 2b fixes; design of the list of unfinished raises before code; slice "routine close + reopening" to me first; contract change for lapse slice A before code; DEF-61 design; owner of run rows: ONE method per store, three reasons, each census line comes to me.
+2. **IP** (local_81160a7a): joint head with rules for the pass 2b fixes; design of the list of unfinished raises before code; slice "routine close + reopening" to me first; contract change for lapse slice A before code; DEF-61 design; rows created alone go through the ONE shared method of rules 408b (own commit, to me first).
 3. **Rules** (local_4d54f7e0): commit with the new owner kind (tests only), then 405an (two passes); 5c then 5d, F1 of IP under them; 405aj; solution source for the five 405h slice 6 columns, then its live step (`-WhatIf` list, owner's go); 405ah slices; lapse slices A to H. First engine row on DEV must carry a seal.
 4. **Rules 408b** (local_864c1c8b): 500b with slice 2b (two passes; secured columns first; No Access on family flags = IP 031 is a switch-on condition); 408b-2.
 5. **Rules 414** (local_40bb426b): 4737 merge check; 511; 414c to f (two passes for c, e, f).
-6. **Word add-in** (local_d857e298): task 171 exact head; design draft for filed emails in the record's container (two slices, two passes).
+6. **Word add-in** (local_d857e298): PR 4747 AGREED 5f41af89b0 on clean checks; design draft for filed emails in the record's container (two slices, two passes).
 7. **System alerts** (#4688): merged SHA and dry-run lists. **Messaging** (local_200a8a1d): live look; #4678 later. **Provisioning** (local_c07833dc): ACME run order and BFF SHA (nobody gets an IP role at a customer on SpaarkeMaster 1.6.0.0 alone).
 
 **Rules for reading:** a clean master merge keeps an AGREE, a conflict comes back. IP branch carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`. CI: read the unit-test verdict in Router; "no verdict" is not a pass. PRs on the IP branch have no full CI: complete local runs.
