@@ -45,9 +45,10 @@ public sealed record IntakeMailFile(string Key, IntakeSubmitFile File);
 /// <param name="ReplyToRequestId">The Email-channel request the email replies on, or null for a new request.</param>
 /// <param name="RequesterContactId">The one contact with the sender's address, or null.</param>
 /// <param name="Files">The email's files. None is a valid email: its run goes to manual triage.</param>
+/// <param name="MayCopyAsync">Whether the email may still be copied; asked before each file and once more before the run starts.</param>
 public sealed record IntakeMailSubmission(
     IntakeRunPass Pass, Guid MailboxId, Guid CommunicationId, int? RequestType, Guid? ReplyToRequestId, Guid? RequesterContactId,
-    IReadOnlyList<IntakeMailFile> Files);
+    IReadOnlyList<IntakeMailFile> Files, Func<CancellationToken, Task<bool>> MayCopyAsync);
 
 /// <summary>What <see cref="IntakeRequestSubmitService.SubmitAsync"/> did.</summary>
 public enum IntakeSubmitOutcome
@@ -328,8 +329,9 @@ public class IntakeRequestSubmitService
     /// <remarks>
     /// <para>Every step is skipped when an earlier attempt did it, so the same email can be run again. Unlike <see cref="SubmitAsync"/>, faults
     /// PROPAGATE: the caller is a job that retries.</para>
-    /// <para>The caller has asked that the email is not under a secure record (<see cref="IntakeMailboxStep"/>), before any file was read. The
-    /// request points at its email (<see cref="RequestCommunication"/>), so its container is decided over the same filing once more.</para>
+    /// <para>The caller has asked that the email may be copied (<see cref="IntakeMailboxStep"/>), before any file was read, and is asked again
+    /// before each file. The request points at its email (<see cref="RequestCommunication"/>), so its container is decided over the same filing:
+    /// before the create, over the row as it will be written, and after it. Until the files are stored the request has a neutral name.</para>
     /// </remarks>
     public virtual async Task<IntakeSubmitResult> SubmitMailAsync(IntakeMailSubmission mail, CancellationToken ct)
     {
@@ -356,8 +358,12 @@ public class IntakeRequestSubmitService
                 more[RequestRequestedBy] = new EntityReference("contact", contact);
             }
 
-            var name = mail.Files.Count > 0 ? RequestNameOf(mail.Files[0].File.FileName) : "Email request";
-            if (await CreateRequestAsync(requestId, name, mail.RequestType, owner, more, ct).ConfigureAwait(false) is { } refusal)
+            if (!await IsPreparedRequestOrdinaryAsync(requestId, mail.CommunicationId, ct).ConfigureAwait(false))
+            {
+                return Result(IntakeSubmitOutcome.ContainerRefused);
+            }
+
+            if (await CreateRequestAsync(requestId, NeutralMailRequestName, mail.RequestType, owner, more, ct).ConfigureAwait(false) is { } refusal)
             {
                 return Result(IntakeSubmitOutcome.OwnerUnresolved, refusal);
             }
@@ -405,6 +411,11 @@ public class IntakeRequestSubmitService
         var documents = new List<(Guid Id, string FileName)>();
         foreach (var (key, file) in mail.Files)
         {
+            if (!await mail.MayCopyAsync(ct).ConfigureAwait(false))
+            {
+                return Result(IntakeSubmitOutcome.ContainerRefused);
+            }
+
             var documentId = DocumentIdFor(requestId, $"{mail.CommunicationId:N}|{key}");
             // The document's id in the stored name: two files of one name, or a reply with the same name, never replace each other.
             if (await EnsureDocumentAsync(requestId, documentId, containerId, file, $"intake-{documentId:N}_{file.FileName}", callerObjectId: null,
@@ -414,6 +425,19 @@ public class IntakeRequestSubmitService
             }
 
             documents.Add((documentId, file.FileName));
+        }
+
+        if (!await mail.MayCopyAsync(ct).ConfigureAwait(false))
+        {
+            return Result(IntakeSubmitOutcome.ContainerRefused);
+        }
+
+        if (mail.ReplyToRequestId is null && documents.Count > 0
+            && (await _entities.RetrieveAsync(RequestEntity, requestId, [RequestName], ct).ConfigureAwait(false))
+                .GetAttributeValue<string>(RequestName) == NeutralMailRequestName)
+        {
+            await _entities.UpdateAsync(
+                RequestEntity, requestId, new Dictionary<string, object> { [RequestName] = RequestNameOf(documents[0].FileName) }, ct).ConfigureAwait(false);
         }
 
         if (mail.ReplyToRequestId is null
@@ -443,6 +467,33 @@ public class IntakeRequestSubmitService
         IntakeRunStartOutcome.OwnerUnresolved => IntakeSubmitOutcome.OwnerUnresolved,
         _ => IntakeSubmitOutcome.Unavailable,
     };
+
+    /// <summary>The name of an email's request until its files are stored, and for good when it has none.</summary>
+    internal const string NeutralMailRequestName = "Email request";
+
+    /// <summary>Whether the request the email would get is under no secure record, decided before it exists.</summary>
+    private async Task<bool> IsPreparedRequestOrdinaryAsync(Guid requestId, Guid communicationId, CancellationToken ct)
+    {
+        const string ordinary = "ordinary"; // the answer for a request under no secure record; never used as a container
+        var asked = new Entity(RequestEntity, requestId);
+        asked[RequestCommunication] = new EntityReference(CommunicationEntity, communicationId);
+        try
+        {
+            var decision = await _containers.ResolvePreparedRowWithFixedFallbackAsync(asked, ordinary, ct).ConfigureAwait(false);
+            if (decision.Outcome == ContainerDecisionOutcome.ResolvedFallback)
+            {
+                return true;
+            }
+
+            _logger.LogWarning("Email submit: request {RequestId} would have no ordinary container ({Outcome}); not created", requestId, decision.Outcome);
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        {
+            _logger.LogWarning("Email submit: request {RequestId}: its container would be refused ({Code}); not created", requestId, problem.Code);
+        }
+
+        return false;
+    }
 
     /// <summary>The request's ordinary container, or null when it is secure, fail-closed or unresolved: nothing is then copied.</summary>
     private async Task<string?> RequestContainerAsync(Guid requestId, CancellationToken ct)

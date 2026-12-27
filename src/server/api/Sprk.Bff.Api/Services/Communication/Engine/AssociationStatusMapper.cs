@@ -214,6 +214,9 @@ public sealed class AssociationStatusMapper
             RungsFired = rungsFired,
             Candidates = candidates,
             Signals = signals,
+            // On a field with a conflict only the conflicting targets are listed.
+            Incomplete = fieldWinners.Any(fw => fw.Conflict
+                && fw.Targets.Any(t => t.FullConfidence >= SuggestFloor && t.FullConfidence < fw.ConflictFloor)),
             Decision = new AssociationDecisionTrace
             {
                 Status = AssociationStatusCodes.Name(status),

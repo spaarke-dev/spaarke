@@ -103,7 +103,7 @@ public sealed class TrackingTokenRung : IAssociationRung
         var best = new Dictionary<(string Field, Guid Id), RungMatch>();
 
         // ── Tier 1: signature-valid tokens → 1.0 (verify-before-trust) ──────────────────────────────────
-        var tokens = ExtractCandidates(TokenPattern, message);
+        var tokens = ExtractCandidates(TokenPattern, message, context.ReportFailedLookup);
         foreach (var token in tokens)
         {
             TrackingTokenVerification verification;
@@ -115,11 +115,17 @@ public sealed class TrackingTokenRung : IAssociationRung
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "TrackingTokenRung — token verification threw (treated as untrusted).");
+                context.ReportFailedLookup?.Invoke();
                 continue;
             }
 
             if (!verification.IsValid || verification.Payload is null)
-                continue; // forged / tampered / malformed → ignored (never a low-confidence write)
+            {
+                // Forged / tampered / malformed → ignored (never a low-confidence write). A signing key that could not be read gives the
+                // same answer, so the record the token names is not known.
+                context.ReportFailedLookup?.Invoke();
+                continue;
+            }
 
             var payload = verification.Payload;
             var field = RegardingFieldMap.FieldFor(payload.RecordType);
@@ -145,7 +151,7 @@ public sealed class TrackingTokenRung : IAssociationRung
         }
 
         // ── Tier 2: bare / edited textual references → 0.65 (corroborating; never auto-files alone) ───────
-        foreach (var (entityType, id) in ExtractBareReferences(message))
+        foreach (var (entityType, id) in ExtractBareReferences(message, context.ReportFailedLookup))
         {
             var field = RegardingFieldMap.FieldFor(entityType);
             if (field is null)
@@ -180,7 +186,7 @@ public sealed class TrackingTokenRung : IAssociationRung
     /// Extracts distinct token-shaped candidates from BodyText + BodyHtml (incl. quoted history). Best-effort
     /// (NFR-04): a regex timeout yields no candidates for that section. Capped at <see cref="MaxCandidates"/>.
     /// </summary>
-    private static IReadOnlyList<string> ExtractCandidates(Regex pattern, NormalizedMessage message)
+    private static IReadOnlyList<string> ExtractCandidates(Regex pattern, NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var order = new List<string>();
@@ -205,6 +211,7 @@ public sealed class TrackingTokenRung : IAssociationRung
             catch (RegexMatchTimeoutException)
             {
                 // Defensive (NFR-04): a pathological input yields no candidates for this section.
+                reportFailedLookup?.Invoke();
             }
         }
 
@@ -218,7 +225,7 @@ public sealed class TrackingTokenRung : IAssociationRung
     /// history). Best-effort (NFR-04). Capped at <see cref="MaxCandidates"/>. Callers still validate the
     /// entity name against <see cref="RegardingFieldMap"/>.
     /// </summary>
-    private static IReadOnlyList<(string EntityType, Guid Id)> ExtractBareReferences(NormalizedMessage message)
+    private static IReadOnlyList<(string EntityType, Guid Id)> ExtractBareReferences(NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<(string, Guid)>();
         var order = new List<(string EntityType, Guid Id)>();
@@ -246,6 +253,7 @@ public sealed class TrackingTokenRung : IAssociationRung
             catch (RegexMatchTimeoutException)
             {
                 // Defensive (NFR-04).
+                reportFailedLookup?.Invoke();
             }
         }
 

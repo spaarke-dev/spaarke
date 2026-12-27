@@ -275,7 +275,17 @@ filed as usual first; the request comes last and never stops the filing.
 | Automatic reply, out-of-office, bounce | Filed only |
 | Sender over the daily cap | Filed only, with a Warning and the metric `Intake.SenderCapExceeded`. The cap is `IntakePipeline__Email__PerSenderDailyCap` (default 20 runs per sender per UTC day). Logs name the sender by a hash, never by address |
 | Email received more than 3 days ago (a new mailbox hands in its whole Inbox) | Filed only, with a Warning |
-| Email filed to a secure record, or with more than 20 files | Filed only: nothing is copied. The administrators are told to create its request by hand, once per sender per day, and always when files of it are missing; every such email is logged as an Error |
+| Email that needs a person (below) | Filed only: no review starts. The administrators are told to create its request by hand, once per sender per day, and always when files of it are missing or a part of it is already on a request; every such email is logged as an Error |
+| Our own email (stored as outgoing, or sent from one of our mailboxes) | Filed only |
+
+**An email needs a person when:**
+
+- it is filed under a secure or restricted record, or may belong to one, or its filing could not be decided completely;
+- it has more than 20 files, or an attachment that is not a file (an attached email, a link to a file);
+- it is a reply whose sender was not From, To or Cc of the email it answers;
+- it is a reply on a request that is closed, returned or inactive. An email never reopens a request.
+
+When the alert names a request, a part of the email was copied to it before the email was filed elsewhere: withdraw what does not belong there.
 
 The request names a requester only when exactly one active contact has the sender's address. Without one, no status emails are sent.
 
@@ -286,8 +296,8 @@ continues where it stopped and never makes a second request, also after more tha
 After any **other** alert about an email at an intake mailbox ("not processed", "may be missing", "not finished", "may be incomplete"),
 resubmit it within 3 days of its receipt to start its request; later it is only filed, so create its request by hand.
 
-**Know before you turn it on:** the sender's address is not proof of who sent an email. Anyone who has an email about a request, including
-people it was forwarded to, can add files to that request by replying to it.
+**Know before you turn it on:** the sender's address is not proof of who sent an email. See the list "Before the door is
+switched on" in `projects/spaarke-intake-pipeline-r1/notes/040-intake-mailbox.md`.
 
 ---
 

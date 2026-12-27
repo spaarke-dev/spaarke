@@ -94,7 +94,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         NormalizedMessage message, AssociationContext context, CancellationToken ct)
     {
         var fileNames = CollectFileNames(message);
-        var keywords = CollectKeywords(message);
+        var keywords = CollectKeywords(message, context.ReportFailedLookup);
 
         // NFR-08 cost gate: nothing to match on ⇒ zero Dataverse work.
         if (fileNames.Count == 0 && keywords.Count == 0)
@@ -118,6 +118,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         {
             // NFR-04: a document-lookup failure degrades to no-match; never throws into the capture path.
             _logger.LogWarning(ex, "Rung 3.7 (attachment→document) — document query failed; degrading to no-match.");
+            context.ReportFailedLookup?.Invoke();
             return Array.Empty<RungMatch>();
         }
     }
@@ -144,7 +145,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         return names;
     }
 
-    private static IReadOnlyList<string> CollectKeywords(NormalizedMessage message)
+    private static IReadOnlyList<string> CollectKeywords(NormalizedMessage message, Action? reportFailedLookup)
     {
         // Distinctive tokens from subject + attachment text for the sprk_globalsearchextender content seam.
         // The field is unpopulated today (⇒ these match nothing yet); this wires the capability so it lights up
@@ -171,6 +172,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         catch (RegexMatchTimeoutException)
         {
             // Defensive (NFR-04): pathological input yields no keywords.
+            reportFailedLookup?.Invoke();
         }
 
         return keywords;

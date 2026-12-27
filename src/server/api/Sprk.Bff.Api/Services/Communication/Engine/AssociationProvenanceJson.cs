@@ -42,6 +42,21 @@ internal static class AssociationProvenanceJson
         }
     }
 
+    private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>The stored trail to read, or <c>null</c> when there is none or it is not a trail (intake-pipeline-r1 task 040).</summary>
+    internal static AssociationProvenance? Read(string? json)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<AssociationProvenance>(json, ReadOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>True when the trail already holds rung 5's labels.</summary>
     internal static bool HasClassification(JsonObject trail) => ClassificationSignals(trail).Any();
 

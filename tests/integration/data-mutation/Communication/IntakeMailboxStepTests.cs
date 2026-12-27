@@ -7,8 +7,10 @@
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Communication.Engine;
@@ -16,6 +18,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Communication;
@@ -35,22 +38,39 @@ public sealed class IntakeMailboxStepTests
         /// <summary>How the filing left the email beyond what the mail world does.</summary>
         public Action<Entity>? Filed { get; set; }
 
+        /// <summary>A fault while the host builds the step.</summary>
+        public Exception? BuildFault { get; set; }
+
+        /// <summary>A fault while the door's switch is read.</summary>
+        public Exception? SwitchFault { get; set; }
+
         public DoorWorld(bool on = true)
         {
             if (on)
                 Intake.Bed.Options.CurrentValue.Doors["Email"] = true;
-            Mail = new InboundMailWorld(services: s => s.AddScoped<IntakeMailboxStep>(_ => new StepOverBothWorlds(this))) { Match = null };
+            Mail = new InboundMailWorld(services: s =>
+            {
+                s.AddScoped<IOptionsMonitor<IntakePipelineOptions>>(_ => SwitchFault is { } fault ? throw fault : Intake.Bed.Options);
+                s.AddScoped<IntakeMailboxStep>(_ => BuildFault is { } fault ? throw fault : new StepOverBothWorlds(this));
+            })
+            { Match = null };
             IReadOnlySet<string> roots = new HashSet<string>(StringComparer.Ordinal) { "sprk_project", "sprk_matter", "sprk_workassignment" };
             Intake.Registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(roots);
             Intake.Registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(roots);
             Intake.Registry.Setup(r => r.ClassifyEntityAsync("sprk_matter", It.IsAny<CancellationToken>())).ReturnsAsync(EntitySecurability.Securable);
             SetMailbox(InboundMailWorld.MailboxId, intake: true);
             SetMailbox(InboundMailWorld.OtherMailboxId, intake: false);
+            foreach (var thread in new[] { InboundMailWorld.Thread, SecondThread })
+                Intake.Bed.Dataverse.Seed(new Entity("sprk_communicationthread", thread));
         }
 
         public void SetMailbox(Guid id, bool intake, int? type = Nda)
         {
-            var row = new Entity("sprk_communicationaccount", id) { ["sprk_isintakemailbox"] = intake };
+            var row = new Entity("sprk_communicationaccount", id)
+            {
+                ["sprk_isintakemailbox"] = intake,
+                ["sprk_emailaddress"] = id == InboundMailWorld.MailboxId ? InboundMailWorld.Mailbox : InboundMailWorld.OtherMailbox,
+            };
             if (type is { } value)
                 row["sprk_intakedefaultrequesttype"] = new OptionSetValue(value);
             Intake.Bed.Dataverse.Seed(row);
@@ -80,15 +100,16 @@ public sealed class IntakeMailboxStepTests
         }
 
         private sealed class StepOverBothWorlds(DoorWorld world) : IntakeMailboxStep(
-            world.Intake.Service(), world.Intake.Bed.Dataverse.Object, Containers(world), world.Intake.Bed.Options, world.Intake.Bed.Time,
-            world.Intake.Bed.Logs.CreateLogger<IntakeMailboxStep>())
+            world.Intake.Service(), world.Intake.Bed.Dataverse.Object, Containers(world), Records(world), SecureChildShareWorld.ColumnProbe(),
+            world.Intake.Bed.Options, world.Intake.Bed.Time, world.Intake.Bed.Logs.CreateLogger<IntakeMailboxStep>())
         {
-            private static CommunicationContainerResolver Containers(DoorWorld world) => new(
-                new RecordContainerResolver(
-                    world.Intake.Registry.Object, world.Intake.Bed.Dataverse.Object, world.Intake.Bed.Logs.CreateLogger<RecordContainerResolver>()),
-                world.Intake.Registry.Object, world.Intake.Bed.Logs.CreateLogger<CommunicationContainerResolver>());
+            private static RecordContainerResolver Records(DoorWorld world) => new(
+                world.Intake.Registry.Object, world.Intake.Bed.Dataverse.Object, world.Intake.Bed.Logs.CreateLogger<RecordContainerResolver>());
 
-            public override Task<IntakeMailOutcome> RunAsync(IntakeMail mail, CancellationToken ct)
+            private static CommunicationContainerResolver Containers(DoorWorld world) => new(
+                Records(world), world.Intake.Registry.Object, world.Intake.Bed.Logs.CreateLogger<CommunicationContainerResolver>());
+
+            public override Task<IntakeMailResult> RunAsync(IntakeMail mail, CancellationToken ct)
             {
                 world.StepRuns++;
                 foreach (var email in world.Mail.All("sprk_communication"))
@@ -355,6 +376,19 @@ public sealed class IntakeMailboxStepTests
     }
 
     [Fact]
+    public async Task ARefusedEmailThatLeftAPartOnARequest_IsAlwaysTold_WithTheRequestAndTheEmailUncut()
+    {
+        var world = new DoorWorld();
+        var (email, request) = (Guid.NewGuid(), Guid.NewGuid());
+        await world.Mail.Processor.AlertIntakeRefusedAsync("a", email, "sender", 0, CancellationToken.None);
+
+        await world.Mail.Processor.AlertIntakeRefusedAsync("a", email, "sender", 12, CancellationToken.None, request);
+
+        var body = world.Mail.All("appnotification").Last().GetAttributeValue<string>("body");
+        body.Should().Contain(request.ToString("D")).And.EndWith(email.ToString("D"), "a longer text is cut at its end");
+    }
+
+    [Fact]
     public async Task ASenderIsNotCountedAsAnnounced_WhenNobodyCouldBeTold()
     {
         var world = new DoorWorld();
@@ -422,11 +456,12 @@ public sealed class IntakeMailboxStepTests
     private const string SentId = "<status-1@spaarke.example>";
 
     /// <summary>An email this server sent about the request (a status email).</summary>
-    private static void SeedSent(DoorWorld world, Guid request) => world.Mail.Seed(
+    private static void SeedSent(DoorWorld world, Guid request, string to = InboundMailWorld.Sender) => world.Mail.Seed(
         new Entity("sprk_communication", Guid.Parse("04000000-0000-4000-8000-0000000000d1"))
         {
             ["sprk_internetmessageid"] = SentId,
             ["sprk_direction"] = new OptionSetValue(100000001),
+            ["sprk_to"] = $"first@firm.example; {to}",
             ["sprk_regardingservicerequest"] = new EntityReference(IntakeRunStore.RequestEntity, request),
         });
 
@@ -816,6 +851,273 @@ public sealed class IntakeMailboxStepTests
         world.Runs.Should().HaveCount(runs);
         if (secureMatterToo)
             world.Intake.Uploads.Should().HaveCount(uploaded);
+    }
+
+    private static Entity SeedMatter(DoorWorld world, Guid id, int? accessPermission = null)
+    {
+        var matter = new Entity("sprk_matter", id) { ["sprk_issecure"] = false };
+        if (accessPermission is { } value)
+            matter["sprk_accesspermission"] = new OptionSetValue(value);
+        world.Intake.Bed.Dataverse.Seed(matter);
+        return matter;
+    }
+
+    private static async Task ShouldStartNothingAndTellAPersonAsync(DoorWorld world, Task<JobOutcome> delivery)
+    {
+        (await delivery).Status.Should().Be(JobStatus.Completed, "a retry cannot change it");
+        world.Mail.Communication.Should().NotBeNull();
+        NeedsAPerson(world).Should().BeTrue();
+        world.Requests.Should().BeEmpty();
+        world.Runs.Should().BeEmpty();
+        world.Intake.Uploads.Should().BeEmpty();
+    }
+
+    // ── The filing decides first (through the real association decision and its written trail) ─────────────────────────
+
+    [Fact]
+    public async Task MailThatMayBelongToAnOrdinaryMatter_GetsItsRequest()
+    {
+        var world = new DoorWorld();
+        world.Mail.Match = new EntityReference("sprk_matter", InboundMailWorld.Matter);
+        world.Mail.FurtherMatches.Add(new EntityReference("sprk_matter", InboundMailWorld.OtherMatter));
+        SeedMatter(world, InboundMailWorld.Matter);
+        SeedMatter(world, InboundMailWorld.OtherMatter);
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task MailThatMayBelongToASecureMatter_WhichTheFilingLeftOpen_IsHandedToAPerson()
+    {
+        var world = new DoorWorld();
+        world.Mail.Match = new EntityReference("sprk_matter", InboundMailWorld.Matter);
+        world.Mail.FurtherMatches.Add(new EntityReference("sprk_matter", InboundMailWorld.SecureMatter));
+        SeedMatter(world, InboundMailWorld.Matter);
+        SeedSecureMatter(world);
+
+        await ShouldStartNothingAndTellAPersonAsync(world, world.Mail.DeliverAsync());
+
+        world.Mail.Communication.GetAttributeValue<EntityReference>("sprk_regardingmatter")?.Id
+            .Should().NotBe(InboundMailWorld.SecureMatter, "the case is the candidate that was not written");
+    }
+
+    [Fact]
+    public async Task MailWhoseCandidateCannotBeRead_IsRetried_AndThenHandedToAPerson()
+    {
+        var world = new DoorWorld();
+        world.Mail.Match = new EntityReference("sprk_matter", InboundMailWorld.Matter); // the door's world does not know it
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 5)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.Requests.Should().BeEmpty();
+        world.Intake.Uploads.Should().BeEmpty();
+        world.Mail.All("appnotification").Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public async Task MailWhoseFilingLostOneOfItsSteps_IsHandedToAPerson()
+    {
+        var world = new DoorWorld();
+        world.Mail.Fault = operation => operation == "associate" ? new TimeoutException("search is down") : null;
+
+        await ShouldStartNothingAndTellAPersonAsync(world, world.Mail.DeliverAsync());
+    }
+
+    [Fact]
+    public async Task MailWhoseFilingIsNotWritten_IsRetried_AndThenHandedToAPerson()
+    {
+        var world = new DoorWorld { Filed = email => email.Attributes.Remove("sprk_associationprovenance") };
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 5)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.Requests.Should().BeEmpty();
+        NeedsAPerson(world).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(100000002, false)]
+    [InlineData(100000000, true)]
+    [InlineData(null, true)]
+    public async Task MailThatMayBelongToARestrictedMatter_IsHandedToAPerson(int? accessPermission, bool taken)
+    {
+        var world = new DoorWorld();
+        world.Mail.Match = new EntityReference("sprk_matter", InboundMailWorld.Matter);
+        SeedMatter(world, InboundMailWorld.Matter, accessPermission);
+
+        if (!taken)
+        {
+            await ShouldStartNothingAndTellAPersonAsync(world, world.Mail.DeliverAsync());
+            return;
+        }
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+        world.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task MailThatIsItselfRestricted_IsHandedToAPerson()
+    {
+        var world = new DoorWorld { Filed = email => email["sprk_accesspermission"] = new OptionSetValue(100000002) };
+
+        await ShouldStartNothingAndTellAPersonAsync(world, world.Mail.DeliverAsync());
+    }
+
+    [Fact]
+    public async Task MailThatIsFiledToASecureMatterWhileItIsCopied_StopsThere_AndThePersonIsToldWhichRequest()
+    {
+        var world = new DoorWorld();
+        SeedSecureMatter(world);
+        void FileToTheSecureMatter(Entity email) => email["sprk_regardingmatter"] = new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
+        world.Intake.UploadFault = _ =>
+        {
+            world.Filed = FileToTheSecureMatter;
+            var email = world.Intake.Bed.Dataverse.Get("sprk_communication", world.Mail.Communication.Id);
+            FileToTheSecureMatter(email);
+            world.Intake.Bed.Dataverse.Seed(email);
+            return null;
+        };
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Intake.Uploads.Should().ContainSingle("the other files are not copied any more");
+        world.Runs.Should().BeEmpty();
+        var request = world.Requests.Should().ContainSingle().Subject;
+        request.GetAttributeValue<string>("sprk_name").Should().Be(IntakeRequestSubmitService.NeutralMailRequestName);
+
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.Uploads.Should().ContainSingle();
+        world.Runs.Should().BeEmpty();
+        world.Mail.All("appnotification").Should().Contain(n =>
+            n.GetAttributeValue<string>("body").Contains(request.Id.ToString("D"), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARequestCarriesItsFirstFilesName_OnlyWhenTheFilesAreStored()
+    {
+        var world = new DoorWorld();
+        var during = new List<string>();
+        world.Intake.UploadFault = _ =>
+        {
+            during.Add(world.Requests.Single().GetAttributeValue<string>("sprk_name"));
+            return null;
+        };
+
+        await world.Mail.DeliverAsync();
+
+        during.Should().HaveCount(3).And.OnlyContain(name => name == IntakeRequestSubmitService.NeutralMailRequestName);
+        world.Requests.Single().GetAttributeValue<string>("sprk_name").Should().Contain("brief");
+    }
+
+    // ── Attachments, replies and our own mail ─────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("itemAttachment")]
+    [InlineData("referenceAttachment")]
+    public async Task MailWithAnAttachmentThatIsNoFile_IsHandedToAPerson(string kind)
+    {
+        var world = new DoorWorld();
+        world.Mail.Attachments = [.. world.Mail.Attachments, new("att-9", "forwarded", InboundMailWorld.Bytes(9)) { Kind = kind }];
+
+        await ShouldStartNothingAndTellAPersonAsync(world, world.Mail.DeliverAsync());
+    }
+
+    [Fact]
+    public async Task AReplyBySomebodyWhoWasNotPartOfTheEmail_AddsNothing_AndIsHandedToAPerson()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        var uploaded = world.Intake.Uploads.Count;
+        SeedSent(world, world.Requests.Single().Id, to: "x" + InboundMailWorld.Sender);
+
+        var outcome = await world.DeliverNextAsync("reply-1", SecondThread, reply: true, answers: SentId);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        NeedsAPerson(world).Should().BeTrue();
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+        world.Intake.Uploads.Should().HaveCount(uploaded);
+    }
+
+    [Theory]
+    [InlineData(IntakeRequestStages.Closed, 0)]
+    [InlineData(IntakeRequestStages.Returned, 0)]
+    [InlineData(IntakeRequestStages.InReview, 1)]
+    public async Task AReplyOnARequestThatHasEnded_DoesNotReopenIt_AndIsHandedToAPerson(int stage, int state)
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        var uploaded = world.Intake.Uploads.Count;
+        var request = world.Requests.Single();
+        request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(stage);
+        request["statecode"] = new OptionSetValue(state);
+        world.Intake.Bed.Dataverse.Seed(request);
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        NeedsAPerson(world).Should().BeTrue();
+        world.Runs.Should().ContainSingle();
+        world.Intake.Uploads.Should().HaveCount(uploaded);
+        world.Requests.Should().ContainSingle().Which.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestIntakeStage).Value.Should().Be(stage);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OurOwnMail_IsFiled_AndStartsNothing(bool storedAsOutgoing)
+    {
+        var world = new DoorWorld();
+        if (storedAsOutgoing)
+            world.Filed = email => email["sprk_direction"] = new OptionSetValue(100000001);
+        else
+            world.Intake.Bed.Dataverse.Seed(new Entity("sprk_communicationaccount", Guid.NewGuid()) { ["sprk_emailaddress"] = InboundMailWorld.Sender });
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.StepRuns.Should().Be(1);
+        world.Requests.Should().BeEmpty();
+        NeedsAPerson(world).Should().BeFalse();
+    }
+
+    // ── The switch ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false, false)] // off, and the step cannot be built
+    [InlineData(true, true)] // the switch itself cannot be read
+    public async Task ADoorThatIsOffOrUnreadable_NeverHoldsUpTheFiling(bool on, bool switchFaults)
+    {
+        var world = new DoorWorld(on) { BuildFault = new InvalidOperationException("a part of the door is missing") };
+        if (switchFaults)
+            world.SwitchFault = new InvalidOperationException("bad configuration");
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.Mail.AttachmentRows.Should().NotBeEmpty();
+        world.StepRuns.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ADoorThatIsOnButCannotBeBuilt_IsRetried()
+    {
+        var world = new DoorWorld { BuildFault = new InvalidOperationException("a part of the door is missing") };
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.BuildFault = null;
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Requests.Should().ContainSingle();
     }
 
     [Fact]

@@ -74,14 +74,14 @@ public sealed class ExplicitReferenceRung : IAssociationRung
             return matches;
 
         // Source 2: explicit matter reference in the subject line.
-        var matterMatch = await TryResolveSubjectMatterAsync(message.Subject, ct);
+        var matterMatch = await TryResolveSubjectMatterAsync(message.Subject, context, ct);
         if (matterMatch is not null)
             matches.Add(matterMatch);
 
         return matches;
     }
 
-    private async Task<RungMatch?> TryResolveSubjectMatterAsync(string? subject, CancellationToken ct)
+    private async Task<RungMatch?> TryResolveSubjectMatterAsync(string? subject, AssociationContext context, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(subject))
             return null;
@@ -118,6 +118,7 @@ public sealed class ExplicitReferenceRung : IAssociationRung
             catch (RegexMatchTimeoutException)
             {
                 // Skip this pattern on timeout (defensive; preserves pre-011 per-pattern guard).
+                context.ReportFailedLookup?.Invoke();
             }
         }
 

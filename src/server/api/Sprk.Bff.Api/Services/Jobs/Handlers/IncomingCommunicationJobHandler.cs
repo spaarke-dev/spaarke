@@ -187,7 +187,8 @@ public class IncomingCommunicationJobHandler : IJobHandler
                 if (unfinished.Reason == InboundEmailUnfinishedReason.IntakeRefused)
                 {
                     await _processor.AlertIntakeRefusedAsync(
-                        graphMessageId, unfinished.CommunicationId, unfinished.SenderHash, unfinished.MissingFiles, ct);
+                        graphMessageId, unfinished.CommunicationId, unfinished.SenderHash, unfinished.MissingFiles, ct,
+                        unfinished.LeftRequestId);
                     return JobOutcome.Poisoned(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
                 }
 

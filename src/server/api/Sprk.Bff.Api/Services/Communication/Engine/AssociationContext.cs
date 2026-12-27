@@ -39,4 +39,11 @@ public sealed record AssociationContext
     /// caller but the Outlook save.
     /// </summary>
     public bool DeferClassification { get; init; }
+
+    /// <summary>
+    /// Told by a rung that a lookup of its own failed and it goes on without it, so the records it would have proposed are not known
+    /// (intake-pipeline-r1 task 040). The rung's answer does not change; the trail then says <see cref="AssociationProvenance.Incomplete"/>.
+    /// Set by the engine.
+    /// </summary>
+    public Action? ReportFailedLookup { get; init; }
 }

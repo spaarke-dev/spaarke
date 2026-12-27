@@ -24,6 +24,13 @@ public sealed record AssociationProvenance
     /// <summary>Message direction the decision was made for (<c>Incoming</c>/<c>Outgoing</c>) — decision is direction-symmetric.</summary>
     public required string Direction { get; init; }
 
+    /// <summary>
+    /// The candidates listed here may not be all there were: a rung that proposes records failed, or candidates worth a review were left out
+    /// (intake-pipeline-r1 task 040). Not written when false. A reader that must know every record an email may belong to stops at true.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Incomplete { get; init; }
+
     /// <summary>The ladder decision.</summary>
     public required AssociationDecisionTrace Decision { get; init; }
 

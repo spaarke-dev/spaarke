@@ -2780,14 +2780,16 @@ public sealed class IncomingCommunicationProcessor
         Func<Task<bool>> serverSent, int missingFiles, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
-        if (scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is not { IsOn: true } door)
+        if (!IsIntakeDoorOn(scope))
         {
             return;
         }
 
+        Sprk.Bff.Api.Services.Intake.IntakeMailboxStep? door = null;
         var sender = Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.SenderHash(message.From?.EmailAddress?.Address);
         try
         {
+            door = scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>();
             if (account is null)
             {
                 // The lookup at the start answers "none" on a fault too. Taken as it is, the request would be lost without a trace.
@@ -2818,27 +2820,30 @@ public sealed class IncomingCommunicationProcessor
                     IsAutomatic: Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.IsAutomatic(headers),
                     FailedBefore: await run.HasIntakeFailedAsync(communicationId, ct),
                     token => ReadIntakeFilesAsync(scope, run, message, mailboxEmail, token)), ct);
-            if (outcome is Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.ContainerRefused
-                or Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.TooManyFiles)
+            if (outcome.NeedsAPerson)
             {
                 // Final: the job completes, so this line is the floor when no administrator can be told.
                 _logger.LogError("Inbound email {CommunicationId} is filed, but the email door does not take it ({Outcome}); a person must act",
-                    communicationId, outcome);
-                await AlertIntakeRefusedAsync(run.GraphMessageId, communicationId, sender, missingFiles, ct);
+                    communicationId, outcome.Outcome);
+                await AlertIntakeRefusedAsync(run.GraphMessageId, communicationId, sender, missingFiles, ct, outcome.LeftRequestId);
             }
         }
         catch (Exception ex) when (!IsStopping(ex, ct))
         {
-            if (!door.IsOld(message.ReceivedDateTime))
+            if (door?.IsOld(message.ReceivedDateTime) == false)
             {
                 // An old email never gets it: a new mailbox hands in its whole Inbox, and one fault must not turn an old email into a request.
                 await run.MarkIntakeFailedAsync(communicationId);
             }
 
             if (ex is Sprk.Bff.Api.Services.Intake.IntakeMailUnfinishedException
-                { Outcome: Sprk.Bff.Api.Services.Intake.IntakeSubmitOutcome.ContainerRefused })
+                { Outcome: Sprk.Bff.Api.Services.Intake.IntakeSubmitOutcome.ContainerRefused } refused)
             {
-                throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.IntakeRefused, communicationId, missingFiles, ex) { SenderHash = sender };
+                throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.IntakeRefused, communicationId, missingFiles, ex)
+                {
+                    SenderHash = sender,
+                    LeftRequestId = refused.LeftRequestId,
+                };
             }
 
             // Names the filed email, so the next delivery goes on from it; the administrators' alert says what is missing.
@@ -2863,33 +2868,51 @@ public sealed class IncomingCommunicationProcessor
     private async Task<bool> IntakeDoorMayBeOwedAsync(InboundRun run, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
-        return scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is { IsOn: true }
-            && await run.ReadStateAsync(ct) is null;
+        return IsIntakeDoorOn(scope) && await run.ReadStateAsync(ct) is null;
+    }
+
+    /// <summary>
+    /// The email door's switch, read before anything of the door is built. A switch that cannot be read is off: every other email is filed
+    /// through here too, and none may stop because of the door.
+    /// </summary>
+    private bool IsIntakeDoorOn(IServiceScope scope)
+    {
+        try
+        {
+            return scope.ServiceProvider.GetService<IOptionsMonitor<Sprk.Bff.Api.Configuration.IntakePipelineOptions>>() is { } options
+                && Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.IsSwitchedOn(options);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The email door's switch could not be read; the door is taken as off");
+            return false;
+        }
     }
 
     private async Task<bool> IsIntakeMailboxAsync(Guid mailboxId, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
-        return scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is { IsOn: true } door
-            && await door.IsIntakeMailboxAsync(mailboxId, ct);
+        return IsIntakeDoorOn(scope)
+            && await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>().IsIntakeMailboxAsync(mailboxId, ct);
     }
 
     /// <summary>
     /// Tells the administrators that the door does not take an email: once per sender and day, because anyone can send such emails without
-    /// end. The email's own Error log line is written every time, and an email with files missing is always told: this can be the only word about them.
+    /// end. The email's own Error log line is written every time, and an email with files missing, or of which a part
+    /// may be on a request already, is always told: this can be the only word about it.
     /// </summary>
     internal async Task AlertIntakeRefusedAsync(
-        string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct)
+        string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct, Guid? leftRequestId = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var idempotency = scope.ServiceProvider.GetService<IIdempotencyService>();
         var told = $"comm-intake:refused:{senderHash}";
-        if (missingFiles == 0 && idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
+        if (missingFiles == 0 && leftRequestId is null && idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
         {
             return;
         }
 
-        if (await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct) && idempotency is not null)
+        if (await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct, leftRequestId) && idempotency is not null)
         {
             await idempotency.MarkEventAsProcessedAsync(told, TimeSpan.FromDays(1), CancellationToken.None);
         }
@@ -2916,6 +2939,13 @@ public sealed class IncomingCommunicationProcessor
             message.Attachments = await ReadAttachmentListAsync(mailboxEmail, run.GraphMessageId, ct);
         }
 
+        // An attached email or a link to a file cannot be reviewed, and a review never starts on part of an email.
+        var others = (message.Attachments ?? []).Count(a => a is not FileAttachment);
+        if (others > 0)
+        {
+            throw new Sprk.Bff.Api.Services.Intake.IntakeMailNotTakenException(Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.AttachmentNotAFile, others);
+        }
+
         var filter = scope.ServiceProvider.GetRequiredService<IEmailAttachmentProcessor>();
         var attachments = (message.Attachments ?? []).OfType<FileAttachment>().ToList();
         var kept = new List<FileAttachment>();
@@ -2931,7 +2961,7 @@ public sealed class IncomingCommunicationProcessor
 
         if (kept.Count > Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.MaxFiles)
         {
-            throw new Sprk.Bff.Api.Services.Intake.IntakeMailTooManyFilesException(kept.Count);
+            throw new Sprk.Bff.Api.Services.Intake.IntakeMailNotTakenException(Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.TooManyFiles, kept.Count);
         }
 
         var files = new List<(FileAttachment File, byte[] Content, string Hash)>();
@@ -3060,7 +3090,7 @@ public sealed class IncomingCommunicationProcessor
     /// </summary>
     /// <returns>Whether at least one administrator was told now.</returns>
     internal async Task<bool> AlertAdministratorsAsync(
-        InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct)
+        InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct, Guid? leftRequestId = null)
     {
         var recipients = (_options.OwnershipHoldAlertUserIds ?? []).Where(id => id != Guid.Empty).Distinct().ToList();
         if (recipients.Count == 0)
@@ -3078,7 +3108,7 @@ public sealed class IncomingCommunicationProcessor
                 or InboundAlert.MessageGoneUnprocessed
             ? InboundRun.AlertedAbsent
             : alert is InboundAlert.IntakeRefused // a fact of its own: a later alert about missing files must still be told
-            ? $"{InboundRun.AlertedMarker(communicationId)}:intake"
+            ? $"{InboundRun.AlertedMarker(communicationId)}:intake{(leftRequestId is null ? string.Empty : ":left")}"
             : InboundRun.AlertedMarker(communicationId);
         if (await run.HasAsync(marker, ct))
         {
@@ -3118,10 +3148,12 @@ public sealed class IncomingCommunicationProcessor
                 + "Resubmit its message from the ingestion queue's dead-letter to finish it."),
             InboundAlert.IntakeRefused => (
                 "Inbound email needs an intake request by hand",
-                "An inbound email at an intake mailbox is filed, but it starts no review by itself: its files may not be copied from where "
-                + "it is filed, or it has too many files. Create its request by hand if it needs one. Further such emails of the same sender are "
-                + "announced again only after a day, or when files of them are missing."
-                + (missingFiles > 0 ? $" Up to {missingFiles} file(s) of it are not stored." : string.Empty)),
+                // At most 500 characters with the line that names the email (NotificationService.MaxBodyLength): the request first, it must not be cut.
+                (leftRequestId is { } left ? $"Part of it may be on request {left:D}: withdraw what does not belong there. " : string.Empty)
+                + (missingFiles > 0 ? $"Up to {missingFiles} file(s) of it are not stored. " : string.Empty)
+                + "The email is filed, but starts no review by itself: it may belong to a protected record, has too many files or an attachment that "
+                + "is no file, or its reply could not be accepted. Create its request by hand if it needs one. Further ones of this sender "
+                + "are told again only after a day."),
             InboundAlert.MessageGone => (
                 "Inbound email not finished",
                 "An inbound email is in Spaarke, but its processing did not finish: its message left the mailbox before that. Its files, "

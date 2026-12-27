@@ -65,11 +65,11 @@ public sealed class AffinityRung : IAssociationRung
             return Array.Empty<RungMatch>();
         }
 
-        var signals = ExtractSignals(message, opts);
+        var signals = ExtractSignals(message, opts, context.ReportFailedLookup);
         if (signals.Count == 0)
             return Array.Empty<RungMatch>();
 
-        var hit = await _store.GetTopAffinityAsync(signals, context.TenantKey, opts.MinConfirmations, ct);
+        var hit = await _store.GetTopAffinityAsync(signals, context.TenantKey, opts.MinConfirmations, ct, context.ReportFailedLookup);
         if (hit is null)
             return Array.Empty<RungMatch>();
 
@@ -112,7 +112,8 @@ public sealed class AffinityRung : IAssociationRung
     /// increment-on-confirmation writer (when wired at the r5 surface, FR-E6) computes the SAME signals from
     /// the SAME envelope — keeping the read (this rung) and write (confirmation) canonicalization identical.
     /// </summary>
-    public static IReadOnlyList<AffinitySignal> ExtractSignals(NormalizedMessage message, AffinityOptions opts)
+    public static IReadOnlyList<AffinitySignal> ExtractSignals(
+        NormalizedMessage message, AffinityOptions opts, Action? reportFailedLookup = null)
     {
         var signals = new List<AffinitySignal>();
 
@@ -125,7 +126,7 @@ public sealed class AffinityRung : IAssociationRung
                 signals.Add(new AffinitySignal(AffinitySignalType.SenderDomain, sender[(at + 1)..]));
         }
 
-        foreach (var keyword in ExtractSubjectKeywords(message.Subject, opts))
+        foreach (var keyword in ExtractSubjectKeywords(message.Subject, opts, reportFailedLookup))
             signals.Add(new AffinitySignal(AffinitySignalType.SubjectKeyword, keyword));
 
         var participants = new SortedSet<string>(StringComparer.Ordinal);
@@ -139,7 +140,7 @@ public sealed class AffinityRung : IAssociationRung
         return signals;
     }
 
-    private static IReadOnlyList<string> ExtractSubjectKeywords(string? subject, AffinityOptions opts)
+    private static IReadOnlyList<string> ExtractSubjectKeywords(string? subject, AffinityOptions opts, Action? reportFailedLookup)
     {
         if (string.IsNullOrWhiteSpace(subject) || opts.MaxSubjectKeywords <= 0)
             return Array.Empty<string>();
@@ -162,6 +163,7 @@ public sealed class AffinityRung : IAssociationRung
         catch (RegexMatchTimeoutException)
         {
             // Pathological subject → no keyword signals for this message (NFR-04).
+            reportFailedLookup?.Invoke();
         }
         return keywords;
     }

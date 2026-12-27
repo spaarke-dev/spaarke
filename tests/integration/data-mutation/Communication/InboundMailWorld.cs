@@ -136,6 +136,9 @@ internal sealed class InboundMailWorld
 
         /// <summary>The file cannot be read on its own either.</summary>
         public bool ContentUnreadable { get; set; }
+
+        /// <summary>The Graph type of the attachment: a file, an attached email (item) or a link (reference).</summary>
+        public string Kind { get; init; } = "fileAttachment";
     }
 
     public List<MailFile> Attachments { get; set; }
@@ -155,6 +158,9 @@ internal sealed class InboundMailWorld
 
     /// <summary>What the association engine finds; <see langword="null"/>: nothing.</summary>
     public EntityReference? Match { get; set; } = new("sprk_matter", Matter);
+
+    /// <summary>What the association engine finds besides <see cref="Match"/>, as sure as that.</summary>
+    public List<EntityReference> FurtherMatches { get; } = [];
 
     /// <summary>The message is no longer in the mailbox.</summary>
     public bool MessageGone { get; set; }
@@ -635,13 +641,11 @@ internal sealed class InboundMailWorld
             {
                 await GateAsync("associate", ct);
                 MatchedText.Add(message.AttachmentText);
-                return Match is null
-                    ? (IReadOnlyList<RungMatch>)[]
-                    : [new RungMatch
-                    {
-                        RegardingFieldName = $"sprk_regarding{Match.LogicalName["sprk_".Length..]}", Target = Match,
-                        Confidence = 0.6, Provenance = "test", Rung = RungKind.ExplicitReference,
-                    }];
+                return [.. new[] { Match }.Concat(FurtherMatches).OfType<EntityReference>().Select(match => new RungMatch
+                {
+                    RegardingFieldName = $"sprk_regarding{match.LogicalName["sprk_".Length..]}", Target = match,
+                    Confidence = 0.6, Provenance = "test", Rung = RungKind.ExplicitReference,
+                })];
             });
 
         var text = new Mock<ITextExtractor>();
@@ -881,7 +885,7 @@ internal sealed class InboundMailWorld
         {
             var body = new Dictionary<string, object?>
             {
-                ["@odata.type"] = "#microsoft.graph.fileAttachment",
+                ["@odata.type"] = $"#microsoft.graph.{file.Kind}",
                 ["id"] = file.Id,
                 ["name"] = file.Name,
                 ["contentType"] = "application/octet-stream",

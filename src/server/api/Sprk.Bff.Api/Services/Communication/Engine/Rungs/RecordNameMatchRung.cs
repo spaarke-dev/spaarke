@@ -111,7 +111,7 @@ public sealed class RecordNameMatchRung : IAssociationRung
         // These drive an EXACT server-side `referenceNumbers` filter so a number that appears ONLY in the body
         // or an attachment resolves its record regardless of keyword ranking — closing the email-r4 UAT #7
         // recall gap where a body-only reference never ranked into the whole-text retrieval window.
-        var refCandidates = ExtractReferenceCandidates(message, opts);
+        var refCandidates = ExtractReferenceCandidates(message, opts, context.ReportFailedLookup);
 
         var startTs = Stopwatch.GetTimestamp();
 
@@ -202,7 +202,8 @@ public sealed class RecordNameMatchRung : IAssociationRung
     /// alphanumeric-collapsed length is below <see cref="RecordNameMatchOptions.MinNumberLength"/> is dropped as
     /// too weak. Best-effort (NFR-06): a regex timeout yields no candidates for that section.
     /// </summary>
-    private static IReadOnlyList<string> ExtractReferenceCandidates(NormalizedMessage message, RecordNameMatchOptions opts)
+    private static IReadOnlyList<string> ExtractReferenceCandidates(
+        NormalizedMessage message, RecordNameMatchOptions opts, Action? reportFailedLookup)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var candidates = new List<string>();
@@ -232,6 +233,7 @@ public sealed class RecordNameMatchRung : IAssociationRung
             catch (RegexMatchTimeoutException)
             {
                 // Defensive: treat a pathological input as yielding no candidates for this section (NFR-06).
+                reportFailedLookup?.Invoke();
             }
         }
 

@@ -514,6 +514,10 @@ public sealed class IncomingAssociationResolver
         Func<IReadOnlyList<EntityReference>, CancellationToken, Task<IReadOnlyCollection<EntityReference>>>? admitTargets,
         CancellationToken ct)
     {
+        // Task 040 (intake): whether a rung that proposes records failed, or went on without one of its lookups.
+        var incomplete = false;
+        context = context with { ReportFailedLookup = () => incomplete = true };
+
         // Deterministic pass: run every deterministic rung and collect all matches (writable + signals).
         var matches = new List<RungMatch>();
         await EvaluateRungsAsync(_deterministicRungs, message, context, communicationId, matches, ct);
@@ -556,6 +560,9 @@ public sealed class IncomingAssociationResolver
 
             decision = _statusMapper.Decide(kept, message.Direction, context.TenantKey);
         }
+
+        if (incomplete)
+            decision = decision with { Provenance = decision.Provenance with { Incomplete = true } };
 
         // Per-envelope "resolving rung" telemetry (DEC-8 / NFR-05): a single dashboard-able signal showing
         // which rung(s) produced the winning tier, emitted for EVERY envelope regardless of outcome.
@@ -600,6 +607,8 @@ public sealed class IncomingAssociationResolver
                 _logger.LogWarning(ex,
                     "Association rung {Rung} (order {Order}) failed for communication {CommunicationId}; skipping",
                     rung.Kind, rung.Order, communicationId);
+                if (rung.Kind != RungKind.AiClassification) // names no record
+                    context.ReportFailedLookup?.Invoke();
             }
         }
     }
@@ -1115,6 +1124,7 @@ public sealed class IncomingAssociationResolver
         {
             Candidates = Array.Empty<CandidateTrace>(),
             Signals = Array.Empty<SignalTrace>(),
+            Incomplete = true, // its room is kept; taken back below when every candidate fits
         };
 
         // Task 140 review: the trace alone can run past the column (a very long reason, a long list of rungs). Cutting the
@@ -1150,7 +1160,11 @@ public sealed class IncomingAssociationResolver
                 .ThenBy(c => c.index)
                 .Select(c => c.index),
             kept => compact with { Candidates = kept });
-        var withCandidates = compact with { Candidates = keptCandidates };
+        var withCandidates = compact with
+        {
+            Candidates = keptCandidates,
+            Incomplete = provenance.Incomplete || keptCandidates.Count < provenance.Candidates.Count,
+        };
         var keptSignals = KeepWhatFits(
             provenance.Signals,
             Enumerable.Range(0, provenance.Signals.Count),

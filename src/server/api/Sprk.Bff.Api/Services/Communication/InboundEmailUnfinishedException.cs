@@ -57,6 +57,9 @@ public sealed class InboundEmailUnfinishedException : Exception
     /// sender and day.</summary>
     public string? SenderHash { get; init; }
 
+    /// <summary>The intake request that may already hold a part of the email (<see cref="InboundEmailUnfinishedReason.IntakeRefused"/>).</summary>
+    public Guid? LeftRequestId { get; init; }
+
     public Guid? CommunicationId { get; }
 
     /// <summary>How many files are not stored, at most (<see cref="InboundEmailUnfinishedReason.StorageIncomplete"/>): a step that

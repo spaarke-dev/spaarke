@@ -171,11 +171,11 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
     {
         // NFR-08 gate: extract candidate tokens FIRST; if the envelope carries none, do zero Dataverse work.
         // (AssociationContext carries no "already resolved" flag today; the zero-token gate is the cost guard.)
-        var tokens = ExtractTokens(message);
+        var tokens = ExtractTokens(message, context.ReportFailedLookup);
         if (tokens.Count == 0)
             return Array.Empty<RungMatch>();
 
-        var roster = await GetRosterAsync(ct);
+        var roster = await GetRosterAsync(context.ReportFailedLookup, ct);
         if (roster.Count == 0)
             return Array.Empty<RungMatch>();
 
@@ -194,7 +194,7 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
         var queryCount = 0;
         foreach (var entry in roster)
         {
-            var records = await SafeQueryBatchAsync(entry, distinctValues, ct);
+            var records = await SafeQueryBatchAsync(entry, distinctValues, context.ReportFailedLookup, ct);
             queryCount++;
 
             foreach (var record in records)
@@ -248,7 +248,7 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
     /// disjoint in practice — well-formed requires an alpha prefix, bare-numeric is pure digits). Capped at
     /// <see cref="MaxDistinctTokens"/>. Best-effort (NFR-04): a regex timeout yields no tokens for that section.
     /// </summary>
-    private static IReadOnlyList<TokenCandidate> ExtractTokens(NormalizedMessage message)
+    private static IReadOnlyList<TokenCandidate> ExtractTokens(NormalizedMessage message, Action? reportFailedLookup)
     {
         var byValue = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); // value → isWellFormed
         var order = new List<string>();
@@ -284,6 +284,7 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
             catch (RegexMatchTimeoutException)
             {
                 // Defensive (NFR-04): a pathological input yields no tokens for this section.
+                reportFailedLookup?.Invoke();
             }
         }
 
@@ -369,7 +370,7 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
 
     // ── Roster (catalog-driven, cached, defensive) ─────────────────────────────────
 
-    private async Task<IReadOnlyList<RosterEntry>> GetRosterAsync(CancellationToken ct)
+    private async Task<IReadOnlyList<RosterEntry>> GetRosterAsync(Action? reportFailedLookup, CancellationToken ct)
     {
         var cached = _rosterCache;
         if (cached is not null)
@@ -385,6 +386,7 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
             // Non-fatal (NFR-04): a catalog read failure degrades to an empty roster (no matches). Do NOT
             // cache a failure — a later message can retry once the transient clears.
             _logger.LogWarning(ex, "Rung 0 (identifier reverse-lookup) — sprk_recordtype_ref roster read failed; degrading to no-match.");
+            reportFailedLookup?.Invoke();
             return Array.Empty<RosterEntry>();
         }
 
@@ -417,7 +419,7 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
     }
 
     private async Task<IReadOnlyList<Entity>> SafeQueryBatchAsync(
-        RosterEntry entry, IReadOnlyCollection<string> values, CancellationToken ct)
+        RosterEntry entry, IReadOnlyCollection<string> values, Action? reportFailedLookup, CancellationToken ct)
     {
         try
         {
@@ -431,6 +433,7 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
             _logger.LogWarning(ex,
                 "Rung 0 (identifier reverse-lookup) — {Entity}.{Field} batched lookup failed; treating as no-match.",
                 entry.EntityLogicalName, entry.NumberField);
+            reportFailedLookup?.Invoke();
             return Array.Empty<Entity>();
         }
     }
