@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 004 - Create the parts on dev |
 | **Step** | Prepared (`notes/004-dev-schema.md`): role script written, three dry runs clean at `c0c97731af`, sent to uac-r2 |
-| **Status** | Owner's yes for A (table, views, form, menu entry) and B (role and rights), 2026-12-27, dev only, commit `c0c97731af`. A: request sent to the release coordinator. B: waits for the answer of uac-r2 |
-| **Next Action** | When uac-r2 agrees: send the release coordinator the role commands (dry run, -Apply, -Verify, second -Apply) from the same export. When a run reports: check its -Verify output, record it in `notes/004-dev-schema.md`. Then 005 and 017 |
+| **Status** | A (table, views, form, menu entry): owner's yes 2026-12-27, dev only, commit `c0c97731af`; request sent to the release coordinator. B (role and rights): uac-r2 agreed with the script; uac-r2 asks the owner itself, so the yes given here is not enough for B |
+| **Next Action** | When A has run: check its -Verify output, then a new dry run of `Set-SystemAlertRole.ps1` from a clean export of that commit (no "BLOCKS -Apply" line), full list and exit code to uac-r2. After uac-r2's go: role commands to the release coordinator. Results in short in `notes/004-dev-schema.md`; raw output stays out of git, issues and the PR. Then 005 and 017. Do not change the role script before B has run |
 
 ## State
 
