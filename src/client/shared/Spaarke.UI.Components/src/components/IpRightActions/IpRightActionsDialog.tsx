@@ -92,6 +92,7 @@ import {
   type IIpRightCurrent,
   type IIpStageChoice,
   type IIpStageForm,
+  type IpBaseDateColumn,
 } from './ipRightActionsService';
 import { DatesSection, KeyFieldsSection, StageSection, type IIpList } from './IpRightActionsSections';
 import { IP_LAPSED_REASON_CODE, IP_REINSTATEMENT_CODES, canReinstate, isLapsedRight } from './ipReinstatementService';
@@ -305,6 +306,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     sprk_filingdate: '',
     sprk_nationalphaseentrydate: '',
   });
+  /** The unchanged dates to send again. */
+  const [datesAgain, setDatesAgain] = React.useState<readonly IpBaseDateColumn[]>(NO_ITEMS);
   const [keysForm, setKeysForm] = React.useState<IIpKeyFieldsForm | null>(null);
   /** The filing date entered for a new filing type; `null` = no filing date yet. */
   const [typeFilingDate, setTypeFilingDate] = React.useState<string | null>('');
@@ -332,6 +335,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
       });
       // The PCT application's date is the right's filing date: a right that holds another one is corrected by saving the dates.
       setDatesForm({ ...currentDates(right), ...(next.pctFilingDate ? { sprk_filingdate: next.pctFilingDate } : {}) });
+      setDatesAgain(NO_ITEMS);
       setKeysForm(currentKeyFields(right));
       setTypeFilingDate('');
       setLapsedChoice(next.reinstatable ? 'reinstate' : 'correct');
@@ -451,7 +455,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
 
   // ── The body the current section would send (null = nothing to send) ───────────────────────────────────────────────
   const stageBody = current && loaded ? buildStageChange(current, stageForm, stageChoices) : null;
-  const datesBody = current ? buildBaseDateChange(current, datesForm) : null;
+  const datesBody = current ? buildBaseDateChange(current, datesForm, datesAgain) : null;
   const keysBody = current && keysForm ? buildKeyFieldChange(current, keysForm, filingDateNeed, typeFilingDate) : null;
   const body = tab === 'stage' ? stageBody : tab === 'dates' ? datesBody : keysBody;
 
@@ -630,6 +634,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             current={current}
             form={datesForm}
             onChange={setDatesForm}
+            again={datesAgain}
+            onAgainChange={setDatesAgain}
             problem={datesProblem(datesForm)}
             disabled={busy}
             phase={phaseTypes.has(current.filingType.id)}

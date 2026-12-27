@@ -375,16 +375,21 @@ export function datesProblem(form: IIpDatesForm): string | null {
   return null;
 }
 
-/** The base-date route's body: each changed date, as `yyyy-MM-dd` or `null` (cleared). `null` when nothing changed or a date is malformed. */
+/**
+ * The base-date route's body: each changed date, as `yyyy-MM-dd` or `null` (cleared), and each unchanged date that is set `again`
+ * (the server then gives the right's Action that date). `null` when there is nothing to send or a date is malformed.
+ */
 export function buildBaseDateChange(
   current: IIpRightCurrent,
-  form: IIpDatesForm
+  form: IIpDatesForm,
+  again: readonly IpBaseDateColumn[] = []
 ): Record<string, string | null> | null {
   if (datesProblem(form) !== null) return null;
   const before = currentDates(current);
   const body: Record<string, string | null> = {};
   for (const column of IP_BASE_DATE_COLUMNS) {
     if (form[column] !== before[column]) body[column] = form[column] === '' ? null : form[column];
+    else if (form[column] !== '' && again.includes(column)) body[column] = form[column];
   }
   return Object.keys(body).length > 0 ? body : null;
 }

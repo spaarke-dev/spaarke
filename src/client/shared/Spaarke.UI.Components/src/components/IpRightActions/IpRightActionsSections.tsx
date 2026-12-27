@@ -191,6 +191,9 @@ export interface IDatesSectionProps {
   current: IIpRightCurrent;
   form: IIpDatesForm;
   onChange: (form: IIpDatesForm) => void;
+  /** The unchanged dates to send again. */
+  again: readonly IpBaseDateColumn[];
+  onAgainChange: (again: readonly IpBaseDateColumn[]) => void;
   problem: string | null;
   disabled: boolean;
   /** The right's filing type is on a PCT phase route. */
@@ -204,6 +207,8 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
   current,
   form,
   onChange,
+  again,
+  onAgainChange,
   problem,
   disabled,
   phase,
@@ -219,6 +224,19 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
     sprk_filingdate: current.filingDate,
     sprk_nationalphaseentrydate: current.nationalPhaseEntryDate,
   };
+  /** Offered for a date that is set and unchanged: a changed one is sent anyway. */
+  const setAgain = (column: IpBaseDateColumn) =>
+    form[column] !== '' &&
+    form[column] === was[column] && (
+      <Checkbox
+        label={`Set the ${labels[column].toLowerCase()} again without changing it`}
+        checked={again.includes(column)}
+        disabled={disabled}
+        onChange={(_, data) =>
+          onAgainChange(data.checked === true ? [...again, column] : again.filter(other => other !== column))
+        }
+      />
+    );
   return (
     <div className={styles.section}>
       <PhaseTypesError error={phaseTypesError} />
@@ -229,28 +247,32 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
           currently={was.sprk_filingdate === pctFilingDate ? undefined : orNone(was.sprk_filingdate)}
         />
       )}
+      {pctFilingDate && setAgain('sprk_filingdate')}
       {(Object.keys(labels) as IpBaseDateColumn[])
         .filter(column => !(pctFilingDate && column === 'sprk_filingdate'))
         .map(column => (
-          <div key={column} className={styles.dateRow}>
-            <Field className={styles.dateField} label={labels[column]} hint={`Currently: ${orNone(was[column])}`}>
-              <Input
-                type="date"
-                min="1753-01-01"
-                value={form[column]}
-                disabled={disabled}
-                onChange={(_, data) => onChange({ ...form, [column]: data.value })}
-              />
-            </Field>
-            <Button
-              appearance="secondary"
-              disabled={disabled || form[column] === ''}
-              aria-label={`Clear the ${labels[column].toLowerCase()}`}
-              onClick={() => onChange({ ...form, [column]: '' })}
-            >
-              Clear
-            </Button>
-          </div>
+          <React.Fragment key={column}>
+            <div className={styles.dateRow}>
+              <Field className={styles.dateField} label={labels[column]} hint={`Currently: ${orNone(was[column])}`}>
+                <Input
+                  type="date"
+                  min="1753-01-01"
+                  value={form[column]}
+                  disabled={disabled}
+                  onChange={(_, data) => onChange({ ...form, [column]: data.value })}
+                />
+              </Field>
+              <Button
+                appearance="secondary"
+                disabled={disabled || form[column] === ''}
+                aria-label={`Clear the ${labels[column].toLowerCase()}`}
+                onClick={() => onChange({ ...form, [column]: '' })}
+              >
+                Clear
+              </Button>
+            </div>
+            {setAgain(column)}
+          </React.Fragment>
         ))}
       {problem && <Text className={styles.hint}>{problem}</Text>}
       <Text className={styles.hint}>

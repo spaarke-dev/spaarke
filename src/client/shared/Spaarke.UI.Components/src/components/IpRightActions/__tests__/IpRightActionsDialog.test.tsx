@@ -231,6 +231,23 @@ describe('IpRightActionsDialog', () => {
     ]);
   });
 
+  test('Set dates sends an unchanged date again only when that is chosen', async () => {
+    const { bff, onClose } = renderDialog();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+    const name = 'Set the national-phase entry date again without changing it';
+    // No date is there to set again.
+    expect(screen.queryByRole('checkbox', { name: 'Set the filing date again without changing it' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    expect(applyButton('Save dates')).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    fireEvent.click(applyButton('Save dates'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bff.patches().map(c => c.body)).toEqual([{ sprk_nationalphaseentrydate: '2026-02-01' }]);
+  });
+
   test('Change key fields sends only the changed fields, in the route shapes', async () => {
     const { bff, onClose } = renderDialog();
     await ready();
@@ -601,6 +618,19 @@ describe('IpRightActionsDialog: the international filing date', () => {
       openTab('Set dates');
       expect(await shownDate()).toHaveTextContent('6 May 2024');
       expect(screen.getByText('From the PCT application. Currently: 2026-02-01')).toBeInTheDocument();
+      fireEvent.click(applyButton('Save dates'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingdate: '2024-05-06' }]);
+    });
+
+    test("the PCT application's date, shown and not editable, can be set again", async () => {
+      const { bff, onClose } = renderRight(PHASE_ROW, PCT);
+      await ready();
+      openTab('Set dates');
+      await shownDate();
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: 'Set the international filing date again without changing it' })
+      );
       fireEvent.click(applyButton('Save dates'));
       await waitFor(() => expect(onClose).toHaveBeenCalled());
       expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingdate: '2024-05-06' }]);

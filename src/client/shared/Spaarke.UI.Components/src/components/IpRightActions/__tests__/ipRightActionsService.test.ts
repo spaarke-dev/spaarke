@@ -105,6 +105,18 @@ describe('the bodies', () => {
     });
   });
 
+  it('dates: an unchanged date is sent only when it is set again; an empty one never', () => {
+    const held = { sprk_filingdate: '', sprk_nationalphaseentrydate: '2026-02-01' };
+    expect(buildBaseDateChange(current(), held, ['sprk_nationalphaseentrydate'])).toEqual({
+      sprk_nationalphaseentrydate: '2026-02-01',
+    });
+    expect(buildBaseDateChange(current(), held, ['sprk_filingdate'])).toBeNull();
+    // Cleared after the choice was made: the clear is sent.
+    expect(
+      buildBaseDateChange(current(), { ...held, sprk_nationalphaseentrydate: '' }, ['sprk_nationalphaseentrydate'])
+    ).toEqual({ sprk_nationalphaseentrydate: null });
+  });
+
   it('dates, negative: nothing changed, a partial date, or a date before 1753 sends nothing', () => {
     expect(
       buildBaseDateChange(current(), { sprk_filingdate: '', sprk_nationalphaseentrydate: '2026-02-01' })
