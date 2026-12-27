@@ -313,6 +313,11 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-rules-engine-r1 task 401: StartAsync, the run record of one rules evaluation (job type RulesEvaluation, deterministic id). "
             + "Owned through RecordOwnershipContext.ContentOf over its source Action (sprk_event): the Action's team, the teams of the records it is filed under, or the "
             + "creator only while the Action is unfiled; a refusal throws RulesRunOwnerRefusedException and creates nothing. No person asked (the engine)."),
+        new CensusEntry("IpProcessingJobStore.cs", "sprk_processingjob", 2, Disposition.Waived,
+            "spaarke-ip-module-r1 (PCT filing date, slice 3): the change request of a right's filing date, parent or filing type (job type 10), owned by the "
+            + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, created before the change it is about. "
+            + "RowForTransaction: in the transaction of the base-date change it is about. Without exactly one team nothing is written.",
+            WaiverKind.Permanent),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -839,6 +844,10 @@ public partial class RecordOwnerAssignmentCensusTests
             + "rule returned (the configured approver team, by id only); CreateAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("RunRecorder.cs", "StartAsync", 1, OwnerWriteKind.Routed,
             "spaarke-rules-engine-r1 task 401: a rules run is owned over its source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the change request of a key-field change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the change request of a base-date change, owned by the Secure Record owner team its caller asked for in the same method."),
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
             + "acting user (ActingUserTeam; the caller is an internal user with no contact); CreateRequestAsync refuses when the resolution is not owned."),

@@ -3156,7 +3156,7 @@ public partial class RouteAuthorizationGuardTests
             + "400 ip_base_date_required, nothing written). Before the write of another filing type or filing date, after the caller's Write is confirmed, the right's creating Action is read app-only by primary key at its four "
             + "ids (CreatingActionAsync, IpCreatingActionWriter.ReadActionsOfAsync; a fault is 500, nothing written). An Action of the earlier filing type is told in the 200 answer as fixed sentences without an id, a name, a date "
             + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); it never changes the answer. After every check and before "
-            + "the caller's PATCH, another parent, filing type or filing date creates one change request row app-only (RecordChangeAsync, IpProcessingJobStore.CreateBeforeChangeAsync: ids, codes and the replaced date, "
+            + "the caller's PATCH, another parent, filing type or filing date creates one change request row app-only (RecordChangeAsync, IpProcessingJobStore.KeepBeforeChangeAsync: ids, codes and the replaced date, "
             + "owned by the Secure Record owner team, never read back to the caller); without the row nothing is written (503 or 500)."),
         new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
             new[] { "IpLinkChange.DeleteAsync" },
@@ -3226,7 +3226,7 @@ public partial class RouteAuthorizationGuardTests
             + "Action's sprk_basedate alone (IpCreatingActionWriter.BaseDateUpdate, the same value, conditional on the Action's version read with the trust check) in ONE ExecuteTransaction (:195); either way conditional on the version read in this "
             + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
             + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between. "
-            + "Another filing date adds the create of one change request row to that transaction (ChangeRowAsync, IpProcessingJobStore.CreateInTransactionAsync: ids and the replaced date, owned by the Secure Record owner "
+            + "Another filing date adds the create of one change request row to that transaction (ChangeRowAsync, IpProcessingJobStore.RowForTransaction: ids and the replaced date, owned by the Secure Record owner "
             + "team, never read back to the caller); without an owner team nothing is written (503)."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },

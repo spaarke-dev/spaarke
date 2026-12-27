@@ -13,13 +13,13 @@ public class IpProcessingJobStoreCallerGuardTests
 {
     private static readonly string[] Callers =
     [
-        $"{nameof(IpBaseDateChange)} -> {nameof(IpProcessingJobStore.CreateInTransactionAsync)}",
-        $"{nameof(IpKeyFieldChange)} -> {nameof(IpProcessingJobStore.CreateBeforeChangeAsync)}",
+        $"{nameof(IpBaseDateChange)} -> {nameof(IpProcessingJobStore.RowForTransaction)}",
+        $"{nameof(IpKeyFieldChange)} -> {nameof(IpProcessingJobStore.KeepBeforeChangeAsync)}",
     ];
 
     private static List<string> CreatesIn(IEnumerable<Type> types) =>
         [.. IlCallScan.MethodReferences(types)
-            .Where(r => r.Target.DeclaringType == typeof(IpProcessingJobStore) && r.Target.Name.StartsWith("Create", StringComparison.Ordinal))
+            .Where(r => r.Target.DeclaringType == typeof(IpProcessingJobStore) && r.Target.Name is nameof(IpProcessingJobStore.RowForTransaction) or nameof(IpProcessingJobStore.KeepBeforeChangeAsync))
             .Select(r => $"{Outermost(r.Caller).Name} -> {r.Target.Name}").Distinct().Order(StringComparer.Ordinal)];
 
     private static Type Outermost(Type type) => type.DeclaringType is { } outer ? Outermost(outer) : type;
@@ -29,7 +29,7 @@ public class IpProcessingJobStoreCallerGuardTests
 
     [Fact(DisplayName = "IP change requests control (must fire): another caller is seen, inside an async method too")]
     public void AnotherCallerFires() =>
-        Assert.Equal([$"{nameof(IpProcessingJobStoreCallerControl)} -> {nameof(IpProcessingJobStore.CreateBeforeChangeAsync)}"],
+        Assert.Equal([$"{nameof(IpProcessingJobStoreCallerControl)} -> {nameof(IpProcessingJobStore.KeepBeforeChangeAsync)}"],
             CreatesIn(IlCallScan.WithNested(typeof(IpProcessingJobStoreCallerControl))));
 }
 
@@ -37,6 +37,6 @@ public class IpProcessingJobStoreCallerGuardTests
 internal static class IpProcessingJobStoreCallerControl
 {
     internal static async Task<IpJobRowOutcome> Elsewhere(Spaarke.Dataverse.IGenericEntityService entities, Microsoft.Extensions.Configuration.IConfiguration configuration) =>
-        (await IpProcessingJobStore.CreateBeforeChangeAsync(
+        (await IpProcessingJobStore.KeepBeforeChangeAsync(
             entities, configuration, Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged, Guid.NewGuid(), "{}", CancellationToken.None)).Outcome;
 }

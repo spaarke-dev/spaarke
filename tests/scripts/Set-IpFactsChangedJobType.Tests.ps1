@@ -1,7 +1,8 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 <#
     Set-IpFactsChangedJobType.ps1 against an in-memory Dataverse: what it writes, what it refuses, and what -Verify checks.
-    Runs offline: the shared module's request function (Invoke-Dv) and its token function are replaced inside the module.
+    Runs offline: the shared module's request function (Invoke-Dv) and its token function are replaced inside the module, and the
+    membership helper's Invoke-RestMethod is mocked.
 #>
 BeforeAll {
     $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
@@ -38,7 +39,12 @@ BeforeAll {
                 '*/Privileges' { return [pscustomobject]@{ value = @(
                             [pscustomobject]@{ PrivilegeType = 'Write'; PrivilegeId = 'p-write'; Name = 'prvWritesprk_ProcessingJob' }
                             [pscustomobject]@{ PrivilegeType = 'Read'; PrivilegeId = 'p-read'; Name = 'prvReadsprk_ProcessingJob' }) } }
-                'EntityDefinitions*' { return [pscustomobject]@{ LogicalName = 'sprk_processingjob' } }
+                '*/Attributes(*' { return [pscustomobject]@{ MetadataId = 'column-1' } }
+                'EntityDefinitions*' { return [pscustomobject]@{ LogicalName = 'sprk_processingjob'; MetadataId = 'table-1' } }
+                'solutions*' {
+                    if ($Path -notlike "*uniquename eq 'SpaarkeMaster'*") { throw "fake: another solution was asked for: $Path" }
+                    return [pscustomobject]@{ value = @($f.Solutions | ForEach-Object { [pscustomobject]@{ solutionid = $_ } }) }
+                }
                 'businessunits*' {
                     if ($f.UnitError) { throw [System.Exception]::new($f.UnitError) }
                     if ($Path -notlike "*name eq 'Secure Record'*") { throw "fake: another unit was asked for: $Path" }
@@ -63,7 +69,7 @@ BeforeAll {
             }
             throw "fake: unexpected GET $Path"
         }
-        function script:Get-DataverseToken { throw 'fake: a token must never be requested in these tests' }
+        function script:Get-DataverseToken { 'fake-token' }
     }
 
     $script:Labels = 'Document Save', 'Email Save', 'Share Links', 'Quick Create', 'Profile Summary', 'Indexing', 'Deep Analysis',
@@ -83,7 +89,13 @@ AfterAll {
 
 Describe 'Set-IpFactsChangedJobType' {
     BeforeEach {
+        Mock Invoke-RestMethod {
+            if ($Method -ne 'Get' -or "$Uri" -notlike 'https://x/api/data/v9.2/solutioncomponents*0b430000-0000-4000-8000-0000000000f1*') { throw "fake: unexpected $Method $Uri" }
+            [pscustomobject]@{ value = @($global:IpJt.Components) }
+        }
         $global:IpJt = @{
+            Solutions = @('0b430000-0000-4000-8000-0000000000f1')
+            Components = @([pscustomobject]@{ objectid = 'table-1'; componenttype = 1; rootcomponentbehavior = 0 })
             Calls = [System.Collections.Generic.List[string]]::new(); Writes = [System.Collections.Generic.List[string]]::new()
             Options = (Options); Global = $false; HiddenUntilInsert = @(); InsertTried = $false
             Units = @('unit-1'); Teams = @('team-1'); Users = @(@{ App = $true }); Roles = @{ 'role-1' = @('p-other'); 'role-2' = @('p-read') }
@@ -194,6 +206,9 @@ Describe 'Set-IpFactsChangedJobType' {
             @{ Name = 'a person is homed in the unit'; Set = @{ Users = @(@{ App = $true }, @{ App = $false }) }; Says = '1 user\(s\) who are not application users' }
             @{ Name = 'no role of the team holds Read on the table'; Set = @{ Roles = @{ 'role-1' = @('p-write') } }; Says = "holds prvReadsprk_ProcessingJob" }
             @{ Name = 'the team has no role'; Set = @{ Roles = @{} }; Says = "can't own sprk_processingjob rows" }
+            @{ Name = 'the solution does not exist'; Set = @{ Solutions = @() }; Says = "solution 'SpaarkeMaster' not found" }
+            @{ Name = 'the solution holds neither the choice nor the whole table'; Says = 'sprk_jobtype is not in solution'
+                Set = @{ Components = @([pscustomobject]@{ objectid = 'table-1'; componenttype = 1; rootcomponentbehavior = 1 }) } }
             @{ Name = 'the unit cannot be read'; Set = @{ UnitError = 'HTTP 500: x' }; Says = 'ERROR' }
         ) {
             $global:IpJt.Options = Options @($Ours)
@@ -202,6 +217,11 @@ Describe 'Set-IpFactsChangedJobType' {
             $r.Exit | Should -Be 1
             $r.Out | Should -Match $Says
             $r.Out | Should -Not -Match 'PASS'
+        }
+        It 'passes when the choice is in the solution by its own row' {
+            $global:IpJt.Options = Options @($Ours)
+            $global:IpJt.Components = @([pscustomobject]@{ objectid = 'column-1'; componenttype = 2; rootcomponentbehavior = $null })
+            (Run @{ Verify = $true }).Exit | Should -Be 0
         }
         It 'fails, not passes, when the options cannot be read' {
             Mock Start-Sleep {} -ModuleName EbillingSchema

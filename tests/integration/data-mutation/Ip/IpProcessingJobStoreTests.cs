@@ -28,10 +28,7 @@ public sealed class IpProcessingJobStoreTests
     public IpProcessingJobStoreTests() => _rows = new IpJobRows(_app, Application);
 
     private Task<IpJobRowAnswer> Create(Guid? id = null, ProcessingJobType type = FactsChanged, string content = "{}") =>
-        IpProcessingJobStore.CreateBeforeChangeAsync(_app.Object, IpJobRows.Configuration, type, id ?? RowId, content, CancellationToken.None);
-
-    private Task<(Microsoft.Xrm.Sdk.Messages.CreateRequest? Create, string? Code)> ForTransaction(ProcessingJobType type = FactsChanged) =>
-        IpProcessingJobStore.CreateInTransactionAsync(_app.Object, IpJobRows.Configuration, type, RowId, "{}", CancellationToken.None);
+        IpProcessingJobStore.KeepBeforeChangeAsync(_app.Object, IpJobRows.Configuration, type, id ?? RowId, content, CancellationToken.None);
 
     private Task<IpJobRowAnswer> Read() => IpProcessingJobStore.ReadAsync(_app.Object, FactsChanged, RowId, CancellationToken.None);
 
@@ -61,13 +58,17 @@ public sealed class IpProcessingJobStoreTests
     }
 
     [Fact]
-    public async Task TheCreateForATransaction_IsTheSameRow_AndWritesNothingItself()
+    public void TheCreateForATransaction_IsTheSameRow()
     {
-        var (create, code) = await ForTransaction();
+        IsTheRow(IpProcessingJobStore.RowForTransaction(RowId, "{}", IpJobRows.Team).Target, "{}");
+    }
 
-        code.Should().BeNull();
-        IsTheRow(create!.Target, "{}");
-        _rows.Stored.Should().BeEmpty();
+    [Fact]
+    public void TheCreateForATransaction_NeedsAnIdContentAndTheTeam()
+    {
+        FluentActions.Invoking(() => IpProcessingJobStore.RowForTransaction(Guid.Empty, "{}", IpJobRows.Team)).Should().Throw<ArgumentOutOfRangeException>();
+        FluentActions.Invoking(() => IpProcessingJobStore.RowForTransaction(RowId, " ", IpJobRows.Team)).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => IpProcessingJobStore.RowForTransaction(RowId, "{}", Guid.Empty)).Should().Throw<ArgumentOutOfRangeException>();
     }
 
     [Theory]
@@ -83,7 +84,6 @@ public sealed class IpProcessingJobStoreTests
         _rows.Teams.AddRange(Enumerable.Range(0, teams).Select(_ => Guid.NewGuid()));
 
         (await Create()).Should().Be(new IpJobRowAnswer(IpJobRowOutcome.Refused, Code: code));
-        (await ForTransaction()).Should().Be(((Microsoft.Xrm.Sdk.Messages.CreateRequest?)null, code));
 
         _rows.Stored.Should().BeEmpty();
         _app.Invocations.Should().NotContain(i => i.Method.Name == nameof(IGenericEntityService.CreateAsync));
@@ -94,7 +94,6 @@ public sealed class IpProcessingJobStoreTests
     {
         _rows.TeamReadFault = new TimeoutException("x");
         await FluentActions.Awaiting(() => Create()).Should().ThrowAsync<TimeoutException>();
-        await FluentActions.Awaiting(() => ForTransaction()).Should().ThrowAsync<TimeoutException>();
 
         _rows.TeamReadFault = null;
         _rows.CreateFault = new TimeoutException("y");
@@ -109,7 +108,6 @@ public sealed class IpProcessingJobStoreTests
     public async Task AnotherJobType_IsNotAccepted_AndNothingIsRead(ProcessingJobType type)
     {
         await FluentActions.Awaiting(() => Create(type: type)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => ForTransaction(type)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => IpProcessingJobStore.ReadAsync(_app.Object, type, RowId, CancellationToken.None))
             .Should().ThrowAsync<ArgumentOutOfRangeException>();
         _app.Invocations.Should().BeEmpty();

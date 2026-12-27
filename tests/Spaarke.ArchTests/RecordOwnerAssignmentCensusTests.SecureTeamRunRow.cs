@@ -56,7 +56,15 @@ public partial class RecordOwnerAssignmentCensusTests
     private sealed record RunRowLine(
         string FileName, string Member, RunRowRoute Route, IReadOnlyList<ProcessingJobType> JobTypes, IReadOnlyList<RunRowCaller> Callers, string Reason);
 
-    private static readonly IReadOnlyList<RunRowLine> RunRowLines = Array.Empty<RunRowLine>();
+    private static readonly IReadOnlyList<RunRowLine> RunRowLines =
+    [
+        new("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", RunRowRoute.AloneBeforeTheChange, [ProcessingJobType.IpFactsChanged],
+            [new RunRowCaller("IpKeyFieldChange.cs", "RecordChangeAsync")],
+            "a row of the application's own store, created before the change it is about"),
+        new("IpProcessingJobStore.cs", "RowForTransaction", RunRowRoute.InTheTransactionOfTheChange, [ProcessingJobType.IpFactsChanged],
+            [new RunRowCaller("IpBaseDateChange.cs", "ChangeRowAsync")],
+            "in the transaction of the base-date change it is about"),
+    ];
 
     private const string RunRowTable = "sprk_processingjob";
 

@@ -40,12 +40,14 @@ public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = nul
 /// filing date, parent or filing type (<see cref="ProcessingJobType.IpFactsChanged"/>, content <see cref="IpFactsChange"/>).
 /// </summary>
 /// <remarks>
-/// <para><b>Owner.</b> The Secure Record owner team, resolved in the method that builds the row and set in the create itself. No team or
-/// several: refused, nothing is written. There is no other source for the owner and no default.</para>
+/// <para><b>Owner.</b> The Secure Record owner team, set in the create itself. <see cref="KeepBeforeChangeAsync"/> asks for it; the caller of
+/// <see cref="RowForTransaction"/> asks for it and hands it in. No team or several: refused, nothing is written. There is no other source for
+/// the owner and no default. Enforced by <c>RecordOwnerAssignmentCensusTests</c> (<c>SecureTeamRunRow</c>).</para>
+/// <para><b>Id.</b> Made by the server once per request, before anything is written, and handed in: this class never makes one.</para>
 /// <para><b>Trust.</b> A row is used only when this application created it and last modified it (<see cref="RunRecorder.IntegrityOf"/>), and
 /// only as the job type it was asked for. Any other row is answered with <see cref="NotTrusted"/> and left as it is.</para>
-/// <para><b>Two ways to create.</b> <see cref="CreateBeforeChangeAsync"/> writes the row on its own, before a change that another identity
-/// makes. <see cref="CreateInTransactionAsync"/> gives the create to a caller that commits it together with the change.</para>
+/// <para><b>Two ways to create.</b> <see cref="KeepBeforeChangeAsync"/> writes the row on its own, before a change that another identity
+/// makes. <see cref="RowForTransaction"/> gives the create to a caller that commits it together with the change.</para>
 /// <para>Neither the initiator nor an idempotency key is set, so no reader of the other job types can select the row by them.</para>
 /// <para>A static class that takes its dependencies, as the other IP writes (ADR-010). A fault is thrown, never answered.</para>
 /// <para><b>Component justification.</b> <i>Existing</i>: <c>RunRecorder</c>, <c>IntakeRunStore</c> and <c>OnboardingStageRunCreator</c> each
@@ -87,7 +89,7 @@ public static class IpProcessingJobStore
     /// <param name="rowId">The row's id, made by the server. The same id is never created twice: an existing row is read and judged.</param>
     /// <param name="content">The row's content (<see cref="IpFactsChange.ToContent"/>).</param>
     /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
-    public static async Task<IpJobRowAnswer> CreateBeforeChangeAsync(
+    public static async Task<IpJobRowAnswer> KeepBeforeChangeAsync(
         IGenericEntityService entities, IConfiguration configuration, ProcessingJobType jobType, Guid rowId, string content, CancellationToken ct)
     {
         EnsureOwnRow(jobType, rowId, content);
@@ -95,11 +97,17 @@ public static class IpProcessingJobStore
         var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(entities, configuration, ct).ConfigureAwait(false);
         if (teamId is not { } team)
         {
-            return new(IpJobRowOutcome.Refused, Code: refusal is null ? NoOwnerTeam : SeveralOwnerTeams);
+            return new(IpJobRowOutcome.Refused, Code: NoTeamCode(refusal));
         }
 
-        var row = new Entity("sprk_processingjob", rowId) { [OwnerColumn] = new EntityReference("team", team) };
-        Describe(row, jobType, content);
+        var row = new Entity("sprk_processingjob", rowId)
+        {
+            [OwnerColumn] = new EntityReference("team", team),
+            [JobTypeColumn] = new OptionSetValue((int)jobType),
+            ["sprk_name"] = RowName(jobType, rowId),
+            [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.Pending),
+            [ContentColumn] = content,
+        };
         try
         {
             await entities.CreateAsync(row, ct).ConfigureAwait(false);
@@ -120,25 +128,31 @@ public static class IpProcessingJobStore
 
     /// <summary>
     /// The create of a row that the caller commits in one transaction with the change it is about, so both are stored or neither is.
-    /// Reads the owner team; writes nothing itself.
+    /// Reads and writes nothing.
     /// </summary>
-    /// <returns>The create to put in the transaction, or the code of the refusal.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
-    public static async Task<(CreateRequest? Create, string? Code)> CreateInTransactionAsync(
-        IGenericEntityService entities, IConfiguration configuration, ProcessingJobType jobType, Guid rowId, string content, CancellationToken ct)
+    /// <param name="rowId">The row's id, made by the server.</param>
+    /// <param name="content">The row's content (<see cref="IpFactsChange.ToContent"/>).</param>
+    /// <param name="ownerTeam">The Secure Record owner team, as the caller was answered in the same method (<see cref="NoTeamCode"/> without one).</param>
+    public static CreateRequest RowForTransaction(Guid rowId, string content, Guid ownerTeam)
     {
-        EnsureOwnRow(jobType, rowId, content);
+        EnsureOwnRow(ProcessingJobType.IpFactsChanged, rowId, content);
+        ArgumentOutOfRangeException.ThrowIfEqual(ownerTeam, Guid.Empty);
 
-        var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(entities, configuration, ct).ConfigureAwait(false);
-        if (teamId is not { } team)
+        return new CreateRequest
         {
-            return (null, refusal is null ? NoOwnerTeam : SeveralOwnerTeams);
-        }
-
-        var row = new Entity("sprk_processingjob", rowId) { [OwnerColumn] = new EntityReference("team", team) };
-        Describe(row, jobType, content);
-        return (new CreateRequest { Target = row }, null);
+            Target = new Entity("sprk_processingjob", rowId)
+            {
+                [OwnerColumn] = new EntityReference("team", ownerTeam),
+                [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.IpFactsChanged),
+                ["sprk_name"] = RowName(ProcessingJobType.IpFactsChanged, rowId),
+                [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.Pending),
+                [ContentColumn] = content,
+            },
+        };
     }
+
+    /// <summary>The code of a refusal without exactly one owner team, from the resolver's own words: it gives none when there is no team.</summary>
+    public static string NoTeamCode(string? refusal) => refusal is null ? NoOwnerTeam : SeveralOwnerTeams;
 
     /// <summary>Reads one row. Found only when it can be used (see the class remarks); a row that can't is refused with <see cref="NotTrusted"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
@@ -175,14 +189,8 @@ public static class IpProcessingJobStore
         return new(IpJobRowOutcome.Found, new IpJobRow(rowId, (ProcessingJobStatus)known, version, row.GetAttributeValue<string>(ContentColumn)));
     }
 
-    /// <summary>Everything but the owner, which the method that resolved it sets. The name holds the id only.</summary>
-    private static void Describe(Entity row, ProcessingJobType jobType, string content)
-    {
-        row["sprk_name"] = string.Create(CultureInfo.InvariantCulture, $"{NameOf(jobType)} {row.Id:D}");
-        row[JobTypeColumn] = new OptionSetValue((int)jobType);
-        row[StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.Pending);
-        row[ContentColumn] = content;
-    }
+    /// <summary>The row's name: its kind and its id only.</summary>
+    private static string RowName(ProcessingJobType jobType, Guid rowId) => string.Create(CultureInfo.InvariantCulture, $"{NameOf(jobType)} {rowId:D}");
 
     private static void EnsureOwnRow(ProcessingJobType jobType, Guid rowId, string content)
     {

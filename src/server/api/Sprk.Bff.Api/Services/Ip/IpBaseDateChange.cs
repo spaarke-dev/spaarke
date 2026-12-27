@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -58,7 +59,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// type's current one: the filing type was changed after it, and it runs from the date its own code names. With an Action there, no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/> and a code that cannot be read, is empty or names no known date fails closed (500).</para>
 /// <para><b>The change request.</b> A change that gives the right another filing date, a cleared one included, creates its row in
-/// <c>sprk_processingjob</c> (<see cref="IpProcessingJobStore.CreateInTransactionAsync"/>) in that same transaction, so the right, its Action and the
+/// <c>sprk_processingjob</c> (<see cref="IpProcessingJobStore.RowForTransaction"/>) in that same transaction, so the right, its Action and the
 /// row are stored together or not at all, on every route a right can be on. Without exactly one owner team for the row the change is 503
 /// <see cref="IpErrorCodes.ChangeNotAvailable"/>, and a read that faults is 500; nothing is written. A date sent as it is stored, or a change of the
 /// entry date alone, makes no row.</para>
@@ -201,7 +202,8 @@ internal static class IpBaseDateChange
             IpKeyChangePerson.Set(fields, actingUser);
 
         // ── The change request row of another filing date, for the same transaction (none when the date stays) ──────────────────────
-        var (changeRow, notRecorded) = await ChangeRowAsync(id, stored.Row, fields, actingUser, entities, configuration, logger, traceId, ct).ConfigureAwait(false);
+        var changeId = Guid.NewGuid(); // once per request, before anything is written
+        var (changeRow, notRecorded) = await ChangeRowAsync(id, changeId, stored.Row, fields, actingUser, entities, configuration, logger, traceId, ct).ConfigureAwait(false);
         if (notRecorded is not null)
             return notRecorded;
 
@@ -245,8 +247,8 @@ internal static class IpBaseDateChange
     /// <summary>The create of the change request row, when the change gives the right another filing date than <paramref name="storedRow"/> holds; or why
     /// it can't be made. Writes nothing.</summary>
     private static async Task<(CreateRequest? Row, IResult? Refusal)> ChangeRowAsync(
-        Guid id, JsonElement storedRow, IReadOnlyDictionary<string, object> fields, Guid person, IGenericEntityService entities, IConfiguration configuration,
-        ILogger logger, string traceId, CancellationToken ct)
+        Guid id, Guid changeId, JsonElement storedRow, IReadOnlyDictionary<string, object> fields, Guid person, IGenericEntityService entities,
+        IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
     {
         if (!IpKeyChangePerson.Changes(storedRow, fields.Where(f => f.Key == IpBaseDateMap.FilingDateColumn).ToDictionary()))
             return (null, null);
@@ -257,9 +259,10 @@ internal static class IpBaseDateChange
         try
         {
             var content = new IpFactsChange(id, [IpFactsChangeKind.FilingDate], person, replaced).ToContent();
-            var (create, code) = await IpProcessingJobStore.CreateInTransactionAsync(
-                entities, configuration, Models.ProcessingJobType.IpFactsChanged, Guid.NewGuid(), content, ct).ConfigureAwait(false);
-            return create is null ? (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, code!, logger, traceId)) : (create, null);
+            var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(entities, configuration, ct).ConfigureAwait(false);
+            if (teamId is not { } ownerTeam)
+                return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, IpProcessingJobStore.NoTeamCode(refusal), logger, traceId));
+            return (IpProcessingJobStore.RowForTransaction(changeId, content, ownerTeam), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

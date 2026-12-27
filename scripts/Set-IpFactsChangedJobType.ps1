@@ -22,7 +22,8 @@
     Publish is entity-scoped (sprk_processingjob only) and runs only after an insert. If it fails after the insert, the run exits 1
     and a re-run finds the option and publishes nothing: publish sprk_processingjob by hand in that case.
 
-    -Verify also checks what the rows of this type require, read only:
+    -Verify also checks that sprk_jobtype ships in the solution (scripts/common/DataverseSolutionMembership.ps1), and what the rows
+    of this type require, read only:
       - exactly one business unit has the configured name, and exactly one non-default Owner team of the configured name is in it;
       - no user is homed in that business unit, except application users;
       - one of the team's roles holds Read on sprk_processingjob (scripts/Set-SecureRecordOwnerRolePrivileges.ps1 gives it).
@@ -160,6 +161,21 @@ function Get-OwnerGaps {
     return , $gaps.ToArray()
 }
 
+# The choice is a column of the table: it is in the solution by its own row, or with its table. Read only; one line per gap.
+function Get-SolutionGaps {
+    . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
+    $tableId = (Invoke-Dv "EntityDefinitions(LogicalName='$Table')?`$select=MetadataId").MetadataId
+    $columnId = (Invoke-Dv "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')?`$select=MetadataId").MetadataId
+    if (-not $tableId -or -not $columnId) { throw "The ids of $Table and $Column could not be read from their metadata." }
+    $solutionName = $SolutionUniqueName.Replace("'", "''")
+    $solutions = @((Invoke-Dv "solutions?`$select=solutionid&`$filter=uniquename eq '$solutionName'").value)
+    if ($solutions.Count -ne 1) { return , @("solution '$SolutionUniqueName' not found") }
+    $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0' }
+    $membership = Get-DvSolutionMembership -Api "$EnvironmentUrl/api/data/v9.2" -Headers $headers -SolutionId $solutions[0].solutionid
+    if (Test-DvInSolution -Membership $membership -ComponentId $columnId -TableMetadataId $tableId) { return , @() }
+    return , @("$Table.$Column is not in solution '$SolutionUniqueName'")
+}
+
 $mode = if ($Verify) { 'VERIFY (read-only)' } elseif ($Apply) { 'APPLY' } else { 'DRY RUN (no writes)' }
 Write-Host "Set-IpFactsChangedJobType  -  $mode"
 Write-Host "Environment: $EnvironmentUrl   Choice: $Table.$Column"
@@ -172,10 +188,11 @@ try {
         $gaps = [System.Collections.Generic.List[string]]::new()
         try { if ((Get-OptionStep (Get-JobTypeOptions)) -eq 'insert') { $gaps.Add("$Table.$Column has no option $OptionValue '$OptionLabel'") } }
         catch [EscalationException] { $gaps.Add($_.Exception.Message) }
+        foreach ($g in (Get-SolutionGaps)) { $gaps.Add($g) }
         foreach ($g in (Get-OwnerGaps)) { $gaps.Add($g) }
         foreach ($g in $gaps) { Write-Host "  GAP      $g" -ForegroundColor Red }
         if ($gaps.Count -gt 0) { Write-Host "FAIL: $($gaps.Count) gap(s)." -ForegroundColor Red; exit 1 }
-        Write-Host "PASS: option $OptionValue '$OptionLabel', one owner team in '$BusinessUnitName', no person homed there, and the team can own $Table." -ForegroundColor Green
+        Write-Host "PASS: option $OptionValue '$OptionLabel' in '$SolutionUniqueName', one owner team in '$BusinessUnitName', no person homed there, and the team can own $Table." -ForegroundColor Green
         exit 0
     }
 

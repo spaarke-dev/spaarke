@@ -69,7 +69,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="KeyChangeNotices"/>). A filing type change that ends with an Action of the new type's own code on another date than the right has
 /// after it (the type was changed back and the date in between) is saved, and the answer says so.</para>
 /// <para><b>The change request.</b> A change of a right's parent, filing type or filing date first creates its row in <c>sprk_processingjob</c>
-/// (<see cref="IpProcessingJobStore.CreateBeforeChangeAsync"/>), after every check and before the write, on every route a right can be on. Without
+/// (<see cref="IpProcessingJobStore.KeepBeforeChangeAsync"/>), after every check and before the write, on every route a right can be on. Without
 /// the row nothing is written: 503 <see cref="IpErrorCodes.ChangeNotAvailable"/> without exactly one owner team, 500 otherwise.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the generic update paths (the child-records PATCH, the chat
 /// update tool, the playbook writers), which now refuse these columns. Extension: none of them can run the IP checks without a new
@@ -456,8 +456,9 @@ internal static class IpKeyFieldChange
         }
 
         // ── The change request row, before the write: without it a new filing date, parent or filing type is not written ───────────────
+        var changeId = Guid.NewGuid(); // once per request, before anything is written
         if (entity == IpFamilyInvariant.RightTable && ChangedFacts(change, stored.Values, filingDate) is { Count: > 0 } facts
-            && await RecordChangeAsync(id, facts, filingDate.Changes ? phase!.StoredFilingDate : null, person, entities, configuration, logger, traceId, ct)
+            && await RecordChangeAsync(id, changeId, facts, filingDate.Changes ? phase!.StoredFilingDate : null, person, entities, configuration, logger, traceId, ct)
                 .ConfigureAwait(false) is { } notRecorded)
         {
             return notRecorded;
@@ -940,15 +941,14 @@ internal static class IpKeyFieldChange
     /// follow. A write that then fails leaves the row, which the follow-up closes without doing anything: the right still holds what it held.
     /// </summary>
     private static async Task<IResult?> RecordChangeAsync(
-        Guid id, IReadOnlyList<IpFactsChangeKind> facts, DateOnly? replacedDate, Guid person, IGenericEntityService entities, IConfiguration configuration,
-        ILogger logger, string traceId, CancellationToken ct)
+        Guid id, Guid changeId, IReadOnlyList<IpFactsChangeKind> facts, DateOnly? replacedDate, Guid person, IGenericEntityService entities,
+        IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
     {
         const string tag = "[IP-KEY-CHANGE]";
-        var changeId = Guid.NewGuid();
         try
         {
             var content = new IpFactsChange(id, facts, person, replacedDate).ToContent();
-            var answer = await IpProcessingJobStore.CreateBeforeChangeAsync(
+            var answer = await IpProcessingJobStore.KeepBeforeChangeAsync(
                 entities, configuration, Models.ProcessingJobType.IpFactsChanged, changeId, content, ct).ConfigureAwait(false);
 
             // A row that is there already is this request's own only when it is still open and says the same.
