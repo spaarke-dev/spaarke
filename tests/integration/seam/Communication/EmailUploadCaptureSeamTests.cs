@@ -122,6 +122,52 @@ public sealed class EmailUploadCaptureSeamTests
             .Should().Contain("ExplicitReference");
     }
 
+    /// <summary>intake-pipeline-r1 task 040: the attachments' text is not read here and a reply can come without its headers, so the trail
+    /// of such an email says it is incomplete. The filing is the same.</summary>
+    [Theory]
+    [InlineData("Acme acquisition", "", false)]
+    [InlineData("Regarding: Acme", "", false)]
+    [InlineData("Acme re: the closing", "", false)]
+    [InlineData("Acme acquisition", "attachment", true)]
+    [InlineData("Acme acquisition", "attachment not sent", true)]
+    [InlineData("Acme acquisition", "attachment not sent, older add-in", true)]
+    [InlineData("Acme acquisition", "in-reply-to", true)]
+    [InlineData("Acme acquisition", "references", true)]
+    [InlineData("Re: Acme acquisition", "", true)]
+    [InlineData("[EXTERNAL] RE: Acme acquisition", "", true)]
+    [InlineData("AW: Acme acquisition", "", true)]
+    public async Task CaptureAsync_TheTrailSaysWhetherPartOfTheEmailWasNotRead(string subject, string has, bool incomplete)
+    {
+        var dv = new Mock<IDataverseService>();
+        var matterId = Guid.NewGuid();
+        DataverseEntity? created = null;
+        dv.Setup(d => d.CreateCommunicationRaceProofAsync(It.IsAny<DataverseEntity>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<DataverseEntity, string?, CancellationToken>((e, _, _) => created = e)
+            .ReturnsAsync((CommId, false));
+        var capture = BuildCapture(dv, out _);
+        var request = EmailSave("<m@x.com>", new SaveEntityReference { EntityType = "Matter", EntityId = matterId });
+        request = request with
+        {
+            Email = request.Email! with
+            {
+                Subject = subject,
+                Attachments = has == "attachment" ? [new AttachmentReference { AttachmentId = "a", FileName = "exhibit.pdf" }] : null,
+                SelectedAttachments = has == "attachment not sent" ? [] : null,
+                SelectedAttachmentFileNames = has == "attachment not sent, older add-in" ? [] : null,
+                InReplyTo = has == "in-reply-to" ? "<first@x.com>" : null,
+                References = has == "references" ? "<first@x.com>" : null,
+            },
+        };
+
+        await capture.CaptureAsync(request, "user-1", CancellationToken.None);
+
+        created.Should().NotBeNull();
+        created!.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("sprk_regardingmatter").Id.Should().Be(matterId);
+        var trail = AssociationProvenanceJson.Read(created.GetAttributeValue<string>("sprk_associationprovenance"));
+        trail.Should().NotBeNull();
+        trail!.Incomplete.Should().Be(incomplete);
+    }
+
     [Fact]
     public async Task CaptureAsync_SameEmailAlreadyCaptured_ReconcilesToCanonicalAndSkipsReassociation()
     {

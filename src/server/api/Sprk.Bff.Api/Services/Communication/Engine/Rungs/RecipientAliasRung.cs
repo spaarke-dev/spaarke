@@ -68,7 +68,7 @@ public sealed class RecipientAliasRung : IAssociationRung
             if (string.IsNullOrWhiteSpace(recipient))
                 continue;
 
-            var referenceNumber = ExtractMatterReference(recipient);
+            var referenceNumber = ExtractMatterReference(recipient, context.ReportFailedLookup);
             if (referenceNumber is null)
                 continue;
 
@@ -100,7 +100,7 @@ public sealed class RecipientAliasRung : IAssociationRung
     /// address is not a matter intake alias. Non-fatal on a pathological input (regex timeout → treat as
     /// non-match).
     /// </summary>
-    private static string? ExtractMatterReference(string recipient)
+    private static string? ExtractMatterReference(string recipient, Action? reportFailedLookup)
     {
         try
         {
@@ -113,6 +113,7 @@ public sealed class RecipientAliasRung : IAssociationRung
         }
         catch (RegexMatchTimeoutException)
         {
+            reportFailedLookup?.Invoke();
             return null;
         }
     }

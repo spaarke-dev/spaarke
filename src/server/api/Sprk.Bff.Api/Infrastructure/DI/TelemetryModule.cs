@@ -57,6 +57,7 @@ public static class TelemetryModule
                 metrics.AddMeter("Sprk.Bff.Api.Cache");
                 metrics.AddMeter("Sprk.Bff.Api.CircuitBreaker");
                 metrics.AddMeter("Sprk.Bff.Api.Finance");
+                metrics.AddMeter(Sprk.Bff.Api.Services.Intake.IntakeEmailMetrics.MeterName); // task 040: the email door's sender cap
                 metrics.AddMeter(Sprk.Bff.Api.Api.Events.EventEndpoints.MeterName); // task 097: event audit-log write failures
                 // AI Safety meter (AIPU2-020): Prompt Shield blocked_total + latency_ms
                 metrics.AddMeter(Sprk.Bff.Api.Telemetry.PromptShieldTelemetry.MeterName);

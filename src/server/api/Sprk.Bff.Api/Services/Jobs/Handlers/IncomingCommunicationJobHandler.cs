@@ -184,6 +184,14 @@ public class IncomingCommunicationJobHandler : IJobHandler
         {
             try
             {
+                if (unfinished.Reason == InboundEmailUnfinishedReason.IntakeRefused)
+                {
+                    await _processor.AlertIntakeRefusedAsync(
+                        graphMessageId, unfinished.CommunicationId, unfinished.SenderHash, unfinished.MissingFiles, ct,
+                        unfinished.LeftRequestId);
+                    return JobOutcome.Poisoned(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
+                }
+
                 await _processor.AlertAdministratorsAsync(
                     unfinished.Reason switch
                     {
@@ -193,6 +201,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
                         InboundEmailUnfinishedReason.NotCreated => IncomingCommunicationProcessor.InboundAlert.NotCreated,
                         InboundEmailUnfinishedReason.MessageGone => IncomingCommunicationProcessor.InboundAlert.MessageGoneUnprocessed,
                         InboundEmailUnfinishedReason.StateUnknown => IncomingCommunicationProcessor.InboundAlert.StateUnknown,
+                        InboundEmailUnfinishedReason.IntakeIncomplete => IncomingCommunicationProcessor.InboundAlert.IntakeIncomplete,
                         _ => IncomingCommunicationProcessor.InboundAlert.NotFinished,
                     },
                     graphMessageId, unfinished.CommunicationId, unfinished.MissingFiles, ct);

@@ -48,7 +48,7 @@ public sealed class AssociationStatusMapper
     private readonly ILogger<AssociationStatusMapper> _logger;
 
     /// <summary>Below this reinforced confidence a match is not worth surfacing → Pending Review.</summary>
-    private const double SuggestFloor = 0.50;
+    internal const double SuggestFloor = 0.50;
 
     /// <summary>A field-winner below this confidence is not asserted as a regarding write.</summary>
     private const double WriteFloor = 0.50;
@@ -214,6 +214,9 @@ public sealed class AssociationStatusMapper
             RungsFired = rungsFired,
             Candidates = candidates,
             Signals = signals,
+            // On a field with a conflict only the conflicting targets are listed.
+            Incomplete = fieldWinners.Any(fw => fw.Conflict
+                && fw.Targets.Any(t => t.FullConfidence >= SuggestFloor && t.FullConfidence < fw.ConflictFloor)),
             Decision = new AssociationDecisionTrace
             {
                 Status = AssociationStatusCodes.Name(status),
