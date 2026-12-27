@@ -1,8 +1,17 @@
 # Task 040: intake mailbox (email door), working notes
 
-Status 2026-12-26: reading done, no code yet. Worktree `C:\code_files\wt-intake-040`, branch `work/intake-040-mailbox` (from master a3c96ea498).
+Status 2026-12-26: built, tested and reviewed on `work/intake-040-mailbox` (`C:\code_files\wt-intake-040`). Review rounds: `040-review-findings.md`.
 
-## Settled
+## Rules as built (these win over the older items below)
+
+- **Reply.** A reply joins a request only through the message ids it answers (In-Reply-To, References): an email we received that started a request or a run of it, or an email we sent that names the request. Never by thread, by a quoted number or by its own filing. No known request answered: a new request. The answered email's request half made, or the answered email filed less than 14 minutes ago without one: retry (14 minutes is less than the job's 15-minute retry window, so the last delivery goes on).
+- **Limits.** Received more than 3 days ago: filed only, unless the door failed on the email while it was fresh (marker, 14 days). More than 20 files: filed only, administrators told. 20 runs per sender per UTC day.
+- **Container.** Under a secure record: final, nothing copied, administrators told. Any other refusal of the container rule: retry, then dead-letter with the same "create it by hand" alert. One such alert per sender per day, or always when files are missing.
+- **Owed door.** A filed email of which no run state is known any more is offered to the door once more, at an intake mailbox only.
+- **Known limits:** a small overshoot of the cap under concurrency; a held reply waits for a manual re-drive; the door switched on before the column script dead-letters mail (still filed); a reply processed before the email it answers is filed, or while that email keeps failing beyond the retry window, gets its own request; an email that failed before it was filed and is resubmitted after 3 days is only filed.
+- **Owner to decide before the door goes on:** which senders a mailbox accepts and whether it needs a total daily cap (the sender's address is not a sign-in), and whether a reply from someone other than the original correspondents may add files.
+
+## Design record (written before the reviews; superseded where it differs from the rules above)
 
 1. **Own copies, from the message.** The request gets its own copy of each file attachment, read from the Graph message (`mail.Message.Attachments`), NOT from stored attachment documents. Those exist only when the mailbox has `AutoCreateRecords` on (`StoreFilesAsync`, `shouldProcessAttachments`), and a reply's own files may be held. Use the inbound filter (`IsFilteredAsync` / `IEmailAttachmentProcessor`: signature images and the like) and its naming (`OwnNameOf`, `SpeUploadPath.SanitizeFileName`: names are chosen by the sender). The filed email is not changed. Reason for own copies: `NdaIntakeHarness` accepts a draft linked to this request and to nothing else.
 2. **Secure filing.** If the email's files are in any container but the ordinary fallback one, nothing is copied out: no request, administrators are alerted.
@@ -30,15 +39,6 @@ Status 2026-12-26: reading done, no code yet. Worktree `C:\code_files\wt-intake-
 - Part 1 (committed): column script (parses; NOT run anywhere), Entity.xml, data-model rows, `Email` in `DoorsOffUnlessEnabled`, `IntakeEmailDoorOptions`, switch test.
 - Part 2 (written 2026-12-26, first build running): `IntakeMailboxStep` (switch, mailbox columns, automatic mail, thread, cap, requester), `IntakeRequestSubmitService.SubmitMailAsync` (writes request, copies, run; faults propagate), `IntakeRunStarter.CreateHeldAsync` and a nullable seed, code `intake.reply_waits_for_open_review`, DI, meter `Sprk.Bff.Api.Intake`, step 10 in `CompleteAsync` (`RunIntakeDoorAsync`, `ReadIntakeFilesAsync`).
 - Rules chosen while writing: no thread and no In-Reply-To/References = new request; a reply with no thread = fault and retry (never a new request). A reply on a Front Door or Console request = filed only, Warning. Requester only when exactly ONE active contact has the address. A reply filed to a secure record copies nothing. Stored names carry the document id.
-
-## Open
-
-- **Missing files.** A file that cannot be read or copied: fault and retry (item 6), so a run never starts on part of an email. Attached emails and links are not files: start the run on the files there are, or triage (`triage.no_content`) when there is none. Report to the owner as a default.
-- **Email container question (fix in progress).** `SubmitMailAsync` asks `ResolveForRecordAsync("sprk_communication", id)`, which also needs the EMAIL's own business unit to have a container, so an ordinary email can be refused. The question is only "is it under a secure record": use `CommunicationContainerResolver` (fixed fallback, plus its "securability known" check). An email filed on a service request is always HELD there (`RecordContainerResolver` ~1251-1292) and replies to status emails are filed that way: ask the prepared-row path (`ResolvePreparedContainerAsync`) with the row read with ALL its link columns, minus the link (and regarding pair) to that SAME request. Never just skip the question: a secure matter also named on the email must still refuse. Asked before the request row is created (its name would carry a secure email's file name).
-- **Built since:** the duplicate paths (`RunIntakeDoorOnCopyAsync`), reason and alert `IntakeIncomplete`, the notifier's fallback parent, settings template, admin guide, guard reasons, tests (`IntakeMailboxStepTests`, `IntakeSenderCapTests`, one in `IntakeStatusNotifierTests`).
-- **`NoThirdDurableHostGuardTests`:** add only the Allowed entries the guard asks for; an unused one fails as stale.
-- **uac-r2 to review:** owner from the mailbox's unit, the container rule, and the requester taken from an unauthenticated From address (that contact can then see the request).
-- **Not bounded:** how many files of one email are copied and classified. Consider a limit that triages the whole email, never one that drops files.
 
 ## Reuse of the Console submit
 

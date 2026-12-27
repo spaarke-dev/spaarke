@@ -7,10 +7,10 @@
 | Field | Value |
 |---|---|
 | **Task** | 040 Intake mailbox (`tasks/040-intake-mailbox.poml`), FULL, opus / high, directional |
-| **Step** | Step 7, second fix round. `wt-intake-040` at be948aa073 (master merged, not pushed): 7,674 Intake/Communication tests and all 4,923 ArchTests pass there. The scoped re-check found N1-N7 (table in `notes/040-review-findings.md`) |
+| **Step** | Step 7, reviews converged after three fix rounds (`notes/040-review-findings.md`). Final run in `C:/code_files/wt-intake-040`: last edits, master merge, filtered tests, ArchTests, publish size, CVE (not pushed) |
 | **Status** | in progress. Owner's go 2026-12-26: continue without the two Tony Howe checks ("will do it later") |
 | **Worktree** | `C:\code_files\wt-intake-040`, branch `work/intake-040-mailbox` (from master a3c96ea498), local commits not pushed |
-| **Next Action** | Finish round 2 in `wt-intake-040` (check `git status` there), rerun the Intake/Communication/Inbound filter and ArchTests, one scoped re-check of that diff, publish size + CVE with the `C:/tmp/pubsize` procedure (`azure-deployment.md`), adr-check, uac-r2 and consolidation-r1 reviews, push, PR. Issue #4741 filed (inbound log line) |
+| **Next Action** | Read the final run; adr-check; fill `@@CHECKS@@` in the PR body draft (scratchpad `pr040.md`); push `work/intake-040-mailbox`; open the PR; ask uac-r2 (owner from the mailbox, container rule, requester) and consolidation-r1 (host guard entries, `IntakeRunStarter`) to review the exact head. No dev work until the END notice of dev build 2b99622153 |
 
 ### Critical context
 The door ships switched off. The schema script needs the owner's OK before it runs on dev. Never add the new columns to `ReceiveEnabledSelect`: it can stop all inbound mail (see the notes).

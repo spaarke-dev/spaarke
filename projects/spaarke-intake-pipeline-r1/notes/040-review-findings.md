@@ -49,3 +49,20 @@ Owner decision before the door goes on: spoofed From (rotating addresses avoid t
 Known limits to tell the owner: anyone holding a message id of the request's mail (forwardees, third parties we emailed about it) can add files by replying; same name and size with other content across two mailboxes after a partial failure can lose one file.
 
 **How round 2 is built** (scratchpad scripts `fix2.py`, `t3.py`): per-email markers in the idempotency store under `comm-intake:{id}` (`decided` after any door answer, `failed` after a door fault); `IntakeMail` gains `FailedBefore` (skips the age rule) and `IsDecidedAsync` (an answered incoming email under 1 hour old, no request, not decided: throw and retry; the job retries with back-off). `IntakeMailUnfinishedException.Outcome == ContainerRefused` maps to reason and alert `IntakeRefused`; `AlertIntakeRefusedAsync` tells once per sender per day. The owed path asks `IsIntakeMailboxAsync` before the Graph read.
+
+## Scoped re-check of 764ce1ed7f (2026-12-26): third fix round (`fix3.py`)
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | `failed` marker on an old email turns it into a request after one fault | Marker only for an email within the 3 days; an old reply never waits |
+| 2 | One alert per sender could hide the only word about missing files | Missing files are always told |
+| 3 | Sender counted as announced when no notification was created | `AlertAdministratorsAsync` returns whether anyone was told |
+| 4, 5 | The `decided` marker ended the wait too early, or let a reply dead-letter | Marker removed. A reply waits only while the answered email was filed under 14 minutes ago (first 10; the re-check asked for 14), less than the job's 15-minute retry window, so the last delivery always goes on |
+| N1 rest | Failure before filing, resubmitted after 3 days: filed only | Known limit, in the admin guide (create the request by hand) |
+| Tests | Moved mail, old mail with a fault, missing files with a refusal, guard must-fire | Added |
+
+Known limit: when the first email itself is still failing after those 15 minutes, its reply gets its own request.
+
+## Scoped re-check of b38d2696ab (2026-12-26): converged
+
+All earlier findings hold. Changed after it: the wait from 10 to 14 minutes, one test (answered email 13 minutes old), alert and guide wording. No behaviour finding is left.
