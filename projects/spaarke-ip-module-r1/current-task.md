@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-27 (hand close landed here, off; PCT slice 3 first half built and agreed, second half with an agent)
+> **Last Updated**: 2026-12-27 (PCT slice 3 parts C and D built; part E with an agent; both owner questions answered)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,9 +8,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | The filing date of rights from the PCT (contract 1.11.0), before slice A of the lapse design |
-| **Step** | `ip-r1/pct-filing-date` (`C:\wt\ipmerge`), pushed at 43a9db36e3: slices 1, 2, 4, the filing type correction, slice 3 parts A and B, and this branch up to c1fb607028. Both owner lines agreed by uac-r2, the store read by rules-engine-r1 without objection. Affected tests clean (14,534); the complete ArchTests on that head were still running. Slice 3 parts C and D: an agent in `C:\wt\ippct3` (`ip-r1/pct-slice-3-rest`, not pushed) |
-| **Next Action** | (a) Read the ArchTests result of 43a9db36e3; tell uac-r2 if anything had to change. (b) Agent reports: read C and D against `brief-pct-slice-3-followup.md` (last sections win), push, merge into the PCT branch. (c) Answer of rules-engine-r1 on the kinds ENTRY_DATE and ACTION_DATE, then build them. (d) Part E (administrators' list, step 1), the fixtures commit. (e) Two Opus passes, uac-r2 reads the whole slice, tell rules-engine-r1 BEFORE merging master (it hands over the planner files, number 6) and BEFORE landing (it changes its two fact files), complete run, land |
-| **Work branch** | `work/spaarke-ip-module-r1`. rules-engine-r1 lands here too: **never rebase or force-push**; `git merge --ff-only`. The hand close, both halves, is here since c1fb607028 with every switch off (complete run by rules-engine-r1: 0 failed). Behind master |
+| **Step** | `ip-r1/pct-filing-date` (`C:\wt\ipmerge`) at 43a9db36e3, complete ArchTests passed (5,032). Slice 3 parts C and D plus ENTRY_DATE/ACTION_DATE: `ip-r1/pct-slice-3-rest` (`C:\wt\ippct3`), pushed at 9973bcab06, read. An agent builds part E there (`brief-pct-slice-3-part-e.md`: list, screens, fixtures, two hand close points, pass start in the engine call, ClaimWriters entry), local commits |
+| **Next Action** | (a) Part E reports: read, push. (b) Fresh agent for part F (`brief-pct-slice-3-part-f.md`: uac-r2's two changes, list of writers). (c) Merge the branch into the PCT branch, two Opus passes on slices 1 to 4, uac-r2 reads, take the work branch in, complete run, tell rules-engine-r1 BEFORE landing, land. (d) Then the European filing date (`ip-european-filing-date-plan.md`, contract 1.12.0; agreed by uac-r2 with conditions and by rules-engine-r1; tell both before it lands). (e) Then entering a deleted creating Action again (`ip-second-creating-action.md`, last section): design first, to both; before uac-r2's delete route is offered |
+| **Work branch** | `work/spaarke-ip-module-r1`. **No code here until rules-engine-r1 has pushed the merge of master** (it prepares it from e7408fb5c3; sends the SHA; we read the files changed on both sides and the doubled-entry check, uac-r2 the conflicts, it does the one complete run). Then tell rre-408b that the branch contains 500b. **Never rebase or force-push**; `git merge --ff-only` |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes. |
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). Merges to master, deploys and live steps each need a go. |
@@ -26,7 +26,7 @@
 - Screens: bundles to rebuild later: `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_spaarkeai`, PCF FormWizardHost, `sprk_ipright_form.js`.
 
 ## DEV
-- Build 2b99622153 is live. IP pages (step 1) and the IP Administration page (step 4) are live, verified. The ribbons (step 2) wait for the owner's answer in the coordinator's session (the file also hides Add Existing on 3 lists and Delete on 3 forms); the forms, views and menus (step 3) wait for step 2. After step 2: compare the buttons read-only.
+- Build 2b99622153 is live. IP pages (step 1) and the IP Administration page (step 4) are live, verified. The ribbons (step 2) are live since 2026-12-27 17:51Z and equal the prepared file on all 9 tables (read-only comparison; no person has opened the pages yet). Step 3 (forms, views, menus) is live since 18:04Z, -Verify passed. `sprk_iprenewal` is a table of the Matter Management app (its list opened, no form). Open: the platform's New on the list pages and forms of seven IP tables. PR 4765 (`ip-r1/hide-native-new`, `C:\wt\ipstagecheck`) goes to master when green; on DEV the Release coordinator asks the owner about `IpRibbons_hide-new-lists-and-forms_2026-12-27.zip` (shared notes; SHA-256 f9cc2124...), then we compare read-only.
 - Field security: uac-r2 asks the owner and runs it (access permission, secure flag, `Set-OntologyWriterIpRightProfile.ps1` from master 09c6bbb0d4, then IpRightStatus). Until then nobody gets an IP role on DEV, no real plan content.
 
 ## After the PCT filing date
@@ -36,7 +36,7 @@
 4. Notes change and what the next merge of master must keep: `ip-next-master-merge.md` (`EngineEventWriter.UpdateAsync` names both NoticeEnd and Intake once rre-408b is on master).
 5. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + DEF-56; DEF-46 A to D; 064c-2 to 064c-5, 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; page 043; task 031 (ask uac-r2 for the reasons of its two conditions first); #4023 before customers. On hold: 064f, 064g-2.
 6. Shared library `Spaarke.Rules.Data`: rre-t414 sends a complete list after S8 and slice A.
-7. Remove with the safe script: finished worktrees under `C:\wt` (ipfieldsec, iplint, ipreinform, ipreinst, ipreinfact, iponto, iptrace, iprole, ipscope, ipstagefix, iprowstate, ipstanding, ipbasedate, ipbatch, iprowid; ipstagecheck, branch ip-r1/ontology-ip-profile, PR 4749 merged, after the ribbon comparison). `C:\wt\ipzone` is an unusable partial checkout.
+7. Remove with the safe script: finished worktrees under `C:\wt` (ipfieldsec, iplint, ipreinform, ipreinst, ipreinfact, iponto, iptrace, iprole, ipscope, ipstagefix, iprowstate, ipstanding, ipbasedate, ipbatch, iprowid; ipstagecheck, branch ip-r1/ontology-ip-profile, PR 4749 merged). `C:\wt\ipzone` is an unusable partial checkout.
 
 ## When this branch goes to master
 - Tell rules-engine-r1. Release note: with every switch off, accepting a held renewal date can answer "waiting"; recalculation, apply, rollback, acceptance and the timeline read the statements about renewal periods closed by mistake, and a read that fails stops or defers them.
@@ -46,7 +46,7 @@
 
 ## Open owner questions
 
-**Asked 2026-12-27, no answer yet:** should the national parts of a European patent (`XX-PAT-VAL`) and the unitary patent (`EP-PAT-UP`) take their filing date from the European patent (recommended: yes)? On yes: uac-r2 reads the plan first, then the same decision with the European parent as source; no rule of the engine breaks. A validation date of its own is DEF-63 (#4744). Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
+None open. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
 
 ## Working rules
 
