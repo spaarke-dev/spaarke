@@ -251,21 +251,10 @@ public partial class RunRecorder
             throw new RulesRunOwnerRefusedException(runId, owner.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource);
         }
 
-        var now = _time.GetUtcNow().UtcDateTime;
-        seed.Status = RulesRunStatus.InProgress;
-        var row = new Entity(RunEntity, runId)
-        {
-            [NameColumn] = seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId
-                : seed.Closure is { } closure ? $"{ClosureNamePrefix}{closure.TaskId:N}"
-                : $"Rules evaluation {runId:N}",
-            [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation),
-            [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
-            [StartedColumn] = now,
-            [CorrelationColumn] = correlationId.Length > CorrelationMaxLength ? correlationId[..CorrelationMaxLength] : correlationId,
-            [IdempotencyColumn] = KeyFor(runId),
-            [PayloadColumn] = PayloadOf(seed),
-            [ResultColumn] = seed.Serialize(),
-        };
+        var row = new Entity(RunEntity, runId) { [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation) };
+        FillNewRow(row, seed, seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId
+            : seed.Closure is { } closure ? $"{ClosureNamePrefix}{closure.TaskId:N}"
+            : $"Rules evaluation {runId:N}", correlationId);
         if (owner.IsOwned)
         {
             row["ownerid"] = new EntityReference("team", owner.OwningTeamId!.Value);
@@ -287,6 +276,19 @@ public partial class RunRecorder
 
             return await ResumeAsync(runId, raced, seed, asOfFromJob, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>What a new, open row of this recorder holds, named <paramref name="name"/>, but for its job type and its owner: every create names those itself.</summary>
+    private void FillNewRow(Entity row, RulesRunState seed, string name, string correlationId)
+    {
+        seed.Status = RulesRunStatus.InProgress;
+        row[NameColumn] = name;
+        row[StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress);
+        row[StartedColumn] = _time.GetUtcNow().UtcDateTime;
+        row[CorrelationColumn] = correlationId.Length > CorrelationMaxLength ? correlationId[..CorrelationMaxLength] : correlationId;
+        row[IdempotencyColumn] = KeyFor(seed.RunId);
+        row[PayloadColumn] = PayloadOf(seed);
+        row[ResultColumn] = seed.Serialize();
     }
 
     /// <summary>

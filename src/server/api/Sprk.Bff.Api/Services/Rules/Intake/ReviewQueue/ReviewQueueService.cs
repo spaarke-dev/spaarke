@@ -14,16 +14,18 @@ internal delegate Task<ReleaseContentRead> ReviewQueueRelease(CancellationToken 
 
 /// <summary>
 /// The reads of the review queue (spaarke-rules-engine-r1 task 501; FR-29): the waiting yellow and red candidates of the rights the caller can
-/// read, and the labelled examples. Dispositions are <see cref="CandidateDispositions"/>, not here.
+/// read, the labelled examples, and the cases a docketing administrator has to look at. Dispositions are <see cref="CandidateDispositions"/>, not here.
 /// </summary>
 /// <remarks>
-/// <para><b>Visibility.</b> A candidate is shown only when the caller can read its right (<see cref="ICandidateAccess"/>, asked once per right per
-/// request). Nothing says that one was left out: no count, and a page is filled from further rows.</para>
+/// <para><b>Visibility.</b> A candidate is shown only when the caller can read its right (<see cref="ICandidateAccess.CanCallerReadManyAsync"/>): the rights of the
+/// next rows are asked together, <see cref="RightsPerAsk"/> at most, and each once per request. Nothing says that one was left out: no count, and a page is filled from further rows.</para>
 /// <para><b>A check that faults</b> leaves that right's candidates out and marks the page incomplete; when no check answered at all, the read
-/// fails.</para>
+/// fails. The page is also incomplete when the store left rows out (<see cref="CandidatePage.LeftOut"/>); that says nothing about whose they are.</para>
 /// <para><b>Paging.</b> Store pages are read until one readable candidate more than the page holds is found, the store has no more, or
 /// <see cref="ScanBudget"/> rows have been looked at. The continuation (<see cref="ReviewQueueCursor"/>) is returned only in the first and the
 /// last case.</para>
+/// <para><b>The reviewer.</b> The card checks the stored reviewer again (<see cref="ReviewerAsync"/>). The list does not: it shows the reviewer as stored, because
+/// one check takes several reads for each row. Reading changes nothing in the store.</para>
 /// </remarks>
 internal sealed class ReviewQueueService
 {
@@ -35,7 +37,11 @@ internal sealed class ReviewQueueService
     /// <summary>The most rows one list request looks at.</summary>
     internal const int ScanBudget = 500;
 
-    private const int StorePageSize = 100;
+    /// <summary>The most rights asked about at once.</summary>
+    internal const int RightsPerAsk = FactResolverCandidateAccess.RightsPerQuery;
+
+    /// <summary>The listing a continuation of the attention list is bound to. No scope and filter of the queue give this one.</summary>
+    private const string AttentionListing = "attention";
 
     private readonly ICandidateStore _store;
     private readonly ICandidateAccess _access;
@@ -60,6 +66,26 @@ internal sealed class ReviewQueueService
     /// <summary>The day ages are counted from (UTC).</summary>
     internal DateOnly Today => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
 
+    /// <summary>
+    /// What the card says of the candidate's reviewer (<see cref="ReviewReviewer"/>): whether the stored one may review it now. A check that does not answer is
+    /// "unknown", neither "none" nor "assigned".
+    /// </summary>
+    internal async Task<string> ReviewerAsync(DocketCandidate candidate, CancellationToken ct)
+    {
+        if (candidate.OwnerId is not { } owner)
+            return ReviewReviewer.None;
+
+        try
+        {
+            return await _access.CanUserReadAsync(candidate.RightId, owner, ct).ConfigureAwait(false) ? ReviewReviewer.Assigned : ReviewReviewer.None;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-REVIEW] the reviewer of candidate {CandidateId} could not be checked ({ExceptionType}).", candidate.Id, ex.GetType().Name);
+            return ReviewReviewer.Unknown;
+        }
+    }
+
     /// <summary>One page of the queue, or null when the continuation is not this caller's for these filters.</summary>
     internal async Task<ReviewQueuePage?> ListAsync(ReviewQueueFilter filter, ClaimsPrincipal caller, CancellationToken ct)
     {
@@ -73,46 +99,35 @@ internal sealed class ReviewQueueService
 
         var today = Today;
         DateOnly? receivedOnOrBefore = filter.MinAgeDays is { } days ? today.AddDays(-days) : null;
-        var readable = new Dictionary<Guid, bool>();
-        var answered = 0;
-        var faulted = 0;
+        var readable = new Dictionary<Guid, bool?>();
         var items = new List<ReviewQueueItem>(filter.PageSize);
         var looked = 0;
         var more = false;
+        var leftOut = false;
 
         while (true)
         {
             var page = await _store.QueryAsync(
                 new CandidateQuery(
-                    CandidateQueryScope.Open, Math.Min(StorePageSize, ScanBudget - looked), after, filter.OwnerId, filter.Band, filter.OfficeCode,
+                    CandidateQueryScope.Open, ScanBudget - looked, after, filter.OwnerId, filter.Band, filter.OfficeCode,
                     receivedOnOrBefore),
                 ct).ConfigureAwait(false);
             EnsureProgress(page);
+            leftOut |= page.LeftOut;
 
             var taken = 0;
             foreach (var candidate in page.Items)
             {
                 if (Matches(candidate, filter, receivedOnOrBefore))
                 {
-                    if (!readable.TryGetValue(candidate.RightId, out var allowed))
+                    if (!readable.ContainsKey(candidate.RightId))
                     {
-                        try
-                        {
-                            allowed = await _access.CanCallerReadAsync(candidate.RightId, caller, ct).ConfigureAwait(false);
-                            answered++;
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                        {
-                            // Not answered is not readable. Id and type only (ADR-015).
-                            _logger.LogWarning("[RULES-REVIEW] the read check of right {RightId} faulted ({ExceptionType}); its candidates are left out.",
-                                candidate.RightId, ex.GetType().Name);
-                            faulted++;
-                        }
-
-                        readable[candidate.RightId] = allowed;
+                        var next = page.Items.Skip(taken).Where(c => Matches(c, filter, receivedOnOrBefore)).Select(c => c.RightId)
+                            .Where(id => !readable.ContainsKey(id)).Distinct().Take(RightsPerAsk).ToList();
+                        await AskAsync(next, caller, readable, ct).ConfigureAwait(false);
                     }
 
-                    if (allowed)
+                    if (readable[candidate.RightId] == true)
                     {
                         if (items.Count == filter.PageSize)
                         {
@@ -140,11 +155,34 @@ internal sealed class ReviewQueueService
             }
         }
 
-        if (faulted > 0 && answered == 0)
+        var unanswered = readable.Values.Count(allowed => allowed is null);
+        if (unanswered > 0 && unanswered == readable.Count)
             throw new CandidateUnavailableException("No read check answered.");
 
         var continuation = more && after is not null ? ReviewQueueCursor.Issue(_protector, holder, listing, after, _time.GetUtcNow()) : null;
-        return new ReviewQueuePage(items, continuation, Incomplete: faulted > 0);
+        return new ReviewQueuePage(items, continuation, Incomplete: unanswered > 0 || leftOut);
+    }
+
+    /// <summary>Asks about <paramref name="rightIds"/> together and writes each answer down; a right that has none is not readable.</summary>
+    private async Task AskAsync(IReadOnlyCollection<Guid> rightIds, ClaimsPrincipal caller, Dictionary<Guid, bool?> readable, CancellationToken ct)
+    {
+        IReadOnlyDictionary<Guid, bool?>? answers = null;
+        try
+        {
+            answers = await _access.CanCallerReadManyAsync(rightIds, caller, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-REVIEW] the read check of {Count} rights faulted ({ExceptionType}).", rightIds.Count, ex.GetType().Name);
+        }
+
+        foreach (var id in rightIds)
+            readable[id] = answers?.GetValueOrDefault(id);
+        if (rightIds.Where(id => readable[id] is null).ToList() is { Count: > 0 } open)
+        {
+            _logger.LogWarning("[RULES-REVIEW] {Count} rights, the first {RightId}, have no answer to the read check; their candidates are left out.",
+                open.Count, open[0]);
+        }
     }
 
     /// <summary>
@@ -178,6 +216,35 @@ internal sealed class ReviewQueueService
         return new LabelledExamplePage(examples, next);
     }
 
+    /// <summary>
+    /// One page of the cases whose right the caller can read (task 500b; docketing administrators only: the route's gate), or null for a continuation that is not
+    /// this caller's. All rights are asked before a page is cut, so <see cref="AttentionPage.NotAllShown"/> does not depend on the page. The order is the candidate's
+    /// id, so nothing about a candidate can be read from its place.
+    /// </summary>
+    internal async Task<AttentionPage?> AttentionAsync(int pageSize, string? continuation, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var holder = HolderOf(caller);
+        if (!TryStart(holder, AttentionListing, continuation, out var after))
+            return null;
+
+        var found = await _store.CasesAsync(ct).ConfigureAwait(false);
+        var readable = new Dictionary<Guid, bool?>();
+        foreach (var rights in found.Cases.Select(c => c.RightId).Distinct().Chunk(RightsPerAsk))
+            await AskAsync(rights, caller, readable, ct).ConfigureAwait(false);
+        if (readable.Count > 0 && readable.Values.All(allowed => allowed is null))
+            throw new CandidateUnavailableException("No read check answered.");
+
+        var shown = found.Cases.Where(c => readable[c.RightId] == true).ToList();
+        var following = shown.Where(c => after is null || c.CandidateId.CompareTo(after.Id) > 0)
+            .GroupBy(c => c.CandidateId).OrderBy(g => g.Key).Take(pageSize + 1).ToList();
+        var page = following.Take(pageSize).ToList();
+        var next = following.Count > page.Count
+            ? ReviewQueueCursor.Issue(_protector, holder, AttentionListing, new CandidatePosition(DateOnly.MinValue, page[^1].Key), _time.GetUtcNow())
+            : null;
+        return new AttentionPage([.. page.SelectMany(g => g.OrderBy(c => c.Kind, StringComparer.Ordinal))], next, found.LeftOut || shown.Count < found.Cases.Count);
+    }
+
     // The routes refuse a caller without these claims before a read starts.
     private static ReviewQueueCursor.Holder HolderOf(ClaimsPrincipal caller) =>
         ReviewQueueCursor.Holder.Of(caller) ?? throw new CandidateUnavailableException("The caller cannot be identified.");
@@ -199,6 +266,6 @@ internal sealed class ReviewQueueService
     private static bool Matches(DocketCandidate candidate, ReviewQueueFilter filter, DateOnly? receivedOnOrBefore) =>
         ReviewQueueStatus.IsWaiting(candidate)
         && (filter.OwnerId is not { } owner || candidate.OwnerId == owner)
-        && (filter.Band is not { } band || candidate.Band == band)
+        && (filter.Band is not { } band || candidate.ShownBand == band)
         && (receivedOnOrBefore is not { } day || CandidatePosition.Of(candidate).ReceivedOn <= day);
 }

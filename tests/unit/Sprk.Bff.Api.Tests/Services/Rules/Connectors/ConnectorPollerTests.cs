@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Xunit;
 
@@ -703,6 +704,9 @@ public class ConnectorPollerTests
 
         internal RefusingStore Store { get; } = new();
 
+        /// <summary>The notices and the register. Who is told of a decided candidate is in <c>CandidateNoticeTests.Joined.cs</c>.</summary>
+        internal CandidateWorld Notices { get; } = new();
+
         internal Dictionary<Guid, OfficeEvent[]> Events { get; } = [];
 
         internal HashSet<Guid> Designs { get; } = [];
@@ -729,7 +733,8 @@ public class ConnectorPollerTests
         internal Task<ConnectorPollSummary> RunAsync(CancellationToken ct = default)
         {
             var poller = new ConnectorPoller(
-                Cursors, new CandidateIntake(Store, _logs.CreateLogger<CandidateIntake>()), Time, _logs.CreateLogger<ConnectorPoller>());
+                Cursors, new CandidateIntake(Store, _logs.CreateLogger<CandidateIntake>()), Notices.Notifier(new FakeCandidateAccess()), Time,
+                _logs.CreateLogger<ConnectorPoller>());
             var assets = Enumerable.Range(1, _rights).Select(Asset).ToList();
 
             return poller.RunAsync(
@@ -796,6 +801,8 @@ public class ConnectorPollerTests
             _inner.ReplaceAsync(candidate, expectedVersion, ct);
 
         public Task<CandidatePage> QueryAsync(CandidateQuery query, CancellationToken ct) => _inner.QueryAsync(query, ct);
+
+        public Task<CandidateCases> CasesAsync(CancellationToken ct) => _inner.CasesAsync(ct);
     }
 
     /// <summary>The real cache with faults by key, honouring a cancelled token as a networked one does.</summary>

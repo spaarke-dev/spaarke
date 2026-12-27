@@ -11,6 +11,7 @@ using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Intake.DualPath;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Services.Rules.Provenance;
@@ -21,8 +22,11 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue;
 
-/// <summary>spaarke-rules-engine-r1 task 501: the review queue's reads, card and labelled examples over the intake's in-memory fakes.</summary>
-public sealed class ReviewQueueTests
+/// <summary>
+/// spaarke-rules-engine-r1 task 501: the review queue's reads, card and labelled examples over the intake's in-memory fakes. The attention list (task 500b) is in
+/// <c>ReviewQueueTests.Attention.cs</c>.
+/// </summary>
+public sealed partial class ReviewQueueTests
 {
     private static readonly DateOnly Today = new(2026, 12, 12);
     private static readonly Guid Action = Guid.Parse("50000000-0000-4000-8000-0000000000ac");
@@ -117,8 +121,8 @@ public sealed class ReviewQueueTests
         ReviewQueueStatus.Of(candidate).Should().Be(expected);
     }
 
-    [Fact(DisplayName = "501 AC5: a red item shows its owner; an unowned red item is flagged as needing one; a yellow one is not")]
-    public async Task AnUnownedRedItem_NeedsAnOwner()
+    [Fact(DisplayName = "501 AC5: a red item shows its owner; an unowned one is flagged as needing one, red or yellow, while it waits")]
+    public async Task AnUnownedItem_NeedsAnOwner()
     {
         var unowned = Put(ConfidenceBand.Red);
         var owned = Put(ConfidenceBand.Red, owner: Cand.Reviewer);
@@ -129,7 +133,9 @@ public sealed class ReviewQueueTests
         items[unowned.Id].NeedsOwner.Should().BeTrue();
         items[owned.Id].NeedsOwner.Should().BeFalse();
         items[owned.Id].OwnerId.Should().Be(Cand.Reviewer);
-        items[yellow.Id].NeedsOwner.Should().BeFalse();
+        items[yellow.Id].NeedsOwner.Should().BeTrue();
+        ReviewCardBuilder.Item(Cand.Candidate() with { State = CandidateState.Dismissed }, Today).NeedsOwner.Should().BeFalse();
+        _access.UserChecks.Should().BeEmpty("the list shows the stored reviewer and checks none");
     }
 
     [Fact(DisplayName = "501 AC1: candidates of a right the caller cannot read are left out; each right is checked once")]
@@ -214,6 +220,7 @@ public sealed class ReviewQueueTests
         var second = await ListAsync(Filter(pageSize: 5, continuation: first!.Continuation));
 
         looked.Should().Be(500);
+        _store.Queries.Should().HaveCount(2, "each request asks the store once for its whole budget");
         first.Items.Should().BeEmpty();
         first.Continuation.Should().NotBeNull();
         second!.Items.Should().ContainSingle().Which.CandidateId.Should().Be(last.Id);
@@ -282,24 +289,39 @@ public sealed class ReviewQueueTests
         await ListAsync(Filter(pageSize: 10, owner: Cand.Reviewer, band: ConfidenceBand.Red, office: "US", age: 7));
 
         _store.Queries.Should().ContainSingle().Which.Should().Be(new CandidateQuery(
-            CandidateQueryScope.Open, 100, null, Cand.Reviewer, ConfidenceBand.Red, "US", Today.AddDays(-7)));
+            CandidateQueryScope.Open, ReviewQueueService.ScanBudget, null, Cand.Reviewer, ConfidenceBand.Red, "US", Today.AddDays(-7)));
     }
 
     [Fact(DisplayName = "501: the reader checks state, owner, band and age again, whatever the store returns")]
     public async Task TheReader_ChecksTheFiltersAgain()
     {
-        var match = Cand.Candidate() with { Band = ConfidenceBand.Red, OwnerId = Cand.Reviewer };
+        var match = Cand.Candidate(Cand.Signal(channel: CandidateChannel.Email)) with { Band = ConfidenceBand.Red, OwnerId = Cand.Reviewer };
         var others = new[]
         {
             match with { Id = Guid.NewGuid(), Band = ConfidenceBand.Yellow },
             match with { Id = Guid.NewGuid(), OwnerId = Cand.Person },
-            match with { Id = Guid.NewGuid(), Sources = [new CandidateSource(CandidateChannel.OfficeFeed, "feed-1", Today)] },
+            match with { Id = Guid.NewGuid(), Sources = [new CandidateSource(CandidateChannel.Email, "feed-1", Today)] },
             match with { Id = Guid.NewGuid(), State = CandidateState.Dismissed },
         };
 
         var page = await ListAsync(Filter(owner: Cand.Reviewer, band: ConfidenceBand.Red, age: 7), Superset([.. others, match]));
 
         page!.Items.Should().ContainSingle().Which.CandidateId.Should().Be(match.Id);
+    }
+
+    [Fact(DisplayName = "500b must-fire: the reader takes a candidate from an office feed as red and never as yellow, whatever the store returns")]
+    public async Task TheReader_TakesAFeedCandidateAsRed()
+    {
+        var feed = Cand.Candidate();
+        var both = feed with { Id = Guid.NewGuid(), Sources = [new CandidateSource(CandidateChannel.Email, "mail-1", new DateOnly(2026, 12, 1)), .. feed.Sources] };
+        var mail = Cand.Candidate(Cand.Signal(channel: CandidateChannel.Email));
+        new[] { feed, both, mail }.Should().OnlyContain(c => c.Band == ConfidenceBand.Yellow);
+
+        async Task<IEnumerable<Guid>> FoundAsync(ConfidenceBand band) =>
+            (await ListAsync(Filter(band: band), Superset([feed, both, mail])))!.Items.Select(i => i.CandidateId);
+
+        (await FoundAsync(ConfidenceBand.Red)).Should().BeEquivalentTo([feed.Id, both.Id]);
+        (await FoundAsync(ConfidenceBand.Yellow)).Should().Equal(mail.Id);
     }
 
     [Fact(DisplayName = "501: a right whose read check faults is left out, the rest are listed and the page is incomplete")]
@@ -314,7 +336,57 @@ public sealed class ReviewQueueTests
         page!.Items.Should().ContainSingle().Which.CandidateId.Should().Be(mine.Id);
         page.Incomplete.Should().BeTrue();
         _log.Lines.Should().ContainSingle()
-            .Which.Should().StartWith("Warning ").And.Contain(Cand.OtherRight.ToString()).And.Contain(nameof(CandidateUnavailableException));
+            .Which.Should().StartWith("Warning ").And.Contain(Cand.OtherRight.ToString());
+    }
+
+    [Theory(DisplayName = "500b: the rights of the next rows are asked together: 500 candidates of 500 rights take 5 questions, of one right 1")]
+    [InlineData(500, 5)]
+    [InlineData(1, 1)]
+    public async Task ManyRights_AreAskedTogether(int rights, int questions)
+    {
+        var ids = Enumerable.Range(0, rights).Select(_ => Guid.NewGuid()).ToArray();
+        for (var i = 0; i < 500; i++)
+            Put(right: ids[i % rights]);
+        foreach (var id in ids)
+            _access.Walled.Add(id); // nothing to show: the whole scan budget is read
+
+        var page = await ListAsync();
+
+        page!.Items.Should().BeEmpty();
+        _access.ManyAsked.Should().HaveCount(questions).And.OnlyContain(n => n <= ReviewQueueService.RightsPerAsk);
+        _access.CallerChecks.Select(c => c.RightId).Should().OnlyHaveUniqueItems().And.BeEquivalentTo(ids);
+    }
+
+    [Fact(DisplayName = "500b must-fire: a right the answer leaves out is not readable, and the page is incomplete")]
+    public async Task ARightWithoutAnAnswer_IsNotReadable()
+    {
+        var mine = Put();
+        for (var i = 0; i < 3; i++)
+            Put(right: Cand.OtherRight);
+        _access.FaultedRights.Add(Cand.OtherRight);
+
+        var page = await ListAsync();
+
+        page!.Items.Select(i => i.CandidateId).Should().Equal(mine.Id);
+        page.Incomplete.Should().BeTrue();
+        _access.ManyAsked.Should().Equal(2);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a store that left rows out makes the page incomplete for every caller, whatever they may read; the answer says no more than that")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RowsTheStoreLeftOut_MakeThePageIncomplete(bool readable)
+    {
+        Put();
+        if (!readable)
+            _access.Walled.Add(Cand.Right);
+        _store.LeftOut = true;
+
+        var page = await ListAsync();
+
+        page.Should().BeEquivalentTo(new { Incomplete = true, Continuation = (string?)null });
+        page!.Items.Should().HaveCount(readable ? 1 : 0);
+        typeof(ReviewQueuePage).GetProperties().Select(p => p.Name).Should().BeEquivalentTo("Items", "Continuation", "Incomplete");
     }
 
     [Fact(DisplayName = "501: a page with every check answered is not incomplete")]
@@ -359,6 +431,67 @@ public sealed class ReviewQueueTests
         await export.Should().ThrowAsync<CandidateUnavailableException>();
     }
 
+    [Fact(DisplayName = "500b must-fire: the shown reasons hold one code for a weak right match, an untrusted code or both, in one order; the other reasons and the stored ones stay")]
+    public void TheShownReasons_HoldOneCodeForBothCauses()
+    {
+        static DocketCandidate Of(RightMatch match, SignalMapTrust trust) =>
+            Cand.Candidate(Cand.Signal(channel: CandidateChannel.Email, match: match, trust: trust, failedChecks: ["check"]));
+        var candidates = new[] { Of(RightMatch.Weak, SignalMapTrust.Green), Of(RightMatch.Exact, SignalMapTrust.Red), Of(RightMatch.Weak, SignalMapTrust.Red) };
+
+        foreach (var candidate in candidates)
+        {
+            string[] expected = [GateCodes.PostCheckFailed, ReviewQueueCodes.CheckRightAndType];
+            ReviewCardBuilder.Item(candidate, Today).BandReasons.Should().Equal(expected);
+            ReviewCardBuilder.Card(candidate, Today, Visible(candidate), ReviewReviewer.None).Candidate.BandReasons.Should().Equal(expected);
+        }
+
+        candidates[2].BandReasons.Should().Contain([GateCodes.RightMatchWeak, GateCodes.SignalTrustRed]);
+        ReviewCardBuilder.Item(Cand.Candidate(Cand.Signal(channel: CandidateChannel.Email)), Today).BandReasons.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "500b must-fire: of the stored reasons a candidate from an office feed is shown with a closed list, and always with the one for right and type; must-not-fire: one from mail keeps every reason, its band, method and confidence")]
+    public void AFeedCandidate_IsShownWithAClosedListOfReasons()
+    {
+        string[] stored =
+        [
+            GateCodes.RightMatchWeak, GateCodes.SignalTrustRed, GateCodes.AiBelowThreshold, GateCodes.AiConfidenceUnusable, GateCodes.PostCheckFailed, GateCodes.FactsConflict,
+            .. DualPathCodes.All, "rules.gate.a_later_code",
+        ];
+        static DocketCandidate Of(CandidateChannel channel, params string[] reasons) =>
+            Cand.Candidate(Cand.Signal(channel: channel, method: ResolutionMethod.Ai, confidence: 0.95, threshold: 0.9)) with { BandReasons = reasons };
+        static ReviewCard Shown(DocketCandidate candidate) => ReviewCardBuilder.Card(candidate, Today, Visible(candidate), ReviewReviewer.None);
+
+        var feed = Shown(Of(CandidateChannel.OfficeFeed, stored));
+        var mail = Shown(Of(CandidateChannel.Email, stored));
+
+        feed.Candidate.BandReasons.Should().Equal(
+            "rules.dualpath.date_differs", "rules.dualpath.facts_differ", "rules.dualpath.plan_differs", "rules.gate.facts_conflict", "rules.gate.post_check_failed",
+            "rules.review.check_right_and_type");
+        (feed.Candidate.Band, feed.Method, feed.Confidence).Should().Be(("red", null, null));
+        Shown(Of(CandidateChannel.OfficeFeed)).Candidate.BandReasons.Should().Equal("rules.review.check_right_and_type");
+        mail.Candidate.BandReasons.Should().BeEquivalentTo(stored.Skip(2).Append("rules.review.check_right_and_type"));
+        (mail.Candidate.Band, mail.Method, mail.Confidence).Should().Be(("yellow", "Ai", 0.95));
+    }
+
+    [Fact(DisplayName = "500b must-fire: a corrected feed candidate is the same labelled example for either cause")]
+    public void ALabelledExample_IsTheSameForBothCauses()
+    {
+        static LabelledExample Of(RightMatch match, SignalMapTrust trust)
+        {
+            var original = Cand.Candidate(Cand.Signal(match: match, trust: trust));
+            return LabelledExampleExporter.From(original with
+            {
+                State = CandidateState.Corrected,
+                ActionEventId = Action,
+                Original = original,
+                Correction = new CandidateCorrection(Cand.Person, DateTimeOffset.UnixEpoch, null, new DateOnly(2026, 12, 3), null),
+            }, Words())!;
+        }
+
+        JsonSerializer.Serialize(Of(RightMatch.Weak, SignalMapTrust.Green), JsonSerializerOptions.Web)
+            .Should().Be(JsonSerializer.Serialize(Of(RightMatch.Exact, SignalMapTrust.Red), JsonSerializerOptions.Web)).And.Contain("\"red\"").And.NotContain("rules.gate");
+    }
+
     [Fact(DisplayName = "501 AC2, AC7: the card carries sources, spans, facts with grounding and the plan as a preview; evidence text is withheld")]
     public void TheCard_CarriesSpansFactsAndPlanPreview()
     {
@@ -366,7 +499,7 @@ public sealed class ReviewQueueTests
             facts: [Cand.Fact("assetNumber", "7654321", start: 14), new ExtractedFact("kindCode", "B2")],
             plan: new ProposedPlan("{\"tasks\":[{\"code\":\"X\"}]}", "sha256:abc", "release-1")));
 
-        var card = ReviewCardBuilder.Card(candidate, Today, Visible(candidate));
+        var card = ReviewCardBuilder.Card(candidate, Today, Visible(candidate), ReviewReviewer.None);
 
         card.Sources.Should().Equal(new ReviewCardSource("OfficeFeed", "feed-1", new DateOnly(2026, 12, 2)));
         card.Facts.Should().Equal(
@@ -382,10 +515,10 @@ public sealed class ReviewQueueTests
     [Fact(DisplayName = "501: a card with no plan has none; a stored plan that is not JSON keeps its hash and shows no body")]
     public void TheCard_WithoutAReadablePlan()
     {
-        ReviewCardBuilder.Card(Cand.Candidate(), Today, Visible(Cand.Candidate())).Plan.Should().BeNull();
+        ReviewCardBuilder.Card(Cand.Candidate(), Today, Visible(Cand.Candidate()), ReviewReviewer.None).Plan.Should().BeNull();
 
         var candidate = Cand.Candidate(Cand.Signal(plan: new ProposedPlan("not json", "sha256:abc", "release-1")));
-        var card = ReviewCardBuilder.Card(candidate, Today, Visible(candidate));
+        var card = ReviewCardBuilder.Card(candidate, Today, Visible(candidate), ReviewReviewer.None);
 
         card.Plan!.Plan.Should().BeNull();
         card.Plan.PlanHash.Should().Be("sha256:abc");
@@ -398,7 +531,7 @@ public sealed class ReviewQueueTests
             facts: [Cand.Fact("assetNumber", "7654321"), Cand.Fact("kindCode", "B2-SECRET", start: 987654321)],
             plan: new ProposedPlan("{\"note\":\"B2-SECRET\"}", "sha256:abc", "release-1")));
 
-        var card = ReviewCardBuilder.Card(candidate, Today, new ReviewCardVisibility([true, false], true, true, [true]));
+        var card = ReviewCardBuilder.Card(candidate, Today, new ReviewCardVisibility([true, false], true, true, [true]), ReviewReviewer.None);
 
         card.Facts.Should().Equal(
             new ReviewCardFact("assetNumber", "7654321", "shown", new ReviewCardSpan("doc-1", 0, 7)),
@@ -413,7 +546,7 @@ public sealed class ReviewQueueTests
     {
         var candidate = Cand.Candidate(Cand.Signal(plan: new ProposedPlan("{}", "sha256:abc", "release-1")));
 
-        var card = ReviewCardBuilder.Card(candidate, Today, new ReviewCardVisibility([], OriginalFacts: false, true, [true]));
+        var card = ReviewCardBuilder.Card(candidate, Today, new ReviewCardVisibility([], OriginalFacts: false, true, [true]), ReviewReviewer.None);
 
         card.Plan!.PlanState.Should().Be("withheld");
         card.Plan.Plan.Should().BeNull();
@@ -527,7 +660,7 @@ public sealed class ReviewQueueTests
     private static ICandidateStore Superset(params DocketCandidate[] rows)
     {
         var store = new Mock<ICandidateStore>(MockBehavior.Strict);
-        store.Setup(s => s.QueryAsync(It.IsAny<CandidateQuery>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CandidatePage(rows, false));
+        store.Setup(s => s.QueryAsync(It.IsAny<CandidateQuery>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CandidatePage(rows, false, false));
         return store.Object;
     }
 
@@ -536,7 +669,7 @@ public sealed class ReviewQueueTests
 
     private static async Task<ReviewCard> CardAsync(CandidateSourceWorld world, DocketCandidate candidate, Guid? reviewer = null) =>
         ReviewCardBuilder.Card(candidate, Today,
-            await WithVisibilityAsync(world, (visibility, http) => visibility.CardAsync(candidate, reviewer, http, CancellationToken.None)));
+            await WithVisibilityAsync(world, (visibility, http) => visibility.CardAsync(candidate, reviewer, http, CancellationToken.None)), ReviewReviewer.None);
 
     private static ReviewCardVisibility Visible(DocketCandidate candidate) =>
         new(candidate.Facts.Select(_ => true).ToList(), true, true, candidate.Sources.Select(_ => true).ToList());

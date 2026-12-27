@@ -130,17 +130,23 @@ internal static class CandidateAuthorization
         return await next(context);
     }
 
+    /// <summary>
+    /// The check of an ordinary create of an event under <paramref name="rightId"/>, as the caller of <paramref name="http"/>: the Create privilege on
+    /// <c>sprk_event</c>, and Read and AppendTo on the right. The confirm and correct routes and the dispositions (task 500b) both ask it here.
+    /// </summary>
+    internal static Task<RecordRouteAccessAuthorizationFilter.DeclaredTargetAccess> DecideRecordAsync(HttpContext http, Guid rightId, CancellationToken ct) =>
+        RecordRouteAccessAuthorizationFilter.DecideDeclaredTargetAsync(
+            http, http.RequestServices.GetRequiredService<CallerRecordAccessProbe>(), EventsCapability.AttachRegardingOperation,
+            () => new ValueTask<(string EntitySet, Guid RecordId)?>((RightEntitySet, rightId)),
+            EventsCapability.CreateEventPrivilege, http.RequestServices.GetService<ILogger<RecordRouteAccessAuthorizationFilter>>(), ct);
+
     /// <summary>The two checks confirm and correct add, or null when both allow.</summary>
     private static async Task<IResult?> RefuseConfirmAsync(EndpointFilterInvocationContext context, DocketCandidate candidate, CancellationToken ct)
     {
         var http = context.HttpContext;
         var services = http.RequestServices;
 
-        // The ordinary create of an event under the right: the Create privilege on sprk_event and Read + AppendTo on the right.
-        var create = await RecordRouteAccessAuthorizationFilter.DecideDeclaredTargetAsync(
-            http, services.GetRequiredService<CallerRecordAccessProbe>(), EventsCapability.AttachRegardingOperation,
-            () => new ValueTask<(string EntitySet, Guid RecordId)?>((RightEntitySet, candidate.RightId)),
-            EventsCapability.CreateEventPrivilege, services.GetService<ILogger<RecordRouteAccessAuthorizationFilter>>(), ct).ConfigureAwait(false);
+        var create = await DecideRecordAsync(http, candidate.RightId, ct).ConfigureAwait(false);
         if (create != RecordRouteAccessAuthorizationFilter.DeclaredTargetAccess.Allowed)
         {
             return create == RecordRouteAccessAuthorizationFilter.DeclaredTargetAccess.InsufficientPrivilege
