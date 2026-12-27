@@ -61,14 +61,15 @@ public partial class IpKeyFieldChangeTests
         ActionsHeld();
     }
 
-    /// <summary>The right's creating Actions, by trigger and code, as the application reads them at their two ids.</summary>
+    /// <summary>Rows at the right's creating Action ids, by trigger and stored code (at the filing code's id when that is no known one).</summary>
     private void ActionsHeld(params (IpCreatingTrigger Trigger, string? Code)[] held) =>
         _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) =>
             {
-                var asked = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_eventid").Values.Single();
-                return new EntityCollection(held.Where(h => IpCreatingActionWriter.ActionIdOf(RightId, h.Trigger) == asked)
-                    .Select(h => new Entity("sprk_event", asked) { ["sprk_eventtypecode"] = h.Code }).ToList());
+                var asked = IpCreatingActionRaiseTests.EventIdsAsked(query).ToList();
+                return new EntityCollection([.. held.Select(h => new Entity("sprk_event", IpCreatingActionWriter.ActionIdOf(
+                    RightId, h.Trigger, h.Code == EntryActionCode ? EntryActionCode : FilingActionCode)) { ["sprk_eventtypecode"] = h.Code })
+                    .Where(row => asked.Contains(row.Id))]);
             });
 
     private static Dictionary<string, object?> Body(params (string Column, object? Value)[] fields) => fields.ToDictionary(f => f.Column, f => f.Value);
@@ -313,25 +314,47 @@ public partial class IpKeyFieldChangeTests
     [InlineData(IpCreatingTrigger.Created, EntryActionCode, false)]
     internal async Task AnActionThatRunsFromTheFilingDate_RefusesAnotherOneHere(IpCreatingTrigger trigger, string? code, bool refused)
     {
-        PhaseWorld(onPhase: false, PctOne, "2025-01-10", active: true);
+        PhaseWorld(onPhase: false, PctOne, "2024-06-01", active: true);
         ActionsHeld((trigger, code));
 
-        var result = await Change(Body(Type(PhaseType)));
+        var result = await Change(Body(Parent(PctTwo), Filed("2024-06-02")));
 
         if (refused)
         {
             Refused(result, "ip_filing_date_has_action").ProblemDetails.Detail.Should().Be(
                 "The right has an Action that runs from the filing date. Change the filing date on its own, in a separate change. Nothing was changed.");
-            // With the filing date changed first, on its own route, the type follows.
-            StoredRightRow["sprk_filingdate"] = "2023-06-01";
-            (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
+            // With the filing date changed first, on its own route, the parent follows.
+            StoredRightRow["sprk_filingdate"] = "2024-06-02";
+            (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
             WrittenFilingDate().Should().Be("kept");
         }
         else
         {
             result.Should().BeOfType<NoContent>();
-            WrittenFilingDate().Should().Be("2023-06-01");
+            WrittenFilingDate().Should().Be("2024-06-02");
         }
+    }
+
+    [Theory]
+    [InlineData(FilingActionCode, false)] // left behind: its date is its own
+    [InlineData(EntryActionCode, false)]
+    [InlineData("SOMETHING.ELSE", true)]
+    [InlineData(null, true)]
+    public async Task ATypeOfAnotherCreatingCode_MayMoveTheFilingDate_UnlessTheActionsOwnCodeSaysNothing(string? code, bool refused)
+    {
+        PhaseWorld(onPhase: false, PctOne, "2025-01-10", active: true);
+        ActionsHeld((IpCreatingTrigger.Created, code));
+
+        var result = await Change(Body(Type(PhaseType)));
+
+        if (refused)
+        {
+            Refused(result, "ip_filing_date_has_action");
+            return;
+        }
+
+        result.Should().NotBeOfType<ProblemHttpResult>();
+        WrittenFilingDate().Should().Be("2023-06-01");
     }
 
     [Fact]

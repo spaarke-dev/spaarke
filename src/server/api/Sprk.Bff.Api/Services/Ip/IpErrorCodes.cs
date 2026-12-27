@@ -169,6 +169,10 @@ public static class IpErrorCodes
     /// <summary>A filing type or parent change would change the filing date the right's creating Action runs from. Nothing was written. 400.</summary>
     public const string FilingDateHasAction = IpRefusalCodes.FilingDateHasAction;
 
+    /// <summary>A filing type change to a type with another creating Action code, on a right that has the Action of the earlier type. Nothing was
+    /// written. 409.</summary>
+    public const string FilingTypeHasAction = IpRefusalCodes.FilingTypeHasAction;
+
     /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned, or a create straight into an active stage, for a right with no filing
     /// type, which decides the base date it needs. Nothing was written. 400.</summary>
     public const string FilingTypeRequired = IpRefusalCodes.FilingTypeRequired;

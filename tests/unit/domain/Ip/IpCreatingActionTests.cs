@@ -174,14 +174,39 @@ public class IpCreatingActionTests
     // =====================================================================================
 
     [Fact]
-    public void TheActionId_IsDerivedFromTheRightAndTheTrigger()
+    public void TheActionId_IsDerivedFromTheRight_TheTriggerAndTheCode()
     {
-        var created = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
+        var created = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created, Filing);
 
-        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created).Should().Be(created, "every delivery names the same row");
-        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed).Should().NotBe(created);
-        IpCreatingActionWriter.ActionIdOf(Guid.Parse("06200000-0000-4000-8000-0000000000a2"), IpCreatingTrigger.Created).Should().NotBe(created);
+        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created, Filing).Should().Be(created, "every delivery names the same row");
+        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed, Filing).Should().NotBe(created);
+        IpCreatingActionWriter.ActionIdOf(Guid.Parse("06200000-0000-4000-8000-0000000000a2"), IpCreatingTrigger.Created, Filing).Should().NotBe(created);
+        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created, Npe).Should().NotBe(created, "the code is part of the id");
+        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created, $" {Filing} ").Should().Be(created);
         created.ToString("D")[14].Should().Be('8', "a version 8 (RFC 9562) name-based id");
+    }
+
+    [Theory]
+    [InlineData("NONE")]
+    [InlineData("ASSET.GRANT.RECORDED")]
+    [InlineData(" ")]
+    public void ACodeThatWritesNoAction_HasNoId(string code) =>
+        FluentActions.Invoking(() => IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created, code)).Should().Throw<ArgumentException>();
+
+    [Fact]
+    public void ARight_HasFourActionIds_AndTheyAreItsOwn()
+    {
+        var other = Guid.Parse("06200000-0000-4000-8000-0000000000a2");
+        var ids = IpCreatingActionWriter.ActionIdsOf(Right);
+
+        ids.Select(a => (a.Trigger, a.Code)).Should().BeEquivalentTo(new[]
+        {
+            (IpCreatingTrigger.Created, Filing), (IpCreatingTrigger.Confirmed, Filing), (IpCreatingTrigger.Created, Npe), (IpCreatingTrigger.Confirmed, Npe),
+        });
+        ids.Select(a => a.Id).Should().OnlyHaveUniqueItems();
+        ids.Should().OnlyContain(a => a.Id == IpCreatingActionWriter.ActionIdOf(Right, a.Trigger, a.Code)
+                                      && IpCreatingActionWriter.IsActionOfRight(a.Id, Right) && !IpCreatingActionWriter.IsActionOfRight(a.Id, other));
+        IpCreatingActionWriter.IsActionOfRight(ids[0].Id, Guid.Empty).Should().BeFalse();
     }
 
     private static string SeedFolder()

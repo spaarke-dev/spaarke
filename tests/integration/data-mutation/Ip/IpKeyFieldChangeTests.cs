@@ -34,6 +34,9 @@ public partial class IpKeyFieldChangeTests
     private const long Version = 4711;
     private const long Patent = 100000000;
 
+    /// <summary>The application's own identity.</summary>
+    private static readonly Guid Application = Guid.Parse("a0210000-0000-4000-8000-0000000000ee");
+
     private readonly ScriptedCaller _caller = new();
 
     /// <summary>How many children of the right the app-only count finds (the caller's read finds the scripted ones).</summary>
@@ -75,6 +78,10 @@ public partial class IpKeyFieldChangeTests
         // Task 023: the app-only count of the right's children (more than the caller read means a hidden child): none hidden by default.
         _appOnly.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection(Enumerable.Range(0, AppOnlyChildren).Select(_ => new Entity("sprk_ipright")).ToList()));
+        // The right's creating Actions, at its ids: none by default.
+        _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection());
+        _appOnly.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Application);
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", MissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<Entity>(null!));
         // DEF-40 (c): before any rule, who the caller is and their Write on the right, then the application's read of the stored status.

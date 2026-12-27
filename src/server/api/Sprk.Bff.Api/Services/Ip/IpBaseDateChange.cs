@@ -49,12 +49,13 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// names (<see cref="IpCreatingActionRaiser.BaseDateColumnOf"/>, read as the caller) and the right has a creating Action, that Action's
 /// <c>sprk_basedate</c> is set to the SAME value written to the right, as the application, in ONE <c>ExecuteTransaction</c> with the right's
 /// version-conditional update (063's renewal writer pattern): both land or neither does. The Action is found only at 062's deterministic ids
-/// (<see cref="IpCreatingActionWriter.ActionIdOf"/>, CREATED and CONFIRMED), read as the application by primary key, and updated only when
+/// (<see cref="IpCreatingActionWriter.ActionIdsOf"/>, both triggers and codes), read as the application by primary key, and updated only when
 /// 062's trust check holds (<see cref="IpCreatingActionWriter.IsAppWrittenActionOf"/>: created by the application, not on a user's behalf,
 /// regarding this right); when a row is there but none passes, the whole change is 500 <see cref="IpErrorCodes.CheckFailed"/> (Warning
 /// <see cref="ActionUntrustedCode"/>), nothing written. The update sets <c>sprk_basedate</c> only
 /// (<see cref="IpCreatingActionWriter.BaseDateUpdate"/>, whose one caller this is). A clear, a change of the other date, a <c>NONE</c> code or
-/// a right with no creating Action (e.g. Planned since create) leaves the Action alone. With an Action there, no filing type is 400
+/// a right with no creating Action (e.g. Planned since create) leaves the Action alone, and so does an Action whose own code is not the filing
+/// type's current one: the filing type was changed after it, and it runs from the date its own code names. With an Action there, no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/> and a code that cannot be read, is empty or names no known date fails closed (500).</para>
 /// <para><b>The engine is not told yet.</b> After a committed sync a Warning <see cref="EngineNotToldCode"/> (right and Action ids) makes the
 /// gap countable: the rules engine has no "base date changed" signal yet, so the Action's existing run is not recalculated.</para>
@@ -315,8 +316,8 @@ internal static class IpBaseDateChange
 
     /// <summary>
     /// The creating Action(s) whose <c>sprk_basedate</c> this change must set, each with the value written to the right; or the refusal. Empty
-    /// when the change sets no date, the right has no row at either of 062's ids, its code is <c>NONE</c>, or the change does not set the date
-    /// the code names. A row there that is not the application's Action for this right (062's trust check) refuses the whole change.
+    /// when the change sets no date, the right has no row at any of 062's ids, its code is <c>NONE</c>, the change does not set the date the code
+    /// names, or the right's Action has another code than its filing type's. A row there that is not the application's Action for this right (062's trust check) refuses the whole change.
     /// </summary>
     private static async Task<(IReadOnlyList<(Guid ActionId, DateTime BaseDate, string RowVersion)> Actions, IResult? Failure)> ActionsToSyncAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, Change change, IReadOnlyDictionary<string, object> fields, IDataverseUserClient user,
@@ -330,15 +331,10 @@ internal static class IpBaseDateChange
             return ([], null);
 
         // The right's creating Action, at 062's deterministic ids only, read as the application by primary key.
-        var held = new List<(Guid Id, Entity Row)>();
+        IReadOnlyList<Entity> held;
         try
         {
-            foreach (var trigger in (IpCreatingTrigger[])[IpCreatingTrigger.Created, IpCreatingTrigger.Confirmed])
-            {
-                var actionId = IpCreatingActionWriter.ActionIdOf(id, trigger);
-                if (await IpCreatingActionWriter.ReadAtAsync(entities, actionId, ct).ConfigureAwait(false) is { } row)
-                    held.Add((actionId, row));
-            }
+            held = await IpCreatingActionWriter.ReadActionsOfAsync(entities, id, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -390,7 +386,7 @@ internal static class IpBaseDateChange
             return ([], CheckFailed());
         }
 
-        var trusted = held.Where(h => IpCreatingActionWriter.IsAppWrittenActionOf(h.Row, id, me)).ToList();
+        var trusted = held.Where(h => IpCreatingActionWriter.IsAppWrittenActionOf(h, id, me)).ToList();
         var untrusted = held.Except(trusted).ToList();
         if (trusted.Count == 0)
         {
@@ -399,17 +395,19 @@ internal static class IpBaseDateChange
             return ([], CheckFailed());
         }
 
-        // uac-r2: a foreign row at the other id is skipped (the writer skips it too) but made visible.
+        // uac-r2: a foreign row at another id is skipped (the writer skips it too) but made visible.
         if (untrusted.Count > 0)
         {
             logger.LogWarning("{Tag} {Id}: a row at a creating action id is not the application's action for this right; left untouched | ActionId: {ActionId} | Code: {Code} (traceId={TraceId})",
                 Tag, id, string.Join(",", untrusted.Select(h => h.Id)), ActionUntrustedCode, traceId);
         }
 
+        // An Action moves only by the date its OWN code names. One of another code belongs to an earlier filing type and keeps its date.
         // The Action's update is conditional on the version read here (uac-r2): a row changed since rolls the transaction back (409).
         var actions = new List<(Guid ActionId, DateTime BaseDate, string RowVersion)>();
-        foreach (var (actionId, row) in trusted)
+        foreach (var row in trusted.Where(h => string.Equals(IpCreatingActionWriter.CodeOf(h), code!.Trim(), StringComparison.Ordinal)))
         {
+            var actionId = row.Id;
             if (IpCreatingActionWriter.VersionOf(row) is not { } actionVersion)
             {
                 logger.LogWarning("{Tag} {Id}: the creating action's row version could not be read; nothing was changed | ActionId: {ActionId} (traceId={TraceId})",

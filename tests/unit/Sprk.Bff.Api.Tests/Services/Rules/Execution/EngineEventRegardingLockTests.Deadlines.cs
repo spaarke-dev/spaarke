@@ -532,8 +532,8 @@ public partial class EngineEventRegardingLockTests
 
     // ── Rule 3: IP's own Actions ──
 
-    private static readonly Guid CreatedOfOld = IpCreatingActionWriter.ActionIdOf(Old, IpCreatingTrigger.Created);
-    private static readonly Guid ConfirmedOfOld = IpCreatingActionWriter.ActionIdOf(Old, IpCreatingTrigger.Confirmed);
+    private static readonly Guid CreatedOfOld = IpCreatingActionWriter.ActionIdOf(Old, IpCreatingTrigger.Created, IpCreatingActionRaiser.FilingCode);
+    private static readonly Guid ConfirmedOfOld = IpCreatingActionWriter.ActionIdOf(Old, IpCreatingTrigger.Confirmed, IpCreatingActionRaiser.FilingCode);
 
     private Entity AnIpAction(Guid id, Guid? right)
     {

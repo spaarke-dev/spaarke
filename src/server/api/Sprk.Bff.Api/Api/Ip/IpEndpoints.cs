@@ -61,8 +61,13 @@ public static class IpEndpoints
                 "ip_filing_date_required_with_type), and is before the national-phase entry date (400 ip_filing_date_is_entry_date, " +
                 "ip_filing_date_after_entry). sprk_filingdate is taken only with a filing type or parent change. Changing the parent or filing type " +
                 "of a right on a phase route needs its PCT application to be open to the caller (400 ip_filing_date_from_pct). A right whose creating " +
-                "Action runs from the filing date gets no other one here (400 ip_filing_date_has_action).")
+                "Action runs from the filing date gets no other one here (400 ip_filing_date_has_action), unless the new filing type's creating Action " +
+                "code is another one. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
+                "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated) and " +
+                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand). " +
+                "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved.")
             .Produces(StatusCodes.Status204NoContent)
+            .Produces<IpKeyFieldChange.KeyChangeNotices>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -433,7 +438,11 @@ public static class IpEndpoints
         CancellationToken ct) =>
         // Task 030: a family move re-derives the owner and re-stamps the rows filed under the right.
         IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, logger, httpContext.TraceIdentifier, ct,
-            new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)));
+            new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)),
+            // The raise after a filing type change: resolved after the commit, as the stage change does.
+            new IpKeyFieldChange.CreatingActionStep(new IpStageChange.ConfirmedRaise(
+                () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
+                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext))));
 
     /// <summary>The caller's Entra object id (the <c>oid</c> claim), for the reparent of a family move.</summary>
     private static Guid? CallerObjectId(HttpContext httpContext) =>

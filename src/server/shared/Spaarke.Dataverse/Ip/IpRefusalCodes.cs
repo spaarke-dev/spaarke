@@ -318,6 +318,10 @@ public static class IpRefusalCodes
     /// first, on its own route, which changes both. Nothing was written. 400.</summary>
     public const string FilingDateHasAction = "ip_filing_date_has_action";
 
+    /// <summary>A filing type change to a type with another creating Action code, on a right that has the Action of the earlier type: that Action is
+    /// deleted first. Nothing was written. 409.</summary>
+    public const string FilingTypeHasAction = "ip_filing_type_has_action";
+
     /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned (or a first move into an active stage), or a create straight into an
     /// active stage, for a right with no filing type.
     /// The filing type's creating Action code decides which base date the move needs, so the right must name its filing type first
