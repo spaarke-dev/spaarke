@@ -145,6 +145,16 @@ public class TableDescriptorMetadataTests
             .Should().Equal($"{table}.{column}: {reason}");
     }
 
+    [Fact] // a second target may be a person, and the descriptor would not say so
+    public void Solution_LookupWithSeveralTargets_IsReported()
+    {
+        var solution = SolutionSource.Table("sprk_matter")!;
+        var changed = solution.Lookups["sprk_billingfirm"] with { Targets = 2 };
+
+        Disagreements(Descriptor("sprk_matter"), solution with { Lookups = new Dictionary<string, SolutionLookup>(solution.Lookups) { ["sprk_billingfirm"] = changed } })
+            .Should().Equal("sprk_matter.sprk_billingfirm: it can point at several tables, and a descriptor states one.");
+    }
+
     [Fact]
     public void Solution_SourceChoiceWithoutTheMigrationOption_IsReported()
     {
@@ -240,6 +250,7 @@ public class TableDescriptorMetadataTests
             Expect(column.CanCreate, "it cannot be set at create.", lookup.Column);
             Expect(column.CanUpdate || !lookup.Deferred, "it cannot be set at update.", lookup.Column);
             Expect(!column.IsSecured, "it is field-secured.", lookup.Column);
+            Expect(actual.Targets == 1, "it can point at several tables, and a descriptor states one.", lookup.Column);
             Expect(lookup.TargetTable == actual.TargetTable, $"it points at '{actual.TargetTable}'.", lookup.Column);
             Expect(lookup.NavigationProperty == actual.NavigationProperty, $"the navigation property is '{actual.NavigationProperty}'.", lookup.Column);
             Expect(lookup.TargetEntitySet == SolutionSource.Table(lookup.TargetTable)?.EntitySet, "the entity set of the target is another.", lookup.Column);

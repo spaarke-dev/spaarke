@@ -3,6 +3,7 @@ using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -703,7 +704,7 @@ public class IpActionEntryTests
         rig.Eval.Rows.Mock.Invocations.Clear();
 
         await IpActionEntry.CheckBaseDateAsync(rig.Eval.Rows.Service, ActionId, rig.Action, Filing, Right, new NodaTime.LocalDate(BaseDate.Year, BaseDate.Month, BaseDate.Day),
-            CancellationToken.None, EvaluateActionJobHandler.ClaimsEngineReadColumns, CandidateActionCheck.ReaderOver(rig.Eval.Rows.Service));
+            CancellationToken.None, EvaluateActionJobHandler.ClaimsEngineReadColumns, CandidateActionCheck.ReaderOver(rig.Eval.Rows.Service, NullLogger.Instance));
 
         rig.Eval.Rows.Mock.Invocations.Select(i => i.Method.Name).Where(name => name != "GetCurrentIdentityIdAsync").Should().Equal(Enumerable.Repeat("RetrieveAsync", reads));
     }

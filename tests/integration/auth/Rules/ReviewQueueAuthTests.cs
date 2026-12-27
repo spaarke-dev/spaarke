@@ -1012,6 +1012,27 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         card.GetProperty("plan").GetProperty("planHash").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    [Fact(DisplayName = "500b: a second correction with other values is told that the earlier one stands, while it is being finished and after")]
+    public async Task ASecondCorrection_IsToldThatTheEarlierOneStands()
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Task<HttpResponseMessage> Correct(string date) => SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { officeDate = date });
+        Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+        await Correct("2026-11-30");
+
+        var finishing = await Correct("2026-12-01");
+        Recorder.Force = null;
+        var recorded = await Correct("2026-12-01");
+        var same = await Correct("2026-11-30");
+
+        finishing.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await finishing.Content.ReadAsStringAsync()).Should().Contain("rules.candidate.finishing").And.Contain("The values you just sent were not applied.");
+        recorded.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await recorded.Content.ReadAsStringAsync()).Should().Contain("rules.candidate.earlier_correction").And.Contain("The values you just sent were not applied.");
+        same.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     [Fact(DisplayName = "501: a correction may type a value with no span; only the person who typed it sees it and may finish the candidate")]
     public async Task ATypedValue_IsTheTypistsOwn()
     {

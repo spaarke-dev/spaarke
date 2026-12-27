@@ -23,6 +23,9 @@ internal sealed class ReadOnlyDataverse : IGenericEntityService
 
     public int RowsPerPage { get; set; } = 5000;
 
+    /// <summary>Takes the reads over, for a test whose queries are of another shape; writes stay recorded and failing.</summary>
+    public Func<QueryExpression, EntityCollection>? Reads { get; set; }
+
     /// <summary>A column of a table; with options it is a choice.</summary>
     public void Column(string table, string column, params int[] options)
     {
@@ -49,6 +52,11 @@ internal sealed class ReadOnlyDataverse : IGenericEntityService
 
     public Task<EntityCollection> RetrieveMultipleAsync(QueryExpression query, CancellationToken ct = default)
     {
+        if (Reads is not null)
+        {
+            return Task.FromResult(Reads(query));
+        }
+
         var column = query.ColumnSet.Columns.Single();
         var condition = query.Criteria.Conditions.Single();
         if (condition.AttributeName != column || condition.Operator != ConditionOperator.In || query.Criteria.Filters.Count > 0)

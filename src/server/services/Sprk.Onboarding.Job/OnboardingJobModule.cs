@@ -9,6 +9,7 @@ using OpenTelemetry.Trace;
 using Spaarke.Dataverse;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.CodeLists;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Signals;
 using Sprk.Onboarding.Job.Sources;
@@ -103,6 +104,7 @@ public static class OnboardingJobModule
         services.AddOnboardingSourceAdapters(configuration); // task 031: the csv, excel, json, canonical and sql source adapters
         services.AddOnboardingExtract(); // task 031: the extract and profile stages, and the reader of what they stage
         services.AddOnboardingCodeListsAndLoadOrder(); // task 033: code lists (function and report section) and the load order
+        services.AddOnboardingUsers(configuration); // task 035: the users map (user_ref and report section) and the owner-answers client
 
         return services;
     }
