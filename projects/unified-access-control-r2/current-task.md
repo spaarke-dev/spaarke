@@ -20,7 +20,7 @@
 3. **Rules** (local_4d54f7e0): commit with the new owner kind (tests only), then 405an (two passes); 5c then 5d, F1 of IP under them; 405aj; solution source for the five 405h slice 6 columns, then its live step (`-WhatIf` list, owner's go); 405ah slices; lapse slices A to H. First engine row on DEV must carry a seal.
 4. **Rules 408b** (local_864c1c8b): 500b with slice 2b (two passes; secured columns first; No Access on family flags = IP 031 is a switch-on condition); 408b-2.
 5. **Rules 414** (local_40bb426b): 4737 merge check; 511; 414c to f (two passes for c, e, f).
-6. **Word add-in** (local_d857e298): PR 4747 AGREED 5f41af89b0 on clean checks; design draft for filed emails in the record's container (two slices, two passes).
+6. **Word add-in** (local_d857e298): PR 4747 merged; filed emails in the record container: owner decides there whether to build. Build 104 AGREED 2671a192d2 (coordinator deploys).
 7. **System alerts** (#4688): merged SHA and dry-run lists. **Messaging** (local_200a8a1d): live look; #4678 later. **Provisioning** (local_c07833dc): ACME run order and BFF SHA (nobody gets an IP role at a customer on SpaarkeMaster 1.6.0.0 alone).
 
 **Rules for reading:** a clean master merge keeps an AGREE, a conflict comes back. IP branch carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`. CI: read the unit-test verdict in Router; "no verdict" is not a pass. PRs on the IP branch have no full CI: complete local runs.
