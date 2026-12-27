@@ -4,6 +4,14 @@
   "purpose": "Action types some US rule triggers on that no signal can reach, with the reason (task 209). The fixture test computes the unreachable set from the rules and the maps and compares it with this list both ways.",
   "unreachable": [
     {
+      "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+      "reason": "recorded by a person for now: a signal map entry would also start the unconfirmed draft US-PAT-L91 (issue 4704)"
+    },
+    {
+      "actionTypeCode": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+      "reason": "recorded by a person for now: no verified document code or title for form PTO-2051 in the signal map (issue 4704)"
+    },
+    {
       "actionTypeCode": "ASSET.FILING.RECORDED",
       "reason": "milestone: the filing date is read from the application record (IP module), not from a notice; a filing receipt date is not the filing date (G209-01, G209-07)"
     },
