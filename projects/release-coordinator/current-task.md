@@ -1,13 +1,13 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~09:53Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~11:53Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | No deploy or watch running. Build 104 `2671a192d2` is live on dev since 2026-12-27 06:00:11Z, watch passed, END notices sent. Sealing on since 01:58:50Z. Control plane `2b99622153` is live |
+| **Active** | **Build 105 in preparation: `bc95e5efb4`** (intake #4746, rules-engine #4752, #4753). Agreement asked 11:55Z of intake, rules-engine, uac-r2; full tests run 52101342876 (hourly) must be success on it. Checked: stop-condition branch not in it, Email door setting absent, must-be-off switches absent, 245 settings, queues empty. Then snapshot 104, deploy, read-back, watch. No deploy or watch running. Build 104 `2671a192d2` is live on dev since 2026-12-27 06:00:11Z, watch passed, END notices sent. Sealing on since 01:58:50Z. Control plane `2b99622153` is live |
 | **Next action** | (1) IP pages: steps 1 and 4 and the event form script are live. On the owner's yes to the two extra hides: check that nobody changed IpRibbons on dev since 2026-12-26 (IP asks), import the ribbon file, word to IP, then `Deploy-IpMatterManagementUi.ps1 -Apply` and `-Verify`, result to IP. If the owner says no: ask IP for a file without them. (2) Owner questions open HERE: the ACME rehearsal on a sandbox copy; the two extra hides (recommend yes to both). (3) Then the Console, add-ins and PCF round, notices to field-mapping, intake, mcp-r3; remove `C:\wtbffe-2b99622153` at the end. (4) Two-hourly session check (this session's schedule only, CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `2671a192d2` | rules-engine #4752 and #4753 (`6acd6a9b89`), not requested yet: build them together with intake #4746 after it merges. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: intake #4746, data onboarding #4750 |
+| BFF | `2671a192d2` | `bc95e5efb4`: rules-engine #4752, #4753 and intake #4746 (email door off; `IntakePipeline:Doors:Email` must stay absent until `scripts/Add-IntakeMailboxColumns.ps1` has run and the owner decides). New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: data onboarding #4750 |
 | BFF, **stop condition** | `2671a192d2` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
@@ -122,7 +122,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-27 ~09:50Z)
+## Open for the owner (survey of the sessions, 2026-12-27 ~11:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -152,7 +152,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
-09:50Z: no nudge, list unchanged; every session works or waits for the owner, who has answered in no session since 01:56Z. #4746 (intake): both reviewers agree at `9ac9ac4ad4` and its CI checks pass; intake waits for its local ArchTests, then merges it itself. rules-engine merged #4752 and #4753 at 09:52Z (master `6acd6a9b89`).
+11:50Z: no nudge; every session works or waits for the owner, who has answered in no session since 01:56Z. #4746 merged 11:15Z. NEW, small: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
