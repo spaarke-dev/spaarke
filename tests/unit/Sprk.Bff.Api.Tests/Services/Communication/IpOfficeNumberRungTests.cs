@@ -451,12 +451,25 @@ public class IpOfficeNumberRungTests
         (await ReportsAsync(NewRung(), Mail(string.Join("; ", named.Append(named[0]))))).Should().Be(reports, "a number that stands twice is one");
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    public async Task ATextLongerThanIsScanned_IsReported(int over, int reports)
+    {
+        AddRight(UsOffice, app: "17123456");
+        const string number = "US 17/123,456 ";
+        var body = number + new string('x', IpOfficeNumberExtractor.MaxScanLength - number.Length + over);
+
+        (await ReportsAsync(NewRung(), Mail(body, subject: null))).Should().Be(reports);
+        (await Evaluate(Mail(body, subject: null))).Should().ContainSingle("what is within the limit is still scanned");
+    }
+
     [Fact]
     public async Task AScanThatTimedOut_IsReported()
     {
         var labels = string.Concat(Enumerable.Repeat("pat ", IpOfficeNumberExtractor.MaxScanLength / 4));
 
-        (await ReportsAsync(NewRung(), Mail(labels, from: "noreply@uspto.gov"))).Should().Be(1);
+        (await ReportsAsync(NewRung(), Mail(labels, subject: null, from: "noreply@uspto.gov"))).Should().Be(1);
     }
 
     // ── Through the real ladder and the resolver ─────────────────────────────────
