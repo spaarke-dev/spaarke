@@ -4,7 +4,7 @@
     <title>Recipients and bell</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>after 012</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth</rigor-reason>
     <model-tier>opus</model-tier>
@@ -104,6 +104,8 @@
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
+  <notes>Recipients (group, then three checks per person) and the bell, sent after a confirmed write that is due. Choices, extra tests and sizes: notes/013-recipients-and-bell.md.
+rework: fix-round-1 task 013</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

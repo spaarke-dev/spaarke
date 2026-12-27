@@ -3,6 +3,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -10,6 +11,8 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.SystemAlerts;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Xunit;
@@ -60,6 +63,7 @@ public sealed class SystemAlertServiceTests :
         {
             base.ConfigureWebHost(builder);
             builder.UseSetting("SystemAlerts:Enabled", "true");
+            builder.UseSetting("SystemAlerts:AdministratorTeamId", ""); // as in the settings template: no group
         }
     }
 
@@ -341,11 +345,20 @@ public sealed class SystemAlertServiceTests :
     private static Task Raise(SystemAlertService service) =>
         service.RaiseAsync(SystemAlertCode.JobsFailed, Job, reason: SystemAlertReason.RunFailed, correlationId: "run-1");
 
-    private SystemAlertService Service() => new(
-        _table.Dataverse,
-        Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == _options),
-        _time,
-        _logs.CreateLogger<SystemAlertService>());
+    /// <summary>No administrator group is set here, so no bell is sent. The bell has its own tests (<c>SystemAlertBellTests</c>).</summary>
+    private SystemAlertService Service()
+    {
+        var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == _options);
+        return new(
+            _table.Dataverse,
+            options,
+            new SystemAlertRecipients(
+                _table.Dataverse, new ConfigurationBuilder().Build(), options, Mock.Of<ISystemUserIdentityResolver>(),
+                Mock.Of<IServiceScopeFactory>(), _logs.CreateLogger<SystemAlertRecipients>()),
+            new NotificationService(_table.Dataverse, _logs.CreateLogger<NotificationService>()),
+            _time,
+            _logs.CreateLogger<SystemAlertService>());
+    }
 
     private static int? StatusOf(Entity row) => row.GetAttributeValue<OptionSetValue>("sprk_alertstatus")?.Value;
 

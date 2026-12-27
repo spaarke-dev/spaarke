@@ -16,6 +16,7 @@ public static class SystemAlertsModule
         services.AddOptions<SystemAlertOptions>().BindConfiguration(SystemAlertOptions.SectionName).ValidateOnStart();
 
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<SystemAlertRecipients>();
         services.AddSingleton<SystemAlertService>();
         return services;
     }

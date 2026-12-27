@@ -4,7 +4,7 @@
     <title>Guard: nothing decides from this table</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>after 012</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Tag testing (review and ADR check always run)</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -67,6 +67,8 @@
     <criterion testable="true">A sample inside the folder passes.</criterion>
     <criterion testable="true">The guard fails when it scans no files.</criterion>
   </acceptance-criteria>
+  <notes>Source guard over .cs, .ts and .tsx under src/, with controls in both directions; it fails when a kind of file or the service itself is not found. Copied from the reference guard: allowed paths with reasons. No deviation.
+rework: none task 015</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

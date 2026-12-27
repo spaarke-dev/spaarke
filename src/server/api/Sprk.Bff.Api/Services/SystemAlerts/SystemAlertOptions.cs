@@ -11,4 +11,10 @@ public sealed class SystemAlertOptions
     /// environment, after its <c>sprk_systemalert</c> table exists.
     /// </summary>
     public bool Enabled { get; set; }
+
+    /// <summary>
+    /// The id of the Dataverse team whose members get the bell (FR-13). The team only names people and grants nothing; its rules are those of
+    /// a notice group (<c>scripts/Test-NoticeGroups.ps1</c>). Without it the rows are written and nobody gets a bell.
+    /// </summary>
+    public Guid? AdministratorTeamId { get; set; }
 }

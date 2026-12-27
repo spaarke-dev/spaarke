@@ -15,9 +15,9 @@
 | 010 | Mark cancelled runs on JobRunResult | 2 | ✅ [done] | none | A | sonnet | FULL | FR-08 | startable |
 | 011 | Alert codes, reason codes, subjects, key and state rules | 2 | ✅ [done] | none | A | opus | FULL | FR-02, FR-03, FR-04, FR-06, FR-11, NFR-01 | startable |
 | 012 | SystemAlertService: raise and resolve | 2 | ✅ [done] | 011 | B | opus | FULL | FR-02 to FR-07, FR-20, NFR-02, NFR-03 | after 011 |
-| 013 | Recipients and bell | 2 | 🔲 [open] | 012 | C | opus | FULL | FR-11 to FR-15, NFR-02 | after 012 |
+| 013 | Recipients and bell | 2 | ✅ [done] | 012 | C | opus | FULL | FR-11 to FR-15, NFR-02 | after 012 |
 | 014 | Wrapper around IBackgroundJobStore | 2 | 🔲 [open] | 010, 012, 013 | D | opus | FULL | FR-08, FR-09, FR-10 | after 010, 012, 013 |
-| 015 | Guard: nothing decides from this table | 2 | 🔲 [open] | 012 | C | sonnet | STANDARD | FR-19 | after 012 |
+| 015 | Guard: nothing decides from this table | 2 | ✅ [done] | 012 | C | sonnet | STANDARD | FR-19 | after 012 |
 | 016 | Update the guides | 2 | 🔲 [open] | 014 | — | sonnet | MINIMAL | FR-06, FR-20 | after 014 |
 | 017 | Step 1 review and merge | 2 | 🔲 [open] | 002, 005, 013, 014, 015, 016 | — | opus | FULL | all of step 1 | uac-r2 reviews the code of step 1 |
 | 018 | Step 1 on dev | 2 | 🔲 [open] | 004, 005, 017 | — | sonnet | STANDARD | FR-16 to FR-18, FR-20; success criteria 1 to 9 | owner: give the role to people on dev; name the administrator group |
