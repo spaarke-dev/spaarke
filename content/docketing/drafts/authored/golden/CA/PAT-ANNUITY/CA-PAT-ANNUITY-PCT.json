@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "CA-PAT-ANNUITY-PCT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "anniversary-two-first-fee",
+      "title": "International filing 2020-03-15: the first fee is due on anniversary 2, 2022-03-15, late period to 2022-09-15",
+      "source": "Patent Act, sections 27.1 and 46; Patent Rules, sections 68, 69, 112 to 114",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-10-12" },
+      "asOf": "2021-10-12",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "CA",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2021-10-12",
+        "asset.dates.earliestPriority": "2019-03-20",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2022-03-15",
+            "due": "2022-03-15",
+            "finalDue": "2022-09-15"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2022-03-15",
+            "graceEnd": "2022-09-15",
+            "nextRenewal": "2022-03-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-filed-before-october-nineteen-eighty-nine",
+      "title": "Filed before 1 October 1989: another base and count, not planned",
+      "source": "Patent Act, section 45; Patent Rules, section 208",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-10-12" },
+      "asOf": "2021-10-12",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "CA",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "1989-09-15",
+        "asset.dates.filing": "2021-10-12",
+        "asset.dates.earliestPriority": "2019-03-20",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "RuleNotMatched" }
+    }
+  ]
+}

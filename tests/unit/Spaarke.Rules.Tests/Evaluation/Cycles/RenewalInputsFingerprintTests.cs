@@ -91,9 +91,10 @@ public sealed class RenewalInputsFingerprintTests
     [Fact(DisplayName = "The facts of the ruling all count: dates, stage, lifecycle, filing type, entity size, instruction and its from-period at every level, scope and the parent's facts")]
     public void TheRulingsInputs_AllCount() => Assert.Equal(
         [
-            "asset.dates.earliestPriority", "asset.dates.filing", "asset.dates.grant", "asset.dates.registration", "asset.entitySize", "asset.filingType.code",
+            "asset.dates.earliestPriority", "asset.dates.filing", "asset.dates.grant", "asset.dates.nationalPhaseEntry", "asset.dates.registration", "asset.entitySize", "asset.filingType.code",
             "asset.filingType.routeCode", "asset.ipType", "asset.office.st3Code",
-            "asset.parent.dates.grant", "asset.parent.filingTypeCode", "asset.parent.lastPaidPeriod",
+            "asset.parent.dates.filing", "asset.parent.dates.grant", "asset.parent.filingTypeCode", "asset.parent.lastPaidPeriod",
+            "asset.parentChain.firstApplication.filingDate", "asset.parentChain.firstApplication.filingTypeCode",
             "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod",
             "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate",
             "asset.renewalInstruction.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.fromPeriod",
@@ -315,6 +316,79 @@ public sealed class RenewalInputsFingerprintTests
         Assert.Equal(Of(null, notPayable), Of(4, notPayable));
         Assert.NotEqual(Of(3, notPayable), Of(4, notPayable));
         Assert.Equal(Of(4, notPayable), Of(5, notPayable)); // a later planner's value: this build says what it knows
+    }
+
+    // ── the facts that count since planner 5 (task 405ak) ────────────────────────────────────────────────────────────
+
+    private static readonly string[] SincePlanner5 =
+        ["asset.dates.nationalPhaseEntry", "asset.parent.dates.filing", "asset.parentChain.firstApplication.filingDate", "asset.parentChain.firstApplication.filingTypeCode"];
+
+    [Fact(DisplayName = "405ak: the plan of a part of a Euro-PCT patent is out of date when the first application's filing date changes, appears or is lost; another right's value does not depend on these facts")]
+    public void TheFirstApplicationsDate_Counts()
+    {
+        var rule = Compile(EuroPctRule());
+        Assert.Null(RenewalInputsFingerprint.NotCounted([rule], EuroPctSlot, rule.Document.RuleKey));
+
+        string Of(string? pct) => Value(Compute(EuroPctPart(pct), EuroPctSlot, period: 5));
+        var (stored, corrected, lost) = (Of("2021-06-15"), Of("2021-06-16"), Of(null));
+        Assert.Equal(3, new HashSet<string> { stored, corrected, lost }.Count);
+        Assert.Equal(stored, Of("2021-06-15"));
+
+        // Null for a right without a parent that came through no PCT: the values pinned above stay.
+        Assert.Equal(SincePlanner5, RenewalInputsFingerprint.Facts.Where(f => f.Value.CountsFrom == 5).Select(f => f.Key));
+        Assert.DoesNotContain(RenewalInputsFingerprint.Facts.Values, decision => decision.CountsFrom is not null and not 5);
+    }
+
+    [Fact(DisplayName = "405al: the date that decides the first term and the date the end is counted from are inputs like every other fact of the rule: one that does not count is named, and another grant date is another value")]
+    public void TheDatesThatBoundTheSeries_Count()
+    {
+        static string? NotCounted(Action<JsonObject> edit)
+        {
+            var rule = EuroPctRule();
+            edit(rule["cycle"]!.AsObject());
+            var compiled = Compile(rule);
+            return RenewalInputsFingerprint.NotCounted([compiled], EuroPctSlot, compiled.Document.RuleKey)?.Fact;
+        }
+
+        static JsonObject End(string fact) => new() { ["kind"] = "assetDate", ["fact"] = fact, ["period"] = "P20Y" };
+        Assert.Null(NotCounted(c => c["firstTermOnOrAfter"] = "asset.dates.grant"));
+        Assert.Equal("asset.dates.publication", NotCounted(c => c["firstTermOnOrAfter"] = "asset.dates.publication"));
+        Assert.Null(NotCounted(c => c["until"] = End("asset.dates.filing")));
+        Assert.Null(NotCounted(c => c["until"] = End("asset.parent.dates.filing")));
+        Assert.Equal("asset.dates.expiry", NotCounted(c => c["until"] = End("asset.dates.expiry")));
+
+        string Of(string grant) => Value(Compute(EuroPctPart("2021-06-15").With("asset.dates.grant", Day(grant)), EuroPctSlot, period: 5));
+        Assert.NotEqual(Of("2024-09-18"), Of("2024-09-19"));
+    }
+
+    [Fact(DisplayName = "405ak: compared with the value of an earlier planner these facts have no line, also when they are missing; a date an Action records that did not count then gives that planner no value")]
+    public void ComparedWithAnEarlierPlanner_TheFactsHaveNoLine()
+    {
+        static RenewalFingerprint Of(int planner, Dictionary<string, FactValue> facts, RenewalMilestoneDate? recorded = null) => RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+        {
+            Slot = ReissueSlot,
+            ReleaseContentHash = Release,
+            Facts = Snapshot(facts),
+            RecordedDate = recorded,
+            Period = 2,
+            PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+            History = RenewalHistory.Of([]),
+            ParentHistoryUnreadable = false,
+            PlannerNumber = planner,
+        });
+
+        foreach (var fact in SincePlanner5)
+        {
+            var known = Right1.With(fact, RenewalInputsFingerprint.Facts[fact].Kind == FactKind.Date ? Day("2021-06-15") : FactValue.OfText("WO-PAT-PCT"));
+            Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", Value(Of(4, known)));
+            Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", Value(Of(4, Right1.Without(fact))));
+            Assert.NotEqual("a9d73da319b988cb15e4a96c678dd26e", Value(Of(5, known)));
+            Assert.Equal(fact, Of(5, Right1.Without(fact)).NotReadable);
+        }
+
+        var entry = new RenewalMilestoneDate("asset.dates.nationalPhaseEntry", Date("2024-09-20"));
+        Assert.Equal("asset.dates.nationalPhaseEntry", Of(4, Right1, entry).NotReadable);
+        Assert.Equal(Value(Of(5, Right1.With("asset.dates.nationalPhaseEntry", Day("2024-09-20")))), Value(Of(5, Right1, entry)));
     }
 
     // ── a reinstated right (task 405d) ───────────────────────────────────────────────────────────────────────────────

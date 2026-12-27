@@ -143,6 +143,18 @@ public class RuleValidatorTests
         Assert.NotNull(RuleValidator.ServiceStartRefusal(cycle with { PaidOtherChannelBeforeServiceStart = true }));
     }
 
+    [Fact(DisplayName = "405al: every date field a derivation may write is refused as the bound of a cycle, whatever the list of such fields holds")]
+    public void ACycleBoundOnTheAllowListIsRefused()
+    {
+        var rule = ValidatorTestSupport.Example("rule.valid.cycle-schedule.json");
+        rule["cycle"]!["until"] = JsonEdit.Parse("""{ "kind": "assetDate", "fact": "asset.dates.publication", "period": "P20Y" }""");
+        rule["cycle"]!["firstTermOnOrAfter"] = "asset.dates.publication";
+
+        Assert.Empty(ValidatorTestSupport.Validate(rule, new RuleValidationContext { UpdatableFields = ["asset.dates.expiry"] }).Diagnostics);
+        var refused = ValidatorTestSupport.Validate(rule, new RuleValidationContext { UpdatableFields = ["asset.dates.publication"] });
+        Assert.Equal([("RV081", "/cycle/firstTermOnOrAfter"), ("RV081", "/cycle/until/fact")], refused.Errors.Select(e => (e.Code, e.Pointer)));
+    }
+
     [Theory(DisplayName = "A valid 001 example gives no findings at all against reference data built to fit it, at the publish stage")]
     [MemberData(nameof(ValidExamples))]
     public void ValidExampleIsCleanAtPublish(string file)

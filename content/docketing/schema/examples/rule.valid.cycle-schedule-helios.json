@@ -25,7 +25,7 @@
     "firstTermNumber": 1,
     "firstPeriod": "P1Y",
     "period": "P1Y",
-    "until": { "kind": "assetDate", "fact": "asset.dates.expiry" },
+    "until": { "kind": "assetDate", "fact": "asset.dates.filing", "period": "P20Y" },
     "grace": { "period": "P6M", "asTier": false },
     "windowOpenBefore": "P3M",
     "graceAndWindowFrom": "anchor",

@@ -173,6 +173,7 @@ public static partial class StructuralChecks
                 AddFact(cycle.Base.OrElse, "/cycle/base/orElse");
             }
 
+            AddFact(cycle.FirstTermOnOrAfter, "/cycle/firstTermOnOrAfter");
             if (cycle.Until.Kind == ParametersCycleUntilKind.AssetDate)
             {
                 AddFact(cycle.Until.Fact, "/cycle/until/fact");

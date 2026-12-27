@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "DE-PAT-ANNUITY-PCT-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-four",
+      "title": "Year 4 after year 3 is paid",
+      "source": "PatKostG sections 3(2), 5(2), 7(1)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2022-03-20" },
+      "asOf": "2022-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "EXAMINATION",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2021-10-12",
+        "asset.dates.earliestPriority": "2019-03-20",
+        "asset.renewal.lastRecordedPeriod": 3,
+        "asset.renewal.lastPaidPeriod": 3,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2023-03-31",
+            "due": "2023-03-31",
+            "finalDue": "2023-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2023-03-31",
+            "graceEnd": "2023-09-30",
+            "windowOpen": "2022-03-31",
+            "nextRenewal": "2023-03-31"
+          }
+        ]
+      }
+    }
+  ]
+}

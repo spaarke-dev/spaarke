@@ -1,0 +1,124 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "JP-PAT-ANNUITY-DIVISIONAL-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-five",
+      "title": "Year 5: due 2027-06-10, late period to 2027-12-10",
+      "source": "Patent Act, Articles 107, 108(2), 112(1)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2026-06-01" },
+      "asOf": "2026-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "JP",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2027-06-10",
+            "due": "2027-06-10",
+            "finalDue": "2027-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2027-06-10",
+            "graceEnd": "2027-12-10",
+            "nextRenewal": "2027-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-seventeen-last-fee",
+      "title": "The term ends 2040-03-15, inside year 17: the last fee is year 17, due 2039-06-10",
+      "source": "Patent Act, Articles 107, 108(2), 112(1)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2038-06-01" },
+      "asOf": "2038-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "JP",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 16,
+        "asset.renewal.lastPaidPeriod": 16,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:17/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2039-06-10",
+            "due": "2039-06-10",
+            "finalDue": "2039-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:17",
+            "period": 17,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2039-06-10",
+            "graceEnd": "2039-12-10",
+            "nextRenewal": "2039-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-year-seventeen",
+      "title": "Nothing after the last year that begins before the term ends",
+      "source": "Patent Act, Articles 107, 108(2), 112(1)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2039-06-01" },
+      "asOf": "2039-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "JP",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 17,
+        "asset.renewal.lastPaidPeriod": 17,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    }
+  ]
+}

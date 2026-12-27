@@ -1,0 +1,285 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EP-PAT-ANNUITY-UNITARY-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-six-both-days-on-a-weekend",
+      "title": "Filed 2020-05-20, year 6: due Saturday 2025-05-31, payable to Monday 2025-06-02; late period ends Sunday 2025-11-30, payable to Monday 2025-12-01",
+      "source": "Rule 13 UPR; UP Guidelines 3.8",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-05-20" },
+      "asOf": "2024-05-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-UP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-05-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-05-20",
+        "asset.dates.grant": "2023-06-10",
+        "asset.parent.lastPaidPeriod": 4,
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-05-31",
+            "due": "2025-06-02",
+            "finalDue": "2025-12-01"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-05-20",
+            "due": "2025-06-02",
+            "graceEnd": "2025-12-01",
+            "windowOpen": "2025-02-28",
+            "nextRenewal": "2025-06-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-six",
+      "title": "Year 6 of the example: due 2025-03-31, late period to 2025-09-30",
+      "source": "Rule 13 UPR; UP Guidelines 3.8",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-20" },
+      "asOf": "2024-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-UP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.parent.lastPaidPeriod": 4,
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-03-31",
+            "due": "2025-03-31",
+            "finalDue": "2025-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2025-03-31",
+            "graceEnd": "2025-09-30",
+            "windowOpen": "2024-12-31",
+            "nextRenewal": "2025-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-twenty-last-fee",
+      "title": "Filed 2008-03-15: the last fee is year 20, due 2027-03-31",
+      "source": "Rules 13 and 14(1)(a) UPR",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2026-03-20" },
+      "asOf": "2026-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-UP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2008-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2008-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.parent.lastPaidPeriod": 16,
+        "asset.renewal.lastRecordedPeriod": 19,
+        "asset.renewal.lastPaidPeriod": 19,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:20/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2027-03-31",
+            "due": "2027-03-31",
+            "finalDue": "2027-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:20",
+            "period": 20,
+            "periodKind": "ANNUITY",
+            "basisDate": "2008-03-15",
+            "due": "2027-03-31",
+            "graceEnd": "2027-09-30",
+            "windowOpen": "2026-12-31",
+            "nextRenewal": "2027-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-year-twenty",
+      "title": "Nothing after year 20",
+      "source": "Rule 14(1)(a) UPR",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2027-03-20" },
+      "asOf": "2027-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-UP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2008-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2008-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.parent.lastPaidPeriod": 16,
+        "asset.renewal.lastRecordedPeriod": 20,
+        "asset.renewal.lastPaidPeriod": 20,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    },
+    {
+      "key": "euro-pct-after-year-seven",
+      "title": "From the PCT, filed 2018-09-20, granted 2023-10-04, year 7 paid: year 8",
+      "source": "Rule 13 UPR; UP Guidelines 3.8",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-09-10" },
+      "asOf": "2024-09-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-UP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-EPCT",
+        "asset.parent.dates.filing": "2021-04-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2018-09-20",
+        "asset.dates.grant": "2023-10-04",
+        "asset.parent.lastPaidPeriod": 6,
+        "asset.renewal.lastRecordedPeriod": 7,
+        "asset.renewal.lastPaidPeriod": 7,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:8/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-09-30",
+            "due": "2025-09-30",
+            "finalDue": "2026-03-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:8",
+            "period": 8,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "due": "2025-09-30",
+            "graceEnd": "2026-03-31",
+            "windowOpen": "2025-06-30",
+            "nextRenewal": "2025-09-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-six-planned-late",
+      "title": "Planned on 2025-10-15, after the late period of year 6: year 5 is the last one on record, so year 6 is still the next one",
+      "source": "Rule 13 UPR; UP Guidelines 3.8",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-20" },
+      "asOf": "2025-10-15",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-UP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.parent.lastPaidPeriod": 4,
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-03-31",
+            "due": "2025-03-31",
+            "finalDue": "2025-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2025-03-31",
+            "graceEnd": "2025-09-30",
+            "windowOpen": "2024-12-31",
+            "nextRenewal": "2025-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-grant-date-missing",
+      "title": "No grant date: nothing is planned, and the date is named",
+      "source": "Rule 13 UPR; UP Guidelines 3.8",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-20" },
+      "asOf": "2024-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-UP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.grant": null,
+        "asset.parent.lastPaidPeriod": 4,
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.dates.grant"] }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "JP-PAT-ANNUITY-PCT",
+  "version": 1,
+  "title": "Japanese patent fees from year 4, counted from the registration, patent from the PCT",
+  "description": "Draft - not counsel-verified. Yearly fees from year 4, counted from the date of registration: year 4 is due on the third anniversary, each later year on the next one, with a late period of six months. Years 1 to 3 are paid together around the registration and are not planned here. The series ends with the last anniversary on or before the day 20 years after the international filing date, read from the PCT application. An extension of the term is not covered: no fee after those 20 years is planned. Planned only when the PCT application is recorded as the parent. The registration date is needed, not the date of the patent gazette. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-14", "AN-16", "AN-17", "AN-21", "AN-24", "AN-25", "AN-26", "AN-27", "MG-01"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["JP"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-NP"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "JP-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.registration" },
+    "firstTermNumber": 4,
+    "firstPeriod": "P3Y",
+    "period": "P1Y",
+    "until": { "kind": "assetDate", "fact": "asset.parent.dates.filing", "period": "P20Y" },
+    "grace": { "period": "P6M", "asTier": false },
+    "graceAndWindowFrom": "due",
+    "endOfMonth": false,
+    "roll": { "mode": "none" },
+    "startStageCodes": ["ALLOWED", "GRANT_FEE_DUE", "GRANTED", "IN_GRACE_PERIOD", "UNDER_OPPOSITION_OR_REVIEW"],
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    {
+      "authorityCode": "JP-PA-107",
+      "part": "trigger",
+      "locator": "Patent Act, Article 107(1)",
+      "url": "https://laws.e-gov.go.jp/law/334AC0000000121"
+    },
+    {
+      "authorityCode": "JP-PA-108",
+      "part": "offset",
+      "locator": "Patent Act, Article 108(2)",
+      "url": "https://laws.e-gov.go.jp/law/334AC0000000121"
+    },
+    {
+      "authorityCode": "JP-PA-112",
+      "part": "extension",
+      "locator": "Patent Act, Article 112(1)",
+      "url": "https://laws.e-gov.go.jp/law/334AC0000000121"
+    },
+    { "authorityCode": "JP-PA-67", "part": "general", "locator": "Patent Act, Article 67", "url": "https://laws.e-gov.go.jp/law/334AC0000000121" }
+  ]
+}
