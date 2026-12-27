@@ -3581,3 +3581,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: Rules 500b, PR 4760: AGREE moved to 65aefa72c9ba5e60311a99337f5c0d25630a8d88 (room for the decision in the payload; keys compare without case); same conditions, setting off.
 - 2026-12-27: Rules 500b, PR 4760: AGREE moved to 12461eb2743cfa87c53b4688ed7d3c81714df03e (guard list entries and one constant); complete ArchTests must be clean on this head, setting off.
 - 2026-12-27: Rules 500b, PR 4760: AGREE moved to e951479318e2840f7a2d0cfe5c96b7ea81ca1d0c (one test corrected, clean master merge); same conditions. Intake PR 4759 merged at the agreed head (91e4733d8b).
+- 2026-12-27: Intake PR 4761 (email Return, door off): read at 4502d02ae26c549f69f08194d2e5898b4697262a, not yet agreed. Required: an unknown send outcome is settled only by an administrator; the records the request is filed under are checked again before the return. Details by message.
