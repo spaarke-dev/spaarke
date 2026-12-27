@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 004 - Create the parts on dev |
 | **Step** | Prepared (`notes/004-dev-schema.md`): role script written, three dry runs clean at `c0c97731af`, sent to uac-r2 |
-| **Status** | Waiting: the answer of uac-r2 on the role script; the owner's yes for A (table, views, form, menu entry) and B (role and rights) |
-| **Next Action** | With both: send the release coordinator the request with the exact commands and commit. 005 and 017 follow; all other open tasks wait for 017 |
+| **Status** | Owner's yes for A (table, views, form, menu entry) and B (role and rights), 2026-12-27, dev only, commit `c0c97731af`. A: request sent to the release coordinator. B: waits for the answer of uac-r2 |
+| **Next Action** | When uac-r2 agrees: send the release coordinator the role commands (dry run, -Apply, -Verify, second -Apply) from the same export. When a run reports: check its -Verify output, record it in `notes/004-dev-schema.md`. Then 005 and 017 |
 
 ## State
 

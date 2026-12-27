@@ -1,6 +1,6 @@
 # Task 004: table, role and menu entry on dev
 
-**State (2026-12-27): prepared, not applied.** Waiting for the uac-r2 answer on the role script and for the owner's two yeses.
+**State (2026-12-27): approved for dev, not applied.** The owner said yes to A and to B on 2026-12-27, for dev and for the commit below. A: request sent to the release coordinator. B: runs after uac-r2 agrees with the role script.
 
 Commit for the live run: `c0c97731af9581f2eb1239893c150fc7a2c1851f`. Another commit needs a new dry run. `-Apply` runs from a clean export of that commit, by the release coordinator.
 
