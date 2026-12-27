@@ -26,7 +26,7 @@
 - Screens: bundles to rebuild later: `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_spaarkeai`, PCF FormWizardHost, `sprk_ipright_form.js`.
 
 ## DEV
-- Build 2b99622153 is live. IP pages (step 1) and the IP Administration page (step 4) are live, verified. The ribbons (step 2) are live since 2026-12-27 17:51Z and equal the prepared file on all 9 tables (read-only comparison; no person has opened the pages yet). The Release coordinator runs step 3 (forms, views, menus) and sends the -Verify result; change nothing there until then.
+- Build 2b99622153 is live. IP pages (step 1) and the IP Administration page (step 4) are live, verified. The ribbons (step 2) are live since 2026-12-27 17:51Z and equal the prepared file on all 9 tables (read-only comparison; no person has opened the pages yet). Step 3 (forms, views, menus) is live since 18:04Z, -Verify passed. Open: `sprk_iprenewal` is not yet a table of the Matter Management app (needs the app designer; the Release coordinator arranges it with the owner and reports).
 - Field security: uac-r2 asks the owner and runs it (access permission, secure flag, `Set-OntologyWriterIpRightProfile.ps1` from master 09c6bbb0d4, then IpRightStatus). Until then nobody gets an IP role on DEV, no real plan content.
 
 ## After the PCT filing date
