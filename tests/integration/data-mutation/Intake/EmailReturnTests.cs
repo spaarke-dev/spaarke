@@ -16,6 +16,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Channels;
@@ -71,9 +72,14 @@ public class EmailReturnTests
     /// <summary>The fault of a marker write, chosen by the value written (null: the removal).</summary>
     private Func<string?, Exception?>? _markerFault;
 
+    /// <summary>The run's re-drive count, as an administrator's re-drive leaves it.</summary>
+    private void Redrive(int count) => _world.Set(IntakeRunStore.RunEntity, RunId, IntakeRunStore.RunRedriveCount, count);
+
     public EmailReturnTests()
     {
         _options.CurrentValue.Doors[IntakeMailboxStep.Door] = true;
+        _world.Add(IntakeRunStore.RunEntity, RunId,
+            (IntakeRunStore.RunJobType, new OptionSetValue((int)ProcessingJobType.IntakeRun)));
         _world.Add("contact", RequesterContact, ("emailaddress1", Requester));
         _world.Add("contact", AttorneyContact, ("emailaddress1", Attorney), ("fullname", AttorneyName));
         _world.Add(IntakeRunStore.RequestEntity, RequestId,
@@ -257,9 +263,17 @@ public class EmailReturnTests
 
         held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         held.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
-        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId));
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId, 0));
 
         door.SendFault = null;
+        for (var retry = 0; retry < 2; retry++)
+        {
+            var again = await door.ReturnAsync(Context(), default);
+            again.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed, "a retry or a redelivery is no administrator's answer");
+            again.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+        }
+
+        Redrive(1);
         (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
         _sent.Should().BeEmpty("never a second attempt: the first may have gone out");
     }
@@ -298,8 +312,9 @@ public class EmailReturnTests
 
         redelivered.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         redelivered.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
-        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId));
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId, 0));
 
+        Redrive(1);
         (await Door().ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
         _sent.Should().BeEmpty("neither the redelivery nor the re-drive sends");
     }
@@ -319,7 +334,7 @@ public class EmailReturnTests
     [Fact]
     public async Task AnUnknownOutcomeThatCannotBeRecorded_IsHeldAllTheSame()
     {
-        _markerFault = value => value == EmailReturn.UnknownKey(RunId) ? new TimeoutException("Test: the run write timed out.") : null;
+        _markerFault = value => value == EmailReturn.UnknownKey(RunId, 0) ? new TimeoutException("Test: the run write timed out.") : null;
         var door = Door();
         door.SendFault = new TimeoutException("Test: the send timed out.");
 
@@ -328,6 +343,33 @@ public class EmailReturnTests
         held.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
         var redelivered = await Door().ReturnAsync(Context(), default);
         redelivered.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown, "a marker still read as started holds the run");
+        _sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AReDriveBeforeTheUnknownOutcome_DoesNotCountAsItsAnswer()
+    {
+        Redrive(2);
+        var door = Door();
+        door.SendFault = new TimeoutException("Test: the send timed out.");
+        await door.ReturnAsync(Context(), default);
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId, 2));
+
+        (await door.ReturnAsync(Context(), default)).Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+
+        Redrive(3);
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        _sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARunWhoseReDriveCountCannotBeRead_IsHeldAgain()
+    {
+        _markers[EmailReturn.EmailMarker] = EmailReturn.UnknownKey(RunId, 0);
+        _world.Set(IntakeRunStore.RunEntity, RunId, IntakeRunStore.RunJobType, null); // the admin read answers no run
+
+        (await Door().ReturnAsync(Context(), default)).Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+
         _sent.Should().BeEmpty();
     }
 
@@ -665,8 +707,15 @@ public class EmailReturnTests
     }
 
     private sealed class TestDoor(EmailReturnTests test, CoreAncestorResolver release, ApprovedSenderValidator senders, IGenericEntityService entities)
-        : EmailReturn(null!, null!, release, null!, null!, senders, entities, test._options, test._logs.CreateLogger<EmailReturn>())
+        : EmailReturn(Store(entities), null!, release, null!, null!, senders, entities, test._options, test._logs.CreateLogger<EmailReturn>())
     {
+        /// <summary>The REAL run store over the test's Dataverse; what it needs only for creating runs and status emails is the test bed's.</summary>
+        private static IntakeRunStore Store(IGenericEntityService entities)
+        {
+            var bed = new IntakeRunTestBed();
+            return new IntakeRunStore(entities, bed.Ownership.Object, bed.Signals.Object, bed.Status.Notifier, TimeProvider.System, NullLogger<IntakeRunStore>.Instance);
+        }
+
         public Dictionary<Guid, string?> Versions { get; } = new() { [External] = Approved, [Clean] = Approved, [Redline] = Approved };
 
         /// <summary>An output's reported size where the test sets one (null: unknown); otherwise a small file.</summary>

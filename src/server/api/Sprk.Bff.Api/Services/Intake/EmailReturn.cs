@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -26,7 +27,8 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <para><b>At most one email per run.</b> The marker is written before the send and taken back only when the email provably did not go
 /// out (<see cref="SendProvablyDidNotGoOut"/>), so a re-drive then sends it. Otherwise the marker stays, and its value is the send's
 /// state: <see cref="EmailKey"/> (started), <see cref="SentKey"/>, or <see cref="UnknownKey"/>. A delivery that finds it started holds
-/// the run; one that finds it sent, or unknown (an administrator re-drove it after looking), answers Returned and sends nothing.</para>
+/// the run. One that finds it sent answers Returned. One that finds it unknown answers Returned only when an administrator re-drove the
+/// run since (the marker keeps the run's re-drive count of that moment); any other delivery holds the run again. None of them sends.</para>
 /// <para><b>Text and logs (ADR-015).</b> Fixed text, the request number and the attorney's name; no document or clause text. Logs carry
 /// ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - the per-door Return slot (task 013), the shared release, and <see cref="CommunicationService.SendAsync"/>.
@@ -120,8 +122,14 @@ public class EmailReturn : IntakeDoorReturnBase
     /// <summary>The marker's value once the email was sent.</summary>
     internal static string SentKey(Guid runId) => EmailKey(runId) + ":sent";
 
-    /// <summary>The marker's value once the run is held because the send's outcome is not known.</summary>
-    internal static string UnknownKey(Guid runId) => EmailKey(runId) + ":unknown";
+    /// <summary>
+    /// The marker's value once the send's outcome is not known: it ends in the run's re-drive count of that moment, which only an
+    /// administrator's re-drive raises (<see cref="IntakeRunStore.RecordRedriveAsync"/>), never a retry or a redelivery.
+    /// </summary>
+    internal static string UnknownKey(Guid runId, int redriveCount) =>
+        UnknownPrefix(runId) + redriveCount.ToString(CultureInfo.InvariantCulture);
+
+    private static string UnknownPrefix(Guid runId) => EmailKey(runId) + ":unknown:";
 
     /// <summary>True when this door's send is KNOWN to have failed before the email left.</summary>
     internal static bool SendProvablyDidNotGoOut(SdapProblemException problem) =>
@@ -138,14 +146,19 @@ public class EmailReturn : IntakeDoorReturnBase
         if (context.Markers.TryGetValue(EmailMarker, out var state))
         {
             // Never a second send. Sent, or re-driven by an administrator after an unknown outcome: the run is returned.
-            if (state == SentKey(context.RunId) || state == UnknownKey(context.RunId))
+            if (state == SentKey(context.RunId)
+                || await RedrivenSinceUnknownAsync(context, state, cancellationToken).ConfigureAwait(false))
             {
                 _logger.LogInformation("Email return of run {RunId}: the email marker is settled; nothing more to do", context.RunId);
                 return IntakeDoorReturnOutcome.Returned;
             }
 
-            // Started: a delivery stopped before the send's answer.
-            await MarkOutcomeUnknownAsync(context, cancellationToken).ConfigureAwait(false);
+            // Started: a delivery stopped before the send's answer. Unknown: a retry or a redelivery, so the count it holds stays.
+            if (!state.StartsWith(UnknownPrefix(context.RunId), StringComparison.Ordinal))
+            {
+                await MarkOutcomeUnknownAsync(context, cancellationToken).ConfigureAwait(false);
+            }
+
             return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutcomeUnknown);
         }
 
@@ -351,12 +364,42 @@ public class EmailReturn : IntakeDoorReturnBase
     {
         try
         {
-            await context.WriteMarkerAsync(EmailMarker, UnknownKey(context.RunId), ct).ConfigureAwait(false);
+            // Without the count nothing could tell a re-drive from a retry: the marker then stays as started, and the next delivery
+            // records it.
+            if (await _store.ReadRunAdminAsync(context.RunId, ct).ConfigureAwait(false) is { } run)
+            {
+                await context.WriteMarkerAsync(EmailMarker, UnknownKey(context.RunId, run.RedriveCount), ct).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Email return of run {RunId}: the unknown outcome could not be recorded ({ExceptionType})",
                 context.RunId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="state"/> is an unknown outcome and an administrator re-drove the run after it was recorded. False when
+    /// that cannot be read: the run is then held again.
+    /// </summary>
+    private async Task<bool> RedrivenSinceUnknownAsync(IntakeReturnContext context, string state, CancellationToken ct)
+    {
+        var prefix = UnknownPrefix(context.RunId);
+        if (!state.StartsWith(prefix, StringComparison.Ordinal)
+            || !int.TryParse(state.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var recorded))
+        {
+            return false;
+        }
+
+        try
+        {
+            return await _store.ReadRunAdminAsync(context.RunId, ct).ConfigureAwait(false) is { } run && run.RedriveCount > recorded;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Email return of run {RunId}: the run's re-drive count could not be read ({ExceptionType})",
+                context.RunId, ex.GetType().Name);
+            return false;
         }
     }
 

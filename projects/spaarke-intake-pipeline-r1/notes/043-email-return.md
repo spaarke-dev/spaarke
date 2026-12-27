@@ -15,7 +15,7 @@ Worktree `C:\code_files\wt-intake-043`, branch `work/intake-043-email-return`, f
 - `EmailReturn` (channel Email): marker, door switch, addressing, release, then one app-only threaded reply to the requester, Cc the approving attorney (the request's claimer), with the approved versions.
 - `SendCommunicationRequest.PinnedAttachments` (server-only): the send reads exactly those versions and holds the 35 MB total on the bytes read.
 - `IntakeRequesterThread`: the recipient, mailbox and thread-parent rules, shared with the status emails.
-- The marker's value is the state of the send: `intake-return-email:{runId}` (started), `...:sent`, `...:unknown`. Started on entry: the run is marked unknown and held. Sent or unknown on entry: Returned, nothing sent.
+- The marker's value is the state of the send: `intake-return-email:{runId}` (started), `...:sent`, `...:unknown:{re-drive count}`. Started on entry: the run is marked unknown and held. Sent on entry: Returned. Unknown on entry: Returned only when the run's re-drive count is higher than the one recorded (an administrator re-drove it since); a retry or a redelivery holds it again. Nothing is sent in any of these.
 - On the Email channel the Returned stage change sends no status email; the return email says it.
 
 ## Refusals raised before the send
