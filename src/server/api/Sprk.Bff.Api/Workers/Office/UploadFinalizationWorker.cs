@@ -1349,7 +1349,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             // became secure since then must not get a child in a shared container (SPE permissions are additive-only).
             if (payload.AttachmentsOnly
                 && !await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
-                    .MayStillStoreBesideEmlAsync(parentDocumentId, driveId, payload.BesideArchivedEml, cancellationToken))
+                    .MayStillStoreBesideEmlAsync(
+                        parentDocumentId, driveId, payload.BesideArchivedEml, payload.AssociationType, payload.AssociationId,
+                        cancellationToken))
             {
                 _logger.LogWarning(
                     "Attachments-only finalization for document {DocumentId}: its files no longer belong in the container the "

@@ -677,6 +677,24 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         await ShouldBeStoredOnlyWhenAsync(host, "unchanged", ("sprk_matter", EmailFilingSaveHost.Y), stored);
     }
 
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("secure", false)]
+    [InlineData("fault", false)]
+    public async Task T172_TheEmailIsRefiledElsewhere_ThePickedRecordTheChildIsFiledTo_IsStillAsked(string change, bool stored)
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, $"add-172-pick-{change}"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        var organization = new EntityReference("sprk_organization", Organization);
+        host.World.Documents[emlId].MatterId = null; // neither the .eml nor its communication names the pick any more
+        RefileCommunication(host, organization);
+
+        await ShouldBeStoredOnlyWhenAsync(host, change, ("sprk_matter", EmailFilingSaveHost.Y), stored);
+    }
+
     [Fact]
     public async Task T172_AnAddBesideAnArchivedEml_WhoseCommunicationCannotBeVerified_IsNotStored()
     {

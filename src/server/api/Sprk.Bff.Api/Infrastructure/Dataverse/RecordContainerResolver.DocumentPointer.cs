@@ -789,12 +789,12 @@ public sealed partial class RecordContainerResolver
     /// <item>Two different secure containers: only the one the <c>.eml</c> row's own links alone name.</item>
     /// <item>Anything else undecided, or a fault: <see langword="false"/>.</item>
     /// </list>
-    /// It reads the <c>.eml</c>'s records, not the picked record. That is enough only because the planner adds solely under an
-    /// <c>.eml</c> filed to the pick (by its own links, or by its communication's record): if that rule is loosened, this must ask
-    /// about the pick too.
+    /// The children are filed to the picked record (<paramref name="pickEntity"/> / <paramref name="pickId"/>, as the save named it),
+    /// which the <c>.eml</c> may no longer be filed to: it is resolved last, live, and when it is secure only its own container is
+    /// allowed. An add with no picked record passes none.
     /// </summary>
     internal async Task<bool> MayStillStoreBesideEmlAsync(
-        Guid emlDocumentId, string driveId, bool besideArchivedEml, CancellationToken ct = default)
+        Guid emlDocumentId, string driveId, bool besideArchivedEml, string? pickEntity, Guid? pickId, CancellationToken ct = default)
     {
         if (emlDocumentId == Guid.Empty)
         {
@@ -803,49 +803,8 @@ public sealed partial class RecordContainerResolver
 
         try
         {
-            string refusal;
-            try
-            {
-                var derived = await DeriveCoreAsync(emlDocumentId, depth: 0, ct).ConfigureAwait(false);
-                if (derived.Decided)
-                {
-                    return derived.IsSecure
-                        ? !besideArchivedEml && derived.Allows(driveId)
-                        : !besideArchivedEml || derived.Allows(driveId);
-                }
-
-                if (derived.OrdinaryWithoutContainer)
-                {
-                    return !besideArchivedEml;
-                }
-
-                if (!derived.TwoSecureContainers)
-                {
-                    return false;
-                }
-
-                refusal = AncestorAmbiguousCode;
-            }
-            catch (SdapProblemException ex) when (
-                ex.StatusCode == 409 && ex.Code is AncestorUnverifiableCode or AncestorStaleCode or AncestorAmbiguousCode)
-            {
-                refusal = ex.Code;
-            }
-
-            if (besideArchivedEml)
-            {
-                return false;
-            }
-
-            var own = await DeriveCoreAsync(emlDocumentId, depth: 0, ct, withCommunication: false).ConfigureAwait(false);
-            if (own is { Decided: true, IsSecure: true })
-            {
-                return own.Allows(driveId);
-            }
-
-            // The communication is read AFTER the .eml's own links: a re-file writes it first, so it is not missed in between.
-            return refusal != AncestorAmbiguousCode && (own.Decided || own.OrdinaryWithoutContainer)
-                && await CommunicationsRecordsAreOrdinaryAsync(emlDocumentId, ct).ConfigureAwait(false);
+            return await EmlsRecordsAllowAsync(emlDocumentId, driveId, besideArchivedEml, ct).ConfigureAwait(false)
+                && await PickAllowsAsync(pickEntity, pickId, driveId, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -858,6 +817,71 @@ public sealed partial class RecordContainerResolver
                 emlDocumentId);
             return false;
         }
+    }
+
+    /// <summary><see cref="MayStillStoreBesideEmlAsync"/>'s first half: the <c>.eml</c>'s records. Faults propagate.</summary>
+    private async Task<bool> EmlsRecordsAllowAsync(Guid emlDocumentId, string driveId, bool besideArchivedEml, CancellationToken ct)
+    {
+        string refusal;
+        try
+        {
+            var derived = await DeriveCoreAsync(emlDocumentId, depth: 0, ct).ConfigureAwait(false);
+            if (derived.Decided)
+            {
+                return derived.IsSecure
+                    ? !besideArchivedEml && derived.Allows(driveId)
+                    : !besideArchivedEml || derived.Allows(driveId);
+            }
+
+            if (derived.OrdinaryWithoutContainer)
+            {
+                return !besideArchivedEml;
+            }
+
+            if (!derived.TwoSecureContainers)
+            {
+                return false;
+            }
+
+            refusal = AncestorAmbiguousCode;
+        }
+        catch (SdapProblemException ex) when (
+            ex.StatusCode == 409 && ex.Code is AncestorUnverifiableCode or AncestorStaleCode or AncestorAmbiguousCode)
+        {
+            refusal = ex.Code;
+        }
+
+        if (besideArchivedEml)
+        {
+            return false;
+        }
+
+        var own = await DeriveCoreAsync(emlDocumentId, depth: 0, ct, withCommunication: false).ConfigureAwait(false);
+        if (own is { Decided: true, IsSecure: true })
+        {
+            return own.Allows(driveId);
+        }
+
+        // The communication is read AFTER the .eml's own links: a re-file writes it first, so it is not missed in between.
+        return refusal != AncestorAmbiguousCode && (own.Decided || own.OrdinaryWithoutContainer)
+            && await CommunicationsRecordsAreOrdinaryAsync(emlDocumentId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Its second half: the record the children are filed to, when the add names one. Faults propagate.</summary>
+    private async Task<bool> PickAllowsAsync(string? pickEntity, Guid? pickId, string driveId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(pickEntity) || pickId is not { } id || id == Guid.Empty)
+        {
+            return true;
+        }
+
+        var decision = await ResolveForRecordAsync(pickEntity, id, ct).ConfigureAwait(false);
+        return decision.Outcome switch
+        {
+            ContainerDecisionOutcome.ResolvedSecure => IsSameContainerId(decision.ContainerId, driveId),
+            ContainerDecisionOutcome.ResolvedFallback or ContainerDecisionOutcome.Unresolved => true,
+            _ => false,
+        };
     }
 
     /// <summary>
