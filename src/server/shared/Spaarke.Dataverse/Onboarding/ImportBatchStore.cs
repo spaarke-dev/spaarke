@@ -436,7 +436,8 @@ public class ImportBatchStore
     }
 
     /// <summary>
-    /// The batch and who loads it (<see cref="LoadedByColumn"/>), in ONE read, for the owner-answers route (slice 4e-2). Null when the
+    /// The batch, who loads it (<see cref="LoadedByColumn"/>) and <paramref name="extraColumns"/> (on
+    /// <see cref="ImportBatchSnapshot.Extra"/>), in ONE read, for the gate of the owner-answers and person-answers routes. Null when the
     /// batch does not exist; any other fault propagates, one naming a column that does not exist included. Dataverse leaves out of a row
     /// both an empty column and a field-secured one the reader may not read, so a row without the column says only that no value was
     /// returned: whoever decides on "no loader" proves the read of <see cref="LoadedByColumn"/> first.
@@ -444,11 +445,6 @@ public class ImportBatchStore
     /// <remarks>Component justification (CLAUDE.md §11): Existing — <see cref="ReadAsync"/>. Extension — its extra columns come back as
     /// bare ids, so the table a lookup names cannot be told; this shares its row read and its snapshot. Cost of doing nothing — a value
     /// that is no user reference would be compared as if it were one.</remarks>
-    public virtual Task<ImportBatchLoaderRead?> ReadWithLoaderAsync(Guid batchId, CancellationToken ct) =>
-        ReadWithLoaderAsync(batchId, [], ct);
-
-    /// <summary><see cref="ReadWithLoaderAsync(Guid, CancellationToken)"/> with <paramref name="extraColumns"/> from the same read, on
-    /// <see cref="ImportBatchSnapshot.Extra"/>.</summary>
     public virtual async Task<ImportBatchLoaderRead?> ReadWithLoaderAsync(
         Guid batchId, IReadOnlyCollection<string> extraColumns, CancellationToken ct)
     {

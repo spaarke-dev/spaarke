@@ -91,87 +91,106 @@ The job reads no `systemuser` and no contact for the map. It asks `POST /api/onb
 The migration role is not widened and the loading identity needs no read of the secured link.
 
 **The gate** is that of owner-answers, the same code and not a copy: app-only token, the same app role, one enabled application user, batch status and
-loader, the one 404. Read only, no-store, bounded in entries and body size, the same rate limit.
+loader, the one 404, the 503 with the owner route's code (`ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`). Read only, no-store, bounded in entries and body size, the
+same rate limit.
 
 **The question:** an entry has an id of its own and exactly one of `upn` or `sourceKey` (the contact's stored key; the source system is the batch's, read by the
-BFF). At most 200 entries a call. A malformed call is refused whole.
+BFF). At most 200 entries a call. A malformed call is refused whole. A name is at most 256 characters, without control characters or white space around it: the
+loader drops the white space and refuses the others with their line.
 
-**The answer per entry:** its id, a state, and by state the contact id, the user id or a code. Never a name or a UPN.
+**The answer per entry:** its id, a state (`resolved`, `refused`, `undecided`), and by state the members of the table. Never a name or a UPN.
 
 | Entry | State or code | When |
 |---|---|---|
-| `upn` | contact and user id | One enabled person inside the customer's units, whose linked contact is active and belongs to nobody else |
-| `upn` | `user-not-usable` | No such user, more than one, an application user, or outside the customer's units: one code for all four |
-| `upn` | `user-disabled` | Disabled, and inside the customer's units |
+| `upn` | contact and user id | One enabled person inside the customer's units, whose linked contact is active, is bound to nobody or to him, and belongs to nobody else |
+| `upn` | `user-not-usable` | No such user, more than one, no person (an application, support, non-interactive or delegated-admin user), or outside the customer's units: one code for all, and nothing more is told |
+| `upn` | `user-disabled` | A disabled person inside the customer's units |
 | `upn` | `user-without-contact` | No linked contact. The user id is still given: the person may be a creator |
-| `upn` | `user-contact-shared`, `user-contact-inactive`, `user-contact-differs` | Another user has the contact; it is inactive; link and object-id binding name different contacts. The user id is still given |
-| `sourceKey` | contact id | One active contact of the batch's source system with this key, linked to no enabled user |
+| `upn` | `user-contact-shared` | Another user is linked to the contact, or the contact is bound to another user. The user id is still given |
+| `upn` | `user-contact-inactive` | The contact is inactive. The user id is still given |
+| `upn` | `user-contact-differs` | The contact is bound, and to no user; or a second contact is bound to this user. The user id is still given |
+| `sourceKey` | contact id | One active contact of the batch's source system with this key, linked and bound to no enabled user |
 | `sourceKey` | `contact-not-found` | None yet: the batch may still create it. Not an error of the map; 034's parent check decides |
-| `sourceKey` | `contact-linked` | An enabled user is linked to it, or bound by `sprk_externalobjectid` |
+| `sourceKey` | `contact-linked` | An enabled user, one or several, is linked to it, or it is bound to one |
 | `sourceKey` | `contact-inactive` | Inactive |
-| either | `undecided` | Anything it needs could not be read, the proof of the secured link included. Never "not usable", never "without contact" |
+| either | `undecided`, with a cause | Something it needs is not known. Never "not usable", never "without contact" |
 
-- "Belongs to nobody else" and "linked" count every user: disabled ones and every business unit. For `contact-linked` only an enabled user counts.
-- The read of the secured link is proven per call.
-- Logs hold counts and codes only.
-- The shared contract (`PersonAnswersContract`, beside `OwnerAnswersContract`) has the one reading of the response, with the same `Write` / `Preview` rule.
+- The table is in the order of the questions, so a code tells no more than the table. By name: found once, a person, inside the units, enabled, then the
+  contact: none, another user's, inactive, different. By key: found, an enabled user's, active.
+- "Another user" and "linked" count every user: disabled ones and every business unit. For `contact-linked` only an enabled one counts.
+- **A person** is a user with access mode 0 to 2 and no application id: `InternalShareEndpoints.IsPerson`, shared with the share route and not copied. It is
+  asked before anything else is told of the user.
 
-**The job.** `UsersMapResolver.PrepareAsync(definition, batchId, use, ct)` asks for the whole map. `undecided` for any entry: no outcome is kept and the
-stage stops with a code, to be run again. `user_ref` and `CreatorOf` work as in sections 3 and 4. `ICustomerUnitRule`, the job's column read proof and its
-user reads go.
+**Bound to a user.** A contact's binding is its plane, its object id and, on the home directory's plane, its directory. The rows are judged by the pure functions
+of `Infrastructure/ExternalAccess` (`ContactBindingDecision.ReadBinding`, `DecideHomeLink`, `MatchHomeContact` and their row types).
 
-**As built**
-- One reading order per entry, so a code tells no more than the table. By name: found once, a person, inside the units, enabled, then the contact: none,
-  another user's, inactive, different. By key: found, an enabled user's, active.
-- "Another user has the contact" also holds when the contact is bound to that user's object id. A link to a contact that is bound to an object id of
-  nobody, or a second contact bound to the user's object id, is `user-contact-differs`.
-- The read of the contact's binding (`sprk_externalobjectid`, `sprk_identityplane`) is proven per call as the link is: an empty binding would else
-  read as "bound to nobody". What needs neither (not usable, disabled, not found) is still told.
-- Undecided too: two contacts with one key, a batch without a usable source system, a state or unit the row does not give, a user's unit that cannot
-  be told, and the customer's unit not configured.
-- A name is at most 256 characters, without control characters or white space around it. The loader drops the white space and refuses the others with
-  their line, because the route refuses the whole call for one of them.
-- The job stops with `ONBOARDING_USERS_UNDECIDED`. A departed person under policy `placeholder` gets the placeholder unless the entry's own contact is
-  `contact-linked`. A `contact` entry gives the key, resolved or not found, so the row binds it as any parent.
-- The 503 is the gate's and has the owner route's code (`ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`).
+| Plane of the contact | Bound to the user who has |
+|---|---|
+| WorkforceHome | the same pair of home directory and object id (`sprk_hometenantid`, `sprk_homeobjectid`), never the object id alone |
+| Workforce, External | the object id as `azureactivedirectoryobjectid` |
+| none given | the object id as `azureactivedirectoryobjectid`. When no user has it: undecided (`record-incomplete`), because it may be a home binding whose plane was lost |
 
-**The home directory's binding and what the first review changed (2026-12-26; wins over "As built" and the table)**
+- A second contact that carries the object id of the user's home pair without a plane, or on the home plane without a directory, is undecided as well.
+- Half a home pair, or one that is no id, is not a pair and not none: undecided.
 
-uac-r2 decided that the binding counts for "belongs to an enabled user" and for "another user has the contact", by the rules of
-`Infrastructure/ExternalAccess`. The review showed how they fit a call of 200 entries:
-- **The rules are reused, the reads are sets.** The pure functions judge the rows (`ContactBindingDecision.ReadBinding`, `DecideHomeLink`,
-  `MatchHomeContact` and their row types); the rows come from `In` reads as the service's others do. Never the key mirrors, never one call per entry.
-- **WorkforceHome:** the key is the pair of home directory and object id, never the object id alone.
-- **Every other plane** compares the object id with `azureactivedirectoryobjectid`, as before: a contact without a plane, or on the External plane, that
-  holds a user's object id stays `contact-linked` by key, and `user-contact-differs` by name when it is another's.
-- **Proof:** `SecuredColumnReadProof`, per call, for `systemuser.sprk_hometenantid`, `systemuser.sprk_homeobjectid` and `contact.sprk_externaltenantid`.
-  `ProbeHomeReadabilityAsync` is no proof and is not used. The user's pair has a read of its own.
-- **Columns missing in the environment** (told apart from "not proven"): no user has a pair; a contact on that plane is undecided, all others go on.
-  **Not proven:** every entry that needs a pair is undecided. A name needs it (a second contact may hold the user's pair); a key needs it when its
-  contact is on that plane.
-- **Outcomes:** pair and linked contact match: resolved. A second contact holds the user's pair: `user-contact-differs`. The contact's pair is another
-  user's, disabled ones included: `user-contact-shared` with the user id. By key: an enabled holder, one or several: `contact-linked`; only disabled ones:
-  as for the link; a holder whose state is not given, or a contact on the plane without a directory: undecided.
-- **Only people:** a non-interactive, support or delegated-admin user is `user-not-usable`. The people part of `InternalShareEndpoints.ClassifyEligibility`
-  (access mode 0 to 2, no application id) is shared, not copied. It is asked before anything else is told of the user; an access mode that is not given is undecided.
-- **"External access removed"** refuses nothing. A resolved answer has the member `externalAccessRemoved`: true, false, or null for "not known" (read not
-  proven). The report counts true and null on lines of their own (034).
-- **An undecided answer has a cause**, one of `read-failed`, `read-unproven`, `configuration`, `record-incomplete`. The BFF logs a count per cause. The job
-  still stops, and first writes per source user or contact entry the cause to the report's staging, as `UserMapCounts` does, so the operator knows which
-  record to repair. An unknown or missing cause reads as undecided.
+**Reads are sets, complete or undecided.** One `In` read per question, every page to its end; a page that fails, or more pages than the cap, is a failed
+read and never a shorter answer. Never one call per entry, never the key mirrors. Each entry needs only its own reads: the others stand.
 
-**Person lookups filled by a relationship** (`MappingDefinitionLoader`)
-- `matchOn` is refused, with its line, on a lookup to a table that holds people: nobody is found by name or email.
-- `parent_key` stays. 034 and 037 ask the route, by source key, about every contact such a rule puts in an access-giving column, as about `sourceKey` entries.
+**Secured columns are proven per call** with `SecuredColumnReadProof`, because an empty column that is not readable looks like "none":
+`systemuser.sprk_primarycontact`, `sprk_hometenantid`, `sprk_homeobjectid`; `contact.sprk_externalobjectid`, `sprk_identityplane`, `sprk_externaltenantid`,
+`sprk_externalaccessremovedon`. A proven Read on each is a requirement per environment. The runbook is the customer deployment guide, and the `-Verify` of
+`Set-ContactIdentityBindingSchema.ps1`, `Set-WorkforceHomeIdentitySchema.ps1` and `Set-ExternalAccessContactSecuritySchema.ps1` checks them.
+- The home pair not proven: every name with a linked contact is undecided (a second contact may hold the user's pair), and every key whose contact is on
+  the home plane.
+- The home columns missing in the environment, which is told apart from "not proven": no user has a pair, a contact on the home plane is undecided
+  (`configuration`), and all others go on. These columns are in reads of their own.
 
-**Tests:** the same object id with another directory; the pair by name and by key; a masked pair; missing columns; a Workforce contact is not looked up by the
-pair; a contact without a plane; the External plane; a support user; each cause in a log; the log double records the exception's text, proven by mutation.
+**An undecided answer has one of four causes:**
+
+| Cause | When | What to do |
+|---|---|---|
+| `read-failed` | A read or a proof failed | Run again |
+| `read-unproven` | A secured column is not proven readable | Grant the BFF's user Read on it |
+| `configuration` | The customer's unit is not configured, the batch has no usable source system, or a home column is missing | Repair the setting or the schema |
+| `record-incomplete` | A state, unit or access mode is not given; two contacts with one key; a binding without what its plane needs | Repair the record |
+
+A missing or unknown cause reads as undecided. The BFF logs a count per cause.
+
+**`externalAccessRemoved`** stands on a resolved answer: true or false; left out when it is not known (not proven, or the read failed). It refuses nothing. The
+report counts true and not known on lines of their own (034).
+
+**Logs** hold counts, codes and fault types only, on both sides.
+
+**The shared contract** (`PersonAnswersContract`, beside `OwnerAnswersContract`) has the one reading of the response, with the same `Write` / `Preview` rule.
+
+**The job.** `UsersMapResolver.PrepareAsync(definition, batchId, use, ct)` asks for the whole map. `user_ref` and `CreatorOf` work as in sections 3 and 4.
+- One undecided entry: no outcome is kept and the stage stops with `ONBOARDING_USERS_UNDECIDED`. Before it stops it writes the undecided entries, each with its
+  cause, to the staging table of `UserMapCounts`. The report section `unresolvedUsers` lists them by cause and blocks the batch. `departedPolicy` is the line of
+  the placeholder account; `cause-unknown` is an entry without an answer or a known cause. The next run that maps its rows replaces them.
+- The log line says "run the stage again" only when every cause may pass by itself (`read-failed`, `cause-unknown`); else it points to the section.
+- A departed person under policy `placeholder` gets the placeholder unless the entry's own contact is `contact-linked`. A `contact` entry gives the key, resolved
+  or not found, so the row binds it as any parent.
+
+**Lookups filled by a relationship** (`MappingDefinitionLoader`; every refusal has its line, the target comes from the table descriptor)
+
+| The lookup | `parent_key` | `matchOn` |
+|---|---|---|
+| points at a table that holds people | yes | refused: nobody is found by a name, an email or another column |
+| points at `systemuser` or `team` | refused | refused; the text points to the section `users`. A code list with such a target is refused as well |
+| is an access-giving column (`RecordColumnSets.AccessConferringColumns`, the one shared list) | yes | refused, whatever it points at |
+| any other | yes | yes |
+
+- A descriptor states one target per lookup. A second one cannot be written: an unknown member or a list stops the job at start, and customer or owner
+  columns are no lookups there. The test of the descriptors against the solution source fails when a column has several targets.
+- Under `fields` a lookup to a table the job loads takes `user_ref` only, and only when it points at a person. A copied text fills none.
+- 034 and 037 ask the route, by source key, about every contact a `parent_key` rule puts in an access-giving column, as about `sourceKey` entries.
 
 **At the load (037):** asked again while Loading. An answer that differs from the approved one stops the load. Asked once more after the contact step and before any
 table that names people, for every `sourceKey` entry, contacts created by the batch included; a hit stops the load there with its reason.
 **In the report (034):** the dedupe targets of contact rows that an entry names are asked about too.
 
-**Component justification (CLAUDE.md §11).** Existing: the owner-answers route and the BFF's user and contact rules. Extension: owner-answers answers for rows and knows no
-UPN; the rules need sight of every user, which the job must not have. Without it: every map with a user in it is refused.
+**Component justification (CLAUDE.md §11).** Existing: the owner-answers route, the BFF's user and contact rules, and `ContactUserRepresentation`. Extension:
+owner-answers answers for rows and knows no UPN; `ContactUserRepresentation` tells whom a contact represents, and there a user linked to another contact and an
+inactive contact do not count, while here both do; the rules need sight of every user, which the job must not have. Without it: every map with a user in it is refused.
 
 **Pull requests:** 1. Part A with this route: two Opus passes and uac-r2's read. 2. The fallback team (section 5, conditions in section 7).

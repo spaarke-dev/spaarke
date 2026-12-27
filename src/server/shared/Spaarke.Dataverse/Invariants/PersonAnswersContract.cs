@@ -44,12 +44,19 @@ public sealed record PersonAnswersResponse(
 /// <param name="ContactId">The person's contact, on a resolved answer only.</param>
 /// <param name="UserId">The <c>systemuser</c>, on an answer about a user who may act: a resolved one, or one refused for his contact.</param>
 /// <param name="Code">Why, on a refused answer only.</param>
+/// <param name="Cause">Why, on an undecided answer only: <see cref="PersonAnswersContract.CauseReadFailed"/>,
+/// <see cref="PersonAnswersContract.CauseReadUnproven"/>, <see cref="PersonAnswersContract.CauseConfiguration"/> or
+/// <see cref="PersonAnswersContract.CauseRecordIncomplete"/>.</param>
+/// <param name="ExternalAccessRemoved">On a resolved answer only: whether an administrator removed the contact's external access. Left out: not
+/// known.</param>
 public sealed record PersonAnswerItem(
     [property: JsonPropertyName("id")] Guid Id,
     [property: JsonPropertyName("state")] string? State,
     [property: JsonPropertyName("contactId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ContactId = null,
     [property: JsonPropertyName("userId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? UserId = null,
-    [property: JsonPropertyName("code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null);
+    [property: JsonPropertyName("code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null,
+    [property: JsonPropertyName("cause"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null,
+    [property: JsonPropertyName("externalAccessRemoved"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ExternalAccessRemoved = null);
 
 /// <summary>How an entry was answered.</summary>
 public enum PersonAnswerState
@@ -69,10 +76,16 @@ public enum PersonAnswerState
 /// <param name="ContactId">The contact, when resolved.</param>
 /// <param name="UserId">The <c>systemuser</c> of an entry by user principal name who may act, whether or not his contact can be used.</param>
 /// <param name="Code">Why, when refused: a code of <see cref="PersonAnswersContract"/>.</param>
-public sealed record PersonAnswer(PersonAnswerState State, Guid? ContactId = null, Guid? UserId = null, string? Code = null)
+/// <param name="Cause">Why, when undecided and the reason is known: a cause of <see cref="PersonAnswersContract"/>.</param>
+/// <param name="ExternalAccessRemoved">When resolved: whether an administrator removed the contact's external access; null: not known.</param>
+public sealed record PersonAnswer(
+    PersonAnswerState State, Guid? ContactId = null, Guid? UserId = null, string? Code = null, string? Cause = null, bool? ExternalAccessRemoved = null)
 {
-    /// <summary>Not told.</summary>
+    /// <summary>Not told, and why is not known.</summary>
     public static PersonAnswer Undecided { get; } = new(PersonAnswerState.Undecided);
+
+    /// <summary>Not told, for <paramref name="cause"/>.</summary>
+    public static PersonAnswer UndecidedFor(string cause) => new(PersonAnswerState.Undecided, Cause: cause);
 }
 
 /// <summary>
@@ -99,10 +112,26 @@ public static class PersonAnswersContract
     /// <summary><see cref="PersonAnswerState.Refused"/>.</summary>
     public const string RefusedState = "refused";
 
-    /// <summary><see cref="PersonAnswerState.Undecided"/>: something the entry needs could not be read. Ask it again.</summary>
+    /// <summary><see cref="PersonAnswerState.Undecided"/>: something the entry needs is not known. The cause says what.</summary>
     public const string UndecidedState = "undecided";
 
-    /// <summary>By user principal name: no user, more than one, an application user, or one outside the customer's units. One code for all.</summary>
+    /// <summary>Undecided: a read failed. Asking again may help.</summary>
+    public const string CauseReadFailed = "read-failed";
+
+    /// <summary>Undecided: the BFF's read of a secured column is not proven in this environment.</summary>
+    public const string CauseReadUnproven = "read-unproven";
+
+    /// <summary>Undecided: a setting, a column of the environment or the batch's source system is missing or cannot be used.</summary>
+    public const string CauseConfiguration = "configuration";
+
+    /// <summary>Undecided: a record does not say what is asked, or two records say it.</summary>
+    public const string CauseRecordIncomplete = "record-incomplete";
+
+    /// <summary>Whether <paramref name="cause"/> is one of the four causes.</summary>
+    public static bool IsCause(string? cause) =>
+        cause is CauseReadFailed or CauseReadUnproven or CauseConfiguration or CauseRecordIncomplete;
+
+    /// <summary>By user principal name: no user, more than one, not a person, or one outside the customer's units. One code for all.</summary>
     public const string UserNotUsable = "user-not-usable";
 
     /// <summary>The user is disabled, and inside the customer's units.</summary>
@@ -157,6 +186,7 @@ public static class PersonAnswersContract
     /// contact, with the user;</item>
     /// <item>to a source key: resolved with a contact; refused with a code about a contact, without ids.</item>
     /// </list>
+    /// An undecided answer keeps its cause when that is one of the four; whether external access was removed is read from a resolved answer.
     /// </summary>
     public static IReadOnlyDictionary<Guid, PersonAnswer> Read(
         PersonAnswersResponse? response, IReadOnlyCollection<PersonAnswersEntry> asked, OwnerAnswerUse use)
@@ -170,11 +200,13 @@ public static class PersonAnswersContract
 
     private static PersonAnswer Read(PersonAnswerItem answer, bool byUpn) =>
         answer.ContactId != Guid.Empty && answer.UserId != Guid.Empty && IsPlain(answer, byUpn)
-            ? new(answer.State == ResolvedState ? PersonAnswerState.Resolved : PersonAnswerState.Refused, answer.ContactId, answer.UserId, answer.Code)
-            : PersonAnswer.Undecided;
+            ? new(answer.State == ResolvedState ? PersonAnswerState.Resolved : PersonAnswerState.Refused, answer.ContactId, answer.UserId, answer.Code,
+                ExternalAccessRemoved: answer.ExternalAccessRemoved)
+            : answer.State == UndecidedState && IsCause(answer.Cause) ? PersonAnswer.UndecidedFor(answer.Cause!) : PersonAnswer.Undecided;
 
     private static bool IsPlain(PersonAnswerItem answer, bool byUpn) => answer switch
     {
+        { Cause: not null } or { State: not ResolvedState, ExternalAccessRemoved: not null } => false,
         { State: ResolvedState, ContactId: not null, Code: null } => answer.UserId.HasValue == byUpn,
         { State: RefusedState, ContactId: null, UserId: null } => byUpn
             ? answer.Code is UserNotUsable or UserDisabled

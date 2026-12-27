@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Stages;
+using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job.Mapping.Users;
 
@@ -11,7 +12,9 @@ namespace Sprk.Onboarding.Job.Mapping.Users;
 /// <param name="Code">Why a row that names the user fails, or null.</param>
 /// <param name="Creator">The user who may be the acting user of a record this source user created, or null.</param>
 /// <param name="NoCreator">Why there is none, or null.</param>
-public sealed record UserOutcome(object? Value, string? Code, Guid? Creator, string? NoCreator);
+/// <param name="ExternalAccessRemoved">Whether an administrator removed the external access of the contact that <paramref name="Value"/> names,
+/// for the report; it refuses nothing. False for a contact that is not there yet. Null: not known, or there is no value.</param>
+public sealed record UserOutcome(object? Value, string? Code, Guid? Creator, string? NoCreator, bool? ExternalAccessRemoved = null);
 
 /// <summary>The acting user a record's creator gives: the user's id, or the reason there is none.</summary>
 public sealed record CreatorAnswer(Guid? UserId, string? Reason);
@@ -21,7 +24,7 @@ public sealed record CreatorAnswer(Guid? UserId, string? Reason);
 /// rules about users and contacts are the BFF's (<see cref="PersonAnswersContract"/>); the job reads neither table for them.
 /// </summary>
 /// <remarks>Logs hold counts and codes only (NFR-07).</remarks>
-public sealed class UsersMapResolver(PersonAnswersClient people, ILogger<UsersMapResolver> logger)
+public sealed class UsersMapResolver(PersonAnswersClient people, IStagingStore staging, ILogger<UsersMapResolver> logger)
 {
     private Dictionary<string, UserOutcome>? _outcomes;
 
@@ -31,8 +34,9 @@ public sealed class UsersMapResolver(PersonAnswersClient people, ILogger<UsersMa
     /// <param name="use">What the outcomes are for: <see cref="OwnerAnswerUse.Write"/> takes only answers given while the batch loads.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The outcome of each source user of the map, by name without regard to case.</returns>
-    /// <exception cref="StageRefusedException">The BFF could not tell every entry (<see cref="UserCodes.Undecided"/>). No outcome is kept,
-    /// and the stage can be run again.</exception>
+    /// <exception cref="StageRefusedException">The BFF could not tell every entry (<see cref="UserCodes.Undecided"/>). No outcome is kept, and
+    /// the entries stand with their cause in staging, for the report: the cause says whether something is to be repaired before the stage
+    /// runs again.</exception>
     public async Task<IReadOnlyDictionary<string, UserOutcome>> PrepareAsync(
         MappingDefinition definition, Guid batchId, OwnerAnswerUse use, CancellationToken ct)
     {
@@ -53,10 +57,19 @@ public sealed class UsersMapResolver(PersonAnswersClient people, ILogger<UsersMa
         }
 
         var answers = await people.AskAsync(batchId, questions, use, ct).ConfigureAwait(false);
-        var undecided = answers.Values.Count(answer => answer.State == PersonAnswerState.Undecided);
-        if (undecided > 0)
+        var undecided = answers.Values.Where(answer => answer.State == PersonAnswerState.Undecided).Select(CauseOf).ToList();
+        if (undecided.Count > 0)
         {
-            logger.LogWarning("Users not resolved: {Undecided} of {Asked} undecided ({Code}).", undecided, answers.Count, UserCodes.Undecided);
+            var entries = users.Map.Select(user => (User: user.Key, Question: QuestionOf(user.Value)))
+                .Append((User: UserCodes.PlaceholderEntry, Question: placeholder is null ? null : PersonQuestion.User(placeholder)))
+                .Where(entry => entry.Question is { } question && answers.GetValueOrDefault(question) is { State: PersonAnswerState.Undecided })
+                .Select(entry => (entry.User, CauseOf(answers[entry.Question!.Value])));
+            await UserMapCounts.WriteUndecidedAsync(staging, batchId, entries, ct).ConfigureAwait(false);
+            logger.LogWarning("Users not resolved: {Undecided} of {Asked} undecided ({Code}): {Causes}. {Next}",
+                undecided.Count, answers.Count, UserCodes.Undecided, CountsOf(undecided),
+                undecided.TrueForAll(UserCodes.IsPassing)
+                    ? "Run the stage again."
+                    : "The report's section unresolvedUsers names what to repair before the stage runs again.");
             throw new StageRefusedException(UserCodes.Undecided);
         }
 
@@ -71,10 +84,14 @@ public sealed class UsersMapResolver(PersonAnswersClient people, ILogger<UsersMa
             };
         }
 
-        var failed = outcomes.Values.Where(outcome => outcome.Code is not null).GroupBy(outcome => outcome.Code!, StringComparer.Ordinal)
-            .OrderBy(code => code.Key, StringComparer.Ordinal).Select(code => $"{code.Key}={code.Count()}");
-        logger.LogInformation("Users resolved: {UserCount} source user(s); not usable: {Codes}.", outcomes.Count, string.Join(", ", failed));
+        logger.LogInformation("Users resolved: {UserCount} source user(s); not usable: {Codes}.",
+            outcomes.Count, CountsOf(outcomes.Values.Select(outcome => outcome.Code).OfType<string>()));
         return _outcomes = outcomes;
+
+        static string CauseOf(PersonAnswer answer) => answer.Cause ?? UserCodes.CauseUnknown;
+
+        static string CountsOf(IEnumerable<string> codes) => string.Join(", ", codes.GroupBy(code => code, StringComparer.Ordinal)
+            .OrderBy(code => code.Key, StringComparer.Ordinal).Select(code => $"{code.Key}={code.Count()}"));
 
         bool IsPlaceholder(string upn) => string.Equals(upn, placeholder, StringComparison.OrdinalIgnoreCase);
 
@@ -93,20 +110,22 @@ public sealed class UsersMapResolver(PersonAnswersClient people, ILogger<UsersMa
             }
 
             var account = answers[PersonQuestion.User(placeholder)];
-            return new(account.ContactId, account.Code, null, UserCodes.CreatorDeparted);
+            return new(account.ContactId, account.Code, null, UserCodes.CreatorDeparted, account.ExternalAccessRemoved);
         }
 
         // A user by user principal name. The contact matters for a person field only, not for the question who created a record. An owner
         // is never guessed from the placeholder.
         static UserOutcome Account(PersonAnswer answer, bool isPlaceholder) => new(
             answer.ContactId, answer.Code, isPlaceholder ? null : answer.UserId,
-            isPlaceholder ? UserCodes.CreatorPlaceholder : answer.UserId is null ? answer.Code : null);
+            isPlaceholder ? UserCodes.CreatorPlaceholder : answer.UserId is null ? answer.Code : null, answer.ExternalAccessRemoved);
 
         // The row gets the key, a parent key: the batch may still create the contact, so one that is not there yet is no error of the map.
-        static UserOutcome Contact(string key, PersonAnswer answer, string noCreator) =>
-            answer.Code is null or PersonAnswersContract.ContactNotFound
-                ? new(key, null, null, noCreator)
-                : new(null, answer.Code, null, noCreator);
+        static UserOutcome Contact(string key, PersonAnswer answer, string noCreator) => answer.Code switch
+        {
+            null => new(key, null, null, noCreator, answer.ExternalAccessRemoved),
+            PersonAnswersContract.ContactNotFound => new(key, null, null, noCreator, ExternalAccessRemoved: false),
+            var code => new(null, code, null, noCreator),
+        };
     }
 
     /// <summary>The acting user for a record whose creator column holds <paramref name="sourceValue"/>.</summary>

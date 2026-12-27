@@ -47,7 +47,8 @@ mapping:
   relationships:                        # child entity -> lookup column -> parent
     patents:
       sprk_assignedlawfirm1: { parent: clients, fn: parent_key, args: [CLIENT_ID] }                      # by the parent's source id
-      sprk_assignedattorney1: { parent: people, matchOn: emailaddress1, fn: lower, args: [ATTORNEY] }    # by a natural key
+      sprk_assignedattorney1: { parent: people, fn: parent_key, args: [ATTORNEY] }                       # a person: only so
+      sprk_billingfirm: { parent: clients, matchOn: sprk_organizationname, fn: lower, args: [BILL_TO] }  # by a natural key
 
   codeLists:                            # exactly one of `default` and `unmapped: reject`
     status:
@@ -129,6 +130,10 @@ reported together, except that a file the YAML parser cannot read to its end rep
   - *Two entities that fill one table* with ids from two number ranges (client 17 and contact 17) need a constant each, for the same
     reason, or their rows share a key. The loader does not refuse the case: one source set may rightly be split over two entities.
     The validation stage (034) rejects both rows of a shared key.
+  - *A mapping cannot find a person by email or by another column.* `matchOn` is refused on a lookup to a contact, and on every column
+    that gives access to the record, a firm's included. Use the section `users` with `user_ref` for a person the source names by a user
+    code, or `parent_key` with the source key of the contact's own row. A lookup to a user or a team is filled by no relationship.
+    `matchOn` is for the other parents. Rules: notes/035-users-owners.md, section 8.
   - *An accent written in two ways* (composed, U+00E9, or decomposed, `e` and U+0301) gives two keys. See section 5.
 - A reason names the rule's format, zone or culture, never the row's value.
 
@@ -212,7 +217,8 @@ load gives `Mapping.Errors`. `template.Files` can be saved as a customer's first
 - Time zone and date format stand in each `parse_date` rule, not under `source`: the task binds the format and zone to the function.
 - `sprk_sourceid` is required per entity and takes `source_key` only. Without it the bulk writer refuses every row.
 - `relationships` takes lookups to a table the job loads. A lookup may also stand under `fields`, because `code_list` (033) and
-  `user_ref` (035) fill one there; the loader cannot tell a function that gives such a value from one that does not.
+  `user_ref` (035) fill one there. Since 035 a lookup to a table the job loads takes `user_ref` only under `fields`, and only when it
+  points at a person; every other parent stands under `relationships`.
 - Two source ids that differ in case, accents or width only are one key to Dataverse. The bulk writer's `SourceKey.Comparer` finds
   such a pair by culture data, whose version differs between machines. So `source_key` keeps printable ASCII only and hashes everything
   beyond it, control characters included. A pair that differs in case only is kept, and the writer reports it.

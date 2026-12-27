@@ -58,7 +58,8 @@ mapping:
   relationships:
     patents:
       sprk_assignedlawfirm1: { parent: clients, fn: parent_key, args: [CLIENT_ID] }
-      sprk_assignedattorney1: { parent: people, matchOn: emailaddress1, fn: lower, args: [ATTORNEY] }
+      sprk_assignedattorney1: { parent: people, fn: parent_key, args: [ATTORNEY] }
+      sprk_billingfirm: { parent: clients, matchOn: sprk_organizationname, fn: lower, args: [BILL_TO] }
     sprk_event:
       sprk_regardingmatter: { parent: patents, fn: parent_key, args: [OFFICE, CASE_ID] }
 

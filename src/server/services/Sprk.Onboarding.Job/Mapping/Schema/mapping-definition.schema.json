@@ -137,7 +137,7 @@
       "properties": {
         "parent": { "description": "The parent entity.", "$ref": "#/$defs/text" },
         "matchOn": {
-          "description": "The parent's column to compare with; its source id when left out.",
+          "description": "The parent's column to compare with; its source id when left out. Not for a lookup to a person or one that gives access: nobody is found by name or email.",
           "$ref": "#/$defs/text"
         },
         "fn": { "$ref": "#/$defs/text" },

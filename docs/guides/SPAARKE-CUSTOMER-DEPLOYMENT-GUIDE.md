@@ -2106,10 +2106,24 @@ creator who is refused, or cannot be judged, holds back only a row whose owner h
 
 `POST /api/onboarding/batches/{batchId}/person-answers` (task 035) tells the same job who the people of its users map are, behind the same
 role and the same batch check, and answers 503 for the same reasons. It adds no setting and no role. The BFF's application user needs
-**Read** on three more field-secured columns, granted as above: `systemuser.sprk_primarycontact`, `contact.sprk_externalobjectid` and
-`contact.sprk_identityplane`. Without a proven Read the people it depends on are undecided and the import stops
-(`ONBOARDING_USERS_UNDECIDED`); the BFF log says `[FLS-READ]` with the column. A missing or wrong
-`ExternalAccess__CustomerBusinessUnitId` leaves every user undecided in the same way.
+**Read** on seven more field-secured columns, granted as above. Run the script's `-Verify` in the environment before the first import;
+each must exit 0:
+
+| Column | Checked by `-Verify` of |
+|---|---|
+| `systemuser.sprk_primarycontact`, `contact.sprk_externalobjectid` | `scripts/Set-ContactIdentityBindingSchema.ps1` |
+| `systemuser.sprk_hometenantid`, `systemuser.sprk_homeobjectid`, `contact.sprk_externaltenantid` | `scripts/Set-WorkforceHomeIdentitySchema.ps1` |
+| `contact.sprk_identityplane`, `contact.sprk_externalaccessremovedon` | `scripts/Set-ExternalAccessContactSecuritySchema.ps1` |
+
+Without a proven Read the people it depends on are undecided and the import stops (`ONBOARDING_USERS_UNDECIDED`); the BFF log says
+`[FLS-READ]` with the column. The one exception is `contact.sprk_externalaccessremovedon`: without it the import goes on, and whether
+external access was removed is told as not known. A missing or wrong `ExternalAccess__CustomerBusinessUnitId` leaves every user
+undecided in the same way.
+
+The import report's section `unresolvedUsers` names each person of the users map that is undecided, with the cause: `read-failed` (run the
+stage again), `read-unproven` (grant the Read above), `configuration` (correct the setting or the schema) or `record-incomplete` (repair
+the user or contact record). In a mapping, a person is named in the section `users`, or found by the source key of the contact. A mapping
+cannot find a person by email or another column.
 
 **Release order for the control plane's own API and Worker.** The new API is in production before, or together with, the new
 Worker, and no run is in flight: both write the same run documents, and an API from before this rule drops the fields a newer

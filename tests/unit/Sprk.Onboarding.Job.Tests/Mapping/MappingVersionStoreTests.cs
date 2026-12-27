@@ -73,7 +73,7 @@ public sealed class MappingVersionStoreTests : IDisposable
     [Fact]
     public async Task SaveAsync_KnownDefinition_HasTheSameHashInEveryRelease() =>
         // Another hash for the same file would make a version, and a full re-map, out of nothing.
-        (await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", "codes: { B: 1.0, A: x }")))).Hash.Should().Be("e0cf21603aa2fb076d2e5134a4e6506bfbd4c3d32506aa2ee016434e622c82a6");
+        (await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", "codes: { B: 1.0, A: x }")))).Hash.Should().Be("03eaaf040a39018f172da49dc1dc2d993fc099abeef70b710bd29d968dbc9d90");
 
     [Fact]
     public async Task GetAsync_VersionStoredWithTheFirstMembers_IsReadable()
@@ -239,7 +239,7 @@ public sealed class MappingVersionStoreTests : IDisposable
     [InlineData("notIn: [DELETED, 9]", "notIn: [DELETED, 9.0]", "entities.patents.filter.STATUS.notIn")]
     [InlineData("order: 2", "order: 3", "entities.trademarks.order")]
     [InlineData("E-Mail: emailaddress1", "E Mail: emailaddress1", "entities.people.fields.emailaddress1")]
-    [InlineData("matchOn: emailaddress1", "matchOn: lastname", "relationships.patents.sprk_assignedattorney1")]
+    [InlineData("matchOn: sprk_organizationname", "matchOn: sprk_domain", "relationships.patents.sprk_billingfirm")]
     [InlineData("matchColumn: sprk_name", "matchColumn: sprk_code", "codeLists.matter_type.target")]
     [InlineData("default: Other", "default: None", "codeLists.matter_type.default")]
     [InlineData("ignoreCase: true", "ignoreCase: false", "codeLists.matter_type.ignoreCase")]

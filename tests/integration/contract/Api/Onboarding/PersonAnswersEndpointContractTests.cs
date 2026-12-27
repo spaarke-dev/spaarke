@@ -40,6 +40,7 @@ public sealed class PersonAnswersEndpointContractTests
         var none = _world.User("none@example.test");
         var keyed = _world.Contact("P-1");
         _world.Contact("P-2", state: null);
+        _world.Row(keyed)["sprk_externalaccessremovedon"] = DateTime.UtcNow;
         await using var host = await _world.StartAsync();
         var ids = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
 
@@ -58,10 +59,10 @@ public sealed class PersonAnswersEndpointContractTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
         (await response.Content.ReadAsStringAsync()).Should().Be(
-            $$"""{"batchStatus":"loading","answers":[{"id":"{{ids[0]}}","state":"resolved","contactId":"{{keyed}}"},"""
-            + $$"""{"id":"{{ids[1]}}","state":"resolved","contactId":"{{contact}}","userId":"{{user.Id}}"},"""
+            $$"""{"batchStatus":"loading","answers":[{"id":"{{ids[0]}}","state":"resolved","contactId":"{{keyed}}","externalAccessRemoved":true},"""
+            + $$"""{"id":"{{ids[1]}}","state":"resolved","contactId":"{{contact}}","userId":"{{user.Id}}","externalAccessRemoved":false},"""
             + $$"""{"id":"{{ids[2]}}","state":"refused","userId":"{{none.Id}}","code":"user-without-contact"},"""
-            + $$"""{"id":"{{ids[3]}}","state":"undecided"},"""
+            + $$"""{"id":"{{ids[3]}}","state":"undecided","cause":"record-incomplete"},"""
             + $$"""{"id":"{{ids[4]}}","state":"refused","code":"contact-not-found"}]}""");
     }
 
@@ -75,7 +76,7 @@ public sealed class PersonAnswersEndpointContractTests
         var response = await host.AskAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("\"state\":\"undecided\"");
+        (await response.Content.ReadAsStringAsync()).Should().Contain("\"state\":\"undecided\",\"cause\":\"configuration\"");
     }
 
     [Theory]
@@ -115,7 +116,7 @@ public sealed class PersonAnswersEndpointContractTests
         });
 
         string[] personal = ["quill", "KEY-77", $"{contact}", $"{user.Id}", $"{keyed}", $"{oid}"];
-        var lines = _world.Base.Log.Entries.Select(entry => entry.Message).ToList();
+        var lines = _world.Base.Log.Written;
         if (call != "a wrong entry")
             lines.Should().NotBeEmpty();
         lines.Where(line => personal.Any(value => line.Contains(value, StringComparison.OrdinalIgnoreCase))).Should().BeEmpty();
@@ -126,7 +127,42 @@ public sealed class PersonAnswersEndpointContractTests
         }
 
         if (call == "answered")
-            lines.Should().Contain(line => line.EndsWith("(loading): 2 resolved, 0 undecided, 0 refused ()", StringComparison.Ordinal));
+        {
+            _world.Base.Log.Messages.Should()
+                .Contain(line => line.EndsWith("(loading): 2 resolved, 0 undecided (), 0 refused ()", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData("a failed read", "read-failed: 3")]
+    [InlineData("no proof", "read-unproven: 2")]
+    [InlineData("no customer unit", "configuration: 2")]
+    [InlineData("a user without a unit and a missing setting of the batch", "configuration: 1, record-incomplete: 1")]
+    public async Task TheLog_CountsTheUndecidedAnswersPerCause(string call, string counts)
+    {
+        _world.User(Upn, _world.Contact());
+        _world.User("none@example.test");
+        switch (call)
+        {
+            case "a failed read": _world.Fault = (_, _, _) => new TimeoutException(); break;
+            case "no customer unit": _world.Base.Directory.CustomerBusinessUnitSetting = null; break;
+            case "no proof": _world.Base.ReadGrants.RemoveAll(grant => grant.Table == "systemuser"); break;
+            default:
+                _world.UserNamed(Upn).Attributes.Remove("businessunitid");
+                _world.Base.BatchRow!.Attributes.Remove(ImportBatchStore.SourceSystemColumn);
+                break;
+        }
+
+        await using var host = await _world.StartAsync();
+        await host.AskAsync(new
+        {
+            entries = new object[]
+            {
+                new { id = Guid.NewGuid(), upn = Upn }, new { id = Guid.NewGuid(), upn = "none@example.test" }, new { id = Guid.NewGuid(), sourceKey = "P-1" },
+            },
+        });
+
+        _world.Base.Log.Messages.Should().Contain(line => line.Contains($" undecided ({counts}), ", StringComparison.Ordinal));
     }
 
     private static string Entry(string rest, string id = A) => $$"""{"entries":[{"id":"{{id}}"{{(rest.Length == 0 ? "" : "," + rest)}}}]}""";

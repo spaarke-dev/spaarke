@@ -21,7 +21,7 @@ public sealed class UsersMapTests : IDisposable
     private readonly UsersMapResolver _users;
     private readonly UserMapCounts _counts = new();
 
-    public UsersMapTests() => _users = new(_route.Client(_fixture.Logs), _fixture.Logs.For<UsersMapResolver>());
+    public UsersMapTests() => _users = new(_route.Client(_fixture.Logs), _fixture.Staging, _fixture.Logs.For<UsersMapResolver>());
 
     public void Dispose() => _fixture.Dispose();
 
@@ -124,7 +124,7 @@ public sealed class UsersMapTests : IDisposable
         ]));
 
         outcomes["AOLD"].Should().Be(new UserOutcome("P-100", null, null, "creator-contact"));
-        outcomes["BGONE"].Should().Be(new UserOutcome(hashed, null, null, "creator-departed"), "a contact that is not there yet is no error of the map");
+        outcomes["BGONE"].Should().Be(new UserOutcome(hashed, null, null, "creator-departed", false), "a contact that is not there yet is no error of the map");
         Apply("bgone").Value.Should().Be(hashed);
         Asked.Should().Equal((null, "P-100"), (null, hashed));
     }
@@ -365,7 +365,95 @@ public sealed class UsersMapTests : IDisposable
             && !line.Contains(contact.ToString(), StringComparison.OrdinalIgnoreCase)
             && !line.Contains(user.ToString(), StringComparison.OrdinalIgnoreCase));
         _fixture.Logs.Lines.Should().Contain("Users resolved: 3 source user(s); not usable: user-without-contact=1.")
-            .And.Contain("Users not resolved: 1 of 1 undecided (ONBOARDING_USERS_UNDECIDED).");
+            .And.Contain("Users not resolved: 1 of 1 undecided (ONBOARDING_USERS_UNDECIDED): cause-unknown=1. Run the stage again.");
+    }
+
+    [Fact]
+    public async Task PrepareAsync_EntriesUndecided_StandWithTheirCauseInABlockingReportSection()
+    {
+        _route.Resolved(Upn("ABLE"), Guid.NewGuid(), Guid.NewGuid());
+        _route.Undecided(Upn("HALF"), "record-incomplete");
+        _route.Undecided(Upn("MASKED"), "read-unproven");
+        _route.Undecided("P-1", "read-failed");
+        _route.Undecided("P-2", "another-word");
+        _route.Undecided("P-3", "read-failed");
+        _route.Undecided("departed@example.test", "configuration");
+        await _fixture.Staging.WriteRowsAsync(Batch, StagingArea.Mapped, UserMapCounts.StagedTable, 0, Rows(), overwrite: true, CancellationToken.None);
+
+        await FluentActions.Awaiting(() => PrepareAsync(Definition(
+        [
+            User("ABLE"), User("HALF"), User("MASKED"), "AOLD: { kind: contact, sourceKey: P-1 }", "BOLD: { kind: contact, sourceKey: P-2 }",
+            "GONE: { kind: departed, sourceKey: P-3 }", "LEFT: { kind: departed }",
+        ], "{ kind: placeholder, upn: departed@example.test }"))).Should().ThrowAsync<StageRefusedException>();
+
+        var result = await CheckAsync();
+        result.Blocks.Should().BeTrue();
+        result.Content.ToJsonString().Should().Be(
+            """{"cause-unknown":[{"user":"BOLD"}],"configuration":[{"user":"departedPolicy"}],"read-failed":[{"user":"AOLD"},{"user":"GONE"}]"""
+            + ""","read-unproven":[{"user":"MASKED"}],"record-incomplete":[{"user":"HALF"}]}""");
+        _fixture.Logs.Lines.Should().Contain(
+            "Users not resolved: 6 of 7 undecided (ONBOARDING_USERS_UNDECIDED): cause-unknown=1, configuration=1, read-failed=2, read-unproven=1, "
+            + "record-incomplete=1. The report's section unresolvedUsers names what to repair before the stage runs again.");
+        _fixture.Logs.Lines.Should().NotContain(line => line.Contains("HALF", StringComparison.OrdinalIgnoreCase) || line.Contains("P-1", StringComparison.Ordinal));
+
+        // The next run that maps its rows replaces them.
+        await _counts.WriteAsync(_fixture.Staging, Batch, CancellationToken.None);
+        (await CheckAsync()).Blocks.Should().BeFalse();
+
+        static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Rows()
+        {
+            yield return new Dictionary<string, object?> { [UserMapCounts.RowsColumn] = 0L };
+            await Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task PrepareAsync_NoAnswerAtAll_NamesEveryEntryAndSaysToRunAgain()
+    {
+        _route.Failures.Enqueue(HttpStatusCode.NotFound);
+
+        await FluentActions.Awaiting(() => PrepareAsync(Definition([User("ABLE"), "AOLD: { kind: contact, sourceKey: P-1 }"])))
+            .Should().ThrowAsync<StageRefusedException>();
+
+        (await CheckAsync()).Content.ToJsonString().Should().Be("""{"cause-unknown":[{"user":"ABLE"},{"user":"AOLD"}]}""");
+        _fixture.Logs.Lines.Should().Contain(line => line.EndsWith("cause-unknown=2. Run the stage again.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("read-failed", "Run the stage again.", true)]
+    [InlineData("cause-unknown", "Run the stage again.", true)]
+    [InlineData("read-unproven", "administrator", false)]
+    [InlineData("configuration", "administrator", false)]
+    [InlineData("record-incomplete", "Repair the record", false)]
+    public void ACauseInWords_SaysWhatToDo(string cause, string words, bool isPassing)
+    {
+        UserCodes.Reason(cause).Should().Contain(words).And.NotBe(UserCodes.Reason("another-word"));
+        UserCodes.IsPassing(cause).Should().Be(isPassing);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task PrepareAsync_WhetherExternalAccessWasRemoved_StandsBesideTheValue(bool? removed)
+    {
+        _route.Resolved(Upn("ABLE"), Guid.NewGuid(), Guid.NewGuid(), removed);
+        _route.Resolved("P-1", Guid.NewGuid(), removed: removed);
+        _route.Resolved("departed@example.test", Guid.NewGuid(), Guid.NewGuid(), removed);
+        _route.Refused(Upn("NONE"), "user-without-contact", Guid.NewGuid());
+        string[] map = [User("ABLE"), "AOLD: { kind: contact, sourceKey: P-1 }", "NEW: { kind: contact, sourceKey: P-2 }", User("NONE"), "GONE: { kind: departed }"];
+
+        var outcomes = await PrepareAsync(Definition(map, "{ kind: placeholder, upn: departed@example.test }"));
+
+        outcomes.ToDictionary(outcome => outcome.Key, outcome => outcome.Value.ExternalAccessRemoved).Should().Equal(new Dictionary<string, bool?>
+        {
+            ["ABLE"] = removed,
+            ["AOLD"] = removed,
+            ["NEW"] = false,
+            ["NONE"] = null,
+            ["GONE"] = removed,
+        });
+        outcomes.Values.Count(outcome => outcome.Code is null).Should().Be(4, "it refuses nothing");
     }
 
     private Task<ValidationCheckResult> CheckAsync() => _fixture.Get<ValidationCheckRegistry>().Find("unresolvedUsers")!

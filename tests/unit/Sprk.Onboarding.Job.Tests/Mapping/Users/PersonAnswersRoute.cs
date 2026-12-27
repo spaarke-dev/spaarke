@@ -27,13 +27,14 @@ internal sealed class PersonAnswersRoute : HttpMessageHandler, IHttpClientFactor
         new InstantTime(), logs.For<PersonAnswersClient>());
 
     /// <summary>The name or key is one person; the user id is null for a key.</summary>
-    public void Resolved(string named, Guid contact, Guid? user = null) =>
-        _known[named] = new PersonAnswerItem(Guid.Empty, PersonAnswersContract.ResolvedState, contact, user);
+    public void Resolved(string named, Guid contact, Guid? user = null, bool? removed = null) =>
+        _known[named] = new PersonAnswerItem(Guid.Empty, PersonAnswersContract.ResolvedState, contact, user, ExternalAccessRemoved: removed);
 
     public void Refused(string named, string code, Guid? user = null) =>
         _known[named] = new PersonAnswerItem(Guid.Empty, PersonAnswersContract.RefusedState, UserId: user, Code: code);
 
-    public void Undecided(string named) => _known[named] = new PersonAnswerItem(Guid.Empty, PersonAnswersContract.UndecidedState);
+    public void Undecided(string named, string? cause = null) =>
+        _known[named] = new PersonAnswerItem(Guid.Empty, PersonAnswersContract.UndecidedState, Cause: cause);
 
     public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 

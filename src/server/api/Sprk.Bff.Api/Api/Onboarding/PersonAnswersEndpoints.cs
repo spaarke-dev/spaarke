@@ -74,11 +74,13 @@ public static class PersonAnswersEndpoints
         var answers = await service
             .AnswerAsync(opened.Read.Batch.Extra[ImportBatchStore.SourceSystemColumn] as string, entries, ct).ConfigureAwait(false);
         logger.LogInformation(
-            "Person answers for batch {BatchId} ({Status}): {Resolved} resolved, {Undecided} undecided, {Refused} refused ({Codes})",
+            "Person answers for batch {BatchId} ({Status}): {Resolved} resolved, {Undecided} undecided ({Causes}), {Refused} refused ({Codes})",
             batchId, opened.Reason, answers.Count(a => a.State == PersonAnswersContract.ResolvedState),
-            answers.Count(a => a.State == PersonAnswersContract.UndecidedState), answers.Count(a => a.State == PersonAnswersContract.RefusedState),
-            string.Join(", ", answers.Where(a => a.Code is not null).GroupBy(a => a.Code).OrderBy(g => g.Key, StringComparer.Ordinal)
-                .Select(g => $"{g.Key}: {g.Count()}")));
+            answers.Count(a => a.State == PersonAnswersContract.UndecidedState), CountsOf(answers.Select(a => a.Cause)),
+            answers.Count(a => a.State == PersonAnswersContract.RefusedState), CountsOf(answers.Select(a => a.Code)));
         return Results.Ok(new PersonAnswersResponse(opened.AnswerStatus, answers));
     }
+
+    private static string CountsOf(IEnumerable<string?> words) => string.Join(", ", words.OfType<string>().GroupBy(word => word)
+        .OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => $"{group.Key}: {group.Count()}"));
 }

@@ -1,3 +1,4 @@
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping.CodeLists;
@@ -20,6 +21,8 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
 {
     private static readonly MarkedSchema Schema = new(
         "mapping-definition.schema.json", "A code list has exactly one of 'default' and 'unmapped: reject'.");
+
+    private const string UseTheUsersMap = "The section 'users' says who a source user is, and the function 'user_ref' fills the person's column.";
 
     /// <summary>Reads and checks the definition <paramref name="yaml"/>.</summary>
     public MappingLoadResult Load(string yaml)
@@ -156,6 +159,11 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 {
                     CheckUserRef(at, descriptor, column, hasUsers);
                 }
+                else if (rule is not null && descriptor?.ParentLookups.Any(lookup => !lookup.Reference && lookup.Column == column) == true)
+                {
+                    Error(at, $"The column '{column}' of the table '{descriptor.Table}' points at a record the job loads. Under 'fields' only 'user_ref' fills"
+                        + " one, for a person; every other parent stands under 'relationships'.");
+                }
             }
         }
 
@@ -221,7 +229,12 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             foreach (var (lookup, relationship) in node.MembersOrNone)
             {
                 var target = child is null ? null : tables.Find(child.Table)?.ParentLookups.FirstOrDefault(l => l.Column == lookup);
-                if (child is { Table.Length: > 0 } && target is not { Reference: false })
+                if (target is not null && IsPrincipal(target.TargetTable))
+                {
+                    Error(relationship, $"The lookup '{lookup}' points at a user or a team, and no relationship fills one. {UseTheUsersMap}");
+                    target = null;
+                }
+                else if (child is { Table.Length: > 0 } && target is not { Reference: false })
                 {
                     Error(relationship, target is null
                         ? $"The table '{child.Table}' has no lookup '{lookup}' that a mapping may fill."
@@ -247,6 +260,11 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                     Column(matchOn, parentTable, column);
                 }
 
+                if (!matchOn.IsMissing && target is not null)
+                {
+                    CheckMatchOn(matchOn, child!, target);
+                }
+
                 if (Rule(relationship) is { } rule)
                 {
                     CheckParentRule(relationship.Get("fn"), rule, matchOn, parent);
@@ -254,6 +272,26 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 }
             }
         }
+
+        /// <summary>
+        /// A value that only looks like the right one must not choose who gets access: nobody is found by a name, an email or another column,
+        /// and neither is the parent of a column that gives access (<see cref="RecordColumnSets.AccessConferringColumns"/>).
+        /// </summary>
+        private void CheckMatchOn(MarkedNode at, MappingEntity child, ParentLookup lookup)
+        {
+            if (tables.Find(lookup.TargetTable) is { HoldsPeople: true })
+            {
+                Error(at, $"The lookup '{lookup.Column}' points at a person, and nobody is found by the column of a record. {UseTheUsersMap}"
+                    + " A relationship to the person's own record uses 'parent_key'.");
+            }
+            else if (RecordColumnSets.AccessConferringColumns.TryGetValue(child.Table, out var conferring)
+                && conferring.Any(column => string.Equals(column.Column, lookup.Column, StringComparison.OrdinalIgnoreCase)))
+            {
+                Error(at, $"The lookup '{lookup.Column}' gives access to the record, so its parent is found by its source id only, with the function 'parent_key'.");
+            }
+        }
+
+        private static bool IsPrincipal(string table) => DataversePrincipalRefExtensions.FromPrincipalTypeName(table) is not null;
 
         private void CheckParentRule(MarkedNode at, TransformRule rule, MarkedNode matchOn, MappingEntity? parent)
         {
@@ -327,7 +365,11 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             var column = target.Get(kind == CodeListKind.Reference ? "matchColumn" : "column");
             if (kind == CodeListKind.Reference)
             {
-                if (table.Text is { } reference && !tables.All.SelectMany(t => t.ParentLookups).Any(l => l.Reference && l.TargetTable == reference))
+                if (table.Text is { } principal && IsPrincipal(principal))
+                {
+                    Error(table, $"A code list names no user and no team. {UseTheUsersMap}");
+                }
+                else if (table.Text is { } reference && !tables.All.SelectMany(t => t.ParentLookups).Any(l => l.Reference && l.TargetTable == reference))
                 {
                     Error(table, $"No lookup of a table the job loads points at a reference table '{reference}'.");
                 }

@@ -42,6 +42,39 @@ public class PersonAnswersContractTests
     }
 
     [Theory]
+    [InlineData("read-failed")]
+    [InlineData("read-unproven")]
+    [InlineData("configuration")]
+    [InlineData("record-incomplete")]
+    public void AnUndecidedAnswer_KeepsItsCause(string cause)
+    {
+        var item = Item(ByUpn, "undecided") with { Cause = cause };
+
+        Read(ByUpn, item).Should().Be(new PersonAnswer(PersonAnswerState.Undecided, Cause: cause));
+        Read("loaded", OwnerAnswerUse.Write, ByUpn, item).Should().Be(PersonAnswer.Undecided, "the answer does not count, and its cause neither");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Read-Failed")]
+    [InlineData("another-cause")]
+    public void AnUndecidedAnswerWithoutAKnownCause_IsUndecided(string? cause) =>
+        Read(ByUpn, Item(ByUpn, "undecided") with { Cause = cause }).Should().Be(PersonAnswer.Undecided);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void WhetherExternalAccessWasRemoved_IsReadFromAResolvedAnswer(bool? removed)
+    {
+        var item = Item(ByUpn, "resolved", Contact, User) with { ExternalAccessRemoved = removed };
+
+        Read(ByUpn, item).Should().Be(new PersonAnswer(PersonAnswerState.Resolved, Contact, User, ExternalAccessRemoved: removed));
+        JsonSerializer.Deserialize<PersonAnswerItem>(JsonSerializer.Serialize(item)).Should().Be(item);
+    }
+
+    [Theory]
     [InlineData("loading", OwnerAnswerUse.Write, true)]
     [InlineData("loading", OwnerAnswerUse.Preview, true)]
     [InlineData("staged", OwnerAnswerUse.Preview, true)]
@@ -81,6 +114,9 @@ public class PersonAnswersContractTests
             Item(ByUpn, null, Contact, User), Item(ByUpn, "Resolved", Contact, User), Item(ByUpn, "undecided"), Item(ByUpn, "undecided", Contact, User),
             Item(ByUpn, "resolved", Contact), Item(ByUpn, "resolved", null, User), Item(ByUpn, "resolved", Contact, User, "user-disabled"),
             Item(ByUpn, "resolved", Guid.Empty, User), Item(ByUpn, "resolved", Contact, Guid.Empty),
+            Item(ByUpn, "resolved", Contact, User) with { Cause = "read-failed" },
+            Item(ByUpn, "refused", code: "user-disabled") with { Cause = "read-failed" },
+            Item(ByUpn, "refused", code: "user-disabled") with { ExternalAccessRemoved = false },
             Item(ByUpn, "refused"), Item(ByUpn, "refused", code: "another-code"), Item(ByUpn, "refused", user: User, code: "another-code"),
             .. CodesWithoutAUser.Select(code => Item(ByUpn, "refused", user: User, code: code)),
             .. CodesWithAUser.Select(code => Item(ByUpn, "refused", code: code)),

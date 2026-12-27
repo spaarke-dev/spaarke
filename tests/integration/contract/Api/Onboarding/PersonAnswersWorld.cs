@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.ServiceModel;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.RateLimiting;
@@ -34,9 +35,16 @@ internal sealed class PersonAnswersWorld
     public const string Path = "/api/onboarding/batches/{0}/person-answers";
     public const string SourceSystem = "legacy-ipms";
 
+    // The planes of a contact's binding.
+    public const int ExternalPlane = 100000000;
+    public const int WorkforcePlane = 100000001;
+    public const int HomePlane = 100000002;
+
     private static readonly (string Table, string Column)[] Secured =
     [
         ("systemuser", "sprk_primarycontact"), ("contact", "sprk_externalobjectid"), ("contact", "sprk_identityplane"),
+        ("systemuser", "sprk_hometenantid"), ("systemuser", "sprk_homeobjectid"), ("contact", "sprk_externaltenantid"),
+        ("contact", "sprk_externalaccessremovedon"),
     ];
 
     private readonly List<Entity> _rows = [];
@@ -55,6 +63,15 @@ internal sealed class PersonAnswersWorld
     /// <summary>Thrown by the read it names, by table, condition column and page.</summary>
     public Func<string, string, int, Exception?>? Fault { get; set; }
 
+    /// <summary>Secured columns the BFF reads on the rows shared with it, though no profile grants it the column.</summary>
+    public HashSet<(string Table, string Column)> SharedWithTheBff { get; } = [];
+
+    /// <summary>The columns this environment does not have: a read that names one faults as Dataverse does.</summary>
+    public HashSet<string> MissingColumns { get; } = [];
+
+    /// <summary>Thrown by the read of the business unit it is given.</summary>
+    public Func<Guid, Exception?>? UnitFault { get; set; }
+
     /// <summary>The reads of users and contacts, in order.</summary>
     public List<(string Table, string Column, int Page)> Reads { get; } = [];
 
@@ -62,7 +79,8 @@ internal sealed class PersonAnswersWorld
 
     /// <summary>An enabled person of the customer's child unit, unless told otherwise.</summary>
     public Entity User(
-        string upn, Guid? contact = null, bool? disabled = false, bool application = false, Guid? unit = null, Guid? oid = null)
+        string upn, Guid? contact = null, bool? disabled = false, bool application = false, Guid? unit = null, Guid? oid = null,
+        int? accessMode = 0, (Guid Directory, Guid Object)? home = null)
     {
         var user = new Entity("systemuser", Guid.NewGuid())
         {
@@ -72,6 +90,10 @@ internal sealed class PersonAnswersWorld
         };
         if (disabled is { } off)
             user["isdisabled"] = off;
+        if (accessMode is { } mode)
+            user["accessmode"] = new OptionSetValue(mode);
+        if (home is { } pair)
+            (user["sprk_hometenantid"], user["sprk_homeobjectid"]) = (pair.Directory.ToString("D"), pair.Object.ToString("D"));
         if (application)
             user["applicationid"] = Guid.NewGuid();
         if (contact is { } id)
@@ -80,7 +102,7 @@ internal sealed class PersonAnswersWorld
         return user;
     }
 
-    public Guid Contact(string? key = null, int? state = 0, Guid? boundTo = null, int? plane = 100000001, string system = SourceSystem)
+    public Guid Contact(string? key = null, int? state = 0, Guid? boundTo = null, int? plane = WorkforcePlane, string system = SourceSystem)
     {
         var contact = new Entity("contact", Guid.NewGuid());
         if (state is { } code)
@@ -98,8 +120,21 @@ internal sealed class PersonAnswersWorld
         return contact.Id;
     }
 
+    /// <summary>A contact bound on the home directory's plane; without a directory when that is null.</summary>
+    public Guid HomeContact(Guid? directory, Guid boundTo, string? key = null, int state = 0)
+    {
+        var id = Contact(key, state, boundTo, HomePlane);
+        if (directory is { } tenant)
+            Row(id)["sprk_externaltenantid"] = tenant.ToString("D");
+        return id;
+    }
+
     /// <summary>A stored user or contact, to change it.</summary>
     public Entity Row(Guid id) => _rows.Single(row => row.Id == id);
+
+    public Entity UserNamed(string upn) => _rows.Single(row => row.GetAttributeValue<string>("domainname") == upn);
+
+    public Guid ContactWithKey(string key) => _rows.Single(row => row.GetAttributeValue<string>("sprk_sourceid") == key).Id;
 
     public void Remove(Guid id) => _rows.RemoveAll(row => row.Id == id);
 
@@ -117,8 +152,9 @@ internal sealed class PersonAnswersWorld
         var read = PersonAnswersContract.Read(new PersonAnswersResponse(OwnerAnswersContract.LoadingStatus, items), asked, OwnerAnswerUse.Write);
         for (var i = 0; i < asked.Count; i++)
         {
-            // What the reading makes undecided was sent as undecided: no answer is one the job cannot read.
-            if (read[asked[i].Id].State == PersonAnswerState.Undecided && items[i] != new PersonAnswerItem(asked[i].Id, "undecided"))
+            // What the reading makes undecided was sent as undecided, with one of the causes: no answer is one the job cannot read.
+            if (read[asked[i].Id] is { State: PersonAnswerState.Undecided } told
+                && (told.Cause is null || items[i] != new PersonAnswerItem(asked[i].Id, "undecided", Cause: told.Cause)))
                 throw new InvalidOperationException($"The job cannot read the answer {items[i]}.");
         }
 
@@ -138,6 +174,8 @@ internal sealed class PersonAnswersWorld
             .Returns((QueryExpression query, CancellationToken ct) =>
                 query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.In) && query.EntityName is "systemuser" or "contact"
                     ? AnswerAsync(query, ct)
+                    : query.EntityName == "businessunit" && query.Criteria.Conditions is [{ Values: [Guid unit] }] && UnitFault?.Invoke(unit) is { } fault
+                    ? Task.FromException<EntityCollection>(fault)
                     : inner.RetrieveMultipleAsync(query, ct));
         entities
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -153,6 +191,12 @@ internal sealed class PersonAnswersWorld
         Reads.Add((query.EntityName, column, page));
         if (Fault?.Invoke(query.EntityName, column, page) is { } fault)
             return Task.FromException<EntityCollection>(fault);
+        if (query.ColumnSet.Columns.Append(column).FirstOrDefault(MissingColumns.Contains) is { } missing)
+        {
+            var text = $"'{query.EntityName}' entity doesn't contain attribute with Name = '{missing}' and NameMapping = 'Logical'.";
+            return Task.FromException<EntityCollection>(new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80041103), Message = text }, new FaultReason(text)));
+        }
 
         var found = _rows.Where(row => row.LogicalName == query.EntityName && query.Criteria.Conditions.All(c => Matches(row, c))).ToList();
         var size = Math.Min(RowsPerPage, query.PageInfo?.Count is > 0 and var count ? count : int.MaxValue);
@@ -171,7 +215,8 @@ internal sealed class PersonAnswersWorld
     private object? ValueOf(Entity row, string column) =>
         column == row.LogicalName + "id" ? row.Id : IsReadable(row.LogicalName, column) && row.Contains(column) ? row[column] : null;
 
-    private bool IsReadable(string table, string column) => !Secured.Contains((table, column)) || Base.ReadGrants.Contains((table, column));
+    private bool IsReadable(string table, string column) => !Secured.Contains((table, column))
+        || Base.ReadGrants.Contains((table, column)) || SharedWithTheBff.Contains((table, column));
 
     private Entity Projected(Entity row, IEnumerable<string> columns)
     {
