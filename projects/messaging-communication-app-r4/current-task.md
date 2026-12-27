@@ -9,10 +9,10 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
 | **Current step** | #4734 (D29) is done: PR #4745 merged (272ac637c0), CommunicationTimeline 1.0.17 live on dev 2026-12-27 |
-| **Next action** | #4767 (D30): the message for form designers on email records; then #4678 (D27) |
+| **Next action** | Merge the #4767 PR when every check is green, then send the merge commit to the release coordinator for the next control round; then #4678 (D27) |
 
 ## Open
-- #4767 (D30): CommunicationMessageActions shows a form designer's message on email records. Client only, needs a control import.
+- #4767 (D30): built, CommunicationMessageActions 1.0.16. The box's cell keeps its "Name" label on email records, because the label belongs to the form.
 - #4678 (D27): before customers post from the external site.
 - #3902: closes once ACME has a BFF deploy (owner's go; customer environment; Direct message setup complete there first). Ask the owner at the end.
 - The leftover folder `C:/wtm7` is for the owner to delete.

@@ -9,14 +9,16 @@ import { THREAD_PRIVACY_PRIVATE } from '@spaarke/communication-components/logic/
 /** `sprk_communicationtype` choice int for the Message (ACS Chat) channel — task 002/051. */
 export const COMMUNICATION_TYPE_MESSAGE = 100000004;
 
-export type MessageActionsMode = 'thread' | 'respond' | 'unsupported';
+export type MessageActionsMode = 'thread' | 'respond' | 'notMessage' | 'unsupported';
 
 export interface IResolvedMessageTarget {
   /**
    * `'thread'` — placed on `sprk_communicationthread`: compose a fresh message directly into this
    * thread (no specific parent message). `'respond'` — placed on a Message-typed `sprk_communication`:
-   * reply into that message's thread. `'unsupported'` — any other placement/channel (e.g. an Email
-   * `sprk_communication`, or the record fields haven't loaded yet) — the caller renders a notice.
+   * reply into that message's thread. `'notMessage'` — a `sprk_communication` known to be another type
+   * (e.g. an Email): there is nothing to respond to, so the caller renders nothing (#4767).
+   * `'unsupported'` — any other placement, or a `sprk_communication` whose type is not known (not loaded
+   * yet, or the read failed) — the caller renders a notice.
    */
   mode: MessageActionsMode;
   /** Target `sprk_communicationthread` id to stamp on send (task 062 `SendCommunicationOptions.threadId`). */
@@ -41,6 +43,10 @@ export function resolveMessageTarget(
       threadId: threadLookupId ?? undefined,
       inReplyToMessageId: hostRecordId,
     };
+  }
+
+  if (hostEntityName === 'sprk_communication' && typeof communicationType === 'number') {
+    return { mode: 'notMessage' };
   }
 
   return { mode: 'unsupported' };
