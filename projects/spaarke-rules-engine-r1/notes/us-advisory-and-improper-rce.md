@@ -34,7 +34,7 @@ Each creates one Recommended task seven days after the letter, moved back to an 
 ## Checks
 
 - With the old periods (one and two months, rolled forward) all golden cases of both rules fail; with the corrected ones they pass.
-- Trial `assemble`: 1,497 rules at first, 1,495 with both withheld, 1,497 with the corrected rules (48 curated); both drafts `superseded`.
+- Trial `assemble` on 2026-12-27, open questions of other drafts taken by name for the trial only: 1,560 rules, 48 of them curated; US-PAT-L91, US-PAT-L540 and US-PAT-L793 are superseded and not in the release.
 
 ## Not settled by the sources, for a lawyer
 
