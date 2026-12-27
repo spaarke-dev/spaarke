@@ -472,10 +472,10 @@ public class TestShardFilterSyncGuardTests
         Assert.Empty(TriggerProblems(unitTestPaths, tier1));
     }
 
-    private static string Read(string path) => File.ReadAllText(Path.Combine(SourceScan.RepoRoot, path)).Replace("\r\n", "\n");
+    internal static string Read(string path) => File.ReadAllText(Path.Combine(SourceScan.RepoRoot, path)).Replace("\r\n", "\n");
 
     /// <summary>The text of one top-level job (a 2-space-indented key under <c>jobs:</c>).</summary>
-    private static string JobBlock(string workflow, string job)
+    internal static string JobBlock(string workflow, string job)
     {
         var start = Regex.Match(workflow, $@"^  {Regex.Escape(job)}:\s*$", RegexOptions.Multiline);
         Assert.True(start.Success, $"Job '{job}' not found; update this test.");
@@ -726,7 +726,7 @@ public class TestShardFilterSyncGuardTests
     /// Evaluates the VSTest filter subset the workflows use: <c>FullyQualifiedName~x</c> / <c>!~x</c>, <c>&amp;</c>,
     /// <c>|</c> (binding weaker than <c>&amp;</c>) and parentheses. Anything else fails the test.
     /// </summary>
-    private static bool Matches(string filter, string fullyQualifiedName)
+    internal static bool Matches(string filter, string fullyQualifiedName)
     {
         var tokens = Regex.Matches(filter, @"\(|\)|&|\||FullyQualifiedName!?~[A-Za-z0-9_.]+").Select(m => m.Value).ToList();
         Assert.True(string.Concat(tokens) == filter, $"Unsupported test filter syntax; update this test: {filter}");
