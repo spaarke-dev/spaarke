@@ -23,6 +23,7 @@ public static partial class RulesModule
     private static void AddCandidateStore(IServiceCollection services)
     {
         services.AddScoped<CandidateEventCreator>();
+        services.AddScoped<CandidateDefaultReviewer>();
         services.AddScoped<CandidateRowReplacer>();
         services.AddScoped<DataverseCandidateStore>();
         services.AddScoped<CandidateActionRecorder>();

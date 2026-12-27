@@ -91,7 +91,7 @@ public static partial class RulesEndpoints
             .RequireConfirmableCandidate()
             .WithName("CorrectRulesCandidate")
             .WithSummary("Correct a docket candidate and confirm it")
-            .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm. knownActionEventIds as for confirm, for the corrected type and date.")
+            .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm. knownActionEventIds as for confirm, for the corrected type and date. When another correction was stored before, that one stands and the values of this call are not applied: 409 rules.candidate.earlier_correction once it is recorded, 503 rules.candidate.finishing until then.")
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/reassign", ReassignCandidate)
@@ -275,8 +275,14 @@ public static partial class RulesEndpoints
     /// <summary>The one mapping of a disposition's result to an HTTP answer.</summary>
     private static IResult DispositionAnswer(DispositionResult result, HttpContext http)
     {
+        // For a correct that met an earlier stored one: a refusal or a conflict is about that one.
+        var notApplied = result.EarlierCorrectionStands
+            ? " An earlier correction of this candidate was stored, and this answer is about that one. The values you just sent were not applied." : string.Empty;
         switch (result.Outcome)
         {
+            case DispositionOutcome.Applied or DispositionOutcome.AlreadyDone when result.EarlierCorrectionStands:
+                return ReviewProblem(StatusCodes.Status409Conflict, GateCodes.EarlierCorrection,
+                    "An earlier correction of this candidate is stored and recorded. The values you just sent were not applied.", http);
             case DispositionOutcome.Applied or DispositionOutcome.AlreadyDone when result.Candidate is { } candidate:
                 return Results.Ok(new ReviewDispositionResponse(
                     candidate.Id,
@@ -288,14 +294,14 @@ public static partial class RulesEndpoints
                 return ProblemDetailsHelper.UniformRecordNotFound(http);
             case DispositionOutcome.Conflict:
                 return ReviewProblem(StatusCodes.Status409Conflict, result.Code ?? GateCodes.Conflict,
-                    "The candidate changed while this was applied. Read it again and retry.", http);
+                    "The candidate changed while this was applied. Read it again and retry." + notApplied, http);
             case DispositionOutcome.Refused when result.Code == GateCodes.NotPermitted:
                 return ReviewProblem(StatusCodes.Status403Forbidden, GateCodes.NotPermitted,
                     "You cannot record an event under this candidate's right, so you cannot confirm or correct it.", http);
             case DispositionOutcome.Refused when result.Code == GateCodes.DateOnRight:
                 var field = result.RightDateColumn == IpCreatingActionColumns.RightNationalPhaseEntryDate ? "national phase entry date" : "filing date";
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.DateOnRight,
-                    $"This date is entered on the right itself, in its {field}, not confirmed here.", http);
+                    $"This date is entered on the right itself, in its {field}, not confirmed here.{notApplied}", http);
             case DispositionOutcome.Refused when result.Code == GateCodes.AssigneeInvalid:
                 // One text for every cause: it does not say why.
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.AssigneeInvalid,
@@ -319,7 +325,10 @@ public static partial class RulesEndpoints
                     GateCodes.CorrectionInvalid or GateCodes.CandidateInvalid => StatusCodes.Status400BadRequest,
                     _ => StatusCodes.Status422UnprocessableEntity,
                 };
-                return ReviewProblem(status, result.Code ?? GateCodes.RecordRefused, "The candidate as it stands does not take this.", http);
+                return ReviewProblem(status, result.Code ?? GateCodes.RecordRefused, "The candidate as it stands does not take this." + notApplied, http);
+            case DispositionOutcome.Unavailable when result is { EarlierCorrectionStands: true, Candidate.IsFinishing: true }:
+                return ReviewProblem(StatusCodes.Status503ServiceUnavailable, GateCodes.Finishing,
+                    "An earlier correction is stored and is being finished. The values you just sent were not applied.", http);
             case DispositionOutcome.Unavailable when result.Candidate is { IsFinishing: true }:
                 return ReviewProblem(StatusCodes.Status503ServiceUnavailable, GateCodes.Finishing,
                     "The decision is stored and is being finished. Do not enter it again.", http);

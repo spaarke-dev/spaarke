@@ -301,7 +301,7 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
     communicationType,
     from,
     subject: null,
-    to: [],
+    to: [] as string[],
     direction: 100000000,
     sentBy: null,
     sentByName: null,
@@ -313,19 +313,31 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
     isPrivate: false,
     attachments: [],
   });
+  /** An email we sent: its sender is our own mailbox. */
+  const OURS = (n: number, to: string) => ({
+    ...row(n, EMAIL, 'mailbox@ours.example'),
+    direction: 100000001,
+    to: [to],
+  });
   const NOT_STORED = [{ documentId: 'doc-1', fileName: 'terms.pdf', reason: 'ATTACHMENT_NOT_STORED' }];
 
   /** A server that answers as the real one: the conversation's OLDEST rows after `since`, one page at a time (small here). */
   function renderTimeline(
-    types: number[],
+    types: Array<number | ReturnType<typeof row>>,
     props: Partial<CommunicationTimelineProps> = {},
-    sendResult: Record<string, unknown> = { communicationId: 'c1' }
+    sendResult: Record<string, unknown> = { communicationId: 'c1' },
+    refuseSend = false
   ) {
     const sends: Array<Record<string, unknown>> = [];
-    const server = { rows: types.map((type, n) => row(n, type)), failReads: (_since: string | null) => false };
+    const server = {
+      rows: types.map((type, n) => (typeof type === 'number' ? row(n, type) : type)),
+      failReads: (_since: string | null) => false,
+    };
     const authenticatedFetch = throwingAuthenticatedFetch(async (url: string, init?: RequestInit) => {
       if (url.includes('/send')) {
         sends.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        if (refuseSend)
+          return { ok: false, status: 403, json: async () => ({ title: 'Forbidden' }) } as unknown as Response;
         return ok(sendResult);
       }
       if (url.includes('/unread-count')) return ok({ threadId: 't1', since: null, unreadCount: 0 });
@@ -390,8 +402,28 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
 
     await writeAndSend('Agreed.');
 
-    expect(sends[0]).toMatchObject({ communicationType: 'Email', to: ['alice@example.com'], associations });
-    expect(sends[0].threadId).toBeUndefined();
+    expect(sends[0]).toMatchObject({
+      communicationType: 'Email',
+      threadId: 't1',
+      to: ['alice@example.com'],
+      associations,
+    });
+  });
+
+  it('places an email reply in the conversation it answers (#4734)', async () => {
+    const { sends } = renderTimeline([EMAIL]);
+    await writeAndSend('Agreed.');
+    expect(sends[0]).toMatchObject({ communicationType: 'Email', threadId: 't1' });
+    expect(sends[0].associations).toBeUndefined();
+  });
+
+  it('keeps the text and says so when an email into the conversation is refused', async () => {
+    const onError = jest.fn();
+    renderTimeline([EMAIL], { onError }, undefined, true);
+    await writeAndSend('Agreed.');
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox', { name: 'Message body' })).toHaveValue('Agreed.');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 
   it('keeps a half-written email an email, to the same person, when a Message from someone else arrives', async () => {
@@ -412,6 +444,19 @@ describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
     await poll();
     await writeAndSend('Agreed.');
     expect(sends[0].to).toEqual(['carol@example.com']);
+  });
+
+  it.each([
+    [
+      'the person who wrote, not our own mailbox, after our reply',
+      [row(0, EMAIL), OURS(1, 'bob@example.com')],
+      'alice@example.com',
+    ],
+    ['the people we wrote to while nobody has answered', [OURS(0, 'bob@example.com')], 'bob@example.com'],
+  ])('addresses the next email to %s (#4734)', async (_name, rows, expected) => {
+    const { sends } = renderTimeline(rows);
+    await writeAndSend('Agreed.');
+    expect(sends[0].to).toEqual([expected]);
   });
 
   it('finds a Message beyond the first pages of email', async () => {

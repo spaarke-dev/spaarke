@@ -14,6 +14,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Intake;
 
@@ -104,9 +105,9 @@ internal sealed partial class CandidateWorld
     };
 
     /// <summary>The store. Without <paramref name="creator"/> it can create nothing.</summary>
-    internal DataverseCandidateStore Store(CandidateEventCreator? creator = null, ILogger<DataverseCandidateStore>? logger = null) =>
+    internal DataverseCandidateStore Store(CandidateEventCreator? creator = null, ILogger<DataverseCandidateStore>? logger = null, CandidateDefaultReviewer? reviewer = null) =>
         new(Mock.Object, creator ?? (CandidateEventCreator)RuntimeHelpers.GetUninitializedObject(typeof(CandidateEventCreator)),
-            new CandidateRowReplacer(Mock.Object, Register), Register, Lease, logger ?? NullLogger<DataverseCandidateStore>.Instance);
+            reviewer ?? Reviewers(new FakeCandidateAccess()), new CandidateRowReplacer(Mock.Object, Register), Register, Lease, logger ?? NullLogger<DataverseCandidateStore>.Instance);
 
     /// <summary>Puts <paramref name="candidate"/>'s row in the table as the creator and the replacer leave it, then lets <paramref name="change"/> alter it.</summary>
     internal DocketCandidate Seed(DocketCandidate candidate, Action<Entity>? change = null, bool reseal = false)
@@ -190,9 +191,11 @@ internal sealed partial class CandidateWorld
     {
         if (query.EntityName is "businessunit" or "team" or "sprk_processingjob")
             return AnswerRegister(query);
-        query.EntityName.Should().BeOneOf("sprk_event", "sprk_eventtype_ref", "sprk_ipright");
+        query.EntityName.Should().BeOneOf("sprk_event", "sprk_eventtype_ref", "sprk_ipright", "sprk_ipfamily", "sprk_matter");
         if (query.EntityName == "sprk_eventtype_ref")
             return EventTypes();
+        if (query.EntityName is "sprk_ipfamily" or "sprk_matter")
+            return AnswerParent(query);
         if (query.EntityName == "sprk_ipright")
         {
             BeforeRightRead?.Invoke();

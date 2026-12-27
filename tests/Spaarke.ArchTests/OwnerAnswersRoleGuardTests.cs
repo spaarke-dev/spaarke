@@ -8,8 +8,8 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// spaarke-data-onboarding-r1 task 015 slice 4e-2: the app role of the owner-answers route opens that route only. The filter that accepts
-/// it is attached to one route, no other code uses the filter, and it admits by the app-only token test, which refuses a delegated token.
+/// spaarke-data-onboarding-r1 task 015 slice 4e-2: the app role of the owner-answers route opens that route and, since task 035, the
+/// person-answers route, and no other. The filter that accepts it is attached to these two, no other code uses the filter, and it admits by the app-only token test, which refuses a delegated token.
 /// </summary>
 /// <remarks>The role is the subject here, not the token: a route that asks only for a signed-in caller authenticates it like any other.
 /// Reads the syntax of <c>src/server/api/Sprk.Bff.Api</c>, and asks the token test itself. Not seen: a role name built from
@@ -23,6 +23,8 @@ public class OwnerAnswersRoleGuardTests
     private const string FilterFile = "src/server/api/Sprk.Bff.Api/Api/Filters/OwnerAnswersAuthorizationFilter.cs";
     private const string RouteFile = "src/server/api/Sprk.Bff.Api/Api/Onboarding/OwnerAnswersEndpoints.cs";
     private const string Route = "/api/onboarding/batches/{batchId:guid}/owner-answers";
+    private const string PersonRouteFile = "src/server/api/Sprk.Bff.Api/Api/Onboarding/PersonAnswersEndpoints.cs";
+    private const string PersonRoute = "/api/onboarding/batches/{batchId:guid}/person-answers";
 
     private static SyntaxNode Parse(string source) =>
         CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
@@ -70,6 +72,7 @@ public class OwnerAnswersRoleGuardTests
     /// <item><c>Unavailable</c>: the route's one 503.</item>
     /// <item>The registration extension, which attaches the filter (<see cref="RoutesWithTheFilter"/> pins to which route).</item>
     /// </list>
+    /// The person-answers route's file may use the last one only: its gate is the owner-answers file's.
     /// <c>AppRoleValue</c> is not on the list: nothing outside the filter's file needs it. A <c>nameof</c> of the filter itself and a
     /// logger's category use no member. A using directive that opens the registration class is reported, since its members then have no
     /// receiver; <see cref="NamesTheRole"/> reports one that names the filter.
@@ -79,7 +82,12 @@ public class OwnerAnswersRoleGuardTests
         if (file == FilterFile)
             return [];
 
-        string[] allowed = file == RouteFile ? [$"{Filter}.CallerOf", $"{Filter}.Unavailable", $"{Extensions}.{Attach}"] : [];
+        string[] allowed = file switch
+        {
+            RouteFile => [$"{Filter}.CallerOf", $"{Filter}.Unavailable", $"{Extensions}.{Attach}"],
+            PersonRouteFile => [$"{Extensions}.{Attach}"],
+            _ => [],
+        };
         var nodes = Parse(source).DescendantNodes().ToList();
         var members = nodes.OfType<MemberAccessExpressionSyntax>()
             .Select(access => (Receiver: LastNameOf(access.Expression), Member: access.Name.Identifier.ValueText))
@@ -123,12 +131,14 @@ public class OwnerAnswersRoleGuardTests
     public void OnlyTheFilter_NamesTheRole() =>
         Assert.Equal([FilterFile], Sources().Where(s => NamesTheRole(s.Text)).Select(s => s.File));
 
-    [Fact(DisplayName = "Slice 4e-2: the owner-answers filter is attached to the owner-answers route and to no other")]
-    public void TheFilter_IsOnOneRoute() =>
-        Assert.Equal([$"{RouteFile}: {Route}"], Sources().SelectMany(s => RoutesWithTheFilter(s.Text, s.File == FilterFile).Select(route => $"{s.File}: {route}")));
+    [Fact(DisplayName = "Slice 4e-2: the owner-answers filter is attached to the owner-answers and person-answers routes and to no other")]
+    public void TheFilter_IsOnTheTwoRoutes() =>
+        Assert.Equal(
+            [$"{RouteFile}: {Route}", $"{PersonRouteFile}: {PersonRoute}"],
+            Sources().SelectMany(s => RoutesWithTheFilter(s.Text, s.File == FilterFile).Select(route => $"{s.File}: {route}")).Order(StringComparer.Ordinal));
 
-    [Fact(DisplayName = "Slice 4e-2: only the owner-answers route uses the filter's members, and only the ones it needs")]
-    public void OnlyTheRoute_UsesTheFiltersMembers() =>
+    [Fact(DisplayName = "Slice 4e-2: only the two routes use the filter's members, and only the ones they need")]
+    public void OnlyTheRoutes_UseTheFiltersMembers() =>
         Assert.Empty(Sources().SelectMany(s => MembersNotAllowed(s.Text, s.File).Select(member => $"{s.File}: {member}")));
 
     [Fact(DisplayName = "Slice 4e-2: the owner-answers filter admits by the app-only token test alone")]
@@ -232,6 +242,7 @@ public class OwnerAnswersRoleGuardTests
         {
             var use = Body($"var x = OwnerAnswersAuthorizationFilter.{member}(h);");
             Assert.Single(MembersNotAllowed(use, keyless));
+            Assert.Single(MembersNotAllowed(use, PersonRouteFile));
             Assert.Empty(MembersNotAllowed(use, RouteFile));
         }
 
@@ -250,7 +261,11 @@ public class OwnerAnswersRoleGuardTests
             Assert.Empty(MembersNotAllowed(Body(other), keyless));
         }
 
-        Assert.Empty(MembersNotAllowed(Body("app.MapPost(\"/a\", H).AddOwnerAnswersAuthorizationFilter();"), RouteFile));
+        foreach (var file in new[] { RouteFile, PersonRouteFile })
+        {
+            Assert.Empty(MembersNotAllowed(Body("app.MapPost(\"/a\", H).AddOwnerAnswersAuthorizationFilter();"), file));
+            Assert.Empty(MembersNotAllowed(Body("OwnerAnswersAuthorizationFilterExtensions.AddOwnerAnswersAuthorizationFilter(route);"), file));
+        }
 
         // Admits by the app-only test.
         string FilterOf(string body) => $"class OwnerAnswersAuthorizationFilter {{ async ValueTask<object> InvokeAsync(C c, D next) {{ {body} }} }}";

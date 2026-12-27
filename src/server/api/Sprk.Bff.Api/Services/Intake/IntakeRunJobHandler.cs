@@ -662,6 +662,9 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 CorrelationId = d.Job.CorrelationId,
                 // Task 021b: the approved versions and the markers, and the door's own marker write through this delivery's fenced write.
                 ApprovedVersions = state.ApprovedVersions ?? new Dictionary<Guid, string>(),
+                ApprovedByContactId = state.ApprovedByContactId,
+                ApprovedFiles = state.ApprovedFiles,
+                ApprovedRecipient = state.ApprovedRecipient,
                 Markers = new Dictionary<string, string>(state.Markers, StringComparer.Ordinal),
                 WriteMarkerAsync = (name, key, t) => WriteAsync(d, IntakeRunStage.Return, s =>
                 {
@@ -679,7 +682,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
             if (returned.HoldCode is { } held)
             {
                 // Task 021b: the door could not return (nothing reported as returned that was not); a re-drive calls it again.
-                return await HoldAsync(d, IntakeRunStage.Return, held, returned.Detail, ct).ConfigureAwait(false);
+                return await HoldAsync(d, IntakeRunStage.Return, held, returned.Detail, ct, returned.Marker).ConfigureAwait(false);
             }
 
             state = await WriteAsync(d, IntakeRunStage.Return, s => s.MarkCompleted(IntakeRunStage.Return), ct).ConfigureAwait(false);
@@ -977,10 +980,19 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// <summary>
     /// Held for an administrator: status stays In Progress, admin-attention text is written, the claim is released in the
     /// same write, and the job is Poisoned (dead-lettered). Not terminal: a replay or re-drive resumes from stored state.
+    /// <paramref name="marker"/>, a run marker the hold sets, is in the same write too: neither is ever stored without the other.
     /// </summary>
-    private async Task<JobOutcome> HoldAsync(Delivery d, IntakeRunStage stage, string code, string? detail, CancellationToken ct)
+    private async Task<JobOutcome> HoldAsync(
+        Delivery d, IntakeRunStage stage, string code, string? detail, CancellationToken ct, (string Name, string Value)? marker = null)
     {
-        await WriteAsync(d, stage, s => s.Held = new IntakeRunHold(stage.ToString(), code, _time.GetUtcNow()), ct, new Dictionary<string, object>
+        await WriteAsync(d, stage, s =>
+        {
+            s.Held = new IntakeRunHold(stage.ToString(), code, _time.GetUtcNow());
+            if (marker is { } set)
+            {
+                s.Markers[set.Name] = set.Value;
+            }
+        }, ct, new Dictionary<string, object>
         {
             [IntakeRunStore.RunErrorCode] = code,
             [IntakeRunStore.RunErrorMessage] = AttentionText(d.RunId, stage, code, detail),
@@ -1085,10 +1097,13 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
     private JobOutcome Done(Delivery d) => JobOutcome.Success(d.Job.JobId, JobType, d.Stopwatch.Elapsed);
 
-    /// <summary>Admin-attention text: ids, the stage, closed codes and a harness key; never content.</summary>
+    /// <summary>Admin-attention text: ids, the stage, closed codes and a harness key; never content. A re-drive does not send an email whose
+    /// outcome is unknown, so that hold says what to check first.</summary>
     internal static string AttentionText(Guid runId, IntakeRunStage stage, string code, string? detail) =>
         $"Intake run {runId:D} stopped at {stage} ({code}{(detail is null ? string.Empty : $": {detail}")}). "
-        + "Fix the cause, then re-drive the run; it resumes from its stored state.";
+        + (detail == EmailReturn.Holds.OutcomeUnknown
+            ? "The email may have been sent: check the mailbox's Sent Items first. A re-drive closes the run without sending an email."
+            : "Fix the cause, then re-drive the run; it resumes from its stored state.");
 
     internal static string MarkerKey(string marker, Guid runId) => $"intake-{marker}:{runId:N}";
 

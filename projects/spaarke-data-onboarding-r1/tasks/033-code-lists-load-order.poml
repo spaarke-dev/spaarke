@@ -4,7 +4,7 @@
     <title>Code-list translation and load order</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after 032</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (code-list translator, unmapped-value check, load-order planner) and tests in the job project.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -117,7 +117,9 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof requested. The live FR-08 proof (a synthetic data set loading with no unresolved lookups) is in task 039. Task 037 executes the plan; the second-pass update is a normal keyed upsert through `IBulkRecordWriter`.</notes>
+  <notes>No seeding proof requested. The live FR-08 proof (a synthetic data set loading with no unresolved lookups) is in task 039. Task 037 executes the plan; the second-pass update is a normal keyed upsert through `IBulkRecordWriter`.
+Completed 2026-12-26: 6d3c01b5bd and its review fixes, in master with PR #4731 (5c90ea8bb1). One adversarial pass, its findings fixed. Complete run at 426943e9bd: 0 failed; image build 1036 passed with the SQL Server and Blob store tests. Design, deviations (the descriptors decide which edge waits) and limits: notes/033-code-lists-load-order.md. Second-pass columns among the five generic tables: `sprk_organization.sprk_primarycontact1`, `sprk_primarycontact2`, `sprk_billingcontact`, `sprk_event.sprk_regardingevent`, `sprk_regardingcommunication`. Escalated: `sprk_projecttype_ref` has no code column; the owner decided to match it by name.
+rework: fix-round-1 task 033</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

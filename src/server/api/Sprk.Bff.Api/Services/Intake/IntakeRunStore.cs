@@ -84,7 +84,7 @@ public class IntakeRunStore
     /// <summary>
     /// <c>sprk_stagestatus</c> is Memo(20 000) (task 021 review F1, owner 2026-12-03: three-subject intake runs). An environment whose column
     /// is still Memo(10 000) keeps working: the stored form is compact enough that the worst case of a three-subject run stays under
-    /// 9 500 characters (measured 9 460; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
+    /// 9 600 characters (measured 9 581; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
     /// under 9 600, the legacy column less a 400 margin).
     /// </summary>
     internal const int MaxStateLength = 20_000;
@@ -1281,7 +1281,7 @@ public class IntakeRunStore
     internal const string DocumentItemId = "sprk_graphitemid";
 
     private static readonly string[] ApprovalRequestColumns =
-        [RequestIntakeStage, RequestCurrentRun, RequestClaimedBy, OwnerColumn, RowVersionColumn];
+        [RequestIntakeStage, RequestCurrentRun, RequestClaimedBy, RequestChannel, IntakeRequesterThread.RequestedByColumn, OwnerColumn, RowVersionColumn];
 
     /// <summary>The request as the approval checks need it (app-only; the caller's own record check runs first). Null when it does not exist.</summary>
     public virtual async Task<IntakeApprovalRequestSnapshot?> ReadApprovalRequestAsync(Guid requestId, CancellationToken ct)
@@ -1300,6 +1300,8 @@ public class IntakeRunStore
             IntakeStage = row.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
             ClaimedByContactId = claimer is { Id: var c } && c != Guid.Empty ? c : null,
+            Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
+            RequestedByContactId = row.GetAttributeValue<EntityReference>(IntakeRequesterThread.RequestedByColumn) is { Id: var r } && r != Guid.Empty ? r : null,
             OwningTeamId = owner is { LogicalName: "team", Id: var t } && t != Guid.Empty ? t : null,
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
@@ -1381,27 +1383,56 @@ public class IntakeRunStore
     internal const string TriageCompletedMarker = "triage-completed";
 
     /// <summary>
-    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/> and the approved versions on the run, in ONE transaction
+    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/>, the approved versions and the approver (the request's
+    /// claimer, the only one who can approve; task 043) on the run, in ONE transaction
     /// conditional on BOTH rows as they were read (ontology-r1 (b)): the run at <paramref name="run"/>'s row version, and the request at
     /// <paramref name="request"/>'s, so a request whose stage or claimer changed since the checks read it refuses the approval. The
     /// request's part writes its stage unchanged (Awaiting approval): it is the condition, not a change. Only while the run still waits
     /// for approval. Either row changed since it was read is <see cref="IntakeApprovalWriteResult.Changed"/> and nothing is written.
+    /// Task 043: the same write stores <paramref name="files"/> (<see cref="IntakeRunState.ApprovedFiles"/>) and, for an Email request, who
+    /// the documents go to (<see cref="IntakeRunState.ApprovedRecipient"/>).
     /// </summary>
     public virtual async Task<IntakeApprovalWriteResult> RecordApprovalAsync(
-        IntakeRunSnapshot run, IntakeApprovalRequestSnapshot request, IReadOnlyDictionary<Guid, string> versions, CancellationToken ct)
+        IntakeRunSnapshot run, IntakeApprovalRequestSnapshot request, IReadOnlyDictionary<Guid, string> versions, string files, CancellationToken ct)
     {
         if (!IsDecidable(run, request) || request.IntakeStage != IntakeRequestStages.AwaitingApproval)
         {
             return IntakeApprovalWriteResult.NotApplicable;
         }
 
+        var recipient = await ReadApprovedRecipientAsync(request, ct).ConfigureAwait(false);
         var state = run.State;
         state.ApprovedOn = _time.GetUtcNow();
         state.ApprovedVersions = new Dictionary<Guid, string>(versions);
+        state.ApprovedByContactId = request.ClaimedByContactId;
+        state.ApprovedFiles = files;
+        state.ApprovedRecipient = recipient;
         return await WriteDecisionAsync(
             run, new Dictionary<string, object> { [RunState] = Serialize(state, run.RunId) },
             request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.AwaitingApproval) },
             ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Who the approved documents of an Email request go to. Null for another door, and when there is no requester or it cannot be
+    /// read: the approval stands, and the email door holds the return.</summary>
+    private async Task<string?> ReadApprovedRecipientAsync(IntakeApprovalRequestSnapshot request, CancellationToken ct)
+    {
+        if (request.Channel != IntakeChannels.Email || request.RequestedByContactId is not { } contactId)
+        {
+            return null;
+        }
+
+        try
+        {
+            var contact = await _entities.RetrieveAsync(ContactEntity, contactId, [IntakeRequesterThread.AddressColumn], ct).ConfigureAwait(false);
+            return IntakeApprovalFingerprint.OfRecipient(contactId, contact.GetAttributeValue<string>(IntakeRequesterThread.AddressColumn));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake approval: the requester of request {RequestId} could not be read ({ExceptionType}); the approval names no recipient",
+                request.RequestId, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>

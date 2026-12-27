@@ -295,7 +295,7 @@ export interface CommunicationTimelineThreadModeProps extends CommunicationTimel
    */
   messageAttachmentsEnabled?: boolean;
 
-  /** Entity associations to stamp on an email sent from this timeline; a Message takes them from its conversation. */
+  /** Entity associations to stamp on an email sent from this timeline; without them, and for a Message, its conversation's record is used. */
   associations?: ICommunicationAssociation[];
   /** Send mode for outbound email. Default `'sharedMailbox'` (matches `sendCommunication` default). */
   sendMode?: CommunicationSendMode;

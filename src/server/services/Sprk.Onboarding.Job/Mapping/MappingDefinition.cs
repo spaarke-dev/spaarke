@@ -127,11 +127,11 @@ public sealed record CodeList
 }
 
 /// <summary>The source's users and what becomes of those who left.</summary>
-/// <param name="Map">What each source user is in Spaarke.</param>
+/// <param name="Map">What each source user is in Spaarke. A user name is compared without regard to case.</param>
 /// <param name="Departed">What a user who left becomes.</param>
-/// <param name="DefaultPersonFields">The person lookup by table, for a table whose people are not mapped by a rule.</param>
+/// <param name="Creators">The source column that holds a record's creator, by entity; only the owner question uses it.</param>
 public sealed record UsersMap(
-    IReadOnlyDictionary<string, MappedUser> Map, DepartedPolicy Departed, IReadOnlyDictionary<string, string> DefaultPersonFields);
+    IReadOnlyDictionary<string, MappedUser> Map, DepartedPolicy Departed, IReadOnlyDictionary<string, string> Creators);
 
 /// <summary>What a source user is in Spaarke.</summary>
 public enum MappedUserKind
@@ -141,12 +141,16 @@ public enum MappedUserKind
 
     /// <summary>A contact, by its source id.</summary>
     Contact,
+
+    /// <summary>A user who left, as the author states it; the job never infers it.</summary>
+    Departed,
 }
 
 /// <summary>One mapped user.</summary>
-/// <param name="Kind">User or contact.</param>
-/// <param name="Key">The user principal name, or the contact's source id as <c>source_key</c> gives it.</param>
-public sealed record MappedUser(MappedUserKind Kind, string Key);
+/// <param name="Kind">User, contact or departed.</param>
+/// <param name="Key">The user principal name, or the contact's source id as <c>source_key</c> gives it. Null: a departed user whose
+/// entry names no contact.</param>
+public sealed record MappedUser(MappedUserKind Kind, string? Key);
 
 /// <summary>What a user who left becomes: a contact, or the placeholder user.</summary>
 /// <param name="PlaceholderUpn">The placeholder's user principal name, or null: a contact.</param>

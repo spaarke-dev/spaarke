@@ -137,7 +137,7 @@ internal sealed record LabelledExample(
     string ActionTypeCode,
     string CorrectedActionTypeCode,
     IReadOnlyList<string> Channels,
-    string Method,
+    string? Method,
     string Band,
     double? Confidence,
     IReadOnlyList<string> FactNames,
