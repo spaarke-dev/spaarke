@@ -2,7 +2,7 @@
 
 > **Status**: Shipped in R3 (2026-06-22); corrected 2026-09-13 to match the runtime as built ([ADR-036 Amendment A1 §2](../adr/ADR-036-background-job-infrastructure.md))
 > **Audience**: Spaarke operators, system administrators
-> **Last Updated**: 2026-09-13
+> **Last Updated**: 2026-12-27
 > **Related**:
 > - Architecture: [`docs/architecture/background-workers-architecture.md`](../architecture/background-workers-architecture.md), [`docs/architecture/spaarke-scheduling-architecture.md`](../architecture/spaarke-scheduling-architecture.md)
 > - ADR (concise): [`.claude/adr/ADR-036-background-job-infrastructure.md`](../../.claude/adr/ADR-036-background-job-infrastructure.md)
@@ -56,6 +56,7 @@ The **Spaarke.Scheduling framework** — shipped in R3 Part 2 — replaces that 
 - Job definitions are seeded **in code at registration** into the job store. The Dataverse entity **`sprk_backgroundjob`** (catalog of "what jobs exist", tunable by operators without code deploys) is the **target** store — deployed but unused today.
 - Each run is recorded in the store's run history (status, duration, error message, correlation id) — **in process memory today**. The Dataverse entity **`sprk_backgroundjobrun`** is the target durable history.
 - Admin endpoints **`/api/admin/jobs/*`** let operators list, inspect, trigger, enable, and disable jobs with HTTP calls — gated by the existing `SystemAdmin` policy. Each call acts on the instance that serves it (see the callout above).
+- Where the "System alerts" list is switched on, a failed run of any job opens an alert and the next successful run closes it: [System Alerts List](MONITORING-AND-ALERTING-GUIDE.md#system-alerts-list).
 
 This guide covers what an operator needs to do day-to-day. **You don't need to know any C#** to use the framework.
 

@@ -4,7 +4,7 @@
     <title>Update the guides</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>after 014</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation only</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -64,6 +64,8 @@
     <criterion testable="true">Every link resolves.</criterion>
     <criterion testable="true">The text names no person and no member of a role.</criterion>
   </acceptance-criteria>
+  <notes>One section in the monitoring guide, one line in the job guide, row 74 in the capability index. No deviations from the plan. The new-code steps also name the tests a producer needs.
+rework: none task 016</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

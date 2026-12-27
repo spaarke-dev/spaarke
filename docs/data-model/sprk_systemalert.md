@@ -2,7 +2,7 @@
 
 > **Project**: admin-monitoring-list-r1 (task 001; spec FR-01, NFR-05)
 > **Created**: 2026-12-26
-> **Status**: Draft (schema script written; not yet applied to an environment. The service that writes the rows comes in later tasks of the project)
+> **Status**: Draft (schema script and the BFF service that writes the rows exist; the table is created per environment). Use and settings: [System Alerts List](../guides/MONITORING-AND-ALERTING-GUIDE.md#system-alerts-list)
 > **Schema script**: [`scripts/Set-SystemAlertSchema.ps1`](../../scripts/Set-SystemAlertSchema.ps1) (dry run by default; `-Apply`; `-Verify`)
 
 ## Purpose

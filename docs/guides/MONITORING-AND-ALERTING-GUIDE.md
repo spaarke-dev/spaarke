@@ -1,6 +1,6 @@
 # Monitoring and Alerting Setup Guide
 
-> **Last Updated**: 2026-10-04 (analysis-export metrics and alert removed with the deleted export route, task 162)
+> **Last Updated**: 2026-12-27 (System Alerts List added)
 >
 > **Scope**: Spaarke production environment monitoring via Azure Application Insights, Log Analytics, and Azure Monitor alerts.
 >
@@ -14,11 +14,12 @@
 2. [Application Insights Configuration](#application-insights-configuration)
 3. [Key Metrics by Service](#key-metrics-by-service)
 4. [Alert Rules](#alert-rules)
-5. [Dashboard Setup](#dashboard-setup)
-6. [Customer-Scoped Log Queries (KQL)](#customer-scoped-log-queries-kql)
-7. [Cost Monitoring](#cost-monitoring)
-8. [On-Call Procedures](#on-call-procedures)
-9. [Maintenance and Tuning](#maintenance-and-tuning)
+5. [System Alerts List](#system-alerts-list)
+6. [Dashboard Setup](#dashboard-setup)
+7. [Customer-Scoped Log Queries (KQL)](#customer-scoped-log-queries-kql)
+8. [Cost Monitoring](#cost-monitoring)
+9. [On-Call Procedures](#on-call-procedures)
+10. [Maintenance and Tuning](#maintenance-and-tuning)
 
 ---
 
@@ -294,6 +295,80 @@ resource customAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 ```
+
+---
+
+## System Alerts List
+
+"System alerts" is one shared list inside the app for problems in Spaarke's own operation. The BFF writes it to the Dataverse table [`sprk_systemalert`](../data-model/sprk_systemalert.md). It is off by default and is switched on per environment.
+
+It does not replace the [Alert Rules](#alert-rules) above. The BFF writes the list, so when the whole service is down it can write nothing: **the Azure e-mail stays the alarm for "the whole service is down"**.
+
+### What the List Shows
+
+One row per problem, not one per occurrence. A repeat raises "Times Seen" on the same row. Where the list is deployed, open **System alerts** in the ADMIN area of the model-driven app:
+
+| View | Shows |
+|---|---|
+| Active system alerts (default) | Open and acknowledged alerts, most severe first, then last seen |
+| All system alerts | Every alert, newest last seen first |
+
+Each row says what to do in one or two sentences. "Correlation Id" finds the matching entry in the application log. An administrator can change three fields: Alert Status, Handled By and Note. Don't enter client or matter names in the note.
+
+Alerts in the code today:
+
+| Code | Severity | Opens or counts one more when | Closes when |
+|---|---|---|---|
+| `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
+
+This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
+
+### The Three Statuses
+
+| Status | Meaning | Set by |
+|---|---|---|
+| Open | The problem exists and nobody has taken it on | The BFF |
+| Acknowledged | Someone is on it. Repeats still count, but the status stays and no bell follows | An administrator |
+| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row |
+
+A closed problem that comes back opens the same row again: the counter restarts at 1, and "Handled By" and the note are cleared.
+
+### Who Gets the Bell
+
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row.
+
+- **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
+- **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.
+- **Not sent**: a bell that could not be sent is not sent again in the same opening. The row stays, so the list is what to rely on.
+
+### Switching It On
+
+The order matters: the table first, the setting last. Changes to a live environment go through the [release procedure](../procedures/release-coordination.md).
+
+1. Create the table, then the views, form and menu entry: [`scripts/Set-SystemAlertSchema.ps1`](../../scripts/Set-SystemAlertSchema.ps1) and [`scripts/Deploy-SystemAlertUi.ps1`](../../scripts/Deploy-SystemAlertUi.ps1). Both only report by default, and `-Verify` checks the result. `Deploy-SystemAlertUi.ps1` writes to dev only; other environments get these parts with the SpaarkeMaster solution.
+2. Choose the administrator group: a Dataverse Access team that grants nothing. Check it with [`scripts/Test-NoticeGroups.ps1`](../../scripts/Test-NoticeGroups.ps1) `-TeamId <id>`.
+3. Set the two App Service settings of the BFF ([Configuration Matrix](CONFIGURATION-MATRIX.md)):
+
+| Setting | App Service name | Value |
+|---|---|---|
+| `SystemAlerts:AdministratorTeamId` | `SystemAlerts__AdministratorTeamId` | The team's id. Empty: rows are written and nobody gets a bell |
+| `SystemAlerts:Enabled` | `SystemAlerts__Enabled` | `true`. Default `false`: the BFF reads and writes nothing |
+
+To switch the list off, set `SystemAlerts__Enabled` to `false`. Existing rows stay as they are and are not closed.
+
+If no row or bell appears, search the log for `System alert`. A failure to write a row or send a bell is logged there, and never fails the job that caused it.
+
+### Adding an Alert Code
+
+Alert texts are fixed in code, so a row can never contain a client, matter, person or document name. The code is in `src/server/api/Sprk.Bff.Api/Services/SystemAlerts/`.
+
+1. In `SystemAlertCodes.cs`, add one `Define` line to `SystemAlertCode`: area, kind, severity, kind of subject, title and what to do. `JobsFailed` is the example. A new reason is one line in `SystemAlertReason`; a link must be on the list in `SystemAlertLinks`.
+2. Get the subject from a factory method of `AlertSubject`: `Job`, `Queue` or `Reason`. A subject is never a business record.
+3. Inject `SystemAlertService`. Call `RaiseAsync` when the problem occurs and `ResolveAsync` when its cause is gone; without the second call the row stays open. Neither call throws. A call can take up to 10 seconds, and up to 30 more when a bell is due, so don't make a user wait for it.
+4. Add tests. `SystemAlertCodesTests` checks every code on the list by itself; the producer needs a test that it raises and resolves.
+5. Add the code to the table in [What the List Shows](#what-the-list-shows).
+
+A scheduled job needs none of this: its failures are covered already.
 
 ---
 

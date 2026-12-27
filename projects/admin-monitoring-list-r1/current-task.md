@@ -6,13 +6,13 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None in progress. Next: 016 - Update the guides |
-| **Status** | Waves 1 to 4 done, tested, pushed to draft PR 4688 |
-| **Next Action** | Ask the owner, then start 016 (main session, touches .claude/) |
+| **Task** | None in progress. Every task that needs no live step is done |
+| **Status** | 10 of 27 done and pushed to draft PR 4688 |
+| **Next Action** | 004 (create the parts on dev): owner's yes for one exact script version, moment agreed with the Release coordinator. 005 and 017 follow; all other open tasks wait for 017 |
 
 ## State
 
-- Done: 001, 002, 003, 010, 011, 012, 013, 014, 015.
+- Done: 001, 002, 003, 010, 011, 012, 013, 014, 015, 016.
 - Branch `work/admin-monitoring-list-r1`, draft PR 4688. Not merged; the merge is task 017, which waits for 005.
 - Rights in `notes/002-role-rights.md`: reviewed by uac-r2, agreed with conditions on order and texts; the conditions are in tasks 004, 005, 013 and 017.
 - For the uac-r2 code review: the entry for `SystemAlertService::WriteRowAsync` in `ExternalDocumentNarrowingGuardTests.cs`, and the one for `SystemAlertRecipients.cs` in `NoticeGroupGrantsNothingGuardTests.cs`.
