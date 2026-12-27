@@ -2,6 +2,17 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — Dev BFF build 103: `2b99622153` (master), the first with the IP module: LIVE, watch PASSED
+
+- **Contents since 102:** IP module #4702, #4707, rules-engine #4713, #4716, #4718 (off), #4703, #4705, inbound mail #4715, #4721, data onboarding #4695, #4722, #4720, #4726. Not in it: #4729, #4731, #4740.
+- **Decision:** the coordinator's, after uac-r2's "gate done". The owner's yes (00:23Z, in uac-r2's session) covers the filing type codes and recording the start of sealing for exactly this commit; uac-r2 does both.
+- **Checks before (00:36Z to 01:14Z):** full master tests green on the commit; 50 of 50 filing type codes; IP reference, IP ownership, creator-person and document-modifier verifies exit 0; 245 settings, every must-be-off switch absent; queues empty, no open rules job, no engine job; `sdap-jobs` 4,116 dead letters (all kinds, `rules.*` not counted apart); #4487, #4490, #4660 live before; IP's counts all 0 (00:56Z); uac-r2 OK (01:14Z).
+- **Deploy:** package of 19:24Z, `-SkipBuild`, 01:20:00Z to 01:22:38Z; application started 01:21:07Z.
+- **Read-back 01:24:16Z:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings, switches absent.
+- **Watch:** PASS, 01:21:07Z to 01:51:07Z. 43 requests, no 5xx, no exception, no failed dependency; no-access job 6 runs ok; census errors 48, the same as on 102. New: the access jobs now also read `sprk_iprenewal` (0 rows). Hardly any traffic: IP, rules, finance and mail writes are not proven.
+- **Start of sealing:** see the next line once uac-r2 has reported it.
+- **Rollback target:** build 102, `deploy/rollback/wwwroot-20261227T005618Z`, ONLY until the start of sealing is recorded. After that: no build that does not seal; ask uac-r2 first.
+
 ## 2026-12-26 — PCF CommunicationTimeline 1.0.16 at master `447f147c7a`: LIVE
 
 - **Asked by:** messaging (#4732, for #4687). **Contents:** under a conversation that holds Messages or is empty, the form's reply box sends a Message into it; an email-only conversation still replies by email. No server change.

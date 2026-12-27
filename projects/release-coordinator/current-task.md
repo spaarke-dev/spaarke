@@ -1,17 +1,17 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-26 ~23:52Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~02:00Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | No deploy or watch running. Round 102 (`e25dd1a715`) is live on dev; control plane `2b99622153` is live. **Next BFF build: `2b996221531eb760c26e99e8739e8c75801cedcb`, the first with the IP module.** uac-r2 AGREES on the code; it waits for one dev gate and the owner's go for the start of sealing (both asked in uac-r2). Build checkout `C:\wtbffe-2b99622153` ready; package BUILT 19:24Z in its `deploy\api-publish`: 185 files, 7 widgets embedded, ProductVersion exact, zip 47.84 MB |
-| **Next action** | (1) Package is built, nothing to do. (2) On uac-r2's "gate done" with the owner's go: my gate, name a time, IP repeats its counts, BEFORE notice to all, snapshot, `Deploy-BffApi.ps1 -SkipBuild`, read-back, watch, uac-r2 records sealing, END notice, then the event form script and IP's pages (table below). (3) Owner questions open HERE: the ACME rehearsal on a sandbox copy (create, import, delete the copy; recommend yes), and the two extra hides in IP's ribbon file (Add Existing on the lists, Delete on the forms; recommend yes). (4) Two-hourly session check (this session's schedule only, CronList) |
+| **Active** | Build 103 `2b99622153` (first with the IP module) is LIVE on dev since 2026-12-27 01:21:07Z, watch PASSED. **Quiet time on dev runs until uac-r2's END notice** (it records the start of sealing). Control plane `2b99622153` is live |
+| **Next action** | (1) uac-r2's END notice; put the result in the deploy log; END notice to IP, rules-engine, rre-408b, data-onboarding, intake, provisioning. (2) Then: `sprk_event_sidepane_form.js` (tell uac-r2 for 405h step 5a); IP pages in order: wizard pages and `sprk_accesspermission_inherited`, ribbons (ONLY with the owner's yes to the extra hides), `Deploy-IpMatterManagementUi.ps1`, `Deploy-IpAdministration.ps1`. All three pages are built in `C:\wtbffe-2b99622153`; restore points `*-20261227T014711Z` saved; `sprk_iprightactions` does not exist on dev yet. (3) Owner questions open HERE: the ACME rehearsal on a sandbox copy; the two extra hides (recommend yes to both). (4) Two-hourly session check (this session's schedule only, CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
-| **Cleanup** | `C:\wtbffe-2b99622153` after the build round (safe script). Rollback copies in `deploy/rollback`: builds 99, 100, 101; 102 needs a snapshot before the deploy |
+| **Cleanup** | `C:\wtbffe-2b99622153` after the build round (safe script). Rollback copies in `deploy/rollback`: builds 99 to 102; 103 needs a snapshot before the next deploy |
 | **Background jobs** | The two-hourly session check (this session's schedule) |
 | **Uncommitted** | None |
 
@@ -32,7 +32,7 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 102 `e25dd1a715` (master), since 2026-12-26 02:55:55Z, 245 settings | Build 101 `421a7378f5`: snapshot `deploy/rollback/wwwroot-20261226T022915Z`. Let the `CommunicationPostSend` queue run empty first; note the time for messaging; no data step |
+| BFF | Build 103 `2b99622153` (master), since 2026-12-27 01:21:07Z, 245 settings | Build 102 `e25dd1a715`: `deploy/rollback/wwwroot-20261227T005618Z`, ONLY until the start of sealing is recorded; after that ask uac-r2, never a build that does not seal |
 | Console `sprk_spaarkeai` | `6dfc10772c`, 2026-12-26 03:36:43Z, sha `8fc146f1…` | `sprk_spaarkeai-20261225T161629Z.html` |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`, #4707 `4f59bc1a78`, #4713 `f4a184ebcd` (office-notice timeout outcome, rules-engine 505; behind `Rules:OfficeNotice:Enabled`, absent on dev; no setting, schema or package), #4695 `9aad3e9ac4` (data onboarding: admin routes; new start-up checks pass with nothing configured; no new package in the BFF; the new onboarding routes need schema from SpaarkeMaster 1.6.0.0), #4716 `e765e74359` (rules review queue routes, rules-engine 501), #4715 `bfa5427373` (inbound mail resume; no new setting, schema or package), #4721 `859f725d4d` (its follow-up; same), #4722 `38fb75b6eb` (onboarding, refactor), #4718 `f2af4b17e0` (USPTO poller, rules-engine 502; ships off), #4720 `cb4f72af90` (bulk writer only), #4726 `2b99622153` (data onboarding job; reaches the BFF only through two files in `Spaarke.Dataverse/Onboarding`; full master tests success on that commit, shard logs not read): next build (master at `ce5d42f603` has a green full test run 51902754117), on hold for the IP conditions |
+| BFF | `2b99622153` | #4729 `a3c96ea498` (rules-engine 503), #4731 `5c90ea8bb1` (data onboarding), #4740 `5d2bb252cb` (502 re-check, pollers off); check #4733 and #4737 |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
@@ -128,29 +128,24 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: the RQST-0025 look and the NDA test: the owner said "will do it later" (17:37Z) and lets intake go on without them. Do not ask again. Still holds up the engine image swap and ai-consolidation 063c.
 2. Sign-ins to dev in the session's own browser pane: mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: its earlier decisions: do not raise ("Leave it").
-4. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3` (NEW 18:10Z): the owner said "Yes, build it" (16:13Z; the fix for the refused attachment save), and the turn was cancelled by hand at 16:49Z, in the middle, before it had sent uac-r2 its question on storage locations. Not nudged, because a person stopped it. Continue, or leave it stopped (recommend continue).
 5. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82` (NEW 18:10Z): second half of the deploy window test: the owner opens a test window from his own terminal, with the command in that session, and writes "open" there (recommend yes; empty test group, at most 20 minutes). First half passed: refused without a window.
-6. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca` (NEW 18:10Z): should a reply in an email-only conversation be linked to that conversation (#4734); it would then also be filed under the record, and be internal-only in a private conversation. Its other questions are answered; #4732 (reply box sends a Message) is being finished.
-   NEW 19:50Z: rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`, four decisions there: the two corrected US rules L540 and L793; the check seven days after the letter; the new rule replaces L91; the AI test repeated once, at most $0.60 (recommend yes to the last; the first three are the owner's legal and office choices). uac-r2: column codes and start of sealing (recommend yes)
+   NEW 19:50Z: rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`, four decisions there: the two corrected US rules L540 and L793; the check seven days after the letter; the new rule replaces L91; the AI test repeated once, at most $0.60 (recommend yes to the last; the first three are the owner's legal and office choices)
    NEW 21:55Z: rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0` (also asked in rules-engine): who is the default reviewer of a new suggested Action, and gets its Tasks: the responsible person on the right's matter, or its family's matter, if they may see the right (recommend yes). Task 500b, not the older 408b-2 item.
-   NEW 23:52Z: admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29` (#4688): start tasks 013 and 015 now or wait (second stop for the same reason after my 19:50Z message, so not nudged; recommend start: code only, in its plan, nothing on an environment).
    NEW 23:52Z: system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: may it remind the sessions to run one ArchTests run at a time (recommend yes; three at once left 3.7 GB free at 23:20Z); a PC restart at a quiet moment is optional.
+   NEW 01:56Z: IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d` (also in rules-engine): do the national parts of a European patent and the unitary patent take their filing date from the European patent (IP and rules-engine recommend yes; a legal choice).
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
 11. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
-14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: will ask once, when IP has sent its full list of what dev needs: the missing column and codes, and the start of sealing for the build at `2b99622153` (holds up that build; recommend yes to both).
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) the live run of the interpreter check has run (16:39 to 16:44Z; it hit the per-minute limit of the shared `gpt-4o-mini` deployment on dev, 213 refusals, others possibly refused too; later runs stay below it); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
 17. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45` (NEW 11:40Z): stop the stuck Python script in the `rre-t414-c457f2` worktree, still using a processor core (recommend yes, if rre-414 is not using it); should the nightly cleanup at 3:00 AM local keep temporary folders of projects that are still open (recommend yes).
 18. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`: the ACME import is on hold; I ask the owner here when my five conditions are answered.
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
-23:52Z: no nudge. intake runs again after the 21:55Z message (7,674 tests passed; full ArchTests and a second review running). Working: rules-engine, uac-r2, IP, data-onboarding, rre-408b, intake. All others wait for the owner as listed.
-
-Master since the build SHA, for the build after next: #4727 (docs), #4729 `a3c96ea498` (rules-engine 503), #4731 `5c90ea8bb1` (data onboarding), #4740 `5d2bb252cb` (rules-engine 502 re-check, pollers stay off); check #4733 and #4737.
+01:56Z: no nudge; every session works or waits for the owner. Answered since 23:52Z: word-add-in (continue), admin monitoring (continue), messaging #4734 (link them), uac-r2 (yes to both), ci-self-hosting (the owner said continue there).
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
