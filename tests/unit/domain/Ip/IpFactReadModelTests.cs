@@ -330,6 +330,31 @@ public class IpFactReadModelTests
     // Contract 1.11.0: every filing date of the document is judged, each right by its own parent (IpFilingDateFactTests has the rule)
     // =====================================================================================
 
+    /// <summary>The fixtures follow the rule themselves: a right in a PCT phase has the PCT application's filing date and its own entry date, and the unitary effect
+    /// and the validations of a European patent have the filing date of the patent.</summary>
+    [Theory]
+    [InlineData("patent-family.json", 5)]
+    [InlineData("pct-national-phase-20.json", 20)]
+    public void TheFixtures_GiveARightThatTakesItsParentsFilingDate_ThatDate(string file, int expected)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "tests", "fixtures", "ip-module")))
+            dir = dir.Parent;
+        var rights = JsonNode.Parse(File.ReadAllText(Path.Combine(dir!.FullName, "tests", "fixtures", "ip-module", file)))!["rights"]!.AsArray()
+            .ToDictionary(r => r!["key"]!.GetValue<string>(), r => r!);
+        string? Text(JsonNode right, string name) => right[name]?.GetValue<string>();
+
+        var following = rights.Values.Where(r => Text(r, "parent") is { } parent
+            && (Text(rights[parent], "filingType") == "WO-PAT-PCT" || Text(r, "filingType") is "EP-PAT-UP" or "XX-PAT-VAL")).ToList();
+
+        following.Should().HaveCount(expected);
+        foreach (var right in following)
+        {
+            Text(right, "filingDate").Should().Be(Text(rights[Text(right, "parent")!], "filingDate"), Text(right, "key"));
+            (Text(right, "nationalPhaseEntryDate") is not null).Should().Be(Text(right, "filingType") is not ("EP-PAT-UP" or "XX-PAT-VAL"), Text(right, "key"));
+        }
+    }
+
     /// <summary>The Euro-PCT right disagrees with the PCT application: its date is null wherever a validation's document shows it, and only there.</summary>
     [Fact]
     public void FilingDate_OfAEuroPctParentThatDisagrees_IsNullInTheValidationsParentAndChain_AndTheValidationKeepsItsOwn()
@@ -345,7 +370,7 @@ public class IpFactReadModelTests
         ChainDates(agrees).Should().Equal("2025-01-10", "2025-01-10");
         foreach (var doc in new[] { disagrees, agrees })
         {
-            At(doc, "dates.filing").Should().Be("2026-07-10", "a validation keeps its own filing date");
+            At(doc, "dates.filing").Should().Be("2025-01-10", "a validation keeps its own filing date");
             doc.ToJsonString().Should().NotContain("filingBasis", "it is given for the right itself, on the two PCT routes only");
         }
 
