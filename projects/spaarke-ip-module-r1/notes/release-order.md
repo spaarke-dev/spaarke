@@ -24,7 +24,7 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
 1. **Build:** the running BFF contains 7be44e7caf (stage, lifecycle and closed reason are written as the application). The first build with the IP module does; the preparatory build above does not.
 2. **Spaarke BFF-Managed Field Readers:** every business unit's default team is a member, except the reserved units' (the Ontology writer's and External Collaborators), which hold no profile.
 3. **Spaarke BFF-Managed Field Writers:** the BFF's application users are members, all of them and nobody else.
-4. **Spaarke Ontology Writer IP Right Writers:** the Ontology writer's application user is the one member. The profile is in SpaarkeMaster since 1.5.0.0.
+4. **Spaarke Ontology Writer IP Right Writers:** the Ontology writer's application user is the one member. The profile is in SpaarkeMaster since 1.5.0.0. An environment that holds SpaarkeMaster unmanaged (DEV) imports nothing: there `Set-OntologyWriterIpRightProfile.ps1` creates it without permissions, with its member, before `Set-IpFieldSecurity.ps1`.
 5. The memberships are read back before the import starts; after it, `Set-IpFieldSecurity.ps1 -Target IpRightStatus -Verify` exits 0. Exit 3 ("NOT CHECKED: no holder") is accepted for a release run while nobody but a System Administrator holds the role that it names, and the run's record names it; "Customers", step 6, then applies.
 
 An environment without the IP module follows "Customers" below: all steps in one maintenance window, and the IP roles are given last.

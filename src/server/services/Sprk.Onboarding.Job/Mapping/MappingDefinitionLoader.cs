@@ -1,4 +1,5 @@
 using Spaarke.Dataverse.Bulk;
+using Sprk.Onboarding.Job.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 
@@ -45,7 +46,9 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
     {
         public MappingDefinition Definition(MarkedNode node)
         {
-            var entities = node.Get("entities").MembersOrNone.ToDictionary(member => member.Key, member => Entity(member.Key, member.Value), StringComparer.Ordinal);
+            var codeLists = node.Get("codeLists").MembersOrNone.ToDictionary(list => list.Key, list => List(list.Key, list.Value), StringComparer.Ordinal);
+            var entities = node.Get("entities").MembersOrNone
+                .ToDictionary(member => member.Key, member => Entity(member.Key, member.Value, codeLists), StringComparer.Ordinal);
             CheckOrder(node.Get("entities"), entities);
 
             return new MappingDefinition
@@ -57,7 +60,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 Relationships = [.. node.Get("relationships").MembersOrNone
                     .SelectMany(child => Relationships(child.Key, child.Value, entities))
                     .OrderBy(relationship => relationship.Entity, StringComparer.Ordinal).ThenBy(relationship => relationship.Lookup, StringComparer.Ordinal)],
-                CodeLists = node.Get("codeLists").MembersOrNone.ToDictionary(list => list.Key, list => List(list.Key, list.Value), StringComparer.Ordinal),
+                CodeLists = codeLists,
                 Users = node.Get("users") is { IsMissing: false } users ? Users(users) : null,
                 QualityRules = node.Get("qualityRules").MembersOrNone
                     .ToDictionary(member => member.Key, member => Quality(member.Key, member.Value, entities), StringComparer.Ordinal),
@@ -76,7 +79,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 .ToDictionary(option => option.Key, option => Text(option.Value), StringComparer.Ordinal));
         }
 
-        private MappingEntity Entity(string name, MarkedNode node)
+        private MappingEntity Entity(string name, MarkedNode node, Dictionary<string, CodeList> codeLists)
         {
             var table = node.Get("table");
             var descriptor = Table(table, table.IsMissing ? name : table.Text);
@@ -140,6 +143,40 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 {
                     Error(at, "The function 'parent_key' stands under 'relationships', which names the parent.");
                 }
+
+                if (rule is not null && functions.Find(rule.Function) is CodeListFunction)
+                {
+                    CheckCodeList(at, rule, descriptor, column, codeLists);
+                }
+            }
+        }
+
+        /// <summary>A list made for another column would give a valid value with another meaning, which nothing later would notice.</summary>
+        private void CheckCodeList(
+            MarkedNode at, TransformRule rule, TableDescriptor? table, string column, Dictionary<string, CodeList> codeLists)
+        {
+            if (TransformValues.ConstantText(rule.Arguments, 1) is not { } name)
+            {
+                return; // the function has said so
+            }
+
+            if (!codeLists.TryGetValue(name, out var list))
+            {
+                Error(at, $"The definition has no code list '{name}'.");
+                return;
+            }
+
+            if (table is null || !table.Holds(column))
+            {
+                return;
+            }
+
+            var fits = list.Target.Kind == CodeListKind.Choice
+                ? list.Target.Table == table.Table && list.Target.Column == column
+                : table.ParentLookups.Any(lookup => lookup.Reference && lookup.Column == column && lookup.TargetTable == list.Target.Table);
+            if (!fits)
+            {
+                Error(at, $"The code list '{name}' is not for the column '{column}' of the table '{table.Table}'.");
             }
         }
 
@@ -197,6 +234,12 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
 
         private void CheckParentRule(MarkedNode at, TransformRule rule, MarkedNode matchOn, MappingEntity? parent)
         {
+            if (functions.Find(rule.Function) is CodeListFunction)
+            {
+                Error(at, "The function 'code_list' gives a code, not the name of a parent; it stands under 'fields'.");
+                return;
+            }
+
             if (functions.Find(rule.Function) is not { } function || function is ParentKeyFunction != matchOn.IsMissing)
             {
                 Error(at, "A parent is found by its source id with the function 'parent_key', or by the column 'matchOn' names with another function.");
@@ -271,6 +314,11 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             foreach (var (source, value) in node.Get("values").MembersOrNone)
             {
                 CheckTrimmed(value, source);
+                if (source.Length == 0)
+                {
+                    Error(value, "A code list has no entry for the empty text: a row without a value gets no code and no default.");
+                }
+
                 if (!lines.TryAdd(source, value.Line))
                 {
                     Error(value, $"This source value is the one on line {lines[source]} in another case, and the list has 'ignoreCase: true'.");

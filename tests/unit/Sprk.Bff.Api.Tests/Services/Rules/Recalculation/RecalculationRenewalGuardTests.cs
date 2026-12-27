@@ -360,7 +360,7 @@ public class RecalculationRenewalGuardTests
     {
         "this" => set,
         "none recorded" => set with { Renewals = [] },
-        _ => set with { Renewals = set.Renewals.Select(r => r with { Inputs = r.Inputs with { PlannerNumber = r.Inputs.PlannerNumber + (planner == "a later one" ? 1 : -1) } }).ToList() },
+        _ => set with { Renewals = set.Renewals.Select(r => r with { Inputs = r.Inputs with { PlannerNumber = planner == "planner 5" ? 5 : r.Inputs.PlannerNumber + (planner == "a later one" ? 1 : -1) } }).ToList() },
     };
 
     /// <summary>Gives the right a reinstatement that leaves the periods to <paramref name="limit"/> behind. The Task's own period is 4.</summary>
@@ -483,6 +483,24 @@ public class RecalculationRenewalGuardTests
 
         Of(result, world, Member).Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Written);
         Dates(world, Member, kind == "apply" ? After : Before);
+    }
+
+    [Theory(DisplayName = "405ah must-fire: a change set stored under planner 5 is another planner's: of a right that was reinstated before its dates were planned they are left, where this planner's are written, in both positions")]
+    [InlineData("apply", true)]
+    [InlineData("apply", false)]
+    [InlineData("rollback", true)]
+    [InlineData("rollback", false)]
+    public async Task DatesOfPlanner5_AreAnotherPlanners(string kind, bool switchedOn)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn, w => Reinstate(w));
+        var now = DatesOf(world, Member);
+
+        var result = await WriteAsync(world, MadeBy(set, "planner 5"), kind);
+
+        Of(result, world, Member).Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == ExecutorCodes.RenewalSuperseded);
+        DatesOf(world, Member).Should().Equal(now);
+
+        await OtherDates_AreWritten(kind, "this", switchedOn, reinstated: true); // the same set under this planner
     }
 
     [Theory(DisplayName = "405d must-fire: the reinstatements cannot be read: another planner's renewal dates wait and the run is tried again, in both positions of the switch; the next try decides, and never says none")]

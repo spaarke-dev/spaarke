@@ -4,7 +4,7 @@ using Spaarke.Rules.Model;
 
 namespace Sprk.Bff.Api.Services.Rules.Connectors;
 
-// The shape every office connector speaks (spaarke-rules-engine-r1 task 502; task 503 TSDR reuses it). Plain records, no Sprk.Connect
+// The shape every office connector speaks (spaarke-rules-engine-r1 tasks 502 ODP and 503 TSDR). Plain records, no Sprk.Connect
 // dependency (owner decision for 502): a connector supplies a fetch and a mapping to ConnectorPoller, so it can move to Connect later.
 
 /// <summary>A right an office connector watches.</summary>
@@ -16,16 +16,33 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 internal sealed record WatchedAsset(Guid RightId, string Number, ContentIpType? IpType, string? FilingTypeCode, bool SharedNumber)
 {
     /// <summary>
-    /// The right together with the number asked about, without the number itself: what cursors and source references are kept under. A right
-    /// whose number is corrected gets another one, so what was taken for the earlier number says nothing about the new one. The hash takes
-    /// the right in, so two rights with one number do not show the same value. Client data like the number: never logged or shown.
+    /// The number as a hash: how a cursor knows which number it was kept for. It takes the right in, so two rights with one number do not show
+    /// the same value. Client data like the number: never logged or shown.
     /// </summary>
-    internal string FeedKey =>
-        $"{RightId:N}.{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{RightId:N}|{Number}")).AsSpan(0, 8))}";
+    internal string NumberHash =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{RightId:N}|{Number}")).AsSpan(0, 8));
+
+    /// <summary>
+    /// The right together with the number asked about, without the number itself: what source references are kept under. A right whose number
+    /// is corrected gets another one, so an event of the earlier number is not taken for one of the new number.
+    /// </summary>
+    internal string FeedKey => $"{RightId:N}.{NumberHash}";
 }
 
-/// <summary>One office event: its code and the office's date of it.</summary>
-internal sealed record OfficeEvent(string Code, DateOnly Date);
+/// <summary>One office event.</summary>
+/// <param name="Code">The office's code of it.</param>
+/// <param name="Date">The office's date of it.</param>
+/// <param name="Wording">The office's wording of it, when the feed's signal map goes by it. Not logged: an office can put a proceeding's number in it.</param>
+internal sealed record OfficeEvent(string Code, DateOnly Date, string? Wording = null)
+{
+    /// <summary>
+    /// The event within its right's history: <c>code|yyyyMMdd</c>, and a hash of the wording when there is one (an office gives two events of
+    /// one day the same code).
+    /// </summary>
+    internal string Key => Wording is null
+        ? FormattableString.Invariant($"{Code}|{Date:yyyyMMdd}")
+        : FormattableString.Invariant($"{Code}|{Date:yyyyMMdd}|{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Wording)).AsSpan(0, 8))}");
+}
 
 /// <summary>How one request to an office ended.</summary>
 internal enum ConnectorFetchState
@@ -66,9 +83,10 @@ internal sealed record ConnectorFetch(
 /// <param name="InitialLookbackDays">How far back the first poll of a right reads.</param>
 /// <param name="MaxConsecutiveFailures">Rights in a row that cannot be read, mapped or stored that end the run.</param>
 /// <param name="MaxRunTime">No further right is started after this; kept well under the scheduler's own run limit.</param>
+/// <param name="MinRequestInterval">The least time between the start of two requests, which the connector's client waits before it sends.</param>
 internal sealed record ConnectorLimits(
     int MaxRequestsPerRun, TimeSpan MinRetryDelay, TimeSpan MaxInlineRetryWait, int InitialLookbackDays, int MaxConsecutiveFailures,
-    TimeSpan MaxRunTime);
+    TimeSpan MaxRunTime, TimeSpan MinRequestInterval);
 
 /// <summary>The counts of one run. Ids, counts and codes only (ADR-015).</summary>
 internal sealed class ConnectorPollSummary
@@ -78,7 +96,8 @@ internal sealed class ConnectorPollSummary
 
     public int Watched { get; set; }
 
-    /// <summary>Watched rights not asked about: secure, Restricted or not determined. Not in <see cref="Watched"/>.</summary>
+    /// <summary>Watched rights not asked about: secure, Restricted or not determined, or no longer as first read when their turn came. Not in
+    /// <see cref="Watched"/>.</summary>
     public int LeftOut { get; set; }
 
     public int Requests { get; set; }
@@ -105,7 +124,7 @@ internal sealed class ConnectorPollSummary
     public int BeforeWindow { get; set; }
 
     /// <summary>Events of a right's corrected number that joined a candidate a person had already dismissed, or changed to another key, on the
-    /// earlier number's account. Nobody is asked about them again, so the run says so.</summary>
+    /// earlier number's account. Counted in the run in which they joined, and in each later one in which nobody could be told of them yet.</summary>
     public int DecidedForEarlierNumber { get; set; }
 
     public int Refused { get; set; }

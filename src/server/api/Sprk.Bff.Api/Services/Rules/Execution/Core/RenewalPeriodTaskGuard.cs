@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -176,7 +177,9 @@ internal sealed class RenewalPeriodTaskGuard
             if (EngineTaskRow.IsAppCreated(row, app) && (verdict.IsSealReason || EngineRowSeal.HasSeal(row)))
             {
                 var concerns = MayConcern(row, task, request.ActionEventId);
-                EngineRowSeal.LogRefused(_logger, row.Id, verdict.Reason, concerns ? "period Task" : "period Task, a row of another member");
+                // Task 500b: a row with a docket candidate's own stamps, unchanged, is no engine row, and not a refused one.
+                if (concerns || !CandidateRow.HasCandidateStamps(row, app))
+                    EngineRowSeal.LogRefused(_logger, row.Id, verdict.Reason, concerns ? "period Task" : "period Task, a row of another member");
                 if (concerns)
                     unproven ??= row.Id;
             }

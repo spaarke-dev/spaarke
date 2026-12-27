@@ -465,6 +465,11 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     internal const string EventTypeExpand = "sprk_EventType_Ref($select=sprk_name)";
 
     /// <summary>
+    /// Leaves docket candidates (<c>SYS.DOCKET_CANDIDATE</c>, spaarke-rules-engine-r1 task 500b) out of the event queries: the review queue lists them.
+    /// </summary>
+    public const string NoDocketCandidates = "(sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')";
+
+    /// <summary>
     /// The ONE URL builder for both event queries (app-only and caller-scoped), so the trimmed list and the
     /// background scan cannot drift apart (unified-access-control-r2 task 159, #1098).
     /// </summary>
@@ -559,13 +564,15 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         foreach (var excluded in excludeStatusCodes ?? Array.Empty<int>())
             filters.Add(string.Create(inv, $"statuscode ne {excluded}"));
 
+        filters.Add(NoDocketCandidates);
+
         // Data onboarding task 016 (FR-19): MigrationGuard never lets a migrated history event through, so the reactive read leaves
         // it out in the query; read by due date it would otherwise fill the 5000-row window for good. The empty case is its own
         // clause. sprk_source predates the landing schema, so this needs no column probe.
         if (leaveOutMigrated)
             filters.Add(string.Create(inv, $"({LandingColumns.Source} eq null or {LandingColumns.Source} ne {LandingColumns.SourceMigrationValue})"));
 
-        var filterQuery = filters.Count > 0 ? $"$filter={string.Join(" and ", filters)}&" : "";
+        var filterQuery = $"$filter={string.Join(" and ", filters)}&";
         // Task 097 review F4: sprk_eventid is the final tiebreaker, so the skip+top window is deterministic across pages.
         return string.Create(inv,
             $"sprk_events?{filterQuery}$select={EventListSelect}&$expand={EventTypeExpand}"

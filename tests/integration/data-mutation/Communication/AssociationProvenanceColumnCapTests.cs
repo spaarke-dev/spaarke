@@ -136,6 +136,7 @@ public sealed class AssociationProvenanceColumnCapTests
 
         provenance.GetProperty("decision").GetProperty("status").GetString().Should().Be("Suggested");
         provenance.GetProperty("rungsFired").GetArrayLength().Should().Be(4);
+        provenance.GetProperty("incomplete").GetBoolean().Should().BeTrue("a reader must be able to tell that candidates were left out");
     }
 
     [Fact]
@@ -149,6 +150,7 @@ public sealed class AssociationProvenanceColumnCapTests
         provenance.GetProperty("candidates").GetArrayLength().Should().Be(2);
         var keptSignals = provenance.GetProperty("signals").GetArrayLength();
         keptSignals.Should().BeGreaterThan(0).And.BeLessThan(60);
+        provenance.TryGetProperty("incomplete", out _).Should().BeFalse("no candidate was left out");
     }
 
     // ── Task 140 review (item 8): the trace alone past the column is still valid JSON under the cap ───────────────────────
@@ -206,5 +208,6 @@ public sealed class AssociationProvenanceColumnCapTests
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.GetProperty("candidates").GetArrayLength().Should().Be(2);
         doc.RootElement.GetProperty("signals").GetArrayLength().Should().Be(1);
+        doc.RootElement.TryGetProperty("incomplete", out _).Should().BeFalse();
     }
 }

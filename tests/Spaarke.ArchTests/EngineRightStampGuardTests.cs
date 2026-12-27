@@ -239,6 +239,10 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/EngineRowSeal.cs", // task 405h: one of the values the seal covers; read to check the row, never written
         "Services/Rules/Execution/SourceDeletedAction.cs", // task 405h (uac-r2 2026-12-23): the sealed values with the candidate source Action; compares, never writes
         "Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs", // task 405n: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
+        "Services/Rules/Execution/Intake/CandidateEventCreator.cs", // task 500b: a docket candidate's create binds the right it is filed under, once
+        "Services/Rules/Execution/Intake/CandidateRow.cs", // task 500b: holds the row's right against its payload's; never writes it
+        "Services/Rules/Execution/Intake/DataverseCandidateStore.cs", // task 500b: the join to the right's office; never writes it
+        "Services/Rules/Intake/Gate/FactResolverCandidateAccess.cs", // task 500b: a filter of a read as the caller, for an Action already on the right; never writes it
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
         "Services/Rules/Execution/Outcomes/Events/RightNotice.cs", // task 405d: hands its caller's right to the creator and finds the right's notices by the stamp (the check follows)
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
@@ -482,6 +486,7 @@ public class EngineRightStampGuardTests
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem), // task 405n (uac-r2 2026-12-24, item 1): the comparison is about the held item's own right
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields.AcceptHeldChangeService), // task 405n: a held change and its Task must name the same right
+        typeof(Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateRow), // task 500b: a docket candidate's row and its payload must name the same right
     ];
 
     /// <summary>

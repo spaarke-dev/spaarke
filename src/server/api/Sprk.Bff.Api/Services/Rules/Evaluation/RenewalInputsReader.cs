@@ -331,7 +331,7 @@ internal class RenewalInputsReader
 
     /// <summary>
     /// What the rules in force now plan for a period the right already has (task 405ah): the row's own period, planned again by the planner of every other renewal
-    /// plan (<see cref="ExpectedRenewal.ForAnyStart"/>), over the release in force, its calendars and the right's facts, all read for this call. The period's own row says which period it is and how
+    /// plan (<see cref="ExpectedRenewal.For"/>), over the release in force, its calendars and the right's facts, all read for this call. The period's own row says which period it is and how
     /// far it goes, and nothing else: its outcome is left out of the history, and no date is read from it. The right's other rows count as the facts count them. Nothing is written, and
     /// the renewal switch is not asked.
     /// </summary>
@@ -374,7 +374,7 @@ internal class RenewalInputsReader
         if (load.State != RuleStoreLoadState.Loaded || load.Index is not { Content: var content })
             throw new InvalidOperationException("The release in force cannot be read now.");
 
-        var slots = ExpectedRenewal.ForAnyStart(new ProjectionContext
+        var slots = ExpectedRenewal.For(new ProjectionContext
         {
             Facts = history,
             Rules = content.Rules,

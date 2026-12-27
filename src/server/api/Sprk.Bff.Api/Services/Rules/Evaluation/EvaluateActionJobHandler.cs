@@ -538,8 +538,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         //     date. People hold Write on sprk_event, so the code and date IpActionEntry checked at the raise may have been edited since; they
         //     are checked again here, on the values this delivery evaluates. Scoped by identity, never by code (review F1): every app-created
         //     Action that is not the engine's is IP's (IpActionEntry.CheckBaseDateAsync). A resumed plan (above) was checked when evaluated.
-        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(entities, payload.ActionEventId, action.Row, action.TypeCode, rightId, baseDate, ct)
+        //     Task 500b: but for a confirmed docket candidate's, which is compared with its candidate (EvaluateActionJobHandler.CandidateAction.cs).
+        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(entities, payload.ActionEventId, action.Row, action.TypeCode, rightId, baseDate, ct,
+                ActionColumns, Execution.Intake.CandidateActionCheck.ReaderOver(entities))
             .ConfigureAwait(false);
+        if (baseDateCheck.Candidate is not null)
+            return await CandidateActionRefusedAsync(job, recorder, state, baseDateCheck, stopwatch, ct).ConfigureAwait(false);
+
         if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
         {
             _logger.LogWarning(RulesEvaluationEvents.BaseDateRefused,

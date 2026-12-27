@@ -2303,10 +2303,11 @@ public partial class RouteAuthorizationGuardTests
             }),
         new AdminOnlyGroup("Api/Rules/RulesReviewQueueEndpoints.cs", SystemAdminPolicy,
             "The labelled-example export of corrected docket candidates (spaarke-rules-engine-r1 task 501): codes, channels, method, band, confidence, fact names and "
-            + "which fields changed, with no identifier or value; SystemAdmin, narrowed by the docketing administrator marker (RequireDocketingAdministrator). "
+            + "which fields changed, with no identifier or value; and the candidates to look at (task 500b): ids and codes, of rights the caller can read; SystemAdmin, narrowed by the docketing administrator marker (RequireDocketingAdministrator). "
             + "401/403 proven by tests/integration/auth/Rules/ReviewQueueAuthTests.cs.",
             new[]
             {
+                "GET /api/rules/review-queue/attention",
                 "GET /api/rules/review-queue/labelled-examples",
             }),
         new AdminOnlyGroup("Api/Platform/KeylessProofEndpoints.cs", KeylessProofRole,

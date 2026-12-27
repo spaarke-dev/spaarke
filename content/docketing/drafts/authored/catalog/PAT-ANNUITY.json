@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "PAT-ANNUITY",
+  "description": "Draft - not counsel-verified. The IP stage codes the patent annuity rules name (a mirror of the IP reference data). Their Action and Task types are in the shared and the draft catalogs; none is defined here.",
+  "assurance": "authored-draft",
+  "actionTypes": [],
+  "taskTypes": [],
+  "referenceCodes": {
+    "referenceRelease": "ip-ref-2027.1",
+    "stages": [
+      { "code": "APPROVED_TO_FILE", "label": "Approved to file" },
+      { "code": "FILED", "label": "Filed" },
+      { "code": "PUBLISHED", "label": "Published" },
+      { "code": "SEARCH", "label": "Search" },
+      { "code": "EXAMINATION", "label": "Examination" },
+      { "code": "ALLOWED", "label": "Allowed" },
+      { "code": "GRANT_FEE_DUE", "label": "Grant fee due" },
+      { "code": "GRANTED", "label": "Granted" },
+      { "code": "IN_GRACE_PERIOD", "label": "In grace period" },
+      { "code": "UNDER_OPPOSITION_OR_REVIEW", "label": "Under opposition or review" }
+    ]
+  }
+}

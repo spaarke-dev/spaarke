@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "AP-PAT-L1812-T36",
+  "description": "Draft - not counsel-verified. Examination of a direct filing at AP. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "AP",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-REG",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": null,
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": null
+  },
+  "cases": [
+    {
+      "key": "from-the-priority-date",
+      "title": "Three years from the priority date, the earlier of the two dates; from the filing date it would be 14 March 2027",
+      "source": "WIPO PCT Applicant's Guide, national chapter AP (valid from 27 February 2026), AP.03",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_REQUEST_FOR_EXAMINATION",
+            "class": "Mandatory",
+            "computed": "2026-03-15",
+            "due": "2026-03-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "without-a-priority-date",
+      "title": "Without a priority date: three years from the filing date",
+      "source": "WIPO PCT Applicant's Guide, national chapter AP (valid from 27 February 2026), AP.03",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "facts": {
+        "asset.dates.earliestPriority": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_REQUEST_FOR_EXAMINATION",
+            "class": "Mandatory",
+            "computed": "2027-03-14",
+            "due": "2027-03-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "phase-right-not-here",
+      "title": "Must not fire: a phase right belongs to the other draft",
+      "source": "records the draft, not the law: rule AP-PAT-L1812-T36 (legacy rule 1812)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "facts": {
+        "asset.filingType.code": "XX-PAT-REGPCT",
+        "asset.parent.officeSt3Code": "WO",
+        "asset.dates.nationalPhaseEntry": "2025-10-09"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

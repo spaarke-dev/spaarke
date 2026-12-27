@@ -170,6 +170,15 @@ public sealed class CandidateReviewFixTests
         public Task<bool> CanCallerReadAsync(Guid rightId, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) =>
             throw new InvalidOperationException("resolver fault");
 
+        public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadManyAsync(
+            IReadOnlyCollection<Guid> rightIds, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) => throw new InvalidOperationException("resolver fault");
+
+        public Task<bool> CanCallerRecordAsync(Guid rightId, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) =>
+            throw new InvalidOperationException("resolver fault");
+
+        public Task<IReadOnlyList<Guid>> FindReadableActionsAsync(CandidateKey key, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) =>
+            throw new InvalidOperationException("resolver fault");
+
         public Task<bool> CanUserReadAsync(Guid rightId, Guid userId, CancellationToken ct) =>
             throw new InvalidOperationException("resolver fault");
     }

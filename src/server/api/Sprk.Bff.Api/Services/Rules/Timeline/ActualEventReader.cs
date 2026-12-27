@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Rules.Timeline;
@@ -280,6 +281,7 @@ public sealed class ActualEventReader
     /// The Action's own kind is read through two more outer links (its lookup, its code) under the Action link, by the same rule. They select the kind, so
     /// that <see cref="EventOf"/> can tell a row the second arm found from one that only its engine right found. This is the one method that finds rows by the
     /// engine right (ArchTest <c>EngineRightStampGuardTests</c>); it only says which rows <see cref="ShownAsync"/> asks about.
+    /// A docket candidate is left out by its type code, whichever arm finds it (task 500b): the review queue lists it.
     /// </summary>
     internal static string FetchXmlOf(IReadOnlyList<Guid> rights)
     {
@@ -353,7 +355,14 @@ public sealed class ActualEventReader
                             "filter",
                             new XAttribute("type", "or"),
                             KindIs(ActionTypeAlias, EventTypeCatalogKind.Action),
-                            new XElement("filter", new XAttribute("type", "and"), NoLookup(ActionAlias), KindIs(ActionTypeByCodeAlias, EventTypeCatalogKind.Action)))))))
+                            new XElement("filter", new XAttribute("type", "and"), NoLookup(ActionAlias), KindIs(ActionTypeByCodeAlias, EventTypeCatalogKind.Action))))),
+                new XElement(
+                    "filter",
+                    new XAttribute("type", "or"),
+                    new XElement("condition", new XAttribute("attribute", TypeCodeColumn), new XAttribute("operator", "null")),
+                    new XElement(
+                        "condition",
+                        new XAttribute("attribute", TypeCodeColumn), new XAttribute("operator", "ne"), new XAttribute("value", DocketCandidate.TypeCode)))))
             .ToString(SaveOptions.DisableFormatting);
     }
 

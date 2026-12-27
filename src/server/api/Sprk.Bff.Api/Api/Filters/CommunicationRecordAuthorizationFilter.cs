@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Api.Filters;
 /// </summary>
 public enum CommunicationRecordRoute
 {
-    /// <summary><c>POST /api/communications/send</c> — every body id: attachments (Read), thread (visibility), inherit-from communication (visibility + AppendTo on each copied regarding record), associations (AppendTo), and the thread's own regarding record: AppendTo when the send files under it, and always Read + AppendTo for a Message (#4319). A Message that names no thread needs Read + AppendTo on every record it names or inherits (#4641).</summary>
+    /// <summary><c>POST /api/communications/send</c> — every body id: attachments (Read), thread (visibility), inherit-from communication (visibility + AppendTo on each copied regarding record), associations (AppendTo), and the thread's own regarding record: AppendTo, and Read as well for a Message (#4319). A Message that names no thread needs Read + AppendTo on every record it names or inherits (#4641).</summary>
     Send,
 
     /// <summary><c>POST /api/communications/send-bulk</c> — attachments (Read) and associations (AppendTo), once for the whole request.</summary>
@@ -362,8 +362,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
     /// authenticated, an Entra <c>oid</c>); the request shape (nothing for the send); the caller preconditions (a bearer token and a
     /// resolvable Dataverse systemuser); then the body checks — more than <see cref="MaxAttachmentCount"/> attachments is the 400
     /// before any query, every attachment readable as the download route decides, the thread visible, AppendTo on every
-    /// association, on the thread's regarding record when the send names no association, and on every regarding record copied
-    /// from the inherit-from communication.</para>
+    /// association, on the thread's regarding record, and on every regarding record copied from the inherit-from
+    /// communication.</para>
     /// <para>Fails closed, as the caller (ADR-028 A10): a null context or one with no request services is
     /// <see cref="CommunicationSendAccess.UserContextRequired"/> before any Dataverse call; a missing token, an unresolved caller or
     /// any fault in a check is the route's 403 <see cref="SendDenyReasonCode"/> (a 503 for a Message that names no thread whose rights
@@ -881,15 +881,14 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                     alsoRead.Add((set, association.EntityId));
             }
 
-            // (3b) Task 065 fix round 3 (F3): a send into a thread with no association of its own is filed against the
-            //      thread's regarding record (CommunicationService.ApplyTargetThreadAsync). The record written is the
-            //      record checked: the thread's anchor, read as the caller, in the priority order the send uses. A thread
-            //      that cannot be read is a deny (fail closed); a thread with no regarding adds no target.
-            //      #4319: a MESSAGE needs Read as well as AppendTo on that record, whether or not it names an association of its
-            //      own: it joins the thread, and is read through the record that thread is filed under, so a sender with AppendTo
-            //      alone could not see their own message. An email's sender has it in their mailbox, so an email keeps AppendTo.
+            // (3b) A send into a thread is checked against the record the thread is filed under, whether or not it names a record of
+            //      its own: the thread's anchor, read as the caller, in the priority order the send uses
+            //      (CommunicationService.ApplyTargetThreadAsync). A thread that cannot be read is a deny (fail closed); a thread with no
+            //      regarding adds no target; a record the send also names is one target (the rights query is over distinct records).
+            //      An email needs AppendTo there: its sender has it in their mailbox. #4319: a MESSAGE needs Read as well, because it
+            //      is read through that record, so a sender with AppendTo alone could not see their own message.
             //      Known limit: the thread may be filed under another record between this check and the join.
-            if (threadId is { } regardingThreadId && (isMessage || associations is not { Length: > 0 }))
+            if (threadId is { } regardingThreadId)
             {
                 CommunicationThreadReadService.ThreadRegardingTarget? threadRegarding = null;
                 var threadRead = await Safely("thread regarding read", async () =>

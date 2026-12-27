@@ -392,8 +392,8 @@ internal sealed class EvaluationRig
             .ToList();
     }
 
-    /// <summary>The first (fixture, trigger) pair whose plan has <paramref name="predicate"/>, found with the engine directly; null if none.</summary>
-    public async Task<(string Fixture, string Trigger)?> FindAsync(Func<OutcomePlan, bool> predicate)
+    /// <summary>The first (fixture, trigger) pair whose plan has <paramref name="predicate"/>, found with the engine directly; null if none. <paramref name="triggers"/>: the triggers looked at, or every one.</summary>
+    public async Task<(string Fixture, string Trigger)?> FindAsync(Func<OutcomePlan, bool> predicate, Func<string, bool>? triggers = null)
     {
         var load = await Store.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None);
         var content = load.Index!.Content;
@@ -406,7 +406,7 @@ internal sealed class EvaluationRig
                 continue;
             }
 
-            foreach (var trigger in await TriggerCodesAsync())
+            foreach (var trigger in (await TriggerCodesAsync()).Where(triggers ?? (_ => true)))
             {
                 var plan = Evaluator.Evaluate(new EvaluationContext
                 {

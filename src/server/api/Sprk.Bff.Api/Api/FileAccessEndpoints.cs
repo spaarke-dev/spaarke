@@ -324,7 +324,7 @@ public static class FileAccessEndpoints
             var keys = Sprk.Bff.Api.Services.Documents.DocumentUrlIdentityResolution.ParseEmailKeys(
                 request?.InternetMessageId, request?.ExchangeItemId);
             var savedAttachments = await DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync(
-                identity.DocumentId, excludedDocumentId: null, keys, context, logger, ct);
+                identity.DocumentId, excludedDocumentId: null, keys, context, logger, ct, identity.RelatedCommunication?.Id);
 
             // Task 157a (S16): the .eml's communication id, so the pane can call the filing PATCH — only when the caller may read that
             // communication (DocumentEmailIdentityFilter.ReadableCommunicationAsync); omitted otherwise, the rest of the answer unchanged.

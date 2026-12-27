@@ -1,4 +1,5 @@
 using NodaTime;
+using Spaarke.Rules.Evaluation.RuleTypes;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Spaarke.Rules.Timeline;
@@ -33,13 +34,13 @@ public static class ExpectedRenewalCodes
     /// <summary>Nothing due: the period's date is outside the dates the rule covers.</summary>
     public const string OutsideRuleRange = "outside_rule_range";
 
-    /// <summary>Nothing due: the slot has a rule for the right's country and type, and its tests do not match the right.</summary>
+    /// <summary>Nothing due: the slot has a rule for the right's country and type, and a value the right has does not match its tests. Where only a null fact fails them, it is <see cref="MissingFact"/>.</summary>
     public const string RuleNotMatched = "rule_not_matched";
 
     /// <summary>Nothing due: no renewal rule covers the right's country and type. Counted by callers, never a finding.</summary>
     public const string NoRule = "no_rule";
 
-    /// <summary>Nothing due: the right is not at a start stage, or it has no grant or registration date and is not in force.</summary>
+    /// <summary>Nothing due: the right is not at a start stage, or the milestone that starts its renewals has not happened yet (no grant, registration, filing or entry date).</summary>
     public const string NotStarted = "not_started";
 
     /// <summary>Nothing due: the right's renewal scope is off. Said before anything else is asked, whatever else is missing.</summary>
@@ -68,6 +69,11 @@ public static class ExpectedRenewalCodes
 
     /// <summary>Could not plan: the right was reinstated and has renewal rows of a design item; the engine plans per right (task 405d).</summary>
     public const string ReinstatementDesignItems = "reinstatement_design_items";
+
+    /// <summary>
+    /// Could not plan: the right's first application is known, and is of a type the slot's rules do not count from (task 405al). An earlier application may not be recorded.
+    /// </summary>
+    public const string FirstApplicationTypeNotCounted = "first_application_type_not_counted";
 
     /// <summary>
     /// Could not plan: a rule of the slot (<see cref="ExpectedRenewalResult.RuleKey"/>) reads a fact (<see cref="ExpectedRenewalResult.MissingFacts"/>) that
@@ -148,12 +154,14 @@ public sealed class ExpectedRenewalResult
 
     /// <summary>
     /// What the plan reports for review beside the planned period (<see cref="PlanDiagnosticKind.ContentDefect"/>: an instruction code the engine
-    /// does not know); empty otherwise. The period is planned all the same: never read this as "could not plan".
+    /// does not know); and, with a planned period or with none, each period that has no record and is not planned
+    /// (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>, task 405al). Empty otherwise. Never read this as "could not plan".
     /// </summary>
     public IReadOnlyList<PlanDiagnostic> Review { get; init; } = [];
 
     /// <summary>
-    /// The periods of a reinstated right that were passed over, because they could no longer be paid on the day it was reinstated or, with nothing of the right
+    /// The periods that were passed over (<see cref="RenewalPeriodPassedOver"/>). Of a rule that decides the first period by a date: every one from the right's
+    /// first period on that has no record (task 405al). Of a reinstated right: those that were passed over, because they could no longer be paid on the day it was reinstated or, with nothing of the right
     /// recorded above the limit and no open period, on the as-of date when that is later, in order (task 405d). Before
     /// an open period also those of which nobody can say it (<see cref="RenewalPeriodPassedOver.LastPayableDay"/> is null). Set with a planned period, with
     /// <see cref="ExpectedRenewalCodes.SeriesComplete"/> and when another rule covers the cycle date; empty otherwise.
@@ -172,64 +180,56 @@ public sealed class ExpectedRenewalResult
 /// compares this with the rows and Tasks the right has.
 /// </summary>
 /// <remarks>
-/// <para><b>Stand-in milestone.</b> A renewal series starts from the Action that records the right's grant or registration. A right may hold the
-/// date with no such Action (it was imported), so this evaluates a stand-in for that Action on the stored date:
-/// <c>US.PAT.GRANTED</c> on <c>asset.dates.grant</c>, <c>ASSET.REGISTRATION.RECORDED</c> on <c>asset.dates.registration</c>, and no other
-/// (<see cref="Milestones"/>). The period then comes from the right's own renewal state, exactly as for a real Action.</para>
+/// <para><b>Stand-in milestone.</b> A renewal series starts from the Action that records the right's filing, national phase entry, grant or
+/// registration. A right may hold the date with no such Action (it was imported), so this evaluates a stand-in for that Action on the stored date, for the
+/// Actions of <see cref="Milestones"/> and no other. The period then comes from the right's own renewal state, exactly as for a real Action.</para>
 /// <para><b>One evaluator.</b> Each slot is evaluated by <see cref="Evaluator.Evaluate"/> unchanged, over the slot's CycleSchedule rules and the
 /// FieldDerivation rules (as <see cref="TimelineProjector"/> does). Nothing is stored and no intent leaves this class.</para>
 /// <para><b>The scope first.</b> As the planner does, the renewal scope is read before anything else (<see cref="ByScope"/>): off is off whatever
 /// else is missing, and a scope that is not known is never "nothing due".</para>
 /// <para><b>Always a reason.</b> Every result has one code of <see cref="ExpectedRenewalCodes"/>. A right with a stored date that no
-/// rule version's window contains is asked again without the window, so a missing fact is never reported as "nothing due".</para>
+/// rule version's window contains is asked again without the window, so a missing fact is never reported as "nothing due". The same holds where no rule matches only
+/// because a fact it tests is null, or because of the type of the first application (<see cref="RuleDecision.NotCertain"/>, task 405al),
+/// unless the state of the right decides that nothing is due whatever that fact is.</para>
 /// </remarks>
 public static class ExpectedRenewal
 {
     private const string RegistrationFact = "asset.dates.registration";
     private const string FilingFact = "asset.dates.filing";
+    private const string NationalPhaseEntryFact = "asset.dates.nationalPhaseEntry";
     private const string LifecycleFact = "asset.status.lifecycle";
     private const string InForceCode = "IN_FORCE";
+    private const string PendingCode = "PENDING";
 
-    /// <summary>The Action type codes a stand-in is made for, each with the stored date it stands on.</summary>
+    /// <summary>
+    /// The Action type codes a stand-in is made for, each with the stored date it stands on: every milestone a renewal series starts from. The one list, for the daily
+    /// check and for a period a right already has.
+    /// </summary>
     public static IReadOnlyDictionary<string, string> Milestones { get; } = new SortedDictionary<string, string>(StringComparer.Ordinal)
     {
+        ["ASSET.FILING.RECORDED"] = FilingFact,
+        ["ASSET.GRANT.RECORDED"] = CyclePlanner.GrantFact,
+        ["ASSET.NATIONAL_PHASE_ENTRY.RECORDED"] = NationalPhaseEntryFact,
         ["ASSET.REGISTRATION.RECORDED"] = RegistrationFact,
         ["US.PAT.GRANTED"] = CyclePlanner.GrantFact,
     };
 
     /// <summary>
-    /// Every milestone a renewal series of the content starts from, each with the stored date its Action records: <see cref="Milestones"/>, and the grant and
-    /// the filing of a right outside the US. For a period a right already has (<see cref="ForAnyStart"/>); the daily check asks for the two of
-    /// <see cref="Milestones"/> only.
-    /// </summary>
-    public static IReadOnlyDictionary<string, string> SeriesStarts { get; } = new SortedDictionary<string, string>(Milestones.ToDictionary(), StringComparer.Ordinal)
-    {
-        ["ASSET.FILING.RECORDED"] = FilingFact,
-        ["ASSET.GRANT.RECORDED"] = CyclePlanner.GrantFact,
-    };
-
-    /// <summary>
     /// The expected period, or the reason there is none, once for each renewal slot whose rules cover the right's country and type, slot order
-    /// (ordinal). Never empty: a right no rule covers gives one result with <see cref="ExpectedRenewalCodes.NoRule"/>.
+    /// (ordinal). Never empty: a right no rule covers gives one result with <see cref="ExpectedRenewalCodes.NoRule"/>. For a period the right already has (task 405ah)
+    /// the facts of <paramref name="context"/> name that period as the open one; it is then the period planned, whichever milestone its series started from.
     /// </summary>
     /// <param name="context">
     /// The right's facts, the release (rules, calendars, parameters, catalog, settings) and the as-of date and instant, as the timeline takes
     /// them. The recorded Actions and open blocks are not read.
     /// </param>
-    public static IReadOnlyList<ExpectedRenewalResult> For(ProjectionContext context) => For(context, Milestones);
-
-    /// <summary>
-    /// <see cref="For(ProjectionContext)"/> with a stand-in for each of <see cref="SeriesStarts"/>: for a period the right already has, whichever milestone its
-    /// series started from. The facts of <paramref name="context"/> name that period as the open one.
-    /// </summary>
-    public static IReadOnlyList<ExpectedRenewalResult> ForAnyStart(ProjectionContext context) => For(context, SeriesStarts);
-
-    private static IReadOnlyList<ExpectedRenewalResult> For(ProjectionContext context, IReadOnlyDictionary<string, string> milestones)
+    public static IReadOnlyList<ExpectedRenewalResult> For(ProjectionContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         var derivations = context.Rules.Where(rule => rule.Document.RuleType == RuleType.FieldDerivation).ToList();
         var results = new List<ExpectedRenewalResult>();
         var unknown = new SortedSet<string>(StringComparer.Ordinal);
+        var asked = new HashSet<string>(StringComparer.Ordinal); // the milestones of the rules that may cover a right whose country or type is not known
         var slots = context.Rules
             .Where(rule => rule.Document.RuleType == RuleType.CycleSchedule)
             .GroupBy(rule => rule.Document.Slot, StringComparer.Ordinal)
@@ -237,7 +237,7 @@ public static class ExpectedRenewal
         foreach (var slot in slots)
         {
             var answers = new List<ExpectedRenewalResult>();
-            foreach (var (code, dateFact) in milestones)
+            foreach (var (code, dateFact) in Milestones)
             {
                 var probe = Context(context, code, context.AsOf, []);
                 var starts = new List<CompiledRule>();
@@ -247,6 +247,10 @@ public static class ExpectedRenewal
                     {
                         starts.Add(rule);
                         unknown.UnionWith(missing);
+                        if (missing.Count > 0)
+                        {
+                            asked.Add(dateFact);
+                        }
                     }
                 }
 
@@ -265,7 +269,7 @@ public static class ExpectedRenewal
         if (unknown.Count > 0)
         {
             // The right's country or type is not known, so neither is which rules cover it.
-            return [ByScope(context.Facts, null) ?? (milestones.Values.All(fact => NotYet(context.Facts, fact)) ? Nothing(null, ExpectedRenewalCodes.NotStarted) : Missing(null, [.. unknown]))];
+            return [ByScope(context.Facts, null) ?? (asked.All(fact => NotYet(context.Facts, fact)) ? Nothing(null, ExpectedRenewalCodes.NotStarted) : Missing(null, [.. unknown]))];
         }
 
         if (results.Count > 0)
@@ -286,7 +290,10 @@ public static class ExpectedRenewal
             _ => CouldNot(slot, ExpectedRenewalCodes.ScopeNotKnown),
         };
 
-    /// <summary>One answer per slot, also when both milestones start it: the one period, else what could not be decided, else why nothing is due.</summary>
+    /// <summary>
+    /// One answer per slot, also when several milestones start it: the one period, else what could not be decided, else why nothing is due. That no rule of a
+    /// milestone matches is the last of these reasons: the milestone whose rule does match says why.
+    /// </summary>
     private static ExpectedRenewalResult One(string slot, List<ExpectedRenewalResult> answers) =>
         answers.Count(answer => answer.Status == ExpectedRenewalStatus.Planned) > 1
             ? CouldNot(slot, ExpectedRenewalCodes.HitPolicyConflict)
@@ -294,16 +301,18 @@ public static class ExpectedRenewal
             {
                 ExpectedRenewalStatus.Planned => 0,
                 ExpectedRenewalStatus.CouldNotPlan => 1,
-                _ => 2,
+                _ => answer.Code == ExpectedRenewalCodes.RuleNotMatched ? 3 : 2,
             }).First();
 
     /// <summary>
     /// The milestone has not happened yet: its date is stored as none and the right is known not to be in force. A right in force has been
-    /// granted or registered, so an empty date is then a missing one; so it is when the lifecycle is not known.
+    /// granted or registered, so an empty date is then a missing one; so it is when the lifecycle is not known. A pending right has been filed, or has entered the
+    /// national phase, so there an empty date of these two is a missing one as well.
     /// </summary>
     private static bool NotYet(FactSnapshot facts, string fact) =>
         facts.TryGet(fact, out var stored) && stored.Kind == FactKind.Null
-        && facts.TryGet(LifecycleFact, out var lifecycle) && lifecycle.Text is { } state && !string.Equals(state, InForceCode, StringComparison.Ordinal);
+        && facts.TryGet(LifecycleFact, out var lifecycle) && lifecycle.Text is { } state && !string.Equals(state, InForceCode, StringComparison.Ordinal)
+        && !(fact is FilingFact or NationalPhaseEntryFact && string.Equals(state, PendingCode, StringComparison.Ordinal));
 
     private static ExpectedRenewalResult OfSlot(ProjectionContext context, string slot, string code, string fact, List<CompiledRule> starts, IReadOnlyList<CompiledRule> rules)
     {
@@ -315,12 +324,32 @@ public static class ExpectedRenewal
         // Whether a rule applies is asked before the date: a rule that does not match has nothing to say about a missing date.
         var probe = Context(context, code, context.AsOf, []);
         var applying = starts.Where(rule => RuleMatcher.MayApply(probe, rule)).ToList();
+        var noDate = !context.Facts.TryGet(fact, out var stored) || stored.Kind == FactKind.Null;
         if (applying.Count == 0)
         {
-            return Nothing(slot, ExpectedRenewalCodes.RuleNotMatched);
+            var notCertain = starts.SelectMany(rule => RuleMatcher.NotCertain(probe, rule)).ToList();
+            if (notCertain.Count == 0)
+            {
+                return Nothing(slot, ExpectedRenewalCodes.RuleNotMatched);
+            }
+
+            if (NotYet(context.Facts, fact))
+            {
+                return Nothing(slot, ExpectedRenewalCodes.NotStarted);
+            }
+
+            // The state of the right decided it for every rule: the same answer as with the fact.
+            var decided = notCertain.Select(d => CodeOf(d.Kind)).ToList();
+            if (decided.TrueForAll(answer => answer.Status == ExpectedRenewalStatus.NothingDue))
+            {
+                return Nothing(slot, decided[0].Code);
+            }
+
+            var missing = notCertain.SelectMany(d => d.MissingFacts).Concat(noDate ? [fact] : []).Distinct(StringComparer.Ordinal).ToList();
+            return missing.Count > 0 ? Missing(slot, missing) : CouldNot(slot, ExpectedRenewalCodes.FirstApplicationTypeNotCounted);
         }
 
-        if (!context.Facts.TryGet(fact, out var stored) || stored.Kind == FactKind.Null)
+        if (noDate)
         {
             return NotYet(context.Facts, fact) ? Nothing(slot, ExpectedRenewalCodes.NotStarted) : Missing(slot, [fact]);
         }
@@ -353,7 +382,9 @@ public static class ExpectedRenewal
     private static ExpectedRenewalResult Reason(string slot, EvaluationContext evaluation, OutcomePlan plan, List<CompiledRule> applying)
     {
         // Could not plan goes before any "nothing due": an answer that is not certain is not "nothing due".
+        // A period passed over is said beside the answer and is never the reason for it.
         var diagnostics = plan.Diagnostics
+            .Where(diagnostic => diagnostic.IsAboutTheOutcome())
             .Select(diagnostic => (Diagnostic: diagnostic, Code: CodeOf(diagnostic.Kind)))
             .OrderBy(entry => entry.Code.Status == ExpectedRenewalStatus.CouldNotPlan ? 0 : 1)
             .ToList();
@@ -365,7 +396,15 @@ public static class ExpectedRenewal
         var (first, (status, code)) = diagnostics[0];
         if (first.Kind != PlanDiagnosticKind.RuleNotMatched)
         {
-            return new ExpectedRenewalResult { Slot = slot, Status = status, Code = code, MissingFacts = first.MissingFacts, PassedOver = PassedOverBy(plan, first.RuleKey) };
+            return new ExpectedRenewalResult
+            {
+                Slot = slot,
+                Status = status,
+                Code = code,
+                MissingFacts = first.MissingFacts,
+                Review = ReviewOf(plan, first.RuleKey, null),
+                PassedOver = PassedOverBy(plan, first.RuleKey),
+            };
         }
 
         // No version's window contains the date, although a rule's scope and tests do not rule the right out. The cycle itself says why.
@@ -379,9 +418,9 @@ public static class ExpectedRenewal
                 case CyclePlanKind.Abandoned:
                     return Nothing(slot, ExpectedRenewalCodes.Abandoned);
                 case CyclePlanKind.SeriesComplete:
-                    return Nothing(slot, ExpectedRenewalCodes.SeriesComplete);
+                    return NothingAfter(ExpectedRenewalCodes.SeriesComplete);
                 case CyclePlanKind.OutsideRuleRange:
-                    return Nothing(slot, ExpectedRenewalCodes.OutsideRuleRange);
+                    return NothingAfter(ExpectedRenewalCodes.OutsideRuleRange);
                 case CyclePlanKind.NotStarted:
                     return Nothing(slot, ExpectedRenewalCodes.NotStarted);
                 case CyclePlanKind.ScopeOff:
@@ -394,6 +433,19 @@ public static class ExpectedRenewal
                     return CouldNot(slot, ExpectedRenewalCodes.ReinstatementDesignItems);
                 default:
                     return CouldNot(slot, ExpectedRenewalCodes.ContentDefect);
+            }
+
+            ExpectedRenewalResult NothingAfter(string why)
+            {
+                var passedOver = CycleScheduleEvaluator.PassedOver(rule.Document, cycle);
+                return new ExpectedRenewalResult
+                {
+                    Slot = slot,
+                    Status = ExpectedRenewalStatus.NothingDue,
+                    Code = why,
+                    Review = CycleScheduleEvaluator.PassedOverDiagnostics(rule.Document, passedOver, evaluation.AsOf),
+                    PassedOver = passedOver,
+                };
             }
         }
 
@@ -413,6 +465,7 @@ public static class ExpectedRenewal
         PlanDiagnosticKind.OutsideCalendarCoverage => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.OutsideCalendarCoverage),
         PlanDiagnosticKind.ReinstatementNotTrusted => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ReinstatementNotTrusted),
         PlanDiagnosticKind.ReinstatementDesignItems => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ReinstatementDesignItems),
+        PlanDiagnosticKind.FirstApplicationTypeNotCounted => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.FirstApplicationTypeNotCounted),
         _ => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ContentDefect), // and a kind nobody classified: not certain, so not "nothing due"
     };
 
@@ -431,9 +484,7 @@ public static class ExpectedRenewal
         GraceEnd = raise.GraceEnd,
         InstructionDeadline = raise.InstructionDeadline,
         StandingDecision = raise.StandingDecision,
-        Review = plan.Diagnostics
-            .Where(d => string.Equals(d.RuleKey, raise.Rule.RuleKey, StringComparison.Ordinal) && string.Equals(d.MemberKey, raise.MemberKey, StringComparison.Ordinal))
-            .ToList(),
+        Review = ReviewOf(plan, raise.Rule.RuleKey, raise.MemberKey),
         PassedOver = PassedOverBy(plan, raise.Rule.RuleKey),
         PaidOtherChannel = raise.PaidOtherChannel == true,
         Tasks = plan.Intents.OfType<CreateTaskIntent>()
@@ -448,6 +499,12 @@ public static class ExpectedRenewal
             })
             .ToList(),
     };
+
+    /// <summary>What the plan says for review beside the answer of the rule: about the planned period, when there is one, and each period with no record.</summary>
+    private static List<PlanDiagnostic> ReviewOf(OutcomePlan plan, string? ruleKey, string? memberKey) => plan.Diagnostics
+        .Where(d => string.Equals(d.RuleKey, ruleKey, StringComparison.Ordinal)
+            && (d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver || (memberKey is not null && string.Equals(d.MemberKey, memberKey, StringComparison.Ordinal))))
+        .ToList();
 
     private static List<RenewalPeriodPassedOver> PassedOverBy(OutcomePlan plan, string? ruleKey) =>
         plan.PassedOver.Where(passed => string.Equals(passed.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();

@@ -528,16 +528,17 @@ public sealed class EngineLapseDateTests
         {
             var key = rule["ruleKey"]!.GetValue<string>();
             var version = rule["version"]!.GetValue<int>();
-            foreach (var period in new[] { 1, 2 })
+            var first = FirstTerm(rule);
+            foreach (var period in new[] { first, first + 1 })
             {
                 rig.World.Renewals.Clear();
                 rig.Row(period);
                 rig.Facts = FactsFor(rule, period);
                 rig.States(null, null, period);
-                if (period == 2)
+                if (period != first)
                 {
-                    rig.Row(1, IpFactCodes.OutcomePaid);
-                    rig.States(1, 1, 2);
+                    rig.Row(first, IpFactCodes.OutcomePaid);
+                    rig.States(first, first, period);
                 }
 
                 var own = content.Rules.Single(r => r.Document.RuleKey == key && r.Document.Version == version);
@@ -594,7 +595,32 @@ public sealed class EngineLapseDateTests
         wrong.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405ah: a right with a filing, a grant and a national phase entry date has one plan for the period, the one of the rule that matches it: one date, never two")]
+    [InlineData("XX-PAT-NP", "AU-PAT-ANNUITY-PCT", "2027-09-10")] // from the filing of the international application
+    [InlineData("XX-PAT-APP", "AU-PAT-ANNUITY", "2028-09-10")] // from its own filing, whatever entry date is stored
+    public async Task SeveralMilestoneDates_GiveOnePlan(string filingType, string rule, string last)
+    {
+        const int First = 4; // the first fee of this series is the one of the fourth anniversary
+        var rig = await Rig.WithAsync(RulesReleaseFiles.Of(FilesOf("drafts")));
+        rig.Row(First);
+        rig.States(null, null, First);
+        rig.Facts["asset.office.st3Code"] = FactValue.OfText("AU");
+        rig.Facts["asset.filingType.code"] = FactValue.OfText(filingType);
+        rig.Facts["asset.parent.filingTypeCode"] = FactValue.OfText("WO-PAT-PCT");
+        rig.Facts["asset.parent.dates.filing"] = Day("2023-03-10");
+        rig.Facts["asset.dates.filing"] = Day("2024-03-10");
+        rig.Facts["asset.dates.nationalPhaseEntry"] = Day("2025-09-10");
+        rig.Facts["asset.dates.grant"] = Day("2026-02-10");
+
+        var known = Known(await rig.AskAsync(First));
+
+        (known.RuleKey, known.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Should().Be((rule, last));
+    }
+
     private static string FirstTrigger(JsonObject rule) => rule["match"]!["trigger"] is JsonArray list ? list[0]!.GetValue<string>() : rule["match"]!["trigger"]!.GetValue<string>();
+
+    /// <summary>The number of the rule's first period: an annuity may be counted from a later year (task 405al).</summary>
+    private static int FirstTerm(JsonObject rule) => rule["cycle"]!["firstTermNumber"]?.GetValue<int>() ?? 1;
 
     /// <summary>A right the rule covers and matches, whose <paramref name="period"/> is due on 2027-03-10; every date the rule may count from is the same day.</summary>
     private static Dictionary<string, FactValue> FactsFor(JsonObject rule, int period)
@@ -602,15 +628,21 @@ public sealed class EngineLapseDateTests
         var cycle = rule["cycle"]!;
         LocalDate Before(LocalDate day, JsonNode offset) => day.Minus(PeriodPattern.NormalizingIso.Parse(offset.GetValue<string>()).Value);
         var due = new LocalDate(2027, 3, 10);
-        var day = period == 1 ? Before(due, cycle["firstPeriod"]!)
+        var day = period == FirstTerm(rule) ? Before(due, cycle["firstPeriod"]!)
             : cycle["period"] is { } recurring ? Before(Before(due, recurring), cycle["firstPeriod"]!)
             : Before(due, cycle["instalments"]!.AsArray().Single(i => i!["term"]!.GetValue<int>() == 2)!["offset"]!);
         var facts = Patent("2000-01-01");
-        foreach (var date in new[] { "asset.dates.grant", "asset.dates.registration", "asset.dates.filing", "asset.dates.earliestPriority", "asset.parent.dates.grant" })
+        string[] dates =
+        [
+            "asset.dates.grant", "asset.dates.registration", "asset.dates.filing", "asset.dates.earliestPriority", "asset.dates.nationalPhaseEntry",
+            "asset.parent.dates.grant", "asset.parent.dates.filing", "asset.parentChain.firstApplication.filingDate",
+        ];
+        foreach (var date in dates)
             facts[date] = FactValue.OfDate(day);
         facts["asset.office.st3Code"] = FactValue.OfText(rule["scope"]!["offices"]![0]!.GetValue<string>());
         facts["asset.ipType"] = FactValue.OfText(rule["scope"]!["ipTypes"]![0]!.GetValue<string>());
-        facts["asset.status.stageCode"] = FactValue.OfText(cycle["startStageCodes"] is JsonArray stages && !stages.Any(s => s!.GetValue<string>() == "GRANTED") ? "REGISTERED" : "GRANTED");
+        var stages = (cycle["startStageCodes"] as JsonArray)?.Select(s => s!.GetValue<string>()).ToList() ?? ["GRANTED"];
+        facts["asset.status.stageCode"] = FactValue.OfText(new[] { "GRANTED", "REGISTERED" }.FirstOrDefault(stages.Contains) ?? stages[0]);
         foreach (var test in rule["match"]!["tests"]!.AsArray().Where(t => t!["test"]!.GetValue<string>() == "in"))
             facts[test!["attr"]!.GetValue<string>()] = FactValue.OfText(test["values"]![0]!.GetValue<string>());
         return facts;

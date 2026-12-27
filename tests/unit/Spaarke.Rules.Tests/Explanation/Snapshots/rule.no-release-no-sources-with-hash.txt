@@ -22,7 +22,7 @@ Recurring obligation: annuities, one series for the right
   Base date: the first date present of the asset date asset.dates.filing, else asset.parent.dates.filing
   First due date: 1 year after the base date; the first term is number 1
   Each later due date is 1 year after the previous period's unrolled due date
-  The series stops: at the last cycle date on or before the asset date asset.dates.expiry
+  The series stops: at the last cycle date on or before the day 20 years after the asset date asset.dates.filing
   Grace: 6 months after the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over), shown as the grace end date only
   Payment opens 3 months before the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over)
   Each due date moves to the last day of its month

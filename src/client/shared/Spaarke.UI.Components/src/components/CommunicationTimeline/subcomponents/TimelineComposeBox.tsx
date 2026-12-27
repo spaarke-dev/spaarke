@@ -184,6 +184,11 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
   const styles = useStyles();
 
   const [to, setTo] = React.useState<IRecipient[]>(() => toRecipients(prefill?.to ?? defaultTo));
+  const toEditedRef = React.useRef(false);
+  const handleToChange = React.useCallback((next: IRecipient[]) => {
+    toEditedRef.current = true;
+    setTo(next);
+  }, []);
   const [cc, setCc] = React.useState<IRecipient[]>([]);
   const [bcc, setBcc] = React.useState<IRecipient[]>([]);
   const [subject, setSubject] = React.useState(prefill?.subject ?? '');
@@ -235,6 +240,13 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
   React.useEffect(() => {
     // Only apply the heuristic reply-to seed when the host hasn't already supplied an explicit prefill.
     if (prefill?.to !== undefined) return;
+    // Nor once the user has started: a message from someone else must not redirect a half-written email.
+    const started =
+      toEditedRef.current ||
+      subject !== (prefill?.subject ?? '') ||
+      !isBlankBody(body, bodyFormat) ||
+      cc.length + bcc.length + attachmentDraft.items.length > 0;
+    if (started) return;
     if (defaultTo && defaultTo.length > 0) setTo(toRecipients(defaultTo));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultToKey]);
@@ -330,7 +342,7 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
             label="To"
             required
             value={to}
-            onChange={setTo}
+            onChange={handleToChange}
             onSearch={onSearchRecipients}
             disabled={disabled || isSending}
           />

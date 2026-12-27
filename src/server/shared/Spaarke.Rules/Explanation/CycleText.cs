@@ -29,6 +29,11 @@ internal static class CycleText
         var lines = new ExplanationLines();
         lines.Add("Base date: " + Base(cycle.Base));
         lines.Add("First due date: " + ExplanationFormat.Period(cycle.FirstPeriod) + " after the base date; the first term is number " + ExplanationFormat.Number(cycle.FirstTermNumber));
+        if (cycle.FirstTermOnOrAfter is { } firstOn)
+        {
+            lines.Add("The series starts with the first term whose anniversary of the base date is on or after the asset date " + Stated(firstOn)
+                + " (before any month-end move or roll); terms before it are not payable for this right");
+        }
 
         if (cycle.Instalments.Count > 0)
         {
@@ -150,6 +155,8 @@ internal static class CycleText
     private static string Until(ParametersCycleUntil until) => until.Kind switch
     {
         ParametersCycleUntilKind.Count => "after " + ExplanationFormat.Plural(until.Count ?? 0, "term", "terms"),
+        ParametersCycleUntilKind.AssetDate when until.Period is { } period => "at the last cycle date on or before the day " + ExplanationFormat.Period(period)
+            + " after the asset date " + Stated(until.Fact),
         ParametersCycleUntilKind.AssetDate => "at the last cycle date on or before the asset date " + Stated(until.Fact),
         _ => throw new ExplanationException("The cycle stop kind is not one of the closed set."),
     };
