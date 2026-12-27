@@ -135,6 +135,7 @@ public sealed class TrackingTokenRung : IAssociationRung
                 _logger.LogWarning(
                     "TrackingTokenRung — verified token RecordType '{RecordType}' has no RegardingFieldMap entry; skipping match.",
                     payload.RecordType);
+                context.ReportFailedLookup?.Invoke();
                 continue;
             }
             if (payload.RecordId == Guid.Empty)
@@ -184,28 +185,32 @@ public sealed class TrackingTokenRung : IAssociationRung
 
     /// <summary>
     /// Extracts distinct token-shaped candidates from BodyText + BodyHtml (incl. quoted history). Best-effort
-    /// (NFR-04): a regex timeout yields no candidates for that section. Capped at <see cref="MaxCandidates"/>.
+    /// (NFR-04): a regex timeout yields no candidates for that section. Capped at <see cref="MaxCandidates"/>; one left out is reported.
     /// </summary>
     private static IReadOnlyList<string> ExtractCandidates(Regex pattern, NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var order = new List<string>();
+        var cut = false;
 
         void Scan(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || order.Count >= MaxCandidates)
+            if (string.IsNullOrWhiteSpace(text) || cut)
                 return;
             try
             {
                 foreach (Match m in pattern.Matches(text))
                 {
                     var value = m.Value;
-                    if (seen.Add(value))
+                    if (!seen.Add(value))
+                        continue;
+                    if (order.Count >= MaxCandidates)
                     {
-                        order.Add(value);
-                        if (order.Count >= MaxCandidates)
-                            return;
+                        cut = true;
+                        reportFailedLookup?.Invoke();
+                        return;
                     }
+                    order.Add(value);
                 }
             }
             catch (RegexMatchTimeoutException)
@@ -222,17 +227,18 @@ public sealed class TrackingTokenRung : IAssociationRung
 
     /// <summary>
     /// Extracts distinct <c>(entityType, guid)</c> bare references from BodyText + BodyHtml (incl. quoted
-    /// history). Best-effort (NFR-04). Capped at <see cref="MaxCandidates"/>. Callers still validate the
+    /// history). Best-effort (NFR-04). Capped at <see cref="MaxCandidates"/>; one left out is reported. Callers still validate the
     /// entity name against <see cref="RegardingFieldMap"/>.
     /// </summary>
     private static IReadOnlyList<(string EntityType, Guid Id)> ExtractBareReferences(NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<(string, Guid)>();
         var order = new List<(string EntityType, Guid Id)>();
+        var cut = false;
 
         void Scan(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || order.Count >= MaxCandidates)
+            if (string.IsNullOrWhiteSpace(text) || cut)
                 return;
             try
             {
@@ -242,12 +248,15 @@ public sealed class TrackingTokenRung : IAssociationRung
                     if (!Guid.TryParse(m.Groups[2].Value, out var id) || id == Guid.Empty)
                         continue;
                     var pair = (entityType, id);
-                    if (seen.Add(pair))
+                    if (!seen.Add(pair))
+                        continue;
+                    if (order.Count >= MaxCandidates)
                     {
-                        order.Add(pair);
-                        if (order.Count >= MaxCandidates)
-                            return;
+                        cut = true;
+                        reportFailedLookup?.Invoke();
+                        return;
                     }
+                    order.Add(pair);
                 }
             }
             catch (RegexMatchTimeoutException)

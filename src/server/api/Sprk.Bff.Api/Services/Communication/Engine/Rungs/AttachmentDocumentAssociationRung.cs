@@ -93,7 +93,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
     public async Task<IReadOnlyList<RungMatch>> EvaluateAsync(
         NormalizedMessage message, AssociationContext context, CancellationToken ct)
     {
-        var fileNames = CollectFileNames(message);
+        var fileNames = CollectFileNames(message, context.ReportFailedLookup);
         var keywords = CollectKeywords(message, context.ReportFailedLookup);
 
         // NFR-08 cost gate: nothing to match on ⇒ zero Dataverse work.
@@ -104,8 +104,8 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         {
             var startTs = Stopwatch.GetTimestamp();
 
-            var documents = await QueryDocumentsAsync(fileNames, keywords, ct).ConfigureAwait(false);
-            var matches = BuildMatches(documents);
+            var documents = await QueryDocumentsAsync(fileNames, keywords, context.ReportFailedLookup, ct).ConfigureAwait(false);
+            var matches = BuildMatches(documents, context.ReportFailedLookup);
 
             var elapsed = Stopwatch.GetElapsedTime(startTs);
             _logger.LogInformation(
@@ -125,7 +125,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
 
     // ── Inputs ───────────────────────────────────────────────────────────────────
 
-    private static IReadOnlyList<string> CollectFileNames(NormalizedMessage message)
+    private static IReadOnlyList<string> CollectFileNames(NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new List<string>();
@@ -133,8 +133,12 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         void Add(string? name)
         {
             var n = name?.Trim();
-            if (!string.IsNullOrWhiteSpace(n) && n.Length >= MinFileNameLength && seen.Add(n) && names.Count < MaxAttachments)
+            if (string.IsNullOrWhiteSpace(n) || n.Length < MinFileNameLength || !seen.Add(n))
+                return;
+            if (names.Count < MaxAttachments)
                 names.Add(n);
+            else
+                reportFailedLookup?.Invoke();
         }
 
         foreach (var a in message.Attachments)
@@ -181,7 +185,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
     // ── Query ────────────────────────────────────────────────────────────────────
 
     private async Task<IReadOnlyList<Entity>> QueryDocumentsAsync(
-        IReadOnlyList<string> fileNames, IReadOnlyList<string> keywords, CancellationToken ct)
+        IReadOnlyList<string> fileNames, IReadOnlyList<string> keywords, Action? reportFailedLookup, CancellationToken ct)
     {
         var columns = new List<string> { "sprk_filename", "sprk_documentname", "sprk_globalsearchextender" };
         columns.AddRange(DocumentLinkFields.LogicalNames);
@@ -189,7 +193,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         var query = new QueryExpression("sprk_document")
         {
             ColumnSet = new ColumnSet(columns.ToArray()),
-            TopCount = MaxDocuments,
+            TopCount = MaxDocuments + 1, // one more than is used, to see that documents were left out
         };
 
         // active documents AND (filename match OR globalsearchextender keyword match)
@@ -209,12 +213,16 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         query.Criteria.AddFilter(matchFilter);
 
         var result = await _entityService.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-        return result.Entities;
+        if (result.Entities.Count <= MaxDocuments)
+            return result.Entities;
+
+        reportFailedLookup?.Invoke();
+        return result.Entities.Take(MaxDocuments).ToList();
     }
 
     // ── Map ──────────────────────────────────────────────────────────────────────
 
-    private static IReadOnlyList<RungMatch> BuildMatches(IReadOnlyList<Entity> documents)
+    private static IReadOnlyList<RungMatch> BuildMatches(IReadOnlyList<Entity> documents, Action? reportFailedLookup)
     {
         // Dedup by (regarding field, target id): the same matter can be reached via several documents/links.
         var best = new Dictionary<(string Field, Guid Id), RungMatch>();
@@ -231,10 +239,13 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
                 // A target with no communication regarding field is soft-skipped. That includes the IP links
                 // (sprk_relatedipfamily / sprk_relatedipright, task 030 uac-r2 C1): RegardingFieldMap (ADR-024) has no IP
                 // entry, so an IP family or right is never suggested from a document; whether it should be is task 032's
-                // regarding wiring, decided there, not here.
+                // regarding wiring, decided there, not here. The skipped record is reported.
                 var regardingField = RegardingFieldMap.FieldFor(targetEntity);
                 if (string.IsNullOrWhiteSpace(regardingField))
+                {
+                    reportFailedLookup?.Invoke();
                     continue;
+                }
 
                 // Provenance stores ids, not display values: the document's file name is NOT written here, only the
                 // document id, the link field, the target entity and the target id (names are resolved for the

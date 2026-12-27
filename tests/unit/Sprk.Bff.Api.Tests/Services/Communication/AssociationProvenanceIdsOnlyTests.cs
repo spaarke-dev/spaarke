@@ -143,7 +143,7 @@ public class AssociationProvenanceIdsOnlyTests
 
         // Must not fire: the ids, entities, rungs and engine reasons are still there.
         decision.Provenance.Version.Should().Be(AssociationProvenance.CurrentVersion);
-        json.Should().Contain("\"version\":2");
+        json.Should().Contain("\"version\":3");
         foreach (var id in new[] { matterId, contactId, docMatterId, semanticId })
             json.Should().Contain(id.ToString("D"));
         json.Should().Contain(documentId.ToString("D"));

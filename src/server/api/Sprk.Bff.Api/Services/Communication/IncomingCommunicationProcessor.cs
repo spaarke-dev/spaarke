@@ -757,6 +757,10 @@ public sealed class IncomingCommunicationProcessor
             {
                 envelope = await AddAttachmentTextAsync(envelope, message, mailboxEmail, graphMessageId, ct);
             }
+            else if (verifiedServerSend is null && message.HasAttachments == true)
+            {
+                envelope = envelope with { MatchSurfaceIncomplete = true };
+            }
 
             var version = row.GetAttributeValue<long?>("versionnumber")?.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 ?? row.RowVersion;
@@ -1464,9 +1468,10 @@ public sealed class IncomingCommunicationProcessor
     /// any failure returns the envelope unchanged (subject/body-only match surface). Bounded by
     /// <see cref="AttachmentMatchOptions"/> (attachment count, per-attachment size, total chars) to contain
     /// inbound-path cost. Runs independently of the SPE-upload path (Step 5) and of AutoCreateRecords —
-    /// matching should work even when document records are not created.
+    /// matching should work even when document records are not created. A failure is said on the envelope
+    /// (<see cref="NormalizedMessage.MatchSurfaceIncomplete"/>).
     /// </summary>
-    private async Task<NormalizedMessage> AddAttachmentTextAsync(
+    internal async Task<NormalizedMessage> AddAttachmentTextAsync(
         NormalizedMessage envelope, Message message, string mailboxEmail, string graphMessageId, CancellationToken ct)
     {
         if (!_attachmentMatchOptions.Enabled)
@@ -1507,7 +1512,11 @@ public sealed class IncomingCommunicationProcessor
                 {
                     using var stream = new MemoryStream(bytes);
                     var result = await _textExtractor.ExtractAsync(stream, fileName, ct);
-                    if (result.Success && !string.IsNullOrWhiteSpace(result.Text))
+                    if (!result.Success)
+                    {
+                        envelope = envelope with { MatchSurfaceIncomplete = true };
+                    }
+                    else if (!string.IsNullOrWhiteSpace(result.Text))
                     {
                         if (sb.Length > 0) sb.Append('\n');
                         sb.Append(result.Text);
@@ -1524,6 +1533,7 @@ public sealed class IncomingCommunicationProcessor
                 {
                     _logger.LogDebug(ex,
                         "Attachment text extraction failed for {FileName} (non-fatal)", fileName);
+                    envelope = envelope with { MatchSurfaceIncomplete = true };
                 }
             }
 
@@ -1545,7 +1555,7 @@ public sealed class IncomingCommunicationProcessor
             _logger.LogWarning(ex,
                 "Attachment text extraction step failed (non-fatal) | GraphMessageId: {GraphMessageId}; " +
                 "proceeding with subject/body match only", graphMessageId);
-            return envelope;
+            return envelope with { MatchSurfaceIncomplete = true };
         }
     }
 

@@ -25,7 +25,8 @@ namespace Sprk.Bff.Api.Services.Communication.Engine.Rungs;
 /// <para><b>Secure families.</b> An IP secure family has no container yet (task 032c: <c>container_ip_secure_family_not_supported</c>),
 /// and the inbound processor skips a message permanently when its filing is refused for that. So an email naming a right that, or whose
 /// family, is secure gets no proposal from this rung at all (the email is captured unfiled, for a person), instead of being lost; and a
-/// candidate set that holds one secure right proposes none, so the ambiguity is never decided by hiding a candidate.</para>
+/// candidate set that holds one secure right proposes none, so the ambiguity is never decided by hiding a candidate. What is not proposed
+/// is reported (<see cref="AssociationContext.ReportFailedLookup"/>), as are offices that could not be read and numbers or rights past a cap.</para>
 /// <para><b>Fail closed.</b> A failed read propagates to the engine, which treats the rung as a non-match and logs it. ADR-015: the logs
 /// carry outcome codes and counts only; neither the numbers, nor the subject, nor the body are logged or put in the provenance.</para>
 /// </remarks>
@@ -70,7 +71,8 @@ public sealed class IpOfficeNumberRung : IAssociationRung
         }
 
         var candidates = IpOfficeNumberExtractor.Extract(
-            text, message.From, await _matcher.KnownOfficeCodesAsync(ct).ConfigureAwait(false));
+            text, message.From, await _matcher.KnownOfficeCodesAsync(ct, context.ReportFailedLookup).ConfigureAwait(false),
+            context.ReportFailedLookup);
         if (candidates.Count == 0)
         {
             return [];
@@ -81,7 +83,8 @@ public sealed class IpOfficeNumberRung : IAssociationRung
         var ambiguous = false;
         foreach (var candidate in candidates)
         {
-            var match = await _matcher.MatchAsync(candidate.OfficeSt3Code, candidate.PrintedNumber, candidate.Kind, ct).ConfigureAwait(false);
+            var match = await _matcher.MatchAsync(
+                candidate.OfficeSt3Code, candidate.PrintedNumber, candidate.Kind, ct, context.ReportFailedLookup).ConfigureAwait(false);
             ambiguous |= match.Outcome == IpRightMatchOutcome.Ambiguous;
             foreach (var id in match.RightIds)
             {
@@ -101,6 +104,7 @@ public sealed class IpOfficeNumberRung : IAssociationRung
             {
                 _logger.LogInformation(
                     "IP office number rung: {OutcomeCode}, {RightCount} right(s) named; nothing proposed", SecureCode, rights.Count);
+                context.ReportFailedLookup?.Invoke();
                 return [];
             }
         }

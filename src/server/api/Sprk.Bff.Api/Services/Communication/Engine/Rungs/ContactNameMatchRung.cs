@@ -161,10 +161,10 @@ public sealed class ContactNameMatchRung : IAssociationRung
             }
         }
 
-        var matches = best.Values
-            .OrderByDescending(m => m.Confidence)
-            .Take(opts.MaxCandidates)
-            .ToArray();
+        var ranked = best.Values.OrderByDescending(m => m.Confidence).ToArray();
+        if (ranked.Skip(opts.MaxCandidates).Any(m => m.Confidence >= AssociationStatusMapper.SuggestFloor))
+            context.ReportFailedLookup?.Invoke();
+        var matches = ranked.Take(opts.MaxCandidates).ToArray();
 
         var elapsed = Stopwatch.GetElapsedTime(startTs);
         _logger.LogInformation(
