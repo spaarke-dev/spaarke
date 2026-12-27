@@ -34,7 +34,7 @@ public sealed class IpRenewalCloseAvailabilityTests
     private readonly IConfigurationRoot _configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalCloseAvailability> _log = new();
     private readonly HashSet<string> _readable = [.. IpRenewalDecisionRules.W5Columns];
-    private IpRulesEngineCapabilities _engine = new(TakesClosedByMistake: true, TakesNotPayable: true, EndsLaterPeriod: false);
+    private IpRulesEngineCapabilities _engine = new(TakesClosedByMistake: true, TakesNotPayable: true);
     private Exception? _profileFault;
 
     public IpRenewalCloseAvailabilityTests()

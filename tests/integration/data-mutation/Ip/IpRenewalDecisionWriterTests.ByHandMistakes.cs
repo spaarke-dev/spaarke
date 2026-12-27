@@ -76,7 +76,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         user.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false };
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_entities, user, Right);
         TakeWhatWasRecorded();
-        var takesReinstatement = new RecordingGateway { Capabilities = new(false, false, false, TakesReinstatement: true) };
+        var takesReinstatement = new RecordingGateway { Capabilities = new(false, false, TakesReinstatement: true) };
 
         return Answered<IpStageChange.ReinstatementPreview>(await IpStageChange.PreviewReinstatementAsync(
             Right, "2026-07-01", user, _entities.Object, new IpBaseDateChange.WriteAccess(_caller, "caller-token"), OverTheStoredRecords().Mistakes, _handLog,
@@ -692,7 +692,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     public async Task ATrueOutcomeNotPayable_IsNotAvailable_WhileTheEngineDoesNotTakeIt()
     {
         var statement = await AStatedMistake();
-        _engine.Capabilities = new(TakesClosedByMistake: true, TakesNotPayable: false, EndsLaterPeriod: false);
+        _engine.Capabilities = new(TakesClosedByMistake: true, TakesNotPayable: false);
         foreach (var send in new Func<Task<IResult>>[] { () => SendTrueOutcome(statement, NotPayable), () => SendAdministratorsOutcome(statement, NotPayable) })
             await IsRefusedWithNothingWritten(send, 503, IpErrorCodes.RenewalCloseNotAvailable);
     }

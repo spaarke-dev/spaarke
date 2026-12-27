@@ -836,7 +836,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     /// <summary>The engine's seam: it takes every raise, and keeps them with what the row held then.</summary>
     internal sealed class RecordingGateway : IIpRulesEngineGateway
     {
-        private IpRulesEngineCapabilities _capabilities = new(TakesClosedByMistake: true, TakesNotPayable: true, EndsLaterPeriod: false);
+        private IpRulesEngineCapabilities _capabilities = new(TakesClosedByMistake: true, TakesNotPayable: true);
 
         public List<string> Steps { get; set; } = [];
 

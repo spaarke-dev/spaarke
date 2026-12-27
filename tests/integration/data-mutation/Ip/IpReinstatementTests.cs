@@ -143,7 +143,7 @@ public sealed partial class IpReinstatementTests
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
         _gateway.Setup(g => g.RaiseReopenedAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
-        _gateway.SetupGet(g => g.Capabilities).Returns(() => new IpRulesEngineCapabilities(false, false, false, _engineTakesIt));
+        _gateway.SetupGet(g => g.Capabilities).Returns(() => new IpRulesEngineCapabilities(false, false, _engineTakesIt));
     }
 
     // ── The world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
