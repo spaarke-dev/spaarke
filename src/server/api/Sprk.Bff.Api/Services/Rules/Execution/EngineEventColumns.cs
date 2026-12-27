@@ -100,10 +100,18 @@ internal static class EngineEventColumns
     internal const string ConfirmationState = "sprk_confirmationstate";
 
     /// <summary>
-    /// The docket candidate as JSON (task 500b-1; Memo, 100,000 = <c>CandidatePayload.MaxLength</c>; not field-secured): ids and grounding
-    /// spans only. Writer-only like the other intake columns (task 305): only the intake gate's store writes it.
+    /// The docket candidate as JSON (task 500b-1; Memo, 100,000 = <c>CandidatePayload.MaxLength</c>), the extracted fact values among it. Field-secured
+    /// (task 500b): only this application reads and writes it. Writer-only like the other intake columns (task 305): only the intake gate's store
+    /// (<c>Execution/Intake</c>) writes it.
     /// </summary>
     internal const string CandidatePayload = "sprk_candidatepayload";
+
+    /// <summary>
+    /// Whether the candidate in <see cref="CandidatePayload"/> is finished (task 500b; Yes/No, field-secured like the payload). No at the create, Yes in the
+    /// update that stores the finished payload, never No again; an empty one says "not finished". The payload decides: a row where the two differ is refused
+    /// (<c>CandidateRow.Check</c>). The list of open candidates leaves out the rows where it is Yes.
+    /// </summary>
+    internal const string CandidateFinished = "sprk_candidatefinished";
 
     /// <summary>Text lengths of the stamp columns (task 300 script): a longer value would be refused by Dataverse after the read.</summary>
     internal const int RuleKeyMaxLength = 200;
@@ -142,7 +150,7 @@ internal static class EngineEventColumns
     internal const string EngineRightMissingCode = "engine_right.missing";
 
     /// <summary>
-    /// Every column only the engine route writes (task 300's list plus the three decided above, plus task 500b-1's candidate payload, task
+    /// Every column only the engine route writes (task 300's list plus the three decided above, plus task 500b's candidate payload and finished marker, task
     /// 411-pre's office zone, task 411c's engine right and task 405h's seal). Lower case, as <c>SecureRootInheritance.NormalizeColumn</c> compares them.
     /// </summary>
     internal static readonly IReadOnlyList<string> WriterOnly =
@@ -151,7 +159,7 @@ internal static class EngineEventColumns
         EngineRight, EngineSeal,
         BlockId, MemberKey, ClosureGroup, FamilyStatus,
         IntentKey, CandidateId, SourceDocument, ConfirmationState,
-        CompletionOutcome, IntakeChannel, ConfidenceBand, CandidatePayload,
+        CompletionOutcome, IntakeChannel, ConfidenceBand, CandidatePayload, CandidateFinished,
     ];
 
     /// <summary>The stamps every engine write must carry (FR-14: "an engine write without rule key, rule version, release and content hash fails").</summary>

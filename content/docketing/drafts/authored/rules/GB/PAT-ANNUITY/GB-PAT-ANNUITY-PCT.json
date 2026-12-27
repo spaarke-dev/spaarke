@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "GB-PAT-ANNUITY-PCT",
+  "version": 1,
+  "title": "UK renewal fees of a patent from the PCT",
+  "description": "Draft - not counsel-verified. First fee for year 5: renewal date on the fourth anniversary of filing, last day to pay the end of that month (Patents Rules 2007, rules 37 and 38); late period to the end of the sixth month after (Patents Act 1977, section 25(4)). The Task carries the last day to pay. An unpaid patent ends back on the anniversary itself, which is earlier. Last fee: year 20. Nothing is due while the application is pending. After a grant past the fourth anniversary the fees that have passed are due together; the rule shows three months from the grant, the law allows to the end of that month. Counted from the international filing date, which is the parent's filing date; the parent must be the PCT application. The day of entry never counts. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-10", "AN-11", "AN-21", "AN-24", "AN-25", "AN-26", "AN-27", "MG-01"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["GB"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-NP"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "GB-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.parent.dates.filing" },
+    "firstTermNumber": 5,
+    "firstPeriod": "P4Y",
+    "period": "P1Y",
+    "until": { "kind": "count", "count": 16 },
+    "grace": { "period": "P6M", "asTier": false },
+    "endOfMonth": true,
+    "roll": { "mode": "none" },
+    "startStageCodes": ["ALLOWED", "GRANT_FEE_DUE", "GRANTED", "IN_GRACE_PERIOD", "UNDER_OPPOSITION_OR_REVIEW"],
+    "accumulatedAtGrant": { "mode": "toGrantDate", "dueOffset": "P3M" },
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    {
+      "authorityCode": "GB-PR2007-R37",
+      "part": "offset",
+      "locator": "Patents Rules 2007, rule 37",
+      "url": "https://www.legislation.gov.uk/uksi/2007/3291/rule/37"
+    },
+    {
+      "authorityCode": "GB-PR2007-R38",
+      "part": "offset",
+      "locator": "Patents Rules 2007, rule 38",
+      "url": "https://www.legislation.gov.uk/uksi/2007/3291/rule/38"
+    },
+    {
+      "authorityCode": "GB-PA1977-S25",
+      "part": "extension",
+      "locator": "Patents Act 1977, section 25(3), (4)",
+      "url": "https://www.legislation.gov.uk/ukpga/1977/37/section/25"
+    },
+    {
+      "authorityCode": "GB-MOPP-25",
+      "part": "general",
+      "locator": "Manual of Patent Practice, 25.05 to 25.13",
+      "url": "https://www.gov.uk/guidance/manual-of-patent-practice-mopp/section-25-term-of-patent"
+    }
+  ]
+}

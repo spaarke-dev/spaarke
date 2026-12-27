@@ -904,6 +904,125 @@ public sealed class CycleScheduleTests
         Assert.Equal(["asset.parent.lastPaidPeriod"], Assert.Single(missing.Diagnostics).MissingFacts);
     }
 
+    // ── the first term by a date, and the end of a term (task 405al) ────────────────────────────────────────────────
+
+    /// <summary>
+    /// The national fees after a European grant: year n is due at the end of the month n - 1 years after the filing date, from <paramref name="firstTerm"/>
+    /// through year 20. The first year of a right is the first whose anniversary is on or after its grant.
+    /// </summary>
+    private static JsonObject AfterGrant(int firstTerm = 2, Action<JsonObject>? cycle = null) => Annuity(c =>
+    {
+        c["firstTermNumber"] = firstTerm;
+        c["firstPeriod"] = "P" + (firstTerm - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "Y";
+        c["until"] = new JsonObject { ["kind"] = "count", ["count"] = 21 - firstTerm };
+        c["grace"] = new JsonObject { ["period"] = "P6M", ["asTier"] = false };
+        c["endOfMonth"] = true;
+        c["roll"] = new JsonObject { ["mode"] = "none" };
+        c["firstTermOnOrAfter"] = "asset.dates.grant";
+        cycle?.Invoke(c);
+    });
+
+    private static FactSnapshot Filed(string filing, LocalDate? grant, long? recorded = null, long? open = null) =>
+        Patent(grant, recorded, recorded, open, ("asset.dates.filing", FactValue.OfDate(Date(filing))), ("asset.parent", FactValue.OfText("parent")), ("asset.parent.lastPaidPeriod", Int(6)));
+
+    [Theory(DisplayName = "405al: the first term is the first whose anniversary is on or after the date, before the month-end move, and never below the first term number")]
+    [InlineData("2018-03-15", "2023-03-08", 2, 6, "2023-03-31")]
+    [InlineData("2018-03-15", "2023-03-15", 2, 6, "2023-03-31")] // on the anniversary: the earlier year
+    [InlineData("2018-03-15", "2023-03-16", 2, 7, "2024-03-31")]
+    [InlineData("2018-03-15", "2023-03-28", 2, 7, "2024-03-31")] // after the anniversary and before the month end
+    [InlineData("2018-03-15", "2023-04-05", 2, 7, "2024-03-31")]
+    [InlineData("2020-03-15", "2022-05-04", 5, 5, "2024-03-31")] // the first term number is the floor
+    [InlineData("2020-03-15", "2020-01-01", 2, 2, "2021-03-31")]
+    public void FirstTermOnOrAfter_TheAnniversaryDecides(string filing, string grant, int firstTerm, int period, string due)
+    {
+        // The parent's record says six years were paid; the cycle does not read it.
+        var plan = Run(AfterGrant(firstTerm), Filed(filing, Date(grant)), baseDate: Date(grant), asOf: Date(grant));
+        var raise = Raise(plan);
+        Assert.Equal((period, Date(due)), (raise.PeriodNumber, raise.DueDate));
+        Assert.Equal(grant, TraceFact(raise, "asset.dates.grant"));
+        Assert.Null(TraceFact(raise, "asset.parent.lastPaidPeriod"));
+    }
+
+    [Fact(DisplayName = "405al: the anniversary is counted from the shifted base")]
+    public void FirstTermOnOrAfter_CountsFromTheShiftedBase()
+    {
+        // Filed 2018-03-16, minus one day: the fifth anniversary is 2023-03-15, before a grant on the 16th.
+        int Period(string grant) => Raise(Run(AfterGrant(cycle: c => c["base"]!["shiftDays"] = -1), Filed("2018-03-16", Date(grant)), baseDate: Date(grant), asOf: Date(grant))).PeriodNumber;
+        Assert.Equal((6, 7), (Period("2023-03-15"), Period("2023-03-16")));
+    }
+
+    [Fact(DisplayName = "405al: only the right's own recorded periods count, and one recorded below the first term does not bring the terms before it back")]
+    public void FirstTermOnOrAfter_OwnHistory()
+    {
+        var grant = Date("2023-03-28");
+        int Next(long recorded) => Raise(Run(AfterGrant(), Filed("2018-03-15", grant, recorded), baseDate: grant, asOf: grant)).PeriodNumber;
+        Assert.Equal((7, 8), (Next(3), Next(7)));
+
+        // The stop is that of the whole series: the last term is year 20, whatever the first one was.
+        Assert.Equal((20, Date("2037-03-31")), (Next(19), Raise(Run(AfterGrant(), Filed("2018-03-15", grant, 19), baseDate: grant, asOf: grant)).DueDate));
+        Nothing(PlanDiagnosticKind.SeriesComplete, Run(AfterGrant(), Filed("2018-03-15", grant, 20), baseDate: grant, asOf: grant));
+
+        // A term before the first one is no term of the series, so an open row of one is said and not planned.
+        var open = Assert.Single(Run(AfterGrant(), Filed("2018-03-15", grant, open: 6), baseDate: grant, asOf: grant).Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, open.Kind);
+        Assert.Contains("is not a term of this series", open.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405al negative: without the date nothing is planned and the fact is reported missing; one that is no date is a content defect")]
+    public void FirstTermOnOrAfter_NoDate()
+    {
+        var facts = Filed("2018-03-15", null);
+        foreach (var without in new[] { facts, Without(facts, "asset.dates.grant") })
+        {
+            var plan = Run(AfterGrant(), without, baseDate: Date("2023-03-08"), asOf: Date("2023-03-08"));
+            Assert.Empty(plan.Intents);
+            Assert.Equal(["asset.dates.grant"], Assert.Single(plan.Diagnostics).MissingFacts);
+        }
+
+        var defect = Assert.Single(Run(AfterGrant(), With(facts, ("asset.dates.grant", FactValue.OfText("soon"))), baseDate: Date("2023-03-08")).Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, defect.Kind);
+    }
+
+    /// <summary>Yearly fees counted from the registration, from year 4, for a patent whose term ends 20 years after its filing date.</summary>
+    private static JsonObject FromRegistration() => Annuity(c =>
+    {
+        c["base"]!["fact"] = "asset.dates.registration";
+        c["firstTermNumber"] = 4;
+        c["firstPeriod"] = "P3Y";
+        c["until"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.dates.filing", ["period"] = "P20Y" };
+        c["roll"] = new JsonObject { ["mode"] = "none" };
+    });
+
+    [Theory(DisplayName = "405al: a stop a period after a date plans no fee due after that day")]
+    [InlineData("2020-03-15", "2023-06-10", 16, "2039-06-10")]
+    [InlineData("2020-03-15", "2023-06-10", 17, null)] // 2040-06-10 is after 2040-03-15
+    [InlineData("2020-06-10", "2023-06-10", 17, "2040-06-10")] // a fee due on the last day itself is planned, as with an expiry date
+    [InlineData("2020-06-09", "2023-06-10", 17, null)]
+    [InlineData("2020-02-29", "2023-02-28", 17, "2040-02-28")] // the term ends on 2040-02-29
+    public void Until_APeriodAfterADate(string filing, string registration, long recorded, string? due)
+    {
+        var facts = Patent(Date(registration), recorded, recorded, extra: [("asset.dates.filing", FactValue.OfDate(Date(filing))), ("asset.dates.registration", FactValue.OfDate(Date(registration)))]);
+        var plan = Run(FromRegistration(), facts, baseDate: Date(registration));
+        if (due is null)
+        {
+            Nothing(PlanDiagnosticKind.SeriesComplete, plan);
+            return;
+        }
+
+        var raise = Raise(plan);
+        Assert.Equal(((int)recorded + 1, Date(due)), (raise.PeriodNumber, raise.DueDate));
+        Assert.Equal(filing, TraceFact(raise, "asset.dates.filing"));
+    }
+
+    [Fact(DisplayName = "405al negative: a stop a period after a date that is not known plans nothing and names the fact")]
+    public void Until_APeriodAfterADate_NoDate()
+    {
+        var facts = Patent(Date("2023-06-10"), extra: [("asset.dates.filing", FactValue.Null), ("asset.dates.registration", FactValue.OfDate(Date("2023-06-10")))]);
+        var plan = Run(FromRegistration(), facts, baseDate: Date("2023-06-10"));
+        Assert.Empty(plan.Intents);
+        Assert.Equal(["asset.dates.filing"], Assert.Single(plan.Diagnostics).MissingFacts);
+    }
+
     /// <summary>The service start date the facts give: before the next period's due date (2024-05-20), after it, none, or not given at all.</summary>
     public static TheoryData<string> ServiceStarts() => new() { "2024-01-01", "2025-01-01", "none", "missing" };
 

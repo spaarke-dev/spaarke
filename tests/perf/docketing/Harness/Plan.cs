@@ -54,7 +54,7 @@ internal static class Names
         "sprk_source", "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
         "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone", "sprk_engineright", "sprk_blockid", "sprk_memberkey",
         "sprk_closuregroup", "sprk_familystatus", "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
-        "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload", "sprk_finalduedate",
+        "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload", "sprk_candidatefinished", "sprk_finalduedate",
         "ownerid", "owningteam", "owninguser",
     };
 

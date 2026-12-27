@@ -1,6 +1,7 @@
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Xunit;
@@ -144,16 +145,72 @@ public class EngineEventWriterCallerGuardTests
             .ToArray();
     }
 
-    [Fact(DisplayName = "402 C3: only EngineEventCreator.CreateAsync sets RecordCreationRequest.EngineRoute")]
+    /// <summary>The creates that set an engine route: the engine's own, and a docket candidate's and its Action's (task 500b), which set the intake route only.</summary>
+    private static readonly (Type Type, string Method)[] AllowedRouteSetters =
+        [(typeof(EngineEventCreator), nameof(EngineEventCreator.CreateAsync)), (typeof(CandidateEventCreator), nameof(CandidateEventCreator.CreateAsync)),
+         (typeof(CandidateActionRecorder), "RequestFor")];
+
+    [Fact(DisplayName = "402 C3, 500b: only EngineEventCreator.CreateAsync, CandidateEventCreator.CreateAsync and CandidateActionRecorder.RequestFor set RecordCreationRequest.EngineRoute")]
     public void OnlyTheEngineCreatorSetsTheEngineRoute()
     {
         var setters = Setters(BffTypes.Value);
 
-        Assert.True(setters.All(s => s.Type == typeof(EngineEventCreator) && s.Method == nameof(EngineEventCreator.CreateAsync)),
-            "RecordCreationRequest.EngineRoute lifts the engine stamp refusal; only the engine create route may set it. Found:\n" +
+        Assert.True(setters.All(s => AllowedRouteSetters.Contains(s)),
+            "RecordCreationRequest.EngineRoute lifts the engine stamp refusal; only the reviewed creates may set it. Found:\n" +
             string.Join("\n", setters.Select(s => $"{s.Type.FullName}.{s.Method}")));
-        Assert.NotEmpty(setters);
+        Assert.True(AllowedRouteSetters.All(setters.Contains), "every reviewed create is found setting it (the allowance is not stale)");
     }
+
+    private const string CandidateCreatorFile = "/Services/Rules/Execution/Intake/CandidateEventCreator.cs";
+    private const string CandidateRecorderFile = "/Services/Rules/Execution/Intake/CandidateActionRecorder.cs";
+    private const string WriterFile = "/Services/Rules/Execution/EngineEventWriter.cs";
+
+    /// <summary>What is wrong with who names a run kind: a candidate's create and its Action's name the intake kind and no other, and nobody else but the writer, which refuses it, names it.</summary>
+    private static string[] IntakeKindProblems(IEnumerable<(string Path, string Text)> files)
+    {
+        var problems = new List<string>();
+        foreach (var (path, text) in files)
+        {
+            var kinds = text.Split('\n').Select(SourceScan.StripLineComment)
+                .SelectMany(l => System.Text.RegularExpressions.Regex.Matches(l, @"\bEngineRunKind\s*\.\s*(\w+)|\(\s*(EngineRunKind)\s*\)").Select(m => m.Groups[1].Success ? m.Groups[1].Value : "cast"))
+                .ToList();
+            if (path.EndsWith(CandidateCreatorFile, StringComparison.Ordinal) || path.EndsWith(CandidateRecorderFile, StringComparison.Ordinal))
+            {
+                if (kinds.Count != 1 || kinds[0] != nameof(EngineRunKind.Intake))
+                    problems.Add(path + " names " + string.Join(", ", kinds));
+            }
+            else if (kinds.Contains(nameof(EngineRunKind.Intake)) && !path.EndsWith(WriterFile, StringComparison.Ordinal))
+            {
+                problems.Add(path + " names the intake kind");
+            }
+        }
+
+        return [.. problems];
+    }
+
+    [Fact(DisplayName = "500b: a candidate's create and its Action's set the intake kind and no other, and no other class uses that kind")]
+    public void TheIntakeKind_IsTheCandidateCreatesAlone()
+    {
+        var files = SourceScan.ServerSourceFiles().Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Text: SourceScan.ReadText(f))).ToArray();
+
+        Assert.Empty(IntakeKindProblems(files));
+        Assert.Contains(files, f => f.Path.EndsWith(CandidateCreatorFile, StringComparison.Ordinal));
+        Assert.Contains(files, f => f.Path.EndsWith(CandidateRecorderFile, StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "500b controls: another kind, a cast or no kind in the candidate create fires, and the intake kind anywhere else; the real shapes do not")]
+    [InlineData(CandidateCreatorFile, "new EngineRunRoute(EngineRunKind.Evaluation, id)", true)]
+    [InlineData(CandidateCreatorFile, "new EngineRunRoute(EngineRunKind.Intake, id); new EngineRunRoute(EngineRunKind.Closure, id)", true)]
+    [InlineData(CandidateCreatorFile, "new EngineRunRoute((EngineRunKind)11, id)", true)]
+    [InlineData(CandidateCreatorFile, "new EngineRunRoute(route.Kind, id)", true)]
+    [InlineData(CandidateRecorderFile, "new EngineRunRoute(EngineRunKind.Evaluation, id)", true)]
+    [InlineData(CandidateRecorderFile, "new EngineRunRoute(EngineRunKind.Intake, id)", false)]
+    [InlineData("/Services/Rules/Execution/Intake/Another.cs", "new EngineRunRoute(EngineRunKind.Intake, id)", true)]
+    [InlineData(CandidateCreatorFile, "new EngineRunRoute(EngineRunKind.Intake, id) // not EngineRunKind.Closure", false)]
+    [InlineData(WriterFile, "if (route.Kind is EngineRunKind.Intake) return refused;", false)]
+    [InlineData("/Services/Rules/Execution/Core/Another.cs", "new EngineRunRoute(EngineRunKind.Evaluation, id)", false)]
+    public void TheIntakeKind_Controls(string path, string source, bool fires) =>
+        Assert.Equal(fires, IntakeKindProblems([(path, source)]).Length > 0);
 
     [Fact(DisplayName = "402 C1 guard controls: a call from outside the engine fires (directly, in a lambda, of the seam); naming one does not")]
     public void Detector_MustFireAndMustNotFire()

@@ -17,7 +17,7 @@ public sealed record DiagnosticCodeInfo(string Code, string Name, ContentSeverit
 /// <remarks>
 /// Ranges: <c>RV00x</c> shape of the document; <c>RV01x</c> reserved and open sets; <c>RV02x</c> header and rule-type parts;
 /// <c>RV03x</c> date formulas; <c>RV04x</c> match tests; <c>RV05x</c> references to catalog, parameters, calendars and fields;
-/// <c>RV06x</c> members and closure groups; <c>RV07x</c> outcomes; <c>RV11x</c> content-release checks (catalog and signal map).
+/// <c>RV06x</c> members and closure groups; <c>RV07x</c> outcomes; <c>RV08x</c> cycles; <c>RV11x</c> content-release checks (catalog and signal map).
 /// </remarks>
 public static class DiagnosticCodes
 {
@@ -127,6 +127,14 @@ public static class DiagnosticCodes
     /// <summary>A test or member source does not fit the declared type of the fact it reads.</summary>
     public const string FactTypeMismatch = "RV043";
 
+    /// <summary>
+    /// The rule reads the filing date of the right's first application (<c>asset.parentChain.firstApplication.filingDate</c>) and has no <c>in</c> test on that
+    /// application's filing type (<c>asset.parentChain.firstApplication.filingTypeCode</c>). The chain ends with the topmost application that is recorded: when
+    /// the PCT application is not, that is the European one with its own date. Only the filing type tells the two apart (task 405ak). So the test may name only types
+    /// that are a first filing (<see cref="Evaluation.IpFactDocument.FirstFilingTypes"/>, task 405al): a type that has an application above it tells nothing apart.
+    /// </summary>
+    public const string FirstApplicationTypeNotTested = "RV044";
+
     // ── RV05x: references to reference data ──────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An Action type code is not defined by the catalog.</summary>
@@ -218,6 +226,22 @@ public static class DiagnosticCodes
     /// <summary>A Notify or Email outcome's recipientRole is not a task assignee role code (task 421: assignedAttorney1, assignedAttorney2, assignedParalegal1, assignedParalegal2, assignedToInternal, assignedToExternal). A label such as RESPONSIBLE_ATTORNEY or a free-text team name does not resolve to a person, so content may not use it (owner decision 2026-12-13). A Notify may also name one of the closed notice team role codes (RuleNoticeTeamRole: ANNUITY_TEAM, DOCKETING_TEAM; task 407c); an Email may not.</summary>
     public const string NoticeRecipientRoleInvalid = "RV074";
 
+    // ── RV08x: cycles ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// A cycle has <c>firstTermOnOrAfter</c> beside <c>inheritPaidTermsFromParent</c> or <c>accumulatedAtGrant</c> (task 405al). The date alone decides the first
+    /// term: with the parent's paid periods beside it a period recorded at another office moves the first fee of this right, and a block of the terms before the
+    /// grant would gather terms that are no part of the series.
+    /// </summary>
+    public const string CycleFirstTermWithParentPaid = "RV080";
+
+    /// <summary>
+    /// A cycle's <c>until</c> or <c>firstTermOnOrAfter</c> reads a date that a field derivation writes: a field of the UpdateField allow-list, or
+    /// <c>asset.dates.expiry</c> or <c>asset.dates.nextRenewal</c> (task 405al). Such a date changes by the engine's own write and does not count in the
+    /// renewal inputs, so a plan made from it would not be seen as outdated. The rule states the end from the date the law counts from: <c>until</c> with a <c>period</c>.
+    /// </summary>
+    public const string CycleBoundIsDerived = "RV081";
+
     // ── RV11x: content-release checks (catalog, signal map) ──────────────────────────────────────────────────────────────
 
     /// <summary>A signal-map entry maps to an Action type no catalog of the release defines (SV-24).</summary>
@@ -269,6 +293,7 @@ public static class DiagnosticCodes
         Info(RuleReadsTask, nameof(RuleReadsTask), ContentSeverity.Error, "A docketing rule reads a Task fact."),
         Info(UnknownFact, nameof(UnknownFact), ContentSeverity.Error, "The trigger's Action type does not declare the fact."),
         Info(FactTypeMismatch, nameof(FactTypeMismatch), ContentSeverity.Error, "A test does not fit the declared type of its fact."),
+        Info(FirstApplicationTypeNotTested, nameof(FirstApplicationTypeNotTested), ContentSeverity.Error, "The rule reads the first application's filing date and does not test that application's filing type for types that are a first filing."),
         Info(UnknownActionType, nameof(UnknownActionType), ContentSeverity.Error, "The Action type code is not in the catalog."),
         Info(UnknownTaskType, nameof(UnknownTaskType), ContentSeverity.Error, "The Task type code is not in the catalog."),
         Info(UnknownParameter, nameof(UnknownParameter), ContentSeverity.Error, "The parameter code is not in the parameter sets."),
@@ -293,6 +318,8 @@ public static class DiagnosticCodes
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),
         Info(SelfReferentialDerivation, nameof(SelfReferentialDerivation), ContentSeverity.Warning, "A date UpdateField reads the field it writes, so it is not idempotent across re-evaluation."),
         Info(NoticeRecipientRoleInvalid, nameof(NoticeRecipientRoleInvalid), ContentSeverity.Error, "A Notify or Email recipientRole is not a task assignee role code (or, for Notify, a notice team role code)."),
+        Info(CycleFirstTermWithParentPaid, nameof(CycleFirstTermWithParentPaid), ContentSeverity.Error, "A cycle decides its first term by a date and also counts the parent's paid terms, or gathers the terms before the grant."),
+        Info(CycleBoundIsDerived, nameof(CycleBoundIsDerived), ContentSeverity.Error, "A cycle's first term or its stop is bounded by a date a field derivation writes."),
         Info(SignalMapUnknownActionType, nameof(SignalMapUnknownActionType), ContentSeverity.Error, "A signal-map entry maps to an unknown Action type."),
         Info(SignalMapUndeclaredFact, nameof(SignalMapUndeclaredFact), ContentSeverity.Error, "A signal-map entry extracts an undeclared fact."),
         Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "Two signal-map entries tie on every resolver rule and differ in an effect: the resolver would return red."),

@@ -403,6 +403,9 @@ internal sealed class EmailFilingSaveHost : IDisposable
     internal Task<HttpResponseMessage> SaveAsync(Guid? pick = null) =>
         _arranged.Value.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave(pick ?? Y));
 
+    /// <summary>Task 171: the arranged host's services (its real container resolver over this test's world).</summary>
+    internal IServiceProvider Services => _arranged.Value.Services;
+
     /// <summary>Task 155e (F3): any request to the host (an email save with attachments, an attachments add).</summary>
     internal Task<HttpResponseMessage> SendAsync(HttpRequestMessage message) => _arranged.Value.CreateClient().SendAsync(message);
 

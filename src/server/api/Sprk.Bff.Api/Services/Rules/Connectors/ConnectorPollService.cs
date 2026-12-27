@@ -96,12 +96,13 @@ internal sealed class ConnectorPollService
                     (key, var problem) = await ReadKeyAsync(feed, options.ApiKeySecretName!.Trim(), token).ConfigureAwait(false);
                     return problem;
                 },
+                (next, token) => _rights.ReadAsync(feed.Office, feed.IpTypes, [.. next.Select(a => a.RightId)], token),
                 (asset, token) => request(asset.Number, key, interval, token),
                 (asset, officeEvent, source) => ConnectorSignal.Of(resolver, feed, asset, officeEvent, source),
                 options.Limits,
                 ct).ConfigureAwait(false);
 
-            summary.LeftOut = watched.LeftOut;
+            summary.LeftOut += watched.LeftOut;
             if (watched.CheckFailed)
                 summary.RecordCheckFailed();
             return new ConnectorPollReport(null, summary, summary.Success);

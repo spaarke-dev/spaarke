@@ -1,5 +1,6 @@
 using NodaTime;
 using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Evaluation.RuleTypes;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -35,6 +36,13 @@ internal sealed class RuleDecision
     /// <summary>Why the rule does not apply (NotHit); null otherwise.</summary>
     internal string? NotHitReason { get; init; }
 
+    /// <summary>
+    /// For a CycleSchedule rule that does not apply (NotHit) and that no value the right has rules out: what to say when no rule of its slot applies. Only facts
+    /// that are null, or a first application of a type the rule does not count from, fail its tests, and a fee may be owed all the same. For a right whose own
+    /// state decides that no fee is planned (<see cref="CyclePlanner.DecidedByState"/>) it says that, for information, as when the facts are there. Empty otherwise.
+    /// </summary>
+    internal IReadOnlyList<PlanDiagnostic> NotCertain { get; init; } = [];
+
     internal string RuleKey => Rule.Document.RuleKey;
 
     internal string Slot => Rule.Document.Slot;
@@ -45,6 +53,13 @@ internal sealed class RuleDecision
 /// tests (rule schema $defs/test). Null facts follow each test's own null rule; an absent fact is missing and the rule is undecided,
 /// unless another test of the conjunction is already false. Nothing is guessed and nothing throws.
 /// </summary>
+/// <remarks>
+/// <b>A renewal is not ruled out by what nobody recorded</b> (task 405al). The tests mean the same for every rule: <c>in</c> and <c>range</c> are false on a null
+/// fact. For a CycleSchedule rule the decision also says when nothing but null facts, or the type of the right's first application, made it false
+/// (<see cref="RuleDecision.NotCertain"/>). While another rule of the slot applies that changes nothing; when none does, <see cref="HitPolicies"/> and
+/// <see cref="ExpectedRenewal"/> say it instead of "does not apply". A right whose scope is off, that is outside the start stages or whose latest period was
+/// abandoned gets that answer, whatever fact is null.
+/// </remarks>
 internal static class RuleMatcher
 {
     private const string OfficeFact = "asset.office.st3Code";
@@ -140,7 +155,14 @@ internal static class RuleMatcher
 
         if (inForce.Count == 0)
         {
-            return NotHit(latest, "no version is in force on " + Diagnostics.Iso(date));
+            // The Action's date stands in for the date of a cycle that cannot be computed: when a null fact fails the tests, that is not certain either.
+            IReadOnlyList<PlanDiagnostic> open = [];
+            if (cycles is { Undated.Count: > 0 })
+            {
+                AnyApplies(ctx, versions, facts, out _, out open);
+            }
+
+            return NotHit(latest, "no version is in force on " + Diagnostics.Iso(date), notCertain: open);
         }
 
         if (inForce.Count > 1)
@@ -175,7 +197,7 @@ internal static class RuleMatcher
 
         if (check.False)
         {
-            return NotHit(chosen, check.FalseReason!, run);
+            return NotHit(chosen, check.FalseReason!, run, NotCertain(ctx, chosen, check));
         }
 
         var diagnostics = check.Defects.Select(message => Diagnostics.Defect(message, key, null)).ToList();
@@ -192,9 +214,9 @@ internal static class RuleMatcher
     private static RuleDecision NoVersionOnItsCycleDate(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, IReadOnlyDictionary<CompiledRule, LocalDate> cycleDates, FactReader facts)
     {
         var latest = versions[^1];
-        if (!AnyApplies(ctx, versions, facts, out var reason))
+        if (!AnyApplies(ctx, versions, facts, out var reason, out var notCertain))
         {
-            return NotHit(latest, reason);
+            return NotHit(latest, reason, notCertain: notCertain);
         }
 
         var dates = versions.Select(v =>
@@ -217,9 +239,9 @@ internal static class RuleMatcher
         EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, CycleGoverning cycles, CompiledRule chosen, LocalDate planned, FactReader facts)
     {
         var latest = versions[^1];
-        if (!AnyApplies(ctx, versions, facts, out var reason))
+        if (!AnyApplies(ctx, versions, facts, out var reason, out var notCertain))
         {
-            return NotHit(latest, reason);
+            return NotHit(latest, reason, notCertain: notCertain);
         }
 
         var key = latest.Document.RuleKey;
@@ -242,11 +264,14 @@ internal static class RuleMatcher
 
     /// <summary>
     /// True when the scope and tests of some version with the Action's trigger match the right, or cannot be decided. When none does,
-    /// <paramref name="reason"/> says why the last of them does not.
+    /// <paramref name="reason"/> says why the last of them does not, and <paramref name="notCertain"/> is <see cref="RuleDecision.NotCertain"/> of the last one that names a fact
+    /// or the first application, else of the first one that has any.
     /// </summary>
-    private static bool AnyApplies(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, FactReader facts, out string reason)
+    private static bool AnyApplies(
+        EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, FactReader facts, out string reason, out IReadOnlyList<PlanDiagnostic> notCertain)
     {
         reason = "no version with this trigger covers it";
+        notCertain = [];
         foreach (var version in versions.Where(v => Triggers(v.Document, ctx.Action.TypeCode)))
         {
             var check = new Check();
@@ -263,6 +288,11 @@ internal static class RuleMatcher
             }
 
             reason = check.FalseReason ?? reason;
+            var open = NotCertain(ctx, version, check);
+            if (open.Count > 0 && (notCertain.Count == 0 || open.Any(d => d.Kind is PlanDiagnosticKind.MissingFact or PlanDiagnosticKind.FirstApplicationTypeNotCounted)))
+            {
+                notCertain = open; // what is not certain goes before what the state of the right decides for another version
+            }
         }
 
         return false;
@@ -274,14 +304,28 @@ internal static class RuleMatcher
     private static RuleDecision Undecided(CompiledRule rule, PlanDiagnostic diagnostic) =>
         new() { Kind = DecisionKind.Undecided, Rule = rule, Diagnostics = [diagnostic] };
 
-    private static RuleDecision NotHit(CompiledRule rule, string reason, RuleRun? run = null) =>
-        new() { Kind = DecisionKind.NotHit, Rule = rule, Run = run, NotHitReason = reason };
+    private static RuleDecision NotHit(CompiledRule rule, string reason, RuleRun? run = null, IReadOnlyList<PlanDiagnostic>? notCertain = null) =>
+        new() { Kind = DecisionKind.NotHit, Rule = rule, Run = run, NotHitReason = reason, NotCertain = notCertain ?? [] };
 
     /// <summary>
     /// True when neither the scope nor a test of <paramref name="rule"/> rules the right out, whatever its effective window says (a missing fact
     /// rules nothing out). For a caller that must know why a rule in no window plans nothing (<see cref="Cycles.ExpectedRenewal"/>).
     /// </summary>
-    internal static bool MayApply(EvaluationContext ctx, CompiledRule rule)
+    internal static bool MayApply(EvaluationContext ctx, CompiledRule rule) => !Checked(ctx, rule).False;
+
+    /// <summary><see cref="RuleDecision.NotCertain"/> of a rule, whatever its effective window says; empty when it may apply.</summary>
+    internal static IReadOnlyList<PlanDiagnostic> NotCertain(EvaluationContext ctx, CompiledRule rule) => NotCertain(ctx, rule, Checked(ctx, rule));
+
+    // The planner is asked what the state of the right decides: with it nothing is owed, whatever the null facts are.
+    private static IReadOnlyList<PlanDiagnostic> NotCertain(EvaluationContext ctx, CompiledRule rule, Check check)
+    {
+        var open = check.NotCertain(rule.Document);
+        return open.Count > 0 && rule.Document.Cycle is { } cycle && CyclePlanner.DecidedByState(ctx, cycle) is { } decided
+            ? [CycleScheduleEvaluator.ByState(rule.Document, ctx.Action.TypeCode, decided)!]
+            : open;
+    }
+
+    private static Check Checked(EvaluationContext ctx, CompiledRule rule)
     {
         var check = new Check();
         var run = new RuleRun(ctx, rule, ctx.Action.BaseDate, new FactReader(ctx));
@@ -291,7 +335,7 @@ internal static class RuleMatcher
             Test(run, test, check);
         }
 
-        return !check.False;
+        return check;
     }
 
     /// <summary>
@@ -354,14 +398,28 @@ internal static class RuleMatcher
         }
         else if (!result.Value)
         {
-            check.Fail("its test on " + test.Attr + " is not met");
+            var reason = "its test on " + test.Attr + " is not met";
+            if (IsNull(value))
+            {
+                check.FailOnNull(test.Attr, reason);
+            }
+            else if (test is InTest && value.Text is { } type && string.Equals(test.Attr, IpFactDocument.FirstApplicationFilingTypeFact, StringComparison.Ordinal))
+            {
+                check.FailOnFirstApplication(type, reason);
+            }
+            else
+            {
+                check.Fail(reason);
+            }
         }
     }
+
+    private static bool IsNull(FactValue value) => value.Kind == FactKind.Null || (value.Kind == FactKind.Codes && value.Codes!.Count == 0);
 
     /// <summary>One unary test; null when the fact's type does not fit the test (a content or fact defect, never a guess).</summary>
     internal static bool? Evaluate(RuleTest test, FactValue value)
     {
-        var isNull = value.Kind == FactKind.Null || (value.Kind == FactKind.Codes && value.Codes!.Count == 0);
+        var isNull = IsNull(value);
         switch (test)
         {
             case IsNullTest isNullTest:
@@ -448,12 +506,58 @@ internal static class RuleMatcher
 
     private sealed class Check
     {
+        private readonly List<string> _nulls = [];
+
+        private bool _certain; // a value the right has ruled it out: the rule is not about this right, whatever else is null
+
+        private string? _firstApplicationType;
+
         internal bool False => FalseReason is not null;
 
         /// <summary>The first condition that ruled the right out; null while none did.</summary>
         internal string? FalseReason { get; private set; }
 
-        internal void Fail(string reason) => FalseReason ??= reason;
+        internal void Fail(string reason)
+        {
+            _certain = true;
+            FalseReason ??= reason;
+        }
+
+        /// <summary>A test failed because the fact is null.</summary>
+        internal void FailOnNull(string fact, string reason)
+        {
+            _nulls.Add(fact);
+            FalseReason ??= reason;
+        }
+
+        /// <summary>The right's first application is known, and the rule does not count from one of its type.</summary>
+        internal void FailOnFirstApplication(string filingType, string reason)
+        {
+            _firstApplicationType = filingType;
+            FalseReason ??= reason;
+        }
+
+        /// <summary>What nobody can say of the rule these conditions were asked for, whatever the state of the right is: the missing facts first.</summary>
+        internal IReadOnlyList<PlanDiagnostic> NotCertain(RuleDocument rule)
+        {
+            if (!False || _certain || rule.RuleType != RuleType.CycleSchedule)
+            {
+                return [];
+            }
+
+            var said = new List<PlanDiagnostic>();
+            if (_nulls.Count + Missing.Count > 0)
+            {
+                said.Add(Diagnostics.Missing([.. _nulls, .. Missing], rule.RuleKey, null));
+            }
+
+            if (_firstApplicationType is { } type)
+            {
+                said.Add(Diagnostics.FirstApplicationTypeNotCounted(rule.RuleKey, type));
+            }
+
+            return said;
+        }
 
         internal List<string> Missing { get; } = [];
 

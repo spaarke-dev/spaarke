@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "OA-PAT-L1824-PCT",
+  "description": "Draft - not counsel-verified. Assignment of the priority right in the regional phase: the earlier date, but no day before the entry. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "OA",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-REGPCT",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "normal-entry",
+      "title": "Six months from the international filing date (14 September 2024) are over: due on the day of entry. The chapter in force gives no period, an older version six months from the entry (15 February 2026)",
+      "source": "rule OA-PAT-L1824-PCT (legacy rule 1824); both readings are in phase-date-classes.json",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-08-15"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2025-08-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_ASSIGNMENT_OF_PRIORITY_RIGHTS",
+            "class": "Mandatory",
+            "computed": "2025-08-15",
+            "due": "2025-08-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "early-entry",
+      "title": "Entry on request on 3 June 2024: six months from the international filing date, not from the entry (3 December 2024)",
+      "source": "records the draft, not the law: rule OA-PAT-L1824-PCT (legacy rule 1824); both readings are in phase-date-classes.json; the chapter OA (valid from 3 July 2026) gives no period",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2024-06-03"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2024-06-03"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_ASSIGNMENT_OF_PRIORITY_RIGHTS",
+            "class": "Mandatory",
+            "computed": "2024-09-14",
+            "due": "2024-09-14"
+          }
+        ]
+      }
+    }
+  ]
+}

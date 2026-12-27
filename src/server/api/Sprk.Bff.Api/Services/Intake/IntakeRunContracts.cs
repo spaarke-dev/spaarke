@@ -106,6 +106,15 @@ public static class IntakeRunCodes
     public const string EnqueueFailed = "intake.enqueue_failed";
 
     /// <summary>
+    /// Task 040: a reply arrived by email while an earlier run of its request is still open. An approval acts on the request's current run
+    /// only, so the reply's run is created and held at Receive; the re-drive starts it once the open review has ended.
+    /// </summary>
+    public const string ReplyWaitsForOpenReview = "intake.reply_waits_for_open_review";
+
+    /// <summary>Task 040: the email door refused the email of a run that was made but never sent. The re-drive asks the door again.</summary>
+    public const string EmailNotTaken = "intake.email_not_taken";
+
+    /// <summary>
     /// Task 021b: the Front Door's Return could not release the approved outputs (a document is not the run's approved output, its
     /// version changed since approval, the release could not be decided, or its all-or-nothing write failed). Nothing was released.
     /// </summary>
@@ -883,6 +892,9 @@ public sealed record IntakeRequestSnapshot
     public int? RequestType { get; init; }
     public int? Channel { get; init; }
     public Guid? CurrentRunId { get; init; }
+
+    /// <summary>The request is closed, returned or inactive: an email does not reopen it (task 040).</summary>
+    public bool IsEnded { get; init; }
 
     /// <summary>The <c>versionnumber</c> read, for the conditional stage write.</summary>
     public string? RowVersion { get; init; }

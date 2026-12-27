@@ -53,6 +53,7 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
         writer.WriteEndObject();
 
         writer.WriteNumber("firstTermNumber", value.FirstTermNumber);
+        WriteOptional(writer, "firstTermOnOrAfter", value.FirstTermOnOrAfter);
         writer.WriteString("firstPeriod", value.FirstPeriod.Text);
         WriteOptional(writer, "period", value.Period);
 
@@ -74,6 +75,7 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
         writer.WriteString("kind", ContentEnumNames.ToSchemaName(value.Until.Kind));
         WriteOptional(writer, "count", value.Until.Count);
         WriteOptional(writer, "fact", value.Until.Fact);
+        WriteOptional(writer, "period", value.Until.Period);
         writer.WriteEndObject();
 
         if (value.Grace is { } grace)

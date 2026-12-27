@@ -103,7 +103,7 @@ public sealed class TrackingTokenRung : IAssociationRung
         var best = new Dictionary<(string Field, Guid Id), RungMatch>();
 
         // ── Tier 1: signature-valid tokens → 1.0 (verify-before-trust) ──────────────────────────────────
-        var tokens = ExtractCandidates(TokenPattern, message);
+        var tokens = ExtractCandidates(TokenPattern, message, context.ReportFailedLookup);
         foreach (var token in tokens)
         {
             TrackingTokenVerification verification;
@@ -115,11 +115,17 @@ public sealed class TrackingTokenRung : IAssociationRung
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "TrackingTokenRung — token verification threw (treated as untrusted).");
+                context.ReportFailedLookup?.Invoke();
                 continue;
             }
 
             if (!verification.IsValid || verification.Payload is null)
-                continue; // forged / tampered / malformed → ignored (never a low-confidence write)
+            {
+                // Forged / tampered / malformed → ignored (never a low-confidence write). A signing key that could not be read gives the
+                // same answer, so the record the token names is not known.
+                context.ReportFailedLookup?.Invoke();
+                continue;
+            }
 
             var payload = verification.Payload;
             var field = RegardingFieldMap.FieldFor(payload.RecordType);
@@ -129,6 +135,7 @@ public sealed class TrackingTokenRung : IAssociationRung
                 _logger.LogWarning(
                     "TrackingTokenRung — verified token RecordType '{RecordType}' has no RegardingFieldMap entry; skipping match.",
                     payload.RecordType);
+                context.ReportFailedLookup?.Invoke();
                 continue;
             }
             if (payload.RecordId == Guid.Empty)
@@ -145,7 +152,7 @@ public sealed class TrackingTokenRung : IAssociationRung
         }
 
         // ── Tier 2: bare / edited textual references → 0.65 (corroborating; never auto-files alone) ───────
-        foreach (var (entityType, id) in ExtractBareReferences(message))
+        foreach (var (entityType, id) in ExtractBareReferences(message, context.ReportFailedLookup))
         {
             var field = RegardingFieldMap.FieldFor(entityType);
             if (field is null)
@@ -178,33 +185,38 @@ public sealed class TrackingTokenRung : IAssociationRung
 
     /// <summary>
     /// Extracts distinct token-shaped candidates from BodyText + BodyHtml (incl. quoted history). Best-effort
-    /// (NFR-04): a regex timeout yields no candidates for that section. Capped at <see cref="MaxCandidates"/>.
+    /// (NFR-04): a regex timeout yields no candidates for that section. Capped at <see cref="MaxCandidates"/>; one left out is reported.
     /// </summary>
-    private static IReadOnlyList<string> ExtractCandidates(Regex pattern, NormalizedMessage message)
+    private static IReadOnlyList<string> ExtractCandidates(Regex pattern, NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var order = new List<string>();
+        var cut = false;
 
         void Scan(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || order.Count >= MaxCandidates)
+            if (string.IsNullOrWhiteSpace(text) || cut)
                 return;
             try
             {
                 foreach (Match m in pattern.Matches(text))
                 {
                     var value = m.Value;
-                    if (seen.Add(value))
+                    if (!seen.Add(value))
+                        continue;
+                    if (order.Count >= MaxCandidates)
                     {
-                        order.Add(value);
-                        if (order.Count >= MaxCandidates)
-                            return;
+                        cut = true;
+                        reportFailedLookup?.Invoke();
+                        return;
                     }
+                    order.Add(value);
                 }
             }
             catch (RegexMatchTimeoutException)
             {
                 // Defensive (NFR-04): a pathological input yields no candidates for this section.
+                reportFailedLookup?.Invoke();
             }
         }
 
@@ -215,17 +227,18 @@ public sealed class TrackingTokenRung : IAssociationRung
 
     /// <summary>
     /// Extracts distinct <c>(entityType, guid)</c> bare references from BodyText + BodyHtml (incl. quoted
-    /// history). Best-effort (NFR-04). Capped at <see cref="MaxCandidates"/>. Callers still validate the
+    /// history). Best-effort (NFR-04). Capped at <see cref="MaxCandidates"/>; one left out is reported. Callers still validate the
     /// entity name against <see cref="RegardingFieldMap"/>.
     /// </summary>
-    private static IReadOnlyList<(string EntityType, Guid Id)> ExtractBareReferences(NormalizedMessage message)
+    private static IReadOnlyList<(string EntityType, Guid Id)> ExtractBareReferences(NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<(string, Guid)>();
         var order = new List<(string EntityType, Guid Id)>();
+        var cut = false;
 
         void Scan(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || order.Count >= MaxCandidates)
+            if (string.IsNullOrWhiteSpace(text) || cut)
                 return;
             try
             {
@@ -235,17 +248,21 @@ public sealed class TrackingTokenRung : IAssociationRung
                     if (!Guid.TryParse(m.Groups[2].Value, out var id) || id == Guid.Empty)
                         continue;
                     var pair = (entityType, id);
-                    if (seen.Add(pair))
+                    if (!seen.Add(pair))
+                        continue;
+                    if (order.Count >= MaxCandidates)
                     {
-                        order.Add(pair);
-                        if (order.Count >= MaxCandidates)
-                            return;
+                        cut = true;
+                        reportFailedLookup?.Invoke();
+                        return;
                     }
+                    order.Add(pair);
                 }
             }
             catch (RegexMatchTimeoutException)
             {
                 // Defensive (NFR-04).
+                reportFailedLookup?.Invoke();
             }
         }
 

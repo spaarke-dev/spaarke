@@ -1,8 +1,10 @@
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Xunit;
 
@@ -32,13 +34,18 @@ namespace Spaarke.ArchTests;
 /// own: IP checks AppendTo on the right as the acting user before it writes the Action (uac-r2 ruling 1, the only gate), and the entry point
 /// re-reads the Action and its right app-only before it enqueues. Its callers are pinned in turn (<c>IpActionEntryCallerGuardTests</c>: an
 /// allow-list, empty until IP task 062 adds its gateway with uac-r2's review), so the user check stays in front of every raise.</para>
+/// <para>Task 500b: <see cref="CandidateActionRecorder"/> is the third producer, for the Action of a docket candidate a person confirmed. The check as the user is
+/// made before the confirmation is stored: <c>CandidateDispositions</c> asks <c>ICandidateAccess.CanCallerRecordAsync</c>, which is the ordinary create's check on
+/// the candidate's right (<c>CallerRecordAccessProbe</c>, by <c>CandidateAuthorization.DecideRecordAsync</c>), on confirm, on correct and on finishing one. The
+/// recorder records only a stored confirmation that names its person, and creates the Action itself. Tested in <c>CandidateDispositionsTests</c> and
+/// <c>CandidateAccessAuthTests</c>. The recorder is reached only through the dispositions, pinned below.</para>
 /// Enforced by: this IL scan (CI and the Stop hook), with a must-fire control per form and must-not-fire controls.
 /// </summary>
 public sealed class EvaluateActionProducerGuardTests
 {
-    /// <summary>The handler (with its partial parts and nested types), its payload record, and the two producers (task 412: the IP entry point).</summary>
+    /// <summary>The handler (with its partial parts and nested types), its payload record, and the three producers (task 412: the IP entry point; task 500b: the recorder of a docket candidate's Action).</summary>
     private static readonly Type[] Producers =
-        [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer), typeof(IpActionEntry)];
+        [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder)];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
@@ -62,7 +69,7 @@ public sealed class EvaluateActionProducerGuardTests
             .ToArray();
     }
 
-    [Fact(DisplayName = "411c S2 ruling A, 412: only CompletionActionEnqueuer and IpActionEntry produce an evaluate-action job (a person's Action is never enqueued without a user right check)")]
+    [Fact(DisplayName = "411c S2 ruling A, 412, 500b: only CompletionActionEnqueuer, IpActionEntry and CandidateActionRecorder produce an evaluate-action job (a person's Action is never enqueued without a user right check)")]
     public void OnlyTheKnownProducers_ProduceEvaluateActionJobs()
     {
         var outside = ProducersOutside(BffTypes.Value);
@@ -72,7 +79,7 @@ public sealed class EvaluateActionProducerGuardTests
             string.Join("\n", outside.Select(o => $"{o.Type.FullName} ({o.Form})")));
 
         // Armed, and not stale: each producer is found creating the job and the payload.
-        foreach (var producer in new[] { typeof(CompletionActionEnqueuer), typeof(IpActionEntry) })
+        foreach (var producer in new[] { typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder) })
         {
             var types = IlCallScan.WithNested(producer).ToArray();
             Assert.Contains(IlCallScan.MethodReferences(types), r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateJob));
@@ -100,6 +107,27 @@ public sealed class EvaluateActionProducerGuardTests
         foreach (var quiet in new[] { typeof(EvaluateProducerControlNameOnly), typeof(EvaluateProducerControlOtherJob) })
             Assert.Empty(ProducersOutside(IlCallScan.WithNested(quiet)));
         Assert.DoesNotContain(typeof(EvaluateProducerControlCreateJob), Producers);
+    }
+
+    /// <summary>The outermost types that call <see cref="ICandidateActionRecorder.RecordAsync"/>, by the seam or by the recorder.</summary>
+    private static Type[] CandidateRecorders(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Where(r => (r.Target.DeclaringType == typeof(ICandidateActionRecorder) || r.Target.DeclaringType == typeof(CandidateActionRecorder))
+                        && r.Target.Name == nameof(ICandidateActionRecorder.RecordAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .ToArray();
+
+    [Fact(DisplayName = "500b: only the candidate dispositions, which ask whether the person may record, call the recorder of a candidate's Action")]
+    public void OnlyTheDispositions_RecordACandidatesAction() =>
+        Assert.Equal([typeof(CandidateDispositions)], CandidateRecorders(BffTypes.Value));
+
+    [Fact(DisplayName = "500b controls: a call of the seam and one of the recorder fire; a nameof does not")]
+    public void TheCandidateRecorderScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(CandidateRecorderControlSeam), typeof(CandidateRecorderControlDirect) })
+            Assert.Equal([control], CandidateRecorders(IlCallScan.WithNested(control)));
+        Assert.Empty(CandidateRecorders(IlCallScan.WithNested(typeof(CandidateRecorderControlQuiet))));
     }
 
     /// <summary>The outermost types that reference <see cref="CompletionActionEnqueuer.RecordMissAsync"/> (call or method group).</summary>
@@ -236,4 +264,19 @@ internal static class EvaluateProducerControlNameOnly
 internal static class EvaluateProducerControlOtherJob
 {
     internal static JobContract Run() => Sprk.Bff.Api.Services.Rules.Recalculation.RecalculationJobHandler.CreateJob(new(Guid.Empty), "c");
+}
+
+internal sealed class CandidateRecorderControlSeam(ICandidateActionRecorder recorder)
+{
+    internal Task Run(DocketCandidate candidate) => recorder.RecordAsync(candidate, "c", CancellationToken.None);
+}
+
+internal sealed class CandidateRecorderControlDirect(CandidateActionRecorder recorder)
+{
+    internal Task Run(DocketCandidate candidate) => recorder.RecordAsync(candidate, "c", CancellationToken.None);
+}
+
+internal static class CandidateRecorderControlQuiet
+{
+    internal static string Name() => nameof(ICandidateActionRecorder.RecordAsync);
 }

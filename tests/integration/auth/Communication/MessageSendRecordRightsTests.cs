@@ -337,15 +337,21 @@ public sealed class MessageSendRecordRightsTests
         ShouldBe(await SendAsync(Email() with { ThreadId = thread, Associations = emptyList ? [] : null }), allowed);
     }
 
-    [Fact]
-    public async Task AnEmailIntoARecordsThread_WithARecordOfItsOwn_NeedsAppendToOnItsOwnOnly()
+    [Theory]
+    [InlineData(AccessRights.AppendTo, AccessRights.AppendTo, true)]
+    [InlineData(AccessRights.Read, AccessRights.AppendTo, false)]
+    [InlineData(AccessRights.None, AccessRights.AppendTo, false)]
+    [InlineData(AccessRights.AppendTo, AccessRights.Read, false)]
+    public async Task AnEmailIntoARecordsThread_WithARecordOfItsOwn_NeedsAppendToOnBoth(
+        AccessRights onTheThreadsRecord, AccessRights onTheNamedRecord, bool allowed)
     {
-        var thread = VisibleThreadOn(Guid.NewGuid());
-        var named = Held(MatterSet, AccessRights.AppendTo);
+        var threadsRecord = Held(MatterSet, onTheThreadsRecord);
+        var thread = VisibleThreadOn(threadsRecord);
+        var named = Held(MatterSet, onTheNamedRecord);
 
-        ShouldBe(await SendAsync(Email(("sprk_matter", named)) with { ThreadId = thread }), allowed: true);
+        ShouldBe(await SendAsync(Email(("sprk_matter", named)) with { ThreadId = thread }), allowed);
 
-        _probe.Calls.Should().Equal($"rights {MatterSet}({named})");
+        _probe.Calls.Should().BeEquivalentTo([$"rights {MatterSet}({named})", $"rights {MatterSet}({threadsRecord})"]);
     }
 
     // ── Arrangement ──

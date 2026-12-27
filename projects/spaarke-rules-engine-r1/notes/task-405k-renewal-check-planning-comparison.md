@@ -19,7 +19,7 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 |---|---|
 | `Planned` | `planned` |
 | `NothingDue` | `abandoned`, `series_complete`, `outside_rule_range`, `rule_not_matched`, `no_rule`, `not_started`, `scope_off` |
-| `CouldNotPlan` | `missing_fact` (with the facts), `scope_not_known`, `hit_policy_conflict`, `content_defect`, `outside_calendar_coverage` |
+| `CouldNotPlan` | `missing_fact` (with the facts), `first_application_type_not_counted` (task 405al), `scope_not_known`, `hit_policy_conflict`, `content_defect`, `outside_calendar_coverage` |
 
 **Comparison results** (`RenewalCheckCodes`; what to do is `RenewalCheckNext`, which has no "close"):
 
@@ -46,6 +46,7 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 | could not plan | `could_not_plan` (reason: an `ExpectedRenewalCodes` code) | Show |
 | 16 | `history_unreadable` (the right's, or the parent's where the plan needs it), with the row ids the contract names; the only result for the right | Show |
 | 17 | `contradicts_payment` (with `TaskOutcomes`): IP's trusted row is paid and the period's due or grace Task was closed as NotApplicable, Extended, Waived or Abandoned, with none completed; or the row is Abandoned, NotPayable, Cancelled or Lapsed and one was closed as Completed or completed with no engine outcome (null in `TaskOutcomes`) | Show |
+| a period with no record that is not the expected one, of a rule that decides its first period by a date (task 405al) | `period_passed_over`, one for each, with the last day it could be paid, beside the other results or alone | Show |
 | two open periods | `two_open_periods`: rows of this application with no outcome or on hold at more than one period; one result for the right with the open rows, beside the others, on every pass, also for a right that is closed or turned off (`right_not_planned` and `open_tasks_left` name Tasks, no result names its open rows) | Show |
 | closed or turned off, a period remembered | `right_not_planned` (reason `right_closed` or `scope_off`), once, with the open Tasks; after that `open_tasks_left` | Show |
 | none expected, and no open Task | `nothing_due` (reason) | nothing |

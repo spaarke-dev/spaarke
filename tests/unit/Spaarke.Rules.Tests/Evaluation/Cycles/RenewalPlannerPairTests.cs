@@ -41,10 +41,11 @@ public sealed class RenewalPlannerPairTests
         new(2, "754b1fb04b2329aa238d83d5f1467f19", "Two more cases, no other plan: a rule's range that is the cycle date alone, and an open period that is not the first term of its payment."),
         new(3, "9099d888fdce99b85f46a8538a35f32b", "A reinstated right: its limit, its day and the periods passed over, and the two states that stop its plan. No other plan of the cases before."),
         new(4, "d25f31289c17d0a76b4bda306be1e4cf", "A period that is not payable: the plan starts after it, also after a reinstatement. No other plan of the cases before."),
+        new(5, "cf6b4d2a08ed31e729dba49edc8826f6", "A period counted from the first application, above the parent; the first period by a date, and an end a period after a date; a year with no record and a fact nobody recorded are said. No other plan of the cases before."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (4, "85a9a7ce9969338e9e96512ab1b6c817");
+    private static readonly (int Lines, string Chain) Pin = (5, "c58e795c35b052d8f71941d59d3203c4");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -89,7 +90,7 @@ public sealed class RenewalPlannerPairTests
         var plans = Cases().Select(c => (c.Name, Plan: Evaluator.Evaluate(c.Context))).ToList();
         var raised = plans.SelectMany(p => p.Plan.Intents.OfType<RaiseRenewalIntent>()).ToList();
 
-        Assert.Equal([PatentSlot, ReissueSlot, TrademarkSlot, MadridSlot], raised.Select(r => SlotOf(r.Rule.RuleKey)).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal([EuroPctPartSlot, PatentSlot, ReissueSlot, TrademarkSlot, MadridSlot], raised.Select(r => SlotOf(r.Rule.RuleKey)).Distinct().Order(StringComparer.Ordinal));
         Assert.Equal(["DO_NOT_RENEW", "NONE", "PAID_OTHER_CHANNEL", "PAY_AUTO"], raised.Select(r => r.StandingDecision!).Distinct().Order(StringComparer.Ordinal));
         Assert.Equal(["do-not-pay", "due", "grace", "instruction"],
             plans.SelectMany(p => p.Plan.Intents.OfType<CreateTaskIntent>()).Select(t => t.MemberKey[(t.MemberKey.IndexOf('/') + 1)..]).Distinct().Order(StringComparer.Ordinal));
@@ -373,6 +374,8 @@ public sealed class RenewalPlannerPairTests
     private const string Granted = "US.PAT.GRANTED";
     private const string Registered = "ASSET.REGISTRATION.RECORDED";
     private const string FeePaid = "US.PAT.MAINT.FEE.PAID";
+    private const string GrantRecorded = "ASSET.GRANT.RECORDED";
+    private const string EuroPctPartSlot = "PART-OF-EURO-PCT";
     private const string BelowLevel = "asset.renewalInstruction.belowFromPeriod";
 
     private static readonly LocalDate AsOf = new(2026, 12, 8);
@@ -518,7 +521,71 @@ public sealed class RenewalPlannerPairTests
             Reinstated(Patent("2018-12-11").NotPayable(1), null, "2026-12-01"), asOf: new(2026, 12, 18)));
         yield return ("reinstated, a not payable period at the limit, seen after the next one's last payable day", Case(
             Reinstated(Patent("2018-12-11").NotPayable(1), 1, "2026-12-01"), asOf: new(2026, 12, 18)));
+        // A period counted from the first application, above the parent (task 405ak).
+        var part = EuroPctPart("2022-06-15");
+        yield return ("part of a Euro-PCT patent, from the PCT filing date", Case(part, GrantRecorded));
+        yield return ("part of a Euro-PCT patent, the PCT application not recorded", Case(EuroPctPart(null), GrantRecorded));
+        yield return ("part of a Euro-PCT patent, the first application's type known and its date missing", Case(
+            part.Without("asset.parentChain.firstApplication.filingDate"), GrantRecorded));
         yield return ("reinstated, an open period after a not payable one", Case(Reinstated(lapsed, null, "2026-12-15").NotPayable(1).With("asset.renewal.openPeriodNumber", Whole(2))));
+
+        // The first term by the grant date, and an end a period after a date (task 405al). The part was granted on 2024-09-18; its rule is the one above, edited.
+        yield return ("the first period on or after the grant, before the anniversary", Case(part.With("asset.dates.grant", Day("2027-06-14")), GrantRecorded, FromGrant, asOf: new(2027, 6, 14)));
+        yield return ("the first period on or after the grant, on the anniversary", Case(part.With("asset.dates.grant", Day("2027-06-15")), GrantRecorded, FromGrant, asOf: new(2027, 6, 15)));
+        yield return ("the first period on or after the grant, after the anniversary and before the month end", Case(
+            part.With("asset.dates.grant", Day("2027-06-16")), GrantRecorded, FromGrant, asOf: new(2027, 6, 16)));
+        yield return ("the first period on or after the grant, never below the first term", Case(part.With("asset.dates.grant", Day("2024-06-16")), GrantRecorded, FromGrant));
+        yield return ("the first period on or after the grant, an earlier one recorded", Case(
+            part.With("asset.dates.grant", Day("2027-06-16")).Recorded(5, 5), GrantRecorded, FromGrant, asOf: new(2027, 6, 16)));
+        yield return ("the first period on or after the grant, an earlier one open", Case(
+            part.With("asset.dates.grant", Day("2027-06-16")).With("asset.renewal.openPeriodNumber", Whole(5)), GrantRecorded, FromGrant));
+        yield return ("the first period on or after the grant, the grant date missing", Case(part.With("asset.dates.grant", FactValue.Null), GrantRecorded, FromGrant));
+        yield return ("reinstated, the first period on or after the grant", Case(
+            Reinstated(part.With("asset.dates.grant", Day("2025-06-16")), null, "2026-07-01"), GrantRecorded, FromGrant, asOf: new(2027, 2, 1)));
+        yield return ("an end 20 years after a date, the last period", Case(part.Recorded(20, 20), GrantRecorded, EndsAfterTwentyYears));
+        yield return ("an end 20 years after a date, no period left", Case(part.Recorded(21, 21), GrantRecorded, EndsAfterTwentyYears));
+        yield return ("an end 20 years after a date, the date missing", Case(part.With("asset.dates.filing", FactValue.Null), GrantRecorded, EndsAfterTwentyYears));
+
+        // A year of the right that no record covers is said, and so is a fact without which no rule can take the right (task 405al, review).
+        var older = EuroPctPart("2018-06-15");
+        yield return ("the first period on or after the grant, a year with no record that can no longer be paid", Case(older, GrantRecorded, FromGrant));
+        yield return ("the first period on or after the grant, a later year open and the first one with no record", Case(
+            older.With("asset.renewal.openPeriodNumber", Whole(9)), GrantRecorded, FromGrant));
+        yield return ("the first period on or after the grant, a later year open and the first one still payable", Case(
+            part.With("asset.dates.grant", Day("2025-06-16")).With("asset.renewal.openPeriodNumber", Whole(6)), GrantRecorded, FromGrant));
+        yield return ("the first period on or after the grant, years with no record and none left", Case(EuroPctPart("2006-06-15"), GrantRecorded, FromGrant));
+        yield return ("the first period on or after the grant, counted from 29 February, granted on 1 March of a year without it", Case(
+            EuroPctPart("2020-02-29").With("asset.dates.grant", Day("2025-03-01")), GrantRecorded, FromGrantNotRolled, asOf: new(2025, 3, 1)));
+        yield return ("the first period on or after the grant, counted from 29 February, granted the day after", Case(
+            EuroPctPart("2020-02-29").With("asset.dates.grant", Day("2025-03-02")), GrantRecorded, FromGrantNotRolled, asOf: new(2025, 3, 2)));
+        var unknown = part.With("asset.parentChain.firstApplication.filingTypeCode", FactValue.Null).With("asset.parentChain.firstApplication.filingDate", FactValue.Null);
+        yield return ("part of a Euro-PCT patent, the first application not known", Case(unknown, GrantRecorded));
+
+        // The state of the right decides, whatever fact is null.
+        yield return ("part of a Euro-PCT patent, the first application not known, the scope off", Case(unknown.With("asset.renewalScope.code", "OFF"), GrantRecorded));
+        yield return ("part of a Euro-PCT patent, the first application not known, the right lapsed", Case(unknown.With("asset.status.stageCode", "LAPSED"), GrantRecorded));
+        yield return ("part of a Euro-PCT patent, the first application not known, the last period abandoned", Case(unknown.Recorded(5, 4), GrantRecorded));
+    }
+
+    /// <summary>The series starts with the first period whose anniversary is on or after the grant; the parent's payments are not read.</summary>
+    private static void FromGrant(JsonObject cycle)
+    {
+        Remove(cycle, "inheritPaidTermsFromParent");
+        cycle["firstTermOnOrAfter"] = "asset.dates.grant";
+    }
+
+    /// <summary>As <see cref="FromGrant"/>, with no roll, for the days the fixture calendar does not cover.</summary>
+    private static void FromGrantNotRolled(JsonObject cycle)
+    {
+        FromGrant(cycle);
+        cycle["roll"] = new JsonObject { ["mode"] = "none" };
+    }
+
+    /// <summary>The series ends 20 years after the right's own filing date; no roll, for the years no calendar covers.</summary>
+    private static void EndsAfterTwentyYears(JsonObject cycle)
+    {
+        cycle["until"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.dates.filing", ["period"] = "P20Y" };
+        cycle["roll"] = new JsonObject { ["mode"] = "none" };
     }
 
     private const string ReinstatementFact = "asset.renewal.reinstatement.";
@@ -565,7 +632,7 @@ public sealed class RenewalPlannerPairTests
     {
         var date = action switch
         {
-            Granted => facts.TryGetValue("asset.dates.grant", out var grant) ? grant.Date : null,
+            Granted or GrantRecorded => facts.TryGetValue("asset.dates.grant", out var grant) ? grant.Date : null,
             Registered => facts["asset.dates.registration"].Date,
             _ => null,
         };

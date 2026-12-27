@@ -1,6 +1,6 @@
 # US-PAT-L540 and US-PAT-L793: reply dates counted from the wrong letter
 
-**State (2026-12-26):** the drafts are replaced by two curated rules, US-PAT-ADVISORY-CHECK and US-PAT-RCE-IMPROPER-CHECK. Between the two changes, `drafts/withheld.json` kept the drafts out of an assembled release; the file is gone because nothing is withheld now. The committed releases are unchanged.
+**State (2026-12-27):** the owner confirmed on 2026-12-27 that both letters start no new reply period, that the check is due seven days after the letter, and that the advisory action rule also replaces US-PAT-L91. The drafts are replaced by two curated rules, US-PAT-ADVISORY-CHECK and US-PAT-RCE-IMPROPER-CHECK. Between the two changes, `drafts/withheld.json` kept the drafts out of an assembled release; the file is gone because nothing is withheld now. The committed releases are unchanged.
 
 Read against the primary sources; not legal advice, and not counsel-verified.
 
@@ -28,7 +28,7 @@ Each creates one Recommended task seven days after the letter, moved back to an 
 - **The check can come too late.** The real period, or the current month of a paid extension, can end within the seven days (golden case `letter-close-to-the-last-day`). The rule text says to look at the earlier action on the day the letter arrives.
 - **A letter recorded more than seven days after mailing** gives a task that is already past due. The miss sweep, once switched on, notifies the people responsible and closes it. No rule formula can count from the day of receipt.
 - **Both Actions are entered by hand** for now: the signal map has no entry for either (#4704).
-- **US-PAT-L91 is still in the release:** a second check of the extension 30 days after an advisory action, which can be too late. Whether the new check also replaces it is the owner's decision.
+- **US-PAT-L91 is replaced too:** it checked the extension 30 days after an advisory action, which can be too late. The new rule covers every filing type it covered.
 - **Component justification** for `withheld.json`: the assembler had `superseded`, `deferred-u14` and `error-findings`; `superseded` would have claimed a coverage that did not exist yet. An unknown key, an empty reason or an unreadable file stops the assembly.
 
 ## Checks
@@ -40,4 +40,4 @@ Each creates one Recommended task seven days after the letter, moved back to an 
 
 - Whether the exception for advisory actions applies when the final rejection lacks its standard paragraph.
 - An improper RCE in an application under appeal, or in one of a type that cannot have an RCE.
-- Three more drafts may have the same fault: US-PAT-L584 (after a final rejection), US-PAT-L302, US-PAT-L766. US-PAT-L291 and US-PAT-L316-T1/-T2/-T3 need checking against the letter. US-PAT-L91 (check after an advisory action, 30 days) can be late.
+- Three more drafts may have the same fault: US-PAT-L584 (after a final rejection), US-PAT-L302, US-PAT-L766. US-PAT-L291 and US-PAT-L316-T1/-T2/-T3 need checking against the letter.

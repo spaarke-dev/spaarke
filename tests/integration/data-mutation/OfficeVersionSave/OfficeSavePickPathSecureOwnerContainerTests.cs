@@ -14,8 +14,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -543,6 +547,147 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
     }
 
+    // ── Task 171: adds to an .eml Spaarke itself stored in the shared email archive ─────────────────────────────────────
+
+    [Fact]
+    public async Task T171_NamedAdd_ToAnArchivedEml_FiledWithItsEmailToThePick_Proceeds_TheChildIsStoredInTheArchive()
+    {
+        // The sent-from-Spaarke shape: C is Resolved to the matter, its .eml is in the archive, not the matter's container.
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host);
+
+        var response = await host.SendAsync(NamedAdd(emlId, "add-171"));
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, text);
+        JsonNode.Parse(text)!["attachmentsAdded"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(B);
+        var payload = AddPayload(host);
+        OfficeVersionSaveWorld.PayloadValue(payload, "ContainerId").Should().Be(Archive);
+        var child = await RunWorkerAsync(host, payload);
+        child.ContainerId.Should().Be(Archive, "the child is kept with its .eml");
+        child.ParentDocumentLookup.Should().Be(emlId);
+        child.RelatedCommunicationId.Should().Be(host.CommunicationId, "so the archive is a container it may be opened from (strict rule)");
+    }
+
+    [Theory]
+    [InlineData("secure")]
+    [InlineData("fault")]
+    public async Task T171_BetweenTheSaveAndTheStore_CsRecordBecameSecure_OrCannotBeRead_TheWorkerStoresNothing(string change)
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, $"add-171-between-{change}"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+        if (change == "fault")
+            host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
+
+        var worker = await RanWorkerAsync(host, AddPayload(host));
+        worker.Created.Should().BeEmpty();
+        worker.Uploads.Should().BeEmpty("no file reaches the shared archive");
+        worker.JobUpdates.Last().Should().Contain("\"Status\":3", "the add is reported as failed").And.Contain(B, "naming what was not added");
+    }
+
+    [Fact]
+    public async Task T171_AnOrdinaryAdd_WhereTheRecordsContainerIsAlsoTheArchive_IsStoredAsBefore_WithNoSecondCheck()
+    {
+        // The dev environment's shape. The second check would refuse this add (its record cannot be read); it is not asked.
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        using var archive = new ConfiguredArchive(Fixture, EmailFilingSaveHost.DefaultContainer);
+        var emlId = await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, "add-171-ordinary"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        host.World.SecureRecords[("sprk_matter", SecurePick)] = SecurePickContainer; // sprk_matter is securable: its row is read
+        host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
+
+        (await RunWorkerAsync(host, AddPayload(host))).ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // filed like its Resolved C: the Filed path's own derivation (task 155h)
+    public async Task T171_KeyMatchedReSave_OfAnArchivedEml_AddsTheNewAttachments_IntoTheArchive(bool resolved)
+    {
+        using var host = resolved
+            ? PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved)
+            : PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        await ArchivedEmlAsync(host);
+
+        var response = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-171"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        OfficeVersionSaveWorld.PayloadValue(AddPayload(host), "ContainerId").Should().Be(Archive);
+        AddPayload(host).GetRawText().Should().Contain("\"BesideArchivedEml\":true", "the worker asks the archive decision again");
+    }
+
+    [Fact]
+    public async Task T171_KeyMatchedReSave_FiledLikeItsC_TheEmlIsInNeitherContainer_IsTheDuplicate_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        using var archive = new ConfiguredArchive(Fixture);
+        await ArchivedEmlAsync(host, "b!somewhere-else-171");
+
+        await ShouldBeTheDuplicateAsync(await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-171-elsewhere")));
+        ShouldHaveWrittenNothingMore(host);
+    }
+
+    [Fact]
+    public async Task T171_CIsUnderASecureRecord_TheEmlInTheArchive_IsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host);
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, await host.SendAsync(NamedAdd(emlId, "add-171-secure-c")));
+    }
+
+    [Fact]
+    public async Task T171_TheReadOfCsRootFaults_TheEmlInTheArchive_IsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host);
+        host.World.FaultingRecordReads.Add(("sprk_project", EmailFilingSaveHost.X));
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, await host.SendAsync(NamedAdd(emlId, "add-171-fault")));
+    }
+
+    [Fact]
+    public async Task T171_TheChildrensOwnerIsSecure_TheEmlInTheArchive_IsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host);
+        host.World.Documents[emlId].OwningTeamId = SecureTeam; // the children take their .eml's own team (155e F3)
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, await host.SendAsync(NamedAdd(emlId, "add-171-secure-owner")));
+    }
+
+    [Fact]
+    public async Task T171_ThePickIsNowSecure_TheEmlInTheArchive_IsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host);
+        host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, await host.SendAsync(NamedAdd(emlId, "add-171-secure-pick")));
+    }
+
+    [Fact]
+    public async Task T171_TheEmlIsInNeitherThePicksContainerNorTheArchive_IsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host, "b!somewhere-else-171");
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, await host.SendAsync(NamedAdd(emlId, "add-171-elsewhere")));
+    }
+
     // ── B (uac-r2): the caller's Read on C before P uses C's secure container ───────────────────────────────────────────
 
     [Fact]
@@ -608,6 +753,37 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         host.World.CreatedDocumentRequests.Should().ContainSingle().Which.ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
         host.World.Documents[emlId].OwningTeamId = SecureTeam;
         host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        return emlId;
+    }
+
+    private const string Archive = "b!email-archive-171";
+
+    /// <summary>This test's <c>Communication:ArchiveContainerId</c>, on the class's shared host; put back afterwards.</summary>
+    private sealed class ConfiguredArchive : IDisposable
+    {
+        private readonly CommunicationOptions _options;
+        private readonly string? _before;
+
+        internal ConfiguredArchive(OfficeVersionSaveEmailFilingHost host, string container = Archive)
+        {
+            _options = host.Services.GetRequiredService<IOptions<CommunicationOptions>>().Value;
+            _before = _options.ArchiveContainerId;
+            _options.ArchiveContainerId = container;
+        }
+
+        public void Dispose() => _options.ArchiveContainerId = _before;
+    }
+
+    /// <summary>The first save's .eml, its file and row then in <paramref name="drive"/> (Spaarke's archiving stores it there).</summary>
+    private static async Task<Guid> ArchivedEmlAsync(EmailFilingSaveHost host, string drive = Archive)
+    {
+        var emlId = await FirstSaveAsync(host);
+        var row = host.World.Documents[emlId];
+        var stored = host.World.SpeItems[row.ItemId!];
+        var moved = new OfficeVersionSaveWorld.SpeItem { DriveId = drive, Id = stored.Id, Name = stored.Name };
+        moved.Versions.AddRange(stored.Versions);
+        host.World.SpeItems[stored.Id] = moved;
+        row.DriveId = drive;
         return emlId;
     }
 
@@ -729,14 +905,22 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     /// <summary>The add's message run by the REAL worker; the one child it creates for <see cref="B"/>.</summary>
     private static async Task<CreateDocumentRequest> RunWorkerAsync(EmailFilingSaveHost host, JsonElement payload)
     {
+        return (await RanWorkerAsync(host, payload)).Created.Should().ContainSingle("the add creates the one attachment it names").Subject.Request;
+    }
+
+    /// <summary>The REAL worker after it ran the add's message, over the host's own container resolver.</summary>
+    private static async Task<CarriedFilingWorker> RanWorkerAsync(EmailFilingSaveHost host, JsonElement payload)
+    {
         var node = JsonNode.Parse(payload.GetRawText())!.AsObject();
         node["TriggerAiProcessing"] = false;
         // The worker's .eml converter double makes its own parts, so the add's content picks are left out and the names select.
         node["EmailMetadata"]!.AsObject().Remove("SelectedAttachments");
-        var worker = new CarriedFilingWorker(id => host.World.EmailFiling.CommunicationRow(id));
+        using var scope = host.Services.CreateScope();
+        var worker = new CarriedFilingWorker(
+            id => host.World.EmailFiling.CommunicationRow(id), scope.ServiceProvider.GetRequiredService<RecordContainerResolver>());
         (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(JsonSerializer.SerializeToElement(node)), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
-        return worker.Created.Should().ContainSingle("the add creates the one attachment it names").Subject.Request;
+        return worker;
     }
 
     private static JsonElement Property(JsonElement element, string name) =>
@@ -744,11 +928,11 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
 
     /// <summary>An Outlook email save on the pick path (D3): C exists and is Suggested to <paramref name="suggestedTo"/>, so the
     /// .eml stays on the pick Y (a matter that is not secure, with no business-unit container: the configured default).</summary>
-    private EmailFilingSaveHost PickPathEmail(Guid suggestedTo, string table)
+    private EmailFilingSaveHost PickPathEmail(Guid suggestedTo, string table, int status = AssociationStatusCodes.Suggested)
     {
         var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
-            host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference(table, suggestedTo));
+            host.CommunicationId, status, primary: new EntityReference(table, suggestedTo));
         host.World.RecordNames[("sprk_matter", EmailFilingSaveHost.Y)] = PickName;
         host.KnownNonSecurableTables.Add("sprk_communication"); // a real table, as production classifies it
         return host;

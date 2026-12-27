@@ -258,7 +258,9 @@ internal static class IntentText
             PlanDiagnosticKind.RuleNotMatched => "Rule does not apply (information only, not for review)",
             PlanDiagnosticKind.ReinstatementNotTrusted => "Reinstatement cannot be relied on",
             PlanDiagnosticKind.ReinstatementDesignItems => "Reinstated right with renewal periods of design items",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange, RuleNotMatched, ReinstatementNotTrusted or ReinstatementDesignItems."),
+            PlanDiagnosticKind.FirstApplicationTypeNotCounted => "First application of a type the rule does not count from",
+            PlanDiagnosticKind.RenewalPeriodPassedOver => "Renewal period without a record",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange, RuleNotMatched, ReinstatementNotTrusted, ReinstatementDesignItems, FirstApplicationTypeNotCounted or RenewalPeriodPassedOver."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")
@@ -304,9 +306,11 @@ internal static class IntentText
             lines.AddAll(explanation.Split('\n'), 2);
         }
 
-        // A diagnostic about an intent the plan holds (task 405f) is not a reason nothing was decided.
-        AddDiagnostics(lines, "Reasons nothing was decided", plan.Diagnostics.Where(d => !IsPlanned(plan, d)).ToList(), planned: false);
-        AddDiagnostics(lines, "Planned, and for review", plan.Diagnostics.Where(d => IsPlanned(plan, d)).ToList(), planned: true);
+        // A diagnostic about an intent the plan holds (task 405f) is not a reason nothing was decided; nor is an earlier period with no record (task 405al).
+        var about = plan.Diagnostics.Where(d => d.IsAboutTheOutcome()).ToList();
+        AddDiagnostics(lines, "Reasons nothing was decided", about.Where(d => !IsPlanned(plan, d)).ToList(), planned: false);
+        AddDiagnostics(lines, "Planned, and for review", about.Where(d => IsPlanned(plan, d)).ToList(), planned: true);
+        AddDiagnostics(lines, "Renewal periods without a record, for review", plan.Diagnostics.Except(about).ToList(), planned: false);
         return lines.Join();
     }
 

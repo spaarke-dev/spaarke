@@ -56,7 +56,11 @@ internal sealed record AssemblyResult(
     int CuratedRules,
     IReadOnlyDictionary<string, int> WarningCounts,
     IReadOnlyList<string> OtherWarnings,
-    int Passes);
+    int Passes)
+{
+    /// <summary>The included drafts with an open question for a patent attorney, each taken by name (<see cref="Commands.OpenDoubts"/>).</summary>
+    public IReadOnlyDictionary<string, string> OpenDoubts { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+}
 
 /// <summary>The reasons a draft is left out of the assembled release.</summary>
 internal static class DraftReasons

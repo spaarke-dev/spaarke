@@ -2428,7 +2428,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         select.Should().Contain(new[] { "sprk_description", "sprk_priority", "_sprk_assignedto_value", "_sprk_eventtype_ref_value" });
         select.Where(c => c.Contains("email", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
         select.Should().NotContain(new[] { "sprk_issecure", "sprk_accesspermission", "_ownerid_value" });
-        ExternalDataService.BuildEventByIdQuery(Event).Should().Contain(Uri.EscapeDataString($"sprk_eventid eq {Event}"));
+        ExternalDataService.BuildEventByIdQuery(Event).Should().Contain(Uri.EscapeDataString($"sprk_eventid eq {Event} and (sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')"));
     }
 
     [Fact]

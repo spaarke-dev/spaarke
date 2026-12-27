@@ -171,7 +171,7 @@ public class EventRegardingPayloadTests
             skip: 0, top: 50, mine: null);
 
         Filter(url).Should().Be(
-            $"sprk_regardingrecordid eq '{TargetId:D}' and _sprk_regardingmatter_value eq {TargetId:D}");
+            $"sprk_regardingrecordid eq '{TargetId:D}' and _sprk_regardingmatter_value eq {TargetId:D} and {DataverseWebApiService.NoDocketCandidates}");
     }
 
     [Fact]
@@ -180,10 +180,18 @@ public class EventRegardingPayloadTests
         var url = DataverseWebApiService.BuildEventQueryUrl(
             0, null, RecordTypeRef, null, null, null, null, null, 0, 50, null);
 
-        Filter(url).Should().Be($"_sprk_regardingrecordtype_value eq {RecordTypeRef:D}");
+        Filter(url).Should().Be($"_sprk_regardingrecordtype_value eq {RecordTypeRef:D} and {DataverseWebApiService.NoDocketCandidates}");
 
         var noRow = () => DataverseWebApiService.BuildEventQueryUrl(0, null, null, null, null, null, null, null, 0, 50, null);
         noRow.Should().Throw<ArgumentException>();
+    }
+
+    [Fact(DisplayName = "500b: the event queries leave docket candidates out, and keep an event with no type code")]
+    public void QueryUrl_LeavesDocketCandidatesOut()
+    {
+        var url = DataverseWebApiService.BuildEventQueryUrl(null, null, null, null, null, null, null, null, 0, 50, null);
+
+        Filter(url).Should().Be("(sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')");
     }
 
     [Fact]
@@ -201,7 +209,7 @@ public class EventRegardingPayloadTests
         Filter(url).Should().Be(
             $"_ownerid_value eq {owner:D} and sprk_regardingrecordid eq '{TargetId:D}' and "
             + $"_sprk_eventtype_ref_value eq {eventType:D} and statuscode eq 659490001 and sprk_priority eq 2 and "
-            + "sprk_duedate ge 2026-01-02 and sprk_duedate le 2026-03-04");
+            + $"sprk_duedate ge 2026-01-02 and sprk_duedate le 2026-03-04 and {DataverseWebApiService.NoDocketCandidates}");
     }
 
     [Fact]

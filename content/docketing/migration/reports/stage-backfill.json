@@ -3,16 +3,19 @@
   "assurance": "migrated-draft",
   "statement": "Draft - not counsel-verified. The rule stage is browsing metadata taken from the legacy classification; it is not read by evaluation.",
   "source": "classification.json",
-  "roots": ["drafts/rules", "rules"],
+  "roots": [
+    "drafts/rules",
+    "rules"
+  ],
   "counts": {
-    "rules": 1516,
-    "set": 1471,
+    "rules": 1580,
+    "set": 1535,
     "conflict": 28,
     "none": 17
   },
   "setByStage": {
-    "FILING": 442,
-    "PROSECUTION": 562,
+    "FILING": 489,
+    "PROSECUTION": 579,
     "GRANT": 110,
     "MAINTENANCE": 330,
     "APPEALS": 26,
@@ -25,8 +28,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [2472],
-        "PROSECUTION": [2468]
+        "FILING": [
+          2472
+        ],
+        "PROSECUTION": [
+          2468
+        ]
       }
     },
     {
@@ -35,8 +42,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "MAINTENANCE": [1510],
-        "PROSECUTION": [1521]
+        "MAINTENANCE": [
+          1510
+        ],
+        "PROSECUTION": [
+          1521
+        ]
       }
     },
     {
@@ -45,8 +56,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "MAINTENANCE": [1221],
-        "PROSECUTION": [4002]
+        "MAINTENANCE": [
+          1221
+        ],
+        "PROSECUTION": [
+          4002
+        ]
       }
     },
     {
@@ -55,8 +70,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [1079],
-        "PROSECUTION": [1727]
+        "FILING": [
+          1079
+        ],
+        "PROSECUTION": [
+          1727
+        ]
       }
     },
     {
@@ -65,8 +84,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [2123],
-        "PROSECUTION": [208]
+        "FILING": [
+          2123
+        ],
+        "PROSECUTION": [
+          208
+        ]
       }
     },
     {
@@ -75,8 +98,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [52],
-        "GRANT": [105]
+        "FILING": [
+          52
+        ],
+        "GRANT": [
+          105
+        ]
       }
     },
     {
@@ -85,9 +112,16 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [672],
-        "GRANT": [502],
-        "PROSECUTION": [107, 2726]
+        "FILING": [
+          672
+        ],
+        "GRANT": [
+          502
+        ],
+        "PROSECUTION": [
+          107,
+          2726
+        ]
       }
     },
     {
@@ -96,8 +130,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [700],
-        "GRANT": [136]
+        "FILING": [
+          700
+        ],
+        "GRANT": [
+          136
+        ]
       }
     },
     {
@@ -106,8 +144,17 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "GRANT": [577],
-        "PROSECUTION": [171, 172, 173, 174, 175, 553]
+        "GRANT": [
+          577
+        ],
+        "PROSECUTION": [
+          171,
+          172,
+          173,
+          174,
+          175,
+          553
+        ]
       }
     },
     {
@@ -116,8 +163,17 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [177, 558],
-        "PROSECUTION": [178, 179, 180, 181, 554]
+        "FILING": [
+          177,
+          558
+        ],
+        "PROSECUTION": [
+          178,
+          179,
+          180,
+          181,
+          554
+        ]
       }
     },
     {
@@ -126,8 +182,13 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [644],
-        "PROSECUTION": [296, 534]
+        "FILING": [
+          644
+        ],
+        "PROSECUTION": [
+          296,
+          534
+        ]
       }
     },
     {
@@ -136,8 +197,14 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [509],
-        "PROSECUTION": [327, 559, 560]
+        "FILING": [
+          509
+        ],
+        "PROSECUTION": [
+          327,
+          559,
+          560
+        ]
       }
     },
     {
@@ -146,8 +213,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [3307],
-        "PROSECUTION": [208]
+        "FILING": [
+          3307
+        ],
+        "PROSECUTION": [
+          208
+        ]
       }
     },
     {
@@ -156,8 +227,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [3395],
-        "PROSECUTION": [3397]
+        "FILING": [
+          3395
+        ],
+        "PROSECUTION": [
+          3397
+        ]
       }
     },
     {
@@ -166,8 +241,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [47],
-        "PROSECUTION": [208]
+        "FILING": [
+          47
+        ],
+        "PROSECUTION": [
+          208
+        ]
       }
     },
     {
@@ -176,8 +255,15 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [745, 746, 747, 748],
-        "PROSECUTION": [752]
+        "FILING": [
+          745,
+          746,
+          747,
+          748
+        ],
+        "PROSECUTION": [
+          752
+        ]
       }
     },
     {
@@ -186,8 +272,15 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [773, 774],
-        "PROSECUTION": [779, 780, 781]
+        "FILING": [
+          773,
+          774
+        ],
+        "PROSECUTION": [
+          779,
+          780,
+          781
+        ]
       }
     },
     {
@@ -196,8 +289,15 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [775],
-        "PROSECUTION": [776, 777, 782, 1499]
+        "FILING": [
+          775
+        ],
+        "PROSECUTION": [
+          776,
+          777,
+          782,
+          1499
+        ]
       }
     },
     {
@@ -206,8 +306,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [671],
-        "PROSECUTION": [806]
+        "FILING": [
+          671
+        ],
+        "PROSECUTION": [
+          806
+        ]
       }
     },
     {
@@ -216,9 +320,16 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "GRANT": [596, 597],
-        "MAINTENANCE": [3377],
-        "PROSECUTION": [595]
+        "GRANT": [
+          596,
+          597
+        ],
+        "MAINTENANCE": [
+          3377
+        ],
+        "PROSECUTION": [
+          595
+        ]
       }
     },
     {
@@ -227,8 +338,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [2123],
-        "PROSECUTION": [208]
+        "FILING": [
+          2123
+        ],
+        "PROSECUTION": [
+          208
+        ]
       }
     },
     {
@@ -328,8 +443,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [47],
-        "PROSECUTION": [208]
+        "FILING": [
+          47
+        ],
+        "PROSECUTION": [
+          208
+        ]
       }
     },
     {
@@ -338,8 +457,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [3307],
-        "PROSECUTION": [208]
+        "FILING": [
+          3307
+        ],
+        "PROSECUTION": [
+          208
+        ]
       }
     },
     {
@@ -348,8 +471,18 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [82, 83, 84, 85, 86, 292, 3775],
-        "PROSECUTION": [743]
+        "FILING": [
+          82,
+          83,
+          84,
+          85,
+          86,
+          292,
+          3775
+        ],
+        "PROSECUTION": [
+          743
+        ]
       }
     },
     {
@@ -358,8 +491,12 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [52],
-        "GRANT": [105]
+        "FILING": [
+          52
+        ],
+        "GRANT": [
+          105
+        ]
       }
     },
     {
@@ -382,8 +519,17 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "GRANT": [577],
-        "PROSECUTION": [171, 172, 173, 174, 175, 553]
+        "GRANT": [
+          577
+        ],
+        "PROSECUTION": [
+          171,
+          172,
+          173,
+          174,
+          175,
+          553
+        ]
       }
     },
     {
@@ -392,8 +538,17 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "FILING": [177, 558],
-        "PROSECUTION": [178, 179, 180, 181, 554]
+        "FILING": [
+          177,
+          558
+        ],
+        "PROSECUTION": [
+          178,
+          179,
+          180,
+          181,
+          554
+        ]
       }
     },
     {
@@ -416,9 +571,16 @@
       "outcome": "conflict",
       "reason": "disagree",
       "legacyIdsByStage": {
-        "GRANT": [596, 597],
-        "MAINTENANCE": [3377],
-        "PROSECUTION": [595]
+        "GRANT": [
+          596,
+          597
+        ],
+        "MAINTENANCE": [
+          3377
+        ],
+        "PROSECUTION": [
+          595
+        ]
       }
     }
   ]

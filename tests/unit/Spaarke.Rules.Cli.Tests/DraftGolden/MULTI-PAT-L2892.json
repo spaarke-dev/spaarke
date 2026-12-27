@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "MULTI-PAT-L2892",
+  "description": "Draft - not counsel-verified. Translation at DK, EE, FI, NO and SE. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "EE",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "two-months-more-for-a-fee",
+      "title": "31 months from the priority date, and the final date two months later",
+      "source": "WIPO PCT Applicant's Guide, national chapter EE (valid from 1 January 2026), EE.01",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-10-15",
+            "due": "2025-10-15",
+            "finalDue": "2025-12-15"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-12-15",
+            "due": "2025-12-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "finland",
+      "title": "The same at FI, where both fees are due within the 31 months",
+      "source": "WIPO PCT Applicant's Guide, national chapter FI (valid from 1 December 2026), FI.03",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "facts": {
+        "asset.office.st3Code": "FI"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-10-15",
+            "due": "2025-10-15",
+            "finalDue": "2025-12-15"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-12-15",
+            "due": "2025-12-15"
+          }
+        ]
+      }
+    }
+  ]
+}

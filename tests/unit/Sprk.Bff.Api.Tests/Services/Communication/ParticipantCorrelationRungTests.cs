@@ -48,7 +48,7 @@ public class ParticipantCorrelationRungTests
     public async Task Evaluate_SenderContact_EmitsPersonMatchInBand()
     {
         var contactId = Guid.NewGuid();
-        _dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("contact") { Id = contactId });
 
         var matches = await _rung.EvaluateAsync(Envelope(from: "jane@acme.com"), new AssociationContext(), CancellationToken.None);
@@ -62,7 +62,7 @@ public class ParticipantCorrelationRungTests
     {
         var contactId = Guid.NewGuid();
         var matterId = Guid.NewGuid();
-        _dv.Setup(d => d.QueryContactByEmailAsync("counsel@firm.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("counsel@firm.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("contact") { Id = contactId });
         _dv.Setup(d => d.QueryContactMembershipsAsync(contactId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { Membership("sprk_matter", matterId, "assignedAttorney") });
@@ -82,9 +82,9 @@ public class ParticipantCorrelationRungTests
         var recipientContactId = Guid.NewGuid();
         var projectId = Guid.NewGuid();
         // Sender has no contact; a recipient is on a project.
-        _dv.Setup(d => d.QueryContactByEmailAsync("external@vendor.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("external@vendor.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
-        _dv.Setup(d => d.QueryContactByEmailAsync("teammate@firm.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("teammate@firm.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("contact") { Id = recipientContactId });
         _dv.Setup(d => d.QueryContactMembershipsAsync(recipientContactId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { Membership("sprk_project", projectId, "teamMember") });
@@ -100,11 +100,11 @@ public class ParticipantCorrelationRungTests
     {
         var orgId = Guid.NewGuid();
         var accountId = Guid.NewGuid();
-        _dv.Setup(d => d.QueryContactByEmailAsync("ap@acme.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("ap@acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
-        _dv.Setup(d => d.QueryOrganizationByDomainAsync("acme.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryOrganizationByDomainAsync("acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("sprk_organization") { Id = orgId });
-        _dv.Setup(d => d.QueryAccountByDomainAsync("acme.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryAccountByDomainAsync("acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("account") { Id = accountId });
 
         var matches = await _rung.EvaluateAsync(Envelope(from: "ap@acme.com"), new AssociationContext(), CancellationToken.None);
@@ -124,24 +124,24 @@ public class ParticipantCorrelationRungTests
     [Fact]
     public async Task Evaluate_CommonProviderDomain_SkipsOrgAndAccountQueries()
     {
-        _dv.Setup(d => d.QueryContactByEmailAsync("someone@gmail.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("someone@gmail.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
 
         await _rung.EvaluateAsync(Envelope(from: "someone@gmail.com"), new AssociationContext(), CancellationToken.None);
 
-        _dv.Verify(d => d.QueryOrganizationByDomainAsync("gmail.com", It.IsAny<CancellationToken>()), Times.Never);
-        _dv.Verify(d => d.QueryAccountByDomainAsync("gmail.com", It.IsAny<CancellationToken>()), Times.Never);
+        _dv.Verify(d => d.QueryOrganizationByDomainAsync("gmail.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()), Times.Never);
+        _dv.Verify(d => d.QueryAccountByDomainAsync("gmail.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()), Times.Never);
     }
 
     [Fact]
     public async Task Evaluate_AllMatches_LandInConfidenceBand()
     {
         var contactId = Guid.NewGuid();
-        _dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("contact") { Id = contactId });
         _dv.Setup(d => d.QueryContactMembershipsAsync(contactId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { Membership("sprk_matter", Guid.NewGuid(), "paralegal") });
-        _dv.Setup(d => d.QueryOrganizationByDomainAsync("acme.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryOrganizationByDomainAsync("acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("sprk_organization") { Id = Guid.NewGuid() });
 
         var matches = await _rung.EvaluateAsync(Envelope(from: "jane@acme.com"), new AssociationContext(), CancellationToken.None);
@@ -154,7 +154,7 @@ public class ParticipantCorrelationRungTests
     public async Task Evaluate_DirectionSymmetry_IdenticalMatchesInboundAndOutbound()
     {
         var contactId = Guid.NewGuid();
-        _dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("contact") { Id = contactId });
 
         var inbound = await _rung.EvaluateAsync(
