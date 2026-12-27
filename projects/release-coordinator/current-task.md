@@ -1,14 +1,14 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~02:00Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~02:25Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Build 103 `2b99622153` (first with the IP module) is LIVE on dev since 2026-12-27 01:21:07Z, watch PASSED. **Quiet time on dev runs until uac-r2's END notice** (it records the start of sealing). Control plane `2b99622153` is live |
-| **Next action** | (1) uac-r2's END notice; put the result in the deploy log; END notice to IP, rules-engine, rre-408b, data-onboarding, intake, provisioning. (2) Then: `sprk_event_sidepane_form.js` (tell uac-r2 for 405h step 5a); IP pages in order: wizard pages and `sprk_accesspermission_inherited`, ribbons (ONLY with the owner's yes to the extra hides), `Deploy-IpMatterManagementUi.ps1`, `Deploy-IpAdministration.ps1`. All three pages are built in `C:\wtbffe-2b99622153`; restore points `*-20261227T014711Z` saved; `sprk_iprightactions` does not exist on dev yet. (3) Owner questions open HERE: the ACME rehearsal on a sandbox copy; the two extra hides (recommend yes to both). (4) Two-hourly session check (this session's schedule only, CronList) |
+| **Active** | No deploy or watch running. Build 103 `2b99622153` (first with the IP module) is live on dev since 2026-12-27 01:21:07Z, watch passed; start of sealing recorded 01:58:50Z, quiet time over, END notices sent. Control plane `2b99622153` is live |
+| **Next action** | (1) IP pages: steps 1 and 4 and the event form script are live. On the owner's yes to the two extra hides: check that nobody changed IpRibbons on dev since 2026-12-26 (IP asks), import the ribbon file, word to IP, then `Deploy-IpMatterManagementUi.ps1 -Apply` and `-Verify`, result to IP. If the owner says no: ask IP for a file without them. (2) Owner questions open HERE: the ACME rehearsal on a sandbox copy; the two extra hides (recommend yes to both). (3) Then the Console, add-ins and PCF round, notices to field-mapping, intake, mcp-r3; remove `C:\wtbffe-2b99622153` at the end. (4) Two-hourly session check (this session's schedule only, CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | `C:\wtbffe-2b99622153` after the build round (safe script). Rollback copies in `deploy/rollback`: builds 99 to 102; 103 needs a snapshot before the next deploy |
@@ -32,7 +32,7 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 103 `2b99622153` (master), since 2026-12-27 01:21:07Z, 245 settings | Build 102 `e25dd1a715`: `deploy/rollback/wwwroot-20261227T005618Z`, ONLY until the start of sealing is recorded; after that ask uac-r2, never a build that does not seal |
+| BFF | Build 103 `2b99622153` (master), since 2026-12-27 01:21:07Z, 245 settings | None: never a build that does not seal, so not 102. Roll forward, or ask uac-r2 first |
 | Console `sprk_spaarkeai` | `6dfc10772c`, 2026-12-26 03:36:43Z, sha `8fc146f1…` | `sprk_spaarkeai-20261225T161629Z.html` |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |

@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — IP pages and the event form script from `2b99622153`: steps 1 and 4 LIVE, 2 and 3 waiting
+
+- **Decision:** the owner's yes in this session (2026-12-26, "yes, after the build"); after uac-r2's END notice.
+- **Live, each equal to the build byte for byte:** `sprk_event_sidepane_form.js` 02:14Z (`b8308763020b`), `sprk_accesspermission_inherited` 02:15Z (`187fcfb86e65`), `sprk_iprightactions` new 02:16Z (`1d44773490b5`), `sprk_createiprightwizard` (`a64746aeba17`), `sprk_wizard_commands` (`909596a6a32e`), `sprk_ipadministration` ~02:20Z (`a3719fa1300d`; `-Verify` PASS, the menu area existed already).
+- **Waiting:** IP ribbons (the file also hides Add Existing on the lists and Delete on the forms: not approved yet), and `Deploy-IpMatterManagementUi.ps1 -Apply` behind it (its class and design-item lists rely on the ribbons to hide New and Delete). Dry run of the latter clean.
+- **Not checked:** nobody has opened the pages yet.
+- **Rollback:** `C:\code_files\spaarke-restore-points\dev\webresources\*-20261227T014711Z`; `sprk_iprightactions` did not exist before.
+
 ## 2026-12-27 — Dev BFF build 103: `2b99622153` (master), the first with the IP module: LIVE, watch PASSED
 
 - **Contents since 102:** IP module #4702, #4707, rules-engine #4713, #4716, #4718 (off), #4703, #4705, inbound mail #4715, #4721, data onboarding #4695, #4722, #4720, #4726. Not in it: #4729, #4731, #4740.
@@ -10,8 +18,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Deploy:** package of 19:24Z, `-SkipBuild`, 01:20:00Z to 01:22:38Z; application started 01:21:07Z.
 - **Read-back 01:24:16Z:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings, switches absent.
 - **Watch:** PASS, 01:21:07Z to 01:51:07Z. 43 requests, no 5xx, no exception, no failed dependency; no-access job 6 runs ok; census errors 48, the same as on 102. New: the access jobs now also read `sprk_iprenewal` (0 rows). Hardly any traffic: IP, rules, finance and mail writes are not proven.
-- **Start of sealing:** see the next line once uac-r2 has reported it.
-- **Rollback target:** build 102, `deploy/rollback/wwwroot-20261227T005618Z`, ONLY until the start of sealing is recorded. After that: no build that does not seal; ask uac-r2 first.
+- **Start of sealing:** recorded by uac-r2 at 2026-12-27T01:58:50Z, read back, `-Verify` parts 1 and 2 PASS, 0 engine rows since the start of the deploy. Field security of the five changing values is a later step.
+- **Rollback target:** none. Since the start of sealing, never a build that does not seal, so not 102: roll forward, or ask uac-r2 first.
 
 ## 2026-12-26 — PCF CommunicationTimeline 1.0.16 at master `447f147c7a`: LIVE
 
