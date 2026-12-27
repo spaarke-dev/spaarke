@@ -172,12 +172,46 @@ describe('the filing date with a filing type or parent change', () => {
   ) => filingDateWithType(was, { ...currentKeyFields(was), ...change }, PHASE, pct);
 
   it('asks when the type enters or leaves the PCT phase routes on a right with a filing date', () => {
-    expect(need(plain, { sprk_filingtypeid: G(12) }, NOTHING)).toEqual({ kind: 'ask', international: true });
+    expect(need(plain, { sprk_filingtypeid: G(12) }, NOTHING)).toEqual({
+      kind: 'ask',
+      international: true,
+      noneYet: true,
+    });
     expect(need(plain, { sprk_filingtypeid: G(12), sprk_parentrightid: G(30) }, NOTHING)).toEqual({
       kind: 'ask',
       international: true,
+      noneYet: true,
     });
-    expect(need(phase, { sprk_filingtypeid: G(10) }, PCT)).toEqual({ kind: 'ask', international: false });
+    expect(need(phase, { sprk_filingtypeid: G(10) }, PCT)).toEqual({
+      kind: 'ask',
+      international: false,
+      noneYet: true,
+    });
+  });
+
+  it('no filing date yet: open to a right that is not in an active stage, and only there', () => {
+    const noneYet = (lifecycle: number | null) =>
+      need({ ...plain, lifecycle }, { sprk_filingtypeid: G(12) }, NOTHING) as { noneYet?: boolean };
+    expect(noneYet(PLANNED).noneYet).toBe(true);
+    expect(noneYet(CLOSED).noneYet).toBe(true);
+    expect(noneYet(PENDING).noneYet).toBe(false);
+    // Not read: as an active one.
+    expect(noneYet(null).noneYet).toBe(false);
+
+    const form = { ...currentKeyFields(plain), sprk_filingtypeid: G(12) };
+    const ask = (open: boolean) => ({ kind: 'ask', international: true, noneYet: open }) as const;
+    expect(filingDateWithTypeProblem(ask(true), null)).toBeNull();
+    expect(buildKeyFieldChange(plain, form, ask(true), null)).toEqual({
+      sprk_filingtypeid: G(12),
+      sprk_filingdate: null,
+    });
+    // An empty date is not "none yet", and an active right never sends the clear.
+    expect(buildKeyFieldChange(plain, form, ask(true), '')).toBeNull();
+    expect(filingDateWithTypeProblem(ask(false), null)).toBe('Give the filing date for the new filing type.');
+    expect(buildKeyFieldChange(plain, form, ask(false), null)).toBeNull();
+    expect(buildKeyFieldChange(plain, form, { kind: 'fromPct', date: '2024-05-06' }, null)).toEqual({
+      sprk_filingtypeid: G(12),
+    });
   });
 
   it('a PCT application with a date gives it instead, for a new type or a new parent', () => {
@@ -198,7 +232,7 @@ describe('the filing date with a filing type or parent change', () => {
 
   it('the asked date is sent with the change; without it, or while the parent is read, nothing is sent', () => {
     const form = { ...currentKeyFields(plain), sprk_filingtypeid: G(12) };
-    const ask = { kind: 'ask', international: true } as const;
+    const ask = { kind: 'ask', international: true, noneYet: false } as const;
     expect(buildKeyFieldChange(plain, form, ask, '2024-05-06')).toEqual({
       sprk_filingtypeid: G(12),
       sprk_filingdate: '2024-05-06',

@@ -11,8 +11,9 @@
  *
  * A right whose filing type is on a PCT phase route has the filing date of its PCT application: a date the person can read there is
  * shown and not edited (Set dates), and shown as what a filing type or parent change brings (Change key fields). A filing type
- * change into or out of those routes, on a right with a filing date, otherwise asks for the filing date for the new type. A PCT
- * application the person can't read is not mentioned: the server's refusal is all they see.
+ * change into or out of those routes, on a right with a filing date, otherwise asks for the filing date for the new type; a right that
+ * is not in an active stage can also be left without one. A PCT application the person can't read is not mentioned: the server's
+ * refusal is all they see.
  *
  * A right that is closed as lapsed (by the closed reason's code) has "Reinstate" as its first section instead of "Change stage"
  * (task 064 slice R2): reinstate it -> `POST /api/ip/rights/{id}/reinstate` (`useIpReinstatement.ts`, `ReinstateSection.tsx`), or
@@ -20,8 +21,8 @@
  * server's preview says that it is available (`canReinstate`); otherwise that right has the correction alone, under "Change stage".
  *
  * The BFF is the judge: a refusal (400/403/404/409/500) is shown verbatim (ProblemDetails title and detail) in the dialog's error
- * area and the dialog stays open; a 409 offers to reload the right. A success closes the dialog; the launcher refreshes the form
- * (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards' convention). A key-field change that was saved with notices
+ * area and the dialog stays open; a 409 that says the right changed offers to reload it. A success closes the dialog; the launcher
+ * refreshes the form (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards' convention). A key-field change that was saved with notices
  * keeps the dialog open: it shows each message, verbatim, as a warning until the person closes it.
  *
  * Two render modes, as the wizards: non-embedded inside `FormModal` (the `SprkModal` light-edit preset, ADR-050; the in-app
@@ -275,8 +276,8 @@ async function loadRight(
 
 const NO_STAGES: IIpStageChoice[] = [];
 
-/** 409 refusals that are about the right as it is: reading it again changes nothing. */
-const NOT_HELPED_BY_RELOAD = ['ip_filing_date_has_action', 'ip_filing_type_has_action'];
+/** The 409 codes of the three routes that mean the right changed since it was read. Any other code is about the right as it is. */
+const CHANGED_SINCE_READ = ['ip_change_conflict'];
 
 const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   open,
@@ -305,8 +306,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     sprk_nationalphaseentrydate: '',
   });
   const [keysForm, setKeysForm] = React.useState<IIpKeyFieldsForm | null>(null);
-  /** The filing date entered for a new filing type. */
-  const [typeFilingDate, setTypeFilingDate] = React.useState('');
+  /** The filing date entered for a new filing type; `null` = no filing date yet. */
+  const [typeFilingDate, setTypeFilingDate] = React.useState<string | null>('');
   const [lapsedChoice, setLapsedChoice] = React.useState<IpLapsedChoice>('reinstate');
   const reinstatement = useIpReinstatement({
     rightId: loaded?.current.id ?? '',
@@ -516,7 +517,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     onClose();
   }, [busy, outcomeUnknown, onChanged, onClose]);
 
-  const staleRead = problem?.status === 409 && !NOT_HELPED_BY_RELOAD.includes(problem.code ?? '');
+  const staleRead = problem?.status === 409 && (!problem.code || CHANGED_SINCE_READ.includes(problem.code));
 
   // ── Body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const errorArea = problem && (

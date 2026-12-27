@@ -9,6 +9,7 @@
 import * as React from 'react';
 import {
   Button,
+  Checkbox,
   Field,
   Input,
   MessageBar,
@@ -274,10 +275,10 @@ export interface IKeyFieldsSectionProps {
   problem: string | null;
   disabled: boolean;
   phaseTypesError: string | null;
-  /** What the change does to the filing date, and the date entered for the new filing type. */
+  /** What the change does to the filing date, and the date entered for the new filing type (`null` = no filing date yet). */
   filingDateNeed: IpFilingDateWithType;
-  filingDate: string;
-  onFilingDateChange: (value: string) => void;
+  filingDate: string | null;
+  onFilingDateChange: (value: string | null) => void;
 }
 
 function ChoiceSelect({
@@ -440,19 +441,30 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
         />
       )}
       {filingDateNeed.kind === 'ask' && (
-        <Field
-          label={filingDateLabel(filingDateNeed.international)}
-          required
-          hint={`For the new filing type. Currently: ${current.filingDate}`}
-        >
-          <Input
-            type="date"
-            min="1753-01-01"
-            value={filingDate}
-            disabled={disabled}
-            onChange={(_, data) => onFilingDateChange(data.value)}
-          />
-        </Field>
+        <div className={styles.dateRow}>
+          <Field
+            className={styles.dateField}
+            label={filingDateLabel(filingDateNeed.international)}
+            required={filingDate !== null}
+            hint={`For the new filing type. Currently: ${current.filingDate}`}
+          >
+            <Input
+              type="date"
+              min="1753-01-01"
+              value={filingDate ?? ''}
+              disabled={disabled || filingDate === null}
+              onChange={(_, data) => onFilingDateChange(data.value)}
+            />
+          </Field>
+          {filingDateNeed.noneYet && (
+            <Checkbox
+              label="No filing date yet"
+              checked={filingDate === null}
+              disabled={disabled}
+              onChange={(_, data) => onFilingDateChange(data.checked ? null : '')}
+            />
+          )}
+        </div>
       )}
       <div className={styles.row}>
         <Field label="Application number">

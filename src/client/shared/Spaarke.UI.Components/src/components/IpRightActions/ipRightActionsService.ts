@@ -36,7 +36,12 @@ import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { bareGuidOrEmpty } from '../../utils/guid';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
 import { CHECKING_INTERNATIONAL_DATE } from '../CreateIpRightWizard/ipRightRules';
-import { EARLIEST_DATAVERSE_DATE, IP_LIFECYCLE, isIpPhaseRoute } from '../CreateIpRightWizard/ipRightService';
+import {
+  EARLIEST_DATAVERSE_DATE,
+  IP_LIFECYCLE,
+  isActiveIpLifecycle,
+  isIpPhaseRoute,
+} from '../CreateIpRightWizard/ipRightService';
 
 // ---------------------------------------------------------------------------
 // Names and closed sets
@@ -419,13 +424,13 @@ export function keyFieldsProblem(form: IIpKeyFieldsForm): string | null {
  *   - `pending`: whether the new parent is a PCT application with a date is still being read;
  *   - `fromPct`: the right gets that date: shown, and not sent;
  *   - `ask`: the filing type enters or leaves the PCT phase routes and the right has a filing date, so the route takes the filing
- *     date for the new type with the change.
+ *     date for the new type with the change. `noneYet`: the right is not in an active stage, so it can also be left without one.
  */
 export type IpFilingDateWithType =
   | { kind: 'none' }
   | { kind: 'pending' }
   | { kind: 'fromPct'; date: string }
-  | { kind: 'ask'; international: boolean };
+  | { kind: 'ask'; international: boolean; noneYet: boolean };
 
 const NO_FILING_DATE_CHANGE: IpFilingDateWithType = { kind: 'none' };
 
@@ -453,29 +458,33 @@ export function filingDateWithType(
     if (pct.date) return { kind: 'fromPct', date: pct.date };
   }
   const international = phaseTypes.has(form.sprk_filingtypeid);
-  return current.filingDate && phaseTypes.has(current.filingType.id) !== international
-    ? { kind: 'ask', international }
-    : NO_FILING_DATE_CHANGE;
+  if (!current.filingDate || phaseTypes.has(current.filingType.id) === international) return NO_FILING_DATE_CHANGE;
+  // A lifecycle that was not read counts as active: the server refuses the clear when the filing type needs the date.
+  return { kind: 'ask', international, noneYet: current.lifecycle !== null && !isActiveIpLifecycle(current.lifecycle) };
 }
 
-/** Why the filing date for the new filing type cannot be sent, in the user's words; `null` when it can, or when none is asked for. */
-export function filingDateWithTypeProblem(need: IpFilingDateWithType, value: string): string | null {
+/**
+ * Why the filing date for the new filing type cannot be sent, in the user's words; `null` when it can, or when none is asked for.
+ * A `null` value is "no filing date yet".
+ */
+export function filingDateWithTypeProblem(need: IpFilingDateWithType, value: string | null): string | null {
   if (need.kind === 'pending') return CHECKING_INTERNATIONAL_DATE;
   if (need.kind !== 'ask') return null;
-  if (!ISO_DATE.test(value)) return 'Give the filing date for the new filing type.';
+  if (value === null && need.noneYet) return null;
+  if (value === null || !ISO_DATE.test(value)) return 'Give the filing date for the new filing type.';
   return value < EARLIEST_DATAVERSE_DATE ? TOO_EARLY : null;
 }
 
 /**
  * The key-fields route's body: each changed field only, in the route's shapes (a lookup as a bare GUID or `null`, a choice as its
- * number or `null`, text trimmed or `null`), and the filing date when the change asks for it. `null` when nothing changed or the form
- * cannot be sent.
+ * number or `null`, text trimmed or `null`), and the filing date when the change asks for it (`null` = none yet). `null` when nothing
+ * changed or the form cannot be sent.
  */
 export function buildKeyFieldChange(
   current: IIpRightCurrent,
   form: IIpKeyFieldsForm,
   dateNeed: IpFilingDateWithType = NO_FILING_DATE_CHANGE,
-  filingDate = ''
+  filingDate: string | null = ''
 ): Record<string, string | number | null> | null {
   if (keyFieldsProblem(form) !== null || filingDateWithTypeProblem(dateNeed, filingDate) !== null) return null;
   // A lookup that is neither empty nor a GUID is never sent (it would be the route's shape refusal at best).

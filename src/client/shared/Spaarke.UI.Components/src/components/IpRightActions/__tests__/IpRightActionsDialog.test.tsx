@@ -7,7 +7,7 @@
  *      (set one, clear the other), Change key fields (only the changed fields).
  *   3. Success: `onChanged` then `onClose` (the launcher refreshes the form when the dialog closes).
  *   4. Negative: a 400/403/404/409/500 is shown verbatim (ProblemDetails title and detail), the dialog stays open, and nothing
- *      else is sent; a 409 offers Reload (which reads the right again); a 400 ip_base_date_required on a stage move offers Set dates.
+ *      else is sent; a 409 that says the right changed offers Reload (which reads the right again), no other 409 does; a 400 ip_base_date_required on a stage move offers Set dates.
  *   5. Negative: nothing is written through the data service (`Xrm.WebApi`) at any point; Apply is disabled while nothing changed.
  *   6. A right on a PCT phase route: the filing date is the international one, and its PCT application's date is shown, not edited.
  *      A filing type change into or out of those routes asks for the filing date, or shows the PCT application's.
@@ -327,6 +327,25 @@ describe('IpRightActionsDialog', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  test.each<[string, string | undefined, boolean]>([
+    ['ip_change_conflict', 'ip_change_conflict', true],
+    ['no code', undefined, true],
+    ['ip_identity_duplicate', 'ip_identity_duplicate', false],
+    ['a code this dialog does not know', 'ip_some_other_refusal', false],
+  ])('a 409 with %s: "changed since" and Reload only when the right changed', async (_name, errorCode, changed) => {
+    const detail = 'The words of the server.';
+    renderDialog({ patchAnswer: async () => response({ title: 'Conflict', detail, errorCode }, 409) });
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Application number' }), { target: { value: '16/200' } });
+    fireEvent.click(applyButton('Save key fields'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(detail)).toBeInTheDocument();
+    expect(within(alert).queryAllByText(/changed since this dialog read it/)).toHaveLength(changed ? 1 : 0);
+    expect(within(alert).queryAllByRole('button', { name: 'Reload' })).toHaveLength(changed ? 1 : 0);
+    if (!changed) expect(alert).toHaveTextContent(/^ConflictThe words of the server\.$/);
+  });
+
   test('a stage move refused for its base date offers Set dates, which opens that section', async () => {
     renderDialog({
       patchAnswer: async () =>
@@ -642,6 +661,63 @@ describe('IpRightActionsDialog: the international filing date', () => {
       fireEvent.click(applyButton('Save key fields'));
       await waitFor(() => expect(onClose).toHaveBeenCalled());
       expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: '2024-05-06' }]);
+    });
+
+    test.each([
+      ['Planned', 659490000],
+      ['Closed', 659490003],
+    ])('%s: "No filing date yet" disables the date and sends null with the change', async (_name, lifecycle) => {
+      const { bff, onClose } = renderRight({ ...PLAIN_ROW, sprk_lifecycle: lifecycle }, NO_DATE);
+      await openKeys();
+      expect(screen.queryByRole('checkbox', { name: 'No filing date yet' })).not.toBeInTheDocument();
+      choose(/^Filing type/, NS);
+      const box = () => screen.getByRole('checkbox', { name: 'No filing date yet' });
+      const field = () => screen.getByLabelText(/^International filing date/) as HTMLInputElement;
+      expect(box()).not.toBeChecked();
+      expect(applyButton('Save key fields')).toBeDisabled();
+
+      fireEvent.change(field(), { target: { value: '2024-05-06' } });
+      fireEvent.click(box());
+      expect(field()).toBeDisabled();
+      expect(field().value).toBe('');
+      expect(screen.queryByText('Give the filing date for the new filing type.')).not.toBeInTheDocument();
+      // Unchecked again, the date is asked for again.
+      fireEvent.click(box());
+      expect(field()).toBeEnabled();
+      expect(applyButton('Save key fields')).toBeDisabled();
+      // The answer belongs to the filing type it was given for.
+      fireEvent.click(box());
+      choose(/^Filing type/, G(10));
+      choose(/^Filing type/, NS);
+      expect(box()).not.toBeChecked();
+
+      fireEvent.click(box());
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: null }]);
+    });
+
+    test('an active right is asked for the date without "No filing date yet"', async () => {
+      renderRight({ ...PLAIN_ROW, sprk_lifecycle: 659490001 }, NO_DATE);
+      await openKeys();
+      choose(/^Filing type/, NS);
+      expect(screen.getByLabelText(/^International filing date/)).toBeRequired();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(applyButton('Save key fields')).toBeDisabled();
+    });
+
+    test('a PCT application with a date takes the place of "No filing date yet", also when it was checked', async () => {
+      const { bff, onClose } = renderRight(PLAIN_ROW, PCT);
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(screen.getByRole('checkbox', { name: 'No filing date yet' }));
+      await screen.findByRole('option', { name: /P-0001/ });
+      choose(/^Parent right/, PCT_APPLICATION);
+      await shownDate();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_parentrightid: PCT_APPLICATION }]);
     });
 
     test('a type that leaves the PCT phase asks for the Filing date; the stored type again asks for nothing', async () => {
