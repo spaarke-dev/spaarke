@@ -604,15 +604,72 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     }
 
     [Theory]
+    [InlineData(true, "unchanged", true)]
+    [InlineData(true, "secure", false)]
+    [InlineData(true, "fault", false)]
+    [InlineData(false, "unchanged", true)] // no container stamped anywhere: the save's default one
+    [InlineData(false, "secure", false)]
+    [InlineData(false, "fault", false)]
+    public async Task T172_AnOrdinaryAdd_OnARecordWithNoContainerOfItsOwn_IsCheckedAgainRightBeforeTheStore(
+        bool archiveConfigured, string change, bool stored)
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        using var archive = new ConfiguredArchive(Fixture, archiveConfigured ? Archive : null);
+        await ShouldBeCheckedAgainAsync(host, change, stored);
+    }
+
+    [Theory]
     [InlineData("unchanged", true)]
     [InlineData("secure", false)]
     [InlineData("fault", false)]
-    public async Task T172_AnOrdinaryAdd_InTheRecordsOwnBusinessUnitContainer_IsCheckedAgainRightBeforeTheStore(
+    public async Task T172_AnEmailFiledToAServiceRequest_ItsCommunicationCannotBeVerified_TheEmlsOwnRequestDecides(
         string change, bool stored)
+    {
+        using var host = PickPathEmail(ServiceRequest, "sprk_servicerequest", AssociationStatusCodes.Resolved);
+        host.KnownNonSecurableTables.Add("sprk_servicerequest");
+        using var archive = new ConfiguredArchive(Fixture);
+        await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(EmailSave(new List<string> { A, B }, $"add-172-request-{change}"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        await ShouldBeStoredOnlyWhenAsync(host, change, ("sprk_servicerequest", ServiceRequest), stored);
+    }
+
+    [Fact]
+    public async Task T172_TheEmlIsLinkedOnlyThroughItsCommunication_WhoseRecordBecomesSecure_NothingIsStored()
     {
         using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
         using var archive = new ConfiguredArchive(Fixture);
-        await ShouldBeCheckedAgainAsync(host, change, stored);
+        var emlId = await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, "add-172-through-c"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        host.World.Documents[emlId].MatterId = null; // its only link left is its communication
+        await ShouldBeStoredOnlyWhenAsync(host, "secure", ("sprk_matter", EmailFilingSaveHost.Y), stored: false);
+    }
+
+    [Fact]
+    public async Task T172_TheRecordAndTheCommunicationsRecordAreSecureInTwoContainers_TheSharedDriveIsRefused()
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, "add-172-two-secure"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        SuggestToSecureProjectW(host, host.CommunicationId);
+        await ShouldBeStoredOnlyWhenAsync(host, "secure", ("sprk_matter", EmailFilingSaveHost.Y), stored: false);
+    }
+
+    [Fact]
+    public async Task T172_ASecurePick_ItsCommunicationUnderAnotherSecureRecord_IsStoredInThePicksOwnContainer()
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host, SecurePickContainer);
+        host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+        SuggestToSecureProjectW(host, host.CommunicationId);
+        var accepted = await host.SendAsync(NamedAdd(emlId, "add-172-secure-pick"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+
+        (await RunWorkerAsync(host, AddPayload(host))).ContainerId.Should().Be(SecurePickContainer);
     }
 
     /// <summary>An ordinary add the save accepted, its record changed as <paramref name="change"/> says, then the worker's run.</summary>
@@ -621,11 +678,18 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         var emlId = await FirstSaveAsync(host);
         var accepted = await host.SendAsync(NamedAdd(emlId, $"add-172-{change}"));
         accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        await ShouldBeStoredOnlyWhenAsync(host, change, ("sprk_matter", EmailFilingSaveHost.Y), stored);
+    }
+
+    /// <summary>Changes <paramref name="record"/> between the accepted save and the store, then runs the worker.</summary>
+    private static async Task ShouldBeStoredOnlyWhenAsync(
+        EmailFilingSaveHost host, string change, (string Entity, Guid Id) record, bool stored)
+    {
         AddPayload(host).GetRawText().Should().NotContain("BesideArchivedEml", "it is an ordinary add");
         if (change == "secure")
-            host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+            host.World.SecureRecords[record] = SecurePickContainer;
         if (change == "fault")
-            host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
+            host.World.FaultingRecordReads.Add(record);
 
         if (stored)
         {
@@ -638,6 +702,8 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         worker.Uploads.Should().BeEmpty("no file reaches a shared container");
         worker.JobUpdates.Last().Should().Contain("\"Status\":3", "the add is reported as failed").And.Contain(B, "naming what was not added");
     }
+
+    private static readonly Guid ServiceRequest = Guid.Parse("17200000-0000-4000-8000-0000000000a1");
 
     [Theory]
     [InlineData(false)]
@@ -798,7 +864,7 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         private readonly CommunicationOptions _options;
         private readonly string? _before;
 
-        internal ConfiguredArchive(OfficeVersionSaveEmailFilingHost host, string container = Archive)
+        internal ConfiguredArchive(OfficeVersionSaveEmailFilingHost host, string? container = Archive)
         {
             _options = host.Services.GetRequiredService<IOptions<CommunicationOptions>>().Value;
             _before = _options.ArchiveContainerId;

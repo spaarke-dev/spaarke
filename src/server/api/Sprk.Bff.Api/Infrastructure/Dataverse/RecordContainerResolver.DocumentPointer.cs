@@ -772,37 +772,93 @@ public sealed partial class RecordContainerResolver
     }
 
     /// <summary>
-    /// Tasks 171 and 172 (word-add-in-r1; uac-r2's conditions 2026-12-26): whether attachments may still be stored beside
+    /// Tasks 171 and 172 (word-add-in-r1; uac-r2's conditions 2026-12-26/27): whether attachments may still be stored beside
     /// <paramref name="emlDocumentId"/> in <paramref name="driveId"/>, asked right before the write of every attachments-only add.
-    /// The <c>.eml</c>'s records are read now; undecided, or a fault, is <see langword="false"/> — except records that were all read,
-    /// none secure, whose business units stamp no container (<see cref="DocumentContainerDerivation.OrdinaryWithoutContainer"/>): the
-    /// save stores those in its default container.
+    /// The <c>.eml</c>'s records are read now, its communication and what that is filed under included.
     /// <list type="bullet">
     /// <item>One of them is secure: only that secure record's own container.</item>
     /// <item>None is, and the save accepted the add because Spaarke keeps the <c>.eml</c> in the shared email archive
     /// (<paramref name="besideArchivedEml"/>, <c>UploadFinalizationPayload.BesideArchivedEml</c>): the archive must still be allowed.</item>
-    /// <item>None is, any other add: stored as the save decided. An <c>.eml</c> linked only through its communication can lie in its
-    /// record's business-unit container, which its own derivation does not name.</item>
+    /// <item>None is, any other add: stored as the save decided, also when no business unit stamps a container
+    /// (<see cref="DocumentContainerDerivation.OrdinaryWithoutContainer"/>: the save uses its default one). An <c>.eml</c> linked
+    /// only through its communication can lie in its record's business-unit container, which its own derivation does not name.</item>
+    /// <item>Its communication's filing cannot be verified (a service request it is filed under, a stale copy): the save, which
+    /// asked about the record itself, accepted that, so the <c>.eml</c> row's OWN record links decide, each read live with the
+    /// records above it. With none of its own, nothing is stored.</item>
+    /// <item>Two different secure containers: only the one the <c>.eml</c> row's own links alone name.</item>
+    /// <item>Anything else undecided, or a fault: <see langword="false"/>.</item>
     /// </list>
-    /// It reads the <c>.eml</c>'s own records, not the picked record. That is enough only because the planner adds solely under an
+    /// It reads the <c>.eml</c>'s records, not the picked record. That is enough only because the planner adds solely under an
     /// <c>.eml</c> filed to the pick (by its own links, or by its communication's record): if that rule is loosened, this must ask
     /// about the pick too.
     /// </summary>
     internal async Task<bool> MayStillStoreBesideEmlAsync(
         Guid emlDocumentId, string driveId, bool besideArchivedEml, CancellationToken ct = default)
     {
-        var derived = await DeriveDocumentContainersAsync(emlDocumentId, ct).ConfigureAwait(false);
-        if (!derived.Decided)
+        if (emlDocumentId == Guid.Empty)
         {
-            return !besideArchivedEml && derived.OrdinaryWithoutContainer;
+            return false;
         }
 
-        return derived.IsSecure
-            ? !besideArchivedEml && derived.Allows(driveId)
-            : !besideArchivedEml || derived.Allows(driveId);
+        try
+        {
+            string refusal;
+            try
+            {
+                var derived = await DeriveCoreAsync(emlDocumentId, depth: 0, ct).ConfigureAwait(false);
+                if (derived.Decided)
+                {
+                    return derived.IsSecure
+                        ? !besideArchivedEml && derived.Allows(driveId)
+                        : !besideArchivedEml || derived.Allows(driveId);
+                }
+
+                if (derived.OrdinaryWithoutContainer)
+                {
+                    return !besideArchivedEml;
+                }
+
+                if (!derived.TwoSecureContainers)
+                {
+                    return false;
+                }
+
+                refusal = AncestorAmbiguousCode;
+            }
+            catch (SdapProblemException ex) when (
+                ex.StatusCode == 409 && ex.Code is AncestorUnverifiableCode or AncestorStaleCode or AncestorAmbiguousCode)
+            {
+                refusal = ex.Code;
+            }
+
+            if (besideArchivedEml)
+            {
+                return false;
+            }
+
+            var own = await DeriveCoreAsync(emlDocumentId, depth: 0, ct, withCommunication: false).ConfigureAwait(false);
+            if (own is { Decided: true, IsSecure: true })
+            {
+                return own.Allows(driveId);
+            }
+
+            return refusal != AncestorAmbiguousCode && !own.Unfiled && (own.Decided || own.OrdinaryWithoutContainer);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogInformation(
+                ex, "[DOCUMENT-CONTAINER] Whether attachments may still be stored beside document {DocumentId} could not be told.",
+                emlDocumentId);
+            return false;
+        }
     }
 
-    private async Task<DocumentContainerDerivation> DeriveCoreAsync(Guid documentId, int depth, CancellationToken ct)
+    private async Task<DocumentContainerDerivation> DeriveCoreAsync(
+        Guid documentId, int depth, CancellationToken ct, bool withCommunication = true)
     {
         var columns = DocumentLinkFields.LogicalNames
             .Append(ParentDocumentColumn)
@@ -829,6 +885,11 @@ public sealed partial class RecordContainerResolver
             ContainerDecision decision;
             if (string.Equals(link.TargetEntityLogicalName, CommunicationEntity, StringComparison.Ordinal))
             {
+                if (!withCommunication)
+                {
+                    continue; // task 172: only the document's own record links (MayStillStoreBesideEmlAsync)
+                }
+
                 decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, linkedId, _archiveContainerId, ct)
                     .ConfigureAwait(false);
             }
@@ -864,7 +925,7 @@ public sealed partial class RecordContainerResolver
             && row.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { Id: var parentId }
             && parentId != Guid.Empty && parentId != documentId)
         {
-            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct).ConfigureAwait(false);
+            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct, withCommunication).ConfigureAwait(false);
             return viaParent.Decided
                 ? viaParent with { Reason = $"the parent document's: {viaParent.Reason}" }
                 : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}")
@@ -874,7 +935,8 @@ public sealed partial class RecordContainerResolver
         var distinctSecure = secure.Distinct(StringComparer.Ordinal).ToList();
         if (distinctSecure.Count > 1)
         {
-            return DocumentContainerDerivation.Undecided("its records resolve to two different secure containers (ambiguous)");
+            return DocumentContainerDerivation.Undecided("its records resolve to two different secure containers (ambiguous)")
+                with { TwoSecureContainers = true };
         }
 
         if (distinctSecure.Count == 1)
@@ -918,7 +980,7 @@ public sealed partial class RecordContainerResolver
         }
 
         return DocumentContainerDerivation.Undecided("it is unfiled and its business unit stamps no container")
-            with { OrdinaryWithoutContainer = true };
+            with { OrdinaryWithoutContainer = true, Unfiled = true };
     }
 
     /// <summary>
@@ -1494,9 +1556,13 @@ public sealed record DocumentContainerDerivation(
 
     /// <summary>
     /// Task 172 (word-add-in-r1): not decided only because no business unit stamps a container: every record was read and none is
-    /// secure. <see langword="false"/> for every other undecided outcome (a fault, a refusal, an ambiguous filing).
+    /// secure (a contact or organization link owns no content and is not read). <see langword="false"/> for every other undecided
+    /// outcome (a fault, a refusal, an ambiguous filing).
     /// </summary>
     public bool OrdinaryWithoutContainer { get; init; }
+
+    /// <summary>Task 172: not decided because the document's records resolve to two different secure containers.</summary>
+    public bool TwoSecureContainers { get; init; }
 
     /// <summary>
     /// #3390: not decided because the resolver REFUSED the document's filing as undecidable data — the 409 forms of
