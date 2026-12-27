@@ -9,7 +9,7 @@
 #
 # CONTENTS (strict scope list — do not extend without spec amendment)
 #   1. compile                — Debug-only, no -warnaserror (<60s warm cache)
-#   2. arch-tests             — the FULL NetArchTest suite, blocking (28-54s)
+#   2. arch-tests             — the FULL NetArchTest suite, blocking, in three parallel parts (~12 min each)
 #   3. changed-surface-smoke  — Spe.Integration.Tests filtered by changed src/ paths (60-90s)
 #   4. auth-smoke             — auth integration tests (conditional, <60s)
 #   5. datagrid-external-host-gate — the shared DataGrid's jest folder (conditional
@@ -466,7 +466,7 @@ jobs:
   # freeze carries a GATE REPAIR carve-out, which is exactly what this is.
   # --------------------------------------------------------------------------
   arch-tests:
-    name: Arch Tests (full suite, blocking)
+    name: Arch Tests (${{ matrix.shard }}, blocking)
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # 5 -> 10 (2026-10-22, GATE REPAIR; #2009): at 1355 tests the job measures 3m50s-4m10s when it
     # passes (build ~1m40s + test ~2m), and slower runners crossed 5m and read `cancelled` on master
@@ -479,10 +479,24 @@ jobs:
     # red. Not a hang: the TRX of master run 48329624235 shows 1,658 test-seconds, a quarter of it in ~10 source-scan
     # guards (the slowest, ClientDocumentPointerWriteGuardTests "FLS script's detector agrees", 188 s). The real fix is
     # speeding those guards up (shared scan cache), owned by the test-suite performance work; lower this cap again then.
-    # 30 -> 45 (2026-12-27, GATE REPAIR, STOPGAP; #3991): at 5,003 tests successful runs take 20-29 min and PR #4764 was
-    # cancelled at 30 min after every test had passed. Not a hang: about 25 of the 29 minutes are the tests, on 4 busy
-    # cores (runs 52151112695, 52146779615). Next step: split the suite into parallel parts, then lower this cap.
-    timeout-minutes: 45
+    # 30 -> 45 (2026-12-27, STOPGAP; #3991): at 5,003 tests a run took 20-29 min and one was cancelled at 30 with every
+    # test passed. SPLIT the same day into three parallel parts, each about a third of the test time (runs 52151112695
+    # and 52146779615: ~25 min of tests on 4 busy cores), so ~12 min a part. 45 -> 25: twice the expected time.
+    # Revisit when a part takes over 18 minutes: move a letter to another part, or add a part.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # By the first letter of the test class. `rest` is everything the named parts do not select, so a new class
+        # always runs somewhere. ArchTestPartitionGuardTests holds that each class runs in exactly one part. That guard
+        # runs in EVERY part, so deleting any part turns the others red, `rest` included.
+        include:
+          - shard: i
+            filter: 'FullyQualifiedName~Spaarke.ArchTests.I|FullyQualifiedName~Spaarke.ArchTests.ArchTestPartitionGuardTests'
+          - shard: e-r
+            filter: 'FullyQualifiedName~Spaarke.ArchTests.E|FullyQualifiedName~Spaarke.ArchTests.R|FullyQualifiedName~Spaarke.ArchTests.ArchTestPartitionGuardTests'
+          - shard: rest
+            filter: 'FullyQualifiedName!~Spaarke.ArchTests.I&FullyQualifiedName!~Spaarke.ArchTests.E&FullyQualifiedName!~Spaarke.ArchTests.R'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -510,7 +524,7 @@ jobs:
       - name: Build ArchTests project (Debug)
         run: dotnet build tests/Spaarke.ArchTests/Spaarke.ArchTests.csproj -c Debug --no-restore
 
-      - name: Run the FULL arch-test suite (blocking)
+      - name: Run this part of the arch-test suite (blocking)
         # ───── Filter DELETED 2026-09-10 (unified-access-control-r2, issue #969) ─────
         # This step used to name 29 tests explicitly. Two problems, both fixed by
         # running everything instead:
@@ -527,7 +541,8 @@ jobs:
         #      shape these ratchets exist to prevent. Nothing enforced that 29 clauses
         #      still selected 29 tests; it had to be checked by hand.
         #
-        # Running the whole suite has neither problem and needs no maintenance.
+        # Running the whole suite has neither problem and needs no maintenance. The three parts together ARE the whole
+        # suite: the filter only divides it, and `rest` is the complement of the others (see the matrix above).
         #
         # Cost: measured 28-54s for all 197 tests. This job's budget is 5 minutes and
         # it is build-dominated (~2m), so the filtered and unfiltered runs are
@@ -537,11 +552,14 @@ jobs:
         # 197/197. If a legitimate need for an exclusion ever appears, add a NAMED list
         # with a reason per entry — the shape CallerIdentityGuardTests' allowlist and
         # RouteAuthorizationGuardTests' waivers already use, with a test asserting every
-        # entry still exists. Do NOT go back to an inclusion filter.
+        # entry still exists. Do NOT go back to an inclusion filter that leaves tests out.
+        env:
+          ARCH_FILTER: ${{ matrix.filter }}
         run: |
           dotnet test tests/Spaarke.ArchTests/Spaarke.ArchTests.csproj \
             -c Debug \
             --no-build \
+            --filter "$ARCH_FILTER" \
             --logger "trx;LogFileName=arch-full.trx" \
             --results-directory ./TestResults
         shell: bash
@@ -550,7 +568,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: tier1-arch-full-results
+          name: tier1-arch-results-${{ matrix.shard }}
           path: ./TestResults/arch-full.trx
           if-no-files-found: warn
 
