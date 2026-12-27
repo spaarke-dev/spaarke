@@ -2688,8 +2688,8 @@ public partial class RouteAuthorizationGuardTests
             "Every filter (thread, regarding, participant) narrows a query run AS the caller "
             + "(CommunicationThreadReadService.cs:908)."),
         new HandlerDecision("GET /api/communications/queue-feed", "GetQueueFeedAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationQueueFeedService.GetQueueFeedAsync" },
-            "The feed's communications are queried AS the caller (CommunicationQueueFeedService.GetQueueFeedAsync, _query.QueryAsync); the "
-            + "app-only proposal read (sprk_emailreviewlog) is keyed only by those visible ids."),
+            "The feed's communications are queried AS the caller (CommunicationQueueFeedService.cs:177); the "
+            + "app-only proposal read (:273) is keyed only by those visible ids."),
         // Task 171: the read goes through ComposeSpeAccess.DownloadForComposeAsync — APP-ONLY exactly when
         // ComposeDocumentAuthorizationFilter authorized the item's sprk_document row (read) and verified its pointer;
         // otherwise (no row — Compose Path B) ON BEHALF OF the caller, where SPE decides both caller-chosen ids.
