@@ -60,7 +60,7 @@ public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = nul
 /// <para><b>Two ways to create.</b> <see cref="KeepBeforeChangeAsync"/> writes the row on its own, before a change that another identity
 /// makes. <see cref="RowForTransaction"/> gives the create to a caller that commits it together with the change.</para>
 /// <para><b>Afterwards</b> only the follow-up lists the open rows (<see cref="OpenRowsAsync"/>) and updates one (<see cref="MoveOnAsync"/>: its content and
-/// status only, conditional on the version read, never its owner). The administrators' list reads what is not finished (<see cref="UnfinishedRowsAsync"/>).</para>
+/// status only, from Pending to Pending, Completed or Failed, conditional on the version read, never its owner). The administrators' list reads what is not finished (<see cref="UnfinishedRowsAsync"/>).</para>
 /// <para>Neither the initiator nor an idempotency key is set, so no reader of the other job types can select the row by them.</para>
 /// <para>A static class that takes its dependencies, as the other IP writes (ADR-010). A fault is thrown, never answered.</para>
 /// <para><b>Component justification.</b> <i>Existing</i>: <c>RunRecorder</c>, <c>IntakeRunStore</c> and <c>OnboardingStageRunCreator</c> each
@@ -309,12 +309,18 @@ public static class IpProcessingJobStore
     /// Gives an open row its new content and status, conditional on the version of <paramref name="row"/>. The row as it is stored now, or <c>null</c> when
     /// someone else changed it: nothing was written, or the row can't be used any more.
     /// </summary>
-    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    /// <param name="row">The row as read: its status is Pending.</param>
+    /// <param name="status">Pending, Completed or Failed.</param>
+    /// <exception cref="ArgumentException">The row is not open, the status is another one, or the job type is not one of this store. Nothing was asked or written.</exception>
     public static async Task<IpJobRow?> MoveOnAsync(
         IGenericEntityService entities, ProcessingJobType jobType, IpJobRow row, string content, ProcessingJobStatus status, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(row);
         EnsureOwnRow(jobType, row.Id, content);
+        if (row.Status != ProcessingJobStatus.Pending)
+            throw new ArgumentException("Only an open row moves on.", nameof(row));
+        if (status is not (ProcessingJobStatus.Pending or ProcessingJobStatus.Completed or ProcessingJobStatus.Failed))
+            throw new ArgumentOutOfRangeException(nameof(status), status, "A row stays open, or is closed as completed or failed.");
 
         var fields = new Dictionary<string, object>(StringComparer.Ordinal) { [ContentColumn] = content, [StatusColumn] = new OptionSetValue((int)status) };
         try

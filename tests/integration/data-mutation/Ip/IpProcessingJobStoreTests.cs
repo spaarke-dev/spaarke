@@ -216,6 +216,47 @@ public sealed class IpProcessingJobStoreTests
         _rows.Updates.Should().ContainSingle();
     }
 
+    public static TheoryData<ProcessingJobStatus> NotOpen() => new(Enum.GetValues<ProcessingJobStatus>().Except([ProcessingJobStatus.Pending]));
+
+    public static TheoryData<ProcessingJobStatus> OtherStatuses() =>
+        new(Enum.GetValues<ProcessingJobStatus>().Append((ProcessingJobStatus)99)
+            .Except([ProcessingJobStatus.Pending, ProcessingJobStatus.Completed, ProcessingJobStatus.Failed]));
+
+    [Theory]
+    [MemberData(nameof(NotOpen))]
+    public async Task ARowThatIsNotOpen_DoesNotMoveOn_AndNothingIsAsked(ProcessingJobStatus stored)
+    {
+        await FluentActions.Awaiting(() => IpProcessingJobStore.MoveOnAsync(
+                _app.Object, FactsChanged, new IpJobRow(RowId, stored, "1", "{}"), "{}", ProcessingJobStatus.Pending, CancellationToken.None))
+            .Should().ThrowAsync<ArgumentException>();
+
+        _app.Invocations.Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherStatuses))]
+    public async Task ARow_MovesToPendingCompletedOrFailedOnly_AndNothingIsAsked(ProcessingJobStatus status)
+    {
+        await FluentActions.Awaiting(() => IpProcessingJobStore.MoveOnAsync(
+                _app.Object, FactsChanged, new IpJobRow(RowId, ProcessingJobStatus.Pending, "1", "{}"), "{}", status, CancellationToken.None))
+            .Should().ThrowAsync<ArgumentException>();
+
+        _app.Invocations.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(ProcessingJobStatus.Pending)]
+    [InlineData(ProcessingJobStatus.Completed)]
+    [InlineData(ProcessingJobStatus.Failed)]
+    public async Task AnOpenRow_MovesToEachOfTheThree(ProcessingJobStatus status)
+    {
+        await Create();
+
+        var now = await IpProcessingJobStore.MoveOnAsync(_app.Object, FactsChanged, (await Read()).Row!, "{}", status, CancellationToken.None);
+
+        now!.Status.Should().Be(status);
+    }
+
     // ── The content ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
