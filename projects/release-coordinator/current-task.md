@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~18:15Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~18:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -123,39 +123,28 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-27 ~15:50Z)
+## Open for the owner (survey of the sessions, 2026-12-27 ~18:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: the RQST-0025 look and the NDA test: the owner said "will do it later" (17:37Z) and lets intake go on without them. Do not ask again. Still holds up the engine image swap and ai-consolidation 063c.
 2. Sign-ins to dev in the session's own browser pane: mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: its earlier decisions: do not raise ("Leave it").
-5. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82` (NEW 18:10Z): second half of the deploy window test: the owner opens a test window from his own terminal, with the command in that session, and writes "open" there (recommend yes; empty test group, at most 20 minutes). First half passed: refused without a window.
-   NEW 19:50Z: rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`, four decisions there: the two corrected US rules L540 and L793; the check seven days after the letter; the new rule replaces L91; the AI test repeated once, at most $0.60 (recommend yes to the last; the first three are the owner's legal and office choices)
-   NEW 21:55Z: rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0` (also asked in rules-engine): who is the default reviewer of a new suggested Action, and gets its Tasks: the responsible person on the right's matter, or its family's matter, if they may see the right (recommend yes). Task 500b, not the older 408b-2 item.
-   NEW 23:52Z: system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: may it remind the sessions to run one ArchTests run at a time (recommend yes; three at once left 3.7 GB free at 23:20Z); a PC restart at a quiet moment is optional.
-   NEW 01:56Z: IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d` (also in rules-engine): do the national parts of a European patent and the unitary patent take their filing date from the European patent (IP and rules-engine recommend yes; a legal choice).
-   NEW 04:00Z: uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: set the three field locks on the IP columns on dev (access permission; secure flag; stage, lifecycle and closed reason with the new permission profile): all three, the first two, or not now (IP and I recommend all three; the scripts are merged and reviewed, nothing is locked).
-   NEW 04:00Z: admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: start task 014, code only, off by default (recommend yes, and to go on through the code-only tasks without asking each time). My one message on this reason was sent 19:52Z; do not send another.
-   NEW 06:35Z: messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: merge #4745 so that email replies are linked in every conversation, or first change it so that private ones stay unlinked (recommend merge: the email reaches the same people either way, only the stored copy is hidden from outside users).
-   NEW 06:35Z: word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: leave the filed-email storage change for now, or build it (it recommends leaving it; uac-r2 has no objection; details stay in that session).
-   NEW 07:50Z: data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: an exception in `.gitleaks.toml` for the column name `sprk_assignedlawfirm1` in one test folder, for #4750 (recommend yes: checked here, the scan has one finding and it is that column name in a test; `ci-cd-workflow.md` prescribes exactly this).
-   NEW 13:50Z: intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: add a category "Request for legal review" to the email sorting, for task 041 (recommend yes; intake first agrees the wording with the email-intelligence projects and tests the sorting before it goes live). Also useful: one test email from the owner to a dev mailbox, which would prove inbound mail on build 105.
-   ADDED 15:50Z (open since the morning, missing here): rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: are the corrected European renewal dates it sent right, yes or what changes (a legal check by the owner; the rules that use them wait for it; separate from the seven decisions and from the filing-date question).
-   Still waiting on screen: ci-self-hosting, since ~01:01Z.
+5. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f` (NEW 18:03Z): run its preparation and setup steps on the temporary ACME copy (recommend yes; the owner's yes here does not cover them). The rehearsal waits for this.
+6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: the three field locks on the IP columns on dev: all three, the first two, or not now (recommend all three). It also asks for the owner's yes for the dev step of the two candidate columns (SpaarkeMaster hold).
+7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: (a) NEW 17:47Z: retire the unused `deploy-bff-api.yml` (recommend yes; provisioning and I agree); (b) the second half of the window test: the owner opens a test window in his own terminal with the command in that session, then writes "open" there (recommend yes; empty test group, at most 20 minutes).
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
 11. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
-15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) the live run of the interpreter check has run (16:39 to 16:44Z; it hit the per-minute limit of the shared `gpt-4o-mini` deployment on dev, 213 refusals, others possibly refused too; later runs stay below it); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
-17. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45` (NEW 11:40Z): stop the stuck Python script in the `rre-t414-c457f2` worktree, still using a processor core (recommend yes, if rre-414 is not using it); should the nightly cleanup at 3:00 AM local keep temporary folders of projects that are still open (recommend yes).
-18. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`: the ACME import is on hold; I ask the owner here when my five conditions are answered.
+15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
+17. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: may it remind the sessions to run one ArchTests run at a time (recommend yes; a run took 17 GB again at 18:38Z); stop the stuck Python script in the `rre-t414-c457f2` worktree, still using a processor core (recommend yes, if rre-414 is not using it); should the nightly cleanup at 3:00 AM local keep temporary folders of projects that are still open (recommend yes).
 
-Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
+Answered by the owner 17:12Z to 17:21Z, in the sessions: rules-engine (European renewal dates right; all seven decisions, AI test at most $0.60), IP (two questions), intake (create the category), messaging (merge #4745), data-onboarding (exception), admin monitoring (task 014), word-add-in (build the storage change), ai-consolidation (update from master); here: IP buttons and ACME copy.
 
-15:50Z: no nudge; every session works or waits for the owner, who has answered in no session since 01:56Z. Small, since 11:50Z: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
+18:50Z: one nudge, to rre-414 (its trial assembly may hang since ~17:56Z); every other session works or waits for the owner. Small, since 11:50Z: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
