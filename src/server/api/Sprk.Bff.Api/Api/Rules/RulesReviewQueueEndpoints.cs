@@ -91,7 +91,7 @@ public static partial class RulesEndpoints
             .RequireConfirmableCandidate()
             .WithName("CorrectRulesCandidate")
             .WithSummary("Correct a docket candidate and confirm it")
-            .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm. knownActionEventIds as for confirm, for the corrected type and date.")
+            .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm. knownActionEventIds as for confirm, for the corrected type and date. When another correction was stored before, that one stands and the values of this call are not applied: 409 rules.candidate.earlier_correction once it is recorded, 503 rules.candidate.finishing until then.")
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/reassign", ReassignCandidate)
