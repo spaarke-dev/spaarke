@@ -16,7 +16,7 @@
 
 ## Awaited
 1. **Onboarding** (local_88c89de6): 035 exact head after its second pass; 033, 034, 037, 042 (second pass, with 047's role), 062, 063; live steps on DEV (merged SHA, dry-run list, members: owner's go here). The bulk load refuses IP tables until a rule exists.
-2. **IP** (local_81160a7a): joint head with rules for the pass 2b fixes; design of the list of unfinished raises before code; slice "routine close + reopening" to me first; contract change for lapse slice A before code; DEF-61 design; rows created alone go through the ONE shared method of rules 408b (own commit, to me first).
+2. **IP** (local_81160a7a): joint head with rules for the pass 2b fixes; design of the list of unfinished raises before code; slice "routine close + reopening" to me first; contract change for lapse slice A before code; DEF-61 design; rows created alone: RULING R1, one method per store, each census line to me.
 3. **Rules** (local_4d54f7e0): commit with the new owner kind (tests only), then 405an (two passes); 5c then 5d, F1 of IP under them; 405aj; solution source for the five 405h slice 6 columns, then its live step (`-WhatIf` list, owner's go); 405ah slices; lapse slices A to H. First engine row on DEV must carry a seal.
 4. **Rules 408b** (local_864c1c8b): 500b with slice 2b (two passes; secured columns first; No Access on family flags = IP 031 is a switch-on condition); 408b-2.
 5. **Rules 414** (local_40bb426b): 4737 merge check; 511; 414c to f (two passes for c, e, f).
