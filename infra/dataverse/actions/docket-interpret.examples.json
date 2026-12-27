@@ -19,48 +19,17 @@
           {
             "code": "US.PAT.OA.NONFINAL.MAILED",
             "label": "Non-final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.FINAL.MAILED",
             "label": "Final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.RESTRICTION.MAILED",
             "label": "Restriction or election requirement mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           }
         ],
         "extracted": {
@@ -105,18 +74,7 @@
         "assetNumberKind": "applicationNumber",
         "assetNumberNormalised": "17755427",
         "assetNumberQuote": "Application No.: 17/755,427",
-        "facts": [
-          {
-            "name": "responsePeriod",
-            "values": ["P3M"],
-            "quote": "within three (3) months of January 19, 2026"
-          },
-          {
-            "name": "statutoryMax",
-            "values": ["P6M"],
-            "quote": "no later than six (6) months after that date"
-          }
-        ]
+        "facts": []
       }
     },
     {
@@ -137,26 +95,12 @@
           {
             "code": "US.TM.OA.ISSUED",
             "label": "Office action issued",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.TM.OA.FINAL.ISSUED",
             "label": "Final Office action issued",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.TM.PUBLISHED",
@@ -195,13 +139,7 @@
         "assetNumberKind": "serialNumber",
         "assetNumberNormalised": "97594676",
         "assetNumberQuote": "Serial Number: 97/594,676",
-        "facts": [
-          {
-            "name": "responsePeriod",
-            "values": ["P3M"],
-            "quote": "within THREE MONTHS of October 1, 2026"
-          }
-        ]
+        "facts": []
       }
     },
     {
@@ -222,48 +160,17 @@
           {
             "code": "US.PAT.NOA.MAILED",
             "label": "Notice of allowance mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "issueFeePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.NONFINAL.MAILED",
             "label": "Non-final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.FINAL.MAILED",
             "label": "Final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           }
         ],
         "extracted": {
@@ -308,13 +215,7 @@
         "assetNumberKind": "applicationNumber",
         "assetNumberNormalised": "18400777",
         "assetNumberQuote": "Application No.: 18/400,777",
-        "facts": [
-          {
-            "name": "issueFeePeriod",
-            "values": ["P3M"],
-            "quote": "has 3 months from August 12, 2026 to pay the fee"
-          }
-        ]
+        "facts": []
       }
     },
     {
@@ -335,48 +236,17 @@
           {
             "code": "US.PAT.OA.FINAL.MAILED",
             "label": "Final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.NONFINAL.MAILED",
             "label": "Non-final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.NOA.MAILED",
             "label": "Notice of allowance mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "issueFeePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           }
         ],
         "extracted": {
@@ -410,18 +280,7 @@
         "assetNumberKind": "applicationNumber",
         "assetNumberNormalised": "16488825",
         "assetNumberQuote": "Application No.: 16/488,825",
-        "facts": [
-          {
-            "name": "responsePeriod",
-            "values": ["P3M"],
-            "quote": "within THREE MONTHS of 03/25/2026"
-          },
-          {
-            "name": "statutoryMax",
-            "values": ["P6M"],
-            "quote": "no later than SIX MONTHS after that date even wlth paid extensions"
-          }
-        ]
+        "facts": []
       }
     },
     {
@@ -442,48 +301,17 @@
           {
             "code": "US.PAT.OA.NONFINAL.MAILED",
             "label": "Non-final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.FINAL.MAILED",
             "label": "Final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.RESTRICTION.MAILED",
             "label": "Restriction or election requirement mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           }
         ],
         "extracted": {
@@ -545,26 +373,12 @@
           {
             "code": "US.TM.OA.ISSUED",
             "label": "Office action issued",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.TM.OA.FINAL.ISSUED",
             "label": "Final Office action issued",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.TM.PUBLISHED",
@@ -626,48 +440,17 @@
           {
             "code": "US.PAT.OA.NONFINAL.MAILED",
             "label": "Non-final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.FINAL.MAILED",
             "label": "Final Office action mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              },
-              {
-                "name": "statutoryMax",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           },
           {
             "code": "US.PAT.OA.RESTRICTION.MAILED",
             "label": "Restriction or election requirement mailed",
-            "kind": "office",
-            "facts": [
-              {
-                "name": "responsePeriod",
-                "type": "period",
-                "required": false
-              }
-            ]
+            "kind": "office"
           }
         ],
         "extracted": {

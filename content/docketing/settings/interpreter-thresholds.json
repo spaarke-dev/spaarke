@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "status": "notCalibrated",
   "actionCode": "docket-interpret",
-  "actionVersion": "d54a13fe073c9ca1",
+  "actionVersion": "2e833e9d41e94317",
   "model": "gpt-4o-mini",
   "modelTier": "Fast",
   "gate": {
@@ -96,7 +96,7 @@
     {
       "actionTypeCode": "US.PAT.OA.RESPONSE.FILED",
       "samples": 0,
-      "reasons": ["tooFewSamples", "errorAtHigh", "pooledGateNotMet"]
+      "reasons": ["tooFewSamples", "pooledGateNotMet"]
     },
     {
       "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",

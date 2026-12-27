@@ -125,14 +125,14 @@
   },
   "replay": {
     "items": 184,
-    "right": 172,
-    "usable": 25,
-    "wrongAtHigh": 1,
+    "right": 171,
+    "usable": 54,
+    "wrongAtHigh": 0,
     "withoutAnswer": 0,
     "groups": {
       "US.PAT.ABANDONED.NOTICE": {
         "right": 8,
-        "rightAtHigh": 8,
+        "rightAtHigh": 4,
         "wrongAtHigh": 0
       },
       "US.PAT.FILING.RECEIPT": {
@@ -141,7 +141,7 @@
         "wrongAtHigh": 0
       },
       "US.PAT.ISSUE.NOTIFICATION": {
-        "right": 8,
+        "right": 7,
         "rightAtHigh": 0,
         "wrongAtHigh": 0
       },
@@ -161,53 +161,53 @@
         "wrongAtHigh": 0
       },
       "US.PAT.OA.ADVISORY.MAILED": {
-        "right": 5,
+        "right": 6,
         "rightAtHigh": 0,
         "wrongAtHigh": 0
       },
       "US.PAT.OA.FINAL.MAILED": {
         "right": 8,
-        "rightAtHigh": 8,
+        "rightAtHigh": 5,
         "wrongAtHigh": 0
       },
       "US.PAT.OA.NONFINAL.MAILED": {
         "right": 8,
-        "rightAtHigh": 8,
+        "rightAtHigh": 7,
         "wrongAtHigh": 0
       },
       "US.PAT.OA.RESTRICTION.MAILED": {
         "right": 8,
-        "rightAtHigh": 7,
+        "rightAtHigh": 3,
         "wrongAtHigh": 0
       },
       "US.TM.ABANDONED.NOTICE": {
         "right": 8,
-        "rightAtHigh": 8,
+        "rightAtHigh": 6,
         "wrongAtHigh": 0
       },
       "US.TM.NOA.ISSUED": {
-        "right": 8,
+        "right": 7,
         "rightAtHigh": 6,
         "wrongAtHigh": 0
       },
       "US.TM.OA.FINAL.ISSUED": {
         "right": 8,
-        "rightAtHigh": 8,
+        "rightAtHigh": 7,
         "wrongAtHigh": 0
       },
       "US.TM.OA.NONFINAL.ISSUED": {
-        "right": 7,
+        "right": 8,
         "rightAtHigh": 7,
         "wrongAtHigh": 0
       },
       "US.TM.POSTREG.OA.ISSUED": {
-        "right": 4,
+        "right": 3,
         "rightAtHigh": 0,
         "wrongAtHigh": 0
       },
       "US.TM.PUBLICATION.NOTICE": {
         "right": 8,
-        "rightAtHigh": 8,
+        "rightAtHigh": 7,
         "wrongAtHigh": 0
       },
       "US.TM.REGISTRATION.CERTIFICATE": {
@@ -223,7 +223,7 @@
       "associate-report": {
         "right": 8,
         "rightAtHigh": 0,
-        "wrongAtHigh": 1
+        "wrongAtHigh": 0
       },
       "client-instruction": {
         "right": 10,
