@@ -123,7 +123,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-27 22:20Z)
+## Open for the owner (survey of the sessions, 2026-12-27 23:48Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -131,6 +131,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 2. Sign-ins to dev in the session's own browser pane: mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: its earlier decisions: do not raise ("Leave it").
 5. Here (asked 19:05Z): IP's larger ribbon file, New hidden for seven IP tables, lists and forms (recommend yes; else the three lists already approved).
+5b. Here (asked 23:20Z): the real ACME import: a 4-hour window with nobody working there, and an ordinary user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: (a) NEW: two role steps on dev, the customer import role and the System alerts role, nobody assigned (recommend yes to both; the System alerts one is my part B afterwards); (b) the dev step of the two candidate columns (SpaarkeMaster hold); (c) later the three batch columns of data-onboarding.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: (a) NEW 17:47Z: retire the unused `deploy-bff-api.yml` (recommend yes; provisioning and I agree); (b) the second half of the window test: the owner opens a test window in his own terminal with the command in that session, then writes "open" there (recommend yes; empty test group, at most 20 minutes).
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
@@ -145,7 +146,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered by the owner 17:12Z to 17:21Z, in the sessions: rules-engine (European renewal dates right; all seven decisions, AI test at most $0.60), IP (two questions), intake (create the category), messaging (merge #4745), data-onboarding (exception), admin monitoring (task 014), word-add-in (build the storage change), ai-consolidation (update from master); here: IP buttons and ACME copy.
 
-22:20Z: no nudges needed; the 19:55Z ones are done (admin monitoring task 016, messaging #4770). Every session works or waits for the owner or for another session. Small, since 11:50Z: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
+23:48Z: one nudge, ci-self-hosting: #4777 is green at `a5cc14836a`, merge it. #4775 (rre-408b, working) is green at `3e86c914fc`; look next time whether it is merged. Every other session works or waits for the owner. Small, since 11:50Z: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
