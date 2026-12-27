@@ -46,7 +46,7 @@ Reuse: `CandidateSourcePart` (the reference form), `CandidateFactVisibility`, `C
 - The continuation is a protected token (`ReviewQueueCursor`, 15 minutes) bound to the tenant, the caller, the scope and the filters. Any other token is 400 `rules.review.invalid_continuation`. The export uses the same token with its own scope.
 - A right whose read check faults: its items are left out, the right id is logged, and the page says `incomplete`. 503 when no check answered and at least one faulted. An `{id}` route answers the uniform 404.
 - `status`: `open`, `finishing` (confirmed or corrected, Action not yet recorded), `confirmed`, `corrected`, `dismissed`.
-- `needsOwner`: a waiting red candidate with no owner.
+- `needsOwner`: a waiting candidate with no owner, yellow or red (500b). The card checks the stored reviewer: `task-500b-candidate-adapters.md`, slice 2b.
 - Labelled examples need no store of their own: they are the Corrected candidates (`Original` against the correction).
 - The export carries an Action type code only when the applied release knows it, and a fact name only when that release or the extraction (`baseDate`, `assetNumber`) declares it; anything else is `unknown`. 503 when the release cannot be read (`ReleaseRulesReader.ReadCurrentContentAsync`). The committed releases declare no facts yet.
 
@@ -61,7 +61,7 @@ The two acceptance criteria on Task ids and on red owners are amended in the POM
 ## Open items
 
 1. **Escalation (POML): evidence text.** A span holds a source reference, a start and a length. No reader returns a part's text, as the caller, in those positions. The card returns spans with `textState: "withheld"` and no text. To show text, add a caller-scoped text reader for emails and documents whose positions match the ones extraction records.
-2. **Reassign** needs a reader that answers whether a named user can read a right. The registered one answers no, so reassign returns 422 `rules.candidate.assignee_invalid` until it exists (500b).
+2. Reassign: done in 500b (`task-500b-candidate-adapters.md`, slice 2b).
 3. **Office filter** is meaningful once the adapter resolves a right's office.
 4. **Grounding by the channels.** The office feed processor emits facts with no source part, and the document extraction spans (`DocketSourceSpan`, by part index and name) are not yet turned into `GroundingSpan` references. Until the channels write the reference form, candidates with such facts cannot be confirmed (rules 1 and 5).
 5. **Office date** is a field of the candidate, not a fact with a source part: it is shown to every reader of the right.

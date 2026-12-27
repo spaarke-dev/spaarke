@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
@@ -27,6 +28,27 @@ public sealed class CandidateIntakeTests
         _store.All[0].Id.Should().Be(first.Candidate!.Id);
         _store.All[0].Sources.Select(s => s.Channel).Should().Equal(CandidateChannel.OfficeFeed, CandidateChannel.Email);
         _store.All[0].Band.Should().Be(ConfidenceBand.Yellow);
+    }
+
+    [Fact(DisplayName = "500b must-fire: the log names a candidate from an office feed one way, whatever is stored; must-not-fire: one from mail with its band")]
+    public async Task TheLog_NamesAFeedCandidateOneWay()
+    {
+        static async Task<List<string>> LinesAsync(CandidateChannel channel, RightMatch match, SignalMapTrust trust)
+        {
+            var log = new ListLogger<CandidateIntake>();
+            var store = new InMemoryCandidateStore();
+            var intake = new CandidateIntake(store, log);
+            await intake.SubmitAsync(Cand.Signal(channel, "a", match: match, trust: trust), CancellationToken.None);
+            await intake.SubmitAsync(Cand.Signal(channel, "b", match: match, trust: trust), CancellationToken.None);
+            return log.Lines.Select(line => line.Replace(store.All.Single().Id.ToString(), "{id}", StringComparison.Ordinal)).ToList();
+        }
+
+        var weak = await LinesAsync(CandidateChannel.OfficeFeed, RightMatch.Weak, SignalMapTrust.Green);
+
+        weak.Should().HaveCount(2).And.OnlyContain(line => line.Contains("{id}", StringComparison.Ordinal));
+        (await LinesAsync(CandidateChannel.OfficeFeed, RightMatch.Exact, SignalMapTrust.Red)).Should().Equal(weak);
+        (await LinesAsync(CandidateChannel.OfficeFeed, RightMatch.Exact, SignalMapTrust.Green)).Should().Equal(weak);
+        (await LinesAsync(CandidateChannel.Email, RightMatch.Exact, SignalMapTrust.Green)).Should().OnlyContain(line => line.Contains("band Yellow", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "500: re-polling the same source writes nothing")]

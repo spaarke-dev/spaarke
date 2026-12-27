@@ -3,6 +3,7 @@ using System.Reflection.Emit;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 using Xunit;
@@ -32,13 +33,14 @@ public class EmailDraftOutcomeGuardTests
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
-    // ── (1) the create-only id: one factory, one caller ───────────────────────────────────────────────────────────
+    // ── (1) the create-only id: each factory has one caller ───────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "407b option A: only EmailDraftHandler makes a CreateOnlyRecordId or sets RecordCreationRequest.CreateOnlyId")]
-    public void OnlyTheEmailDraftHandler_MakesOrSetsACreateOnlyId()
+    [Fact(DisplayName = "407b option A, 500b: only EmailDraftHandler and CandidateActionRecorder make a CreateOnlyRecordId or set RecordCreationRequest.CreateOnlyId, each by its own factory")]
+    public void OnlyTheTwoCreateOnlyCreates_MakeOrSetACreateOnlyId()
     {
-        var callers = CreateOnlyIdUsers(BffTypes.Value);
-        Assert.Equal([typeof(EmailDraftHandler)], callers);
+        Assert.Equal([typeof(CandidateActionRecorder), typeof(EmailDraftHandler)], CreateOnlyIdUsers(BffTypes.Value));
+        Assert.Equal([typeof(EmailDraftHandler)], FactoryUsers(BffTypes.Value, nameof(CreateOnlyRecordId.ForEngineDraft)));
+        Assert.Equal([typeof(CandidateActionRecorder)], FactoryUsers(BffTypes.Value, nameof(CreateOnlyRecordId.ForCandidateAction)));
     }
 
     [Fact(DisplayName = "407b option A guard controls: a factory call or a setter outside fires; naming them does not")]
@@ -46,6 +48,8 @@ public class EmailDraftOutcomeGuardTests
     {
         Assert.Equal([typeof(EmailDraftControlMakesAnId)], CreateOnlyIdUsers([typeof(EmailDraftControlMakesAnId)]));
         Assert.Equal([typeof(EmailDraftControlSetsTheId)], CreateOnlyIdUsers([typeof(EmailDraftControlSetsTheId)]));
+        Assert.Equal([typeof(EmailDraftControlMakesACandidateActionsId)], CreateOnlyIdUsers([typeof(EmailDraftControlMakesACandidateActionsId)]));
+        Assert.Empty(FactoryUsers([typeof(EmailDraftControlMakesACandidateActionsId)], nameof(CreateOnlyRecordId.ForEngineDraft)));
         Assert.Empty(CreateOnlyIdUsers([typeof(EmailDraftControlNamesOnly)]));
     }
 
@@ -77,9 +81,11 @@ public class EmailDraftOutcomeGuardTests
     /// The ratchet: every type that makes the system principal (<see cref="RecordCreationPrincipal.ForSystem"/>, or the
     /// <see cref="RecordCreationPrincipal.SystemPrincipal"/> record directly). A system create skips the caller's checks (FR-07), so a new
     /// site, for any table, needs a uac-r2 review and a row here. Found by an IL scan on 2026-12-13: <c>EngineTaskOrigin</c> only names it in
-    /// a doc comment and is not a caller.
+    /// a doc comment and is not a caller. Task 500b: a docket candidate's create, which the office's data
+    /// asks for and no caller, and the create of its Action, for the person whose right to make it was checked before their confirmation was stored.
     /// </summary>
-    private static readonly Type[] SystemPrincipalMakers = [typeof(EngineEventCreator), typeof(EmailDraftHandler)];
+    private static readonly Type[] SystemPrincipalMakers =
+        [typeof(EngineEventCreator), typeof(EmailDraftHandler), typeof(CandidateEventCreator), typeof(CandidateActionRecorder)];
 
     [Fact(DisplayName = "407b uac-r2 pass 1: only the reviewed types make the system principal for the one server create (ratchet)")]
     public void OnlyTheReviewedTypes_MakeTheSystemPrincipal()
@@ -155,11 +161,18 @@ public class EmailDraftOutcomeGuardTests
 
     private static Type[] CreateOnlyIdUsers(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types.SelectMany(IlCallScan.WithNested))
-            .Where(r => (r.Target.DeclaringType == typeof(CreateOnlyRecordId) && r.Target.Name == nameof(CreateOnlyRecordId.ForEngineDraft))
+            .Where(r => (r.Target.DeclaringType == typeof(CreateOnlyRecordId) && r.Target.IsStatic && r.Target.IsPublic)
                         || (r.Target.DeclaringType == typeof(RecordCreationRequest) && r.Target.Name == "set_" + nameof(RecordCreationRequest.CreateOnlyId)))
             .Select(r => IlCallScan.Outermost(r.Caller))
             .Distinct()
             .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+    private static Type[] FactoryUsers(IEnumerable<Type> types, string factory) =>
+        IlCallScan.MethodReferences(types.SelectMany(IlCallScan.WithNested))
+            .Where(r => r.Target.DeclaringType == typeof(CreateOnlyRecordId) && r.Target.Name == factory)
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
             .ToArray();
 
     private static Type[] TypesNaming(IEnumerable<Type> types, string value)
@@ -239,6 +252,12 @@ public class EmailDraftOutcomeGuardTests
 internal static class EmailDraftControlMakesAnId
 {
     internal static CreateOnlyRecordId Make() => CreateOnlyRecordId.ForEngineDraft("k", Guid.NewGuid());
+}
+
+/// <summary>MUST FIRE (1), task 500b: makes the id of a docket candidate's Action outside its recorder.</summary>
+internal static class EmailDraftControlMakesACandidateActionsId
+{
+    internal static CreateOnlyRecordId Make() => CreateOnlyRecordId.ForCandidateAction(Guid.NewGuid());
 }
 
 /// <summary>MUST FIRE (1): sets the create-only id outside the handler.</summary>

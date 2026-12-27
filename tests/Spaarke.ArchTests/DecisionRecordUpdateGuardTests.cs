@@ -92,6 +92,7 @@ public sealed class DecisionRecordUpdateGuardTests
         [BffRoot + "Services/Signals/Actions/DecisionRouteCores.cs"] = (1, Generic),
         [BffRoot + "Services/Signals/OntologyWriterDataverseClient.cs"] = (3, "the writer's connection itself; each caller is a call of this scan"),
         ["src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs"] = (1, "a load's update of its own landed row; a table the invariant registry does not admit is refused before any I/O, and a Decision Record is never registered (RecordInvariants)"),
+        [BffRoot + "Services/Rules/Evaluation/RunRecorder.Candidate.cs"] = (2, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
         ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] = (7, "the BFF's connection itself; each caller is a call of this scan"),
     };
 

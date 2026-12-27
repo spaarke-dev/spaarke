@@ -75,6 +75,13 @@ internal static class RunDiagnostics
     /// </summary>
     public const string OverdueTaskUnprovenKind = "OverdueTaskUnproven";
 
+    /// <summary>
+    /// A run-level kind (task 500b): the Action of a confirmed docket candidate is not what was confirmed, so nothing was evaluated or planned from it. A review
+    /// item with the Action's id and why (<c>EvaluateActionJobHandler.CandidateMovedReason</c> or <c>CandidateNotAsConfirmedReason</c>); the words of each are
+    /// <c>EvaluateActionJobHandler.CandidateMismatchText</c>.
+    /// </summary>
+    public const string CandidateActionChangedKind = "CandidateActionChanged";
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -155,6 +162,10 @@ internal static class RunDiagnostics
     /// <summary>The review item of a completion Action that stays refused (<see cref="CompletionActionUnprovenKind"/>).</summary>
     public static RunDiagnostic CompletionActionUnproven(Guid actionEventId, string reason) =>
         new(CompletionActionUnprovenKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId], RightUnproven: true);
+
+    /// <summary>The review item of a candidate's Action that is not what was confirmed (<see cref="CandidateActionChangedKind"/>).</summary>
+    public static RunDiagnostic CandidateActionChanged(Guid actionEventId, string reason) =>
+        new(CandidateActionChangedKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId]);
 
     /// <summary>The review item of an overdue engine Task that is not verified (<see cref="OverdueTaskUnprovenKind"/>).</summary>
     /// <param name="taskId">The Task.</param>
