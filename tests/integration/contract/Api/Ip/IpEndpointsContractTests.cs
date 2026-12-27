@@ -362,7 +362,7 @@ public partial class IpEndpointsContractTests
     private static Mock<IIpRulesEngineGateway> EngineThatTakesAReinstatement()
     {
         var gateway = new Mock<IIpRulesEngineGateway>(MockBehavior.Strict);
-        gateway.SetupGet(g => g.Capabilities).Returns(new IpRulesEngineCapabilities(false, false, false, TakesReinstatement: true));
+        gateway.SetupGet(g => g.Capabilities).Returns(new IpRulesEngineCapabilities(false, false, TakesReinstatement: true));
         return gateway;
     }
 

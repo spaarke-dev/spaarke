@@ -37,6 +37,7 @@ import {
   IP_RENEWAL_OUTCOME_LABELS,
   IP_RENEWAL_REASON_MAX,
   IP_RENEWAL_REFERENCE_MAX,
+  canBeReported,
   canSendAgain,
   describeRenewal,
   longDate,
@@ -118,6 +119,10 @@ const FOLLOW_UP_TEXTS: Record<IpRenewalFollowUp, string> = {
   not_taken: 'The Tasks of this period were not updated yet. Send it again to try once more.',
   not_confirmed:
     'Whether the Tasks of this period were updated could not be confirmed. Send it again to try once more.',
+  switched_off: 'This was saved, but renewals are switched off, so no Task or next period was planned.',
+  task_closed:
+    'This was saved, but the Task for it has already been closed. Please check whether something still needs to be done.',
+  unassigned: 'The Task was created, but nobody is assigned to it.',
 };
 
 /** The question of the confirmation. */
@@ -129,14 +134,17 @@ function question(action: IpRenewalAction, view: IIpRenewalPeriodView, form: IIp
 }
 
 /** What follows from it, one sentence each. */
-function consequences(action: IpRenewalAction, view: IIpRenewalPeriodView): string[] {
+function consequences(action: IpRenewalAction, view: IIpRenewalPeriodView, form: IIpRenewalForm): string[] {
   if (action === 'close') return view.closesOpenTasks ? ['The open Tasks of this period are closed with it.'] : [];
   return action === 'mistake'
     ? [
         `It is recorded as "${renewalStateLabel(view.outcome)}".`,
         'The period counts as not settled until its true outcome is recorded.',
       ]
-    : [`This replaces the result "${renewalStateLabel(view.outcome)}".`];
+    : [
+        `This replaces the result "${renewalStateLabel(view.outcome)}".`,
+        ...(form.outcome !== '' && !canBeReported(form.outcome) ? ["This can't be reported as a mistake later."] : []),
+      ];
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +378,7 @@ const Confirmation: React.FC<{ action: IpRenewalAction; view: IIpRenewalPeriodVi
       <h2 ref={heading} tabIndex={-1} className={styles.heading}>
         {question(action, view, form)}
       </h2>
-      {consequences(action, view).map(line => (
+      {consequences(action, view, form).map(line => (
         <Text key={line}>{line}</Text>
       ))}
       {action === 'outcome' && form.outcome === 'PAID' && (

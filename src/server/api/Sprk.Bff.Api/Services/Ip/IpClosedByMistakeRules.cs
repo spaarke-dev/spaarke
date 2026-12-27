@@ -74,7 +74,7 @@ internal sealed record IpSettledMistake(Guid RightId, Guid StatementId, Guid Ren
     /// then.</summary>
     internal DateTime? SettledOn { get; init; }
 
-    /// <summary>Why a record of this is not trusted (a code of <see cref="IpPeriodCloseRecords"/>); null when both are.</summary>
+    /// <summary>Why a record of this is not trusted (a code of <see cref="IpPeriodCloseRecords"/> or <see cref="IpClosedByMistakeReader"/>); null when both are.</summary>
     internal string? NotTrustedCode { get; init; }
 
     /// <summary>The record <see cref="NotTrustedCode"/> is about: the statement's own, or that of its true outcome.</summary>
@@ -99,7 +99,8 @@ internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InFo
     /// trusted and the row was written with a trusted true outcome: what an administrator's true outcome leaves behind, because the damaged record stays as it is
     /// and nothing it says is used. Or the row was written again and the only true outcome recorded is not trusted, so that whether the row held it is not known.
     /// Or the right has a true outcome whose facts cannot be read (<see cref="IpClosedByMistakeReader.AnswerNotReadCode"/>),
-    /// or the row no longer holds the mistake and has no answer (<see cref="IpClosedByMistakeReader.EndedWithoutAnswerCode"/>). In the order
+    /// or the row no longer holds the mistake and has no answer (<see cref="IpClosedByMistakeReader.EndedWithoutAnswerCode"/>). Or a trusted true outcome names a
+    /// statement whose record is not there (<see cref="IpClosedByMistakeReader.StatementNotFoundCode"/>), with that outcome when the row was written with it. In the order
     /// of <see cref="Settled"/>; those without a <see cref="IpSettledMistake.SettledOn"/> come last, which says nothing of when they ended.</summary>
     internal IReadOnlyList<IpSettledMistake> SettledNotTrusted { get; init; } = [];
 }

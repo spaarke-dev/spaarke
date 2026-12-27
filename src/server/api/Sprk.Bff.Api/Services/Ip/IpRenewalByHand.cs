@@ -235,10 +235,25 @@ internal sealed partial class IpRenewalByHand
 
         /// <summary>The change is recorded, and nothing was raised because a check before that could not be made.</summary>
         internal const string NotConfirmed = "not_confirmed";
+
+        /// <summary>The engine's renewals are switched off, so no Task and no next period was planned. A repeat changes nothing while they are.</summary>
+        internal const string SwitchedOff = "switched_off";
+
+        /// <summary>The engine took the change, and the Task for it is already closed: a person checks whether something still needs to be done.</summary>
+        internal const string TaskClosed = "task_closed";
+
+        /// <summary>The engine made the Task and assigned it to nobody.</summary>
+        internal const string Unassigned = "unassigned";
     }
 
+    /// <summary>What an answer says after a raise. A code that is not known is never read as finished.</summary>
     private static string? FollowUpOf(IpRaiseOutcome outcome) =>
-        outcome.Kind is IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued ? null : FollowUps.NotTaken;
+        IpPeriodCloseRaise.IsSwitchedOff(outcome) ? FollowUps.SwitchedOff
+        : IpPeriodCloseRaise.IsFinished(outcome) ? null
+        : !IpPeriodCloseRaise.IsTaken(outcome) ? FollowUps.NotTaken
+        : outcome.Code == IpPeriodCloseRaise.TaskClosedCode ? FollowUps.TaskClosed
+        : outcome.IsUnassigned ? FollowUps.Unassigned
+        : FollowUps.NotTaken;
 
     /// <summary>Whether W5 stopped before it looked at the row. Of a repeat that says nothing: the first request may have changed the period.</summary>
     private static bool SaysNothingOfARepeat(string code) => code is IpRenewalDecisionRules.BusyCode or IpRenewalDecisionRules.LeaseLostCode;

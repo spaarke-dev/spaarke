@@ -203,8 +203,14 @@ describe('Close period', () => {
   it.each([
     ['never_planned', 'The rules engine never planned this period, so there was no Task to close.'],
     ['ended_not_paid', "This renewal period ended without payment, so its Task can't be closed as paid."],
+    ['switched_off', 'This was saved, but renewals are switched off, so no Task or next period was planned.'],
+    [
+      'task_closed',
+      'This was saved, but the Task for it has already been closed. Please check whether something still needs to be done.',
+    ],
+    ['unassigned', 'The Task was created, but nobody is assigned to it.'],
   ])(
-    'a final answer about the Tasks (%s) is said, and nothing of a next period or another try',
+    'an answer about the Tasks that sending again does not change (%s) is said, and no other try is offered',
     async (followUp, text) => {
       const { posts, onClose } = renderPage({
         action: 'close',
@@ -462,6 +468,26 @@ describe('Record true outcome', () => {
     });
     // Nobody is asked who is an administrator when the report is in order.
     expect(gets).toEqual([`https://bff.example.test/api/ip/renewals/${ID}/closed-by-mistake`]);
+  });
+
+  it.each([
+    ['Paid', true],
+    ['Paid by another channel', false],
+    ['Not payable', false],
+    ['Abandoned', true],
+  ])('%s: before it is sent, the page says whether it can still be reported as a mistake', async (name, final) => {
+    const { posts } = renderPage({ action: 'outcome', previews: [response(200, statedBody())] });
+    await shown();
+    choose(name);
+    if (name === 'Paid') {
+      type(/^Paid on/, '2027-03-01');
+      type(/^Reference of the payment/, 'EP-77');
+    }
+    type(/^Reason/, 'Receipt found');
+    await press('Continue');
+    expect(screen.getByRole('heading', { name: new RegExp(`^Record "${name}" as the true outcome`) })).toBeTruthy();
+    expect(screen.queryByText("This can't be reported as a mistake later.") !== null).toBe(final);
+    expect(posts).toHaveLength(0);
   });
 
   it("Abandoned with a later period can't be chosen, and the page says why", async () => {

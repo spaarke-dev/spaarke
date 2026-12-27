@@ -36,6 +36,9 @@ internal enum IpRaiseOutcomeKind
 /// <summary>The gateway's answer to one raise: a kind and a stable code (never content).</summary>
 internal sealed record IpRaiseOutcome(IpRaiseOutcomeKind Kind, string Code)
 {
+    /// <summary>The engine made a Task for this raise and assigned it to nobody. Only of a raise that was taken.</summary>
+    internal bool IsUnassigned { get; init; }
+
     /// <summary>The code of <see cref="IpRaiseOutcomeKind.NoEngine"/>.</summary>
     internal const string NoEngineCode = "ip_engine.none";
 

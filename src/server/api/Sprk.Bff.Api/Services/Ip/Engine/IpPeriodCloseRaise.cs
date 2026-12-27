@@ -1,4 +1,5 @@
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Services.Ip.Engine;
 
@@ -30,6 +31,16 @@ internal static class IpPeriodCloseRaise
     /// <summary>The other final refusal of a close: the row the engine read says that the period ended as not paid, so no Task is closed and a repeat changes
     /// nothing. For a statement or a true outcome it is a refusal as any other, too.</summary>
     internal const string PeriodEndedNotPaidCode = "rules.ip_completion.period_ended_not_paid";
+
+    /// <summary>With a raise that was taken: the Task for it is already closed. The engine defines this code.</summary>
+    internal const string TaskClosedCode = "rules.ip_correction.task_closed";
+
+    /// <summary>The codes of a raise that was taken and leaves nothing to say: the engine did it, or had nothing to do for it. Any other code says something.</summary>
+    private static readonly string[] FinishedCodes =
+    [
+        RulesEngineIpGateway.EnqueuedCode, RulesEngineIpGateway.AlreadyEnqueuedCode, IpRenewalCorrectionCodes.NotInForce, IpRenewalCorrectionCodes.PeriodSkipped,
+        IpRenewalCorrectionCodes.RightClosed, PeriodNeverRaisedCode,
+    ];
 
     /// <summary>Raises the close that <paramref name="facts"/> record: Paid by another channel completes the period, Not payable has a raise of its own.</summary>
     internal static Task<IpRaiseOutcome> AfterCloseAsync(
@@ -81,6 +92,15 @@ internal static class IpPeriodCloseRaise
         IpRaiseOutcomeKind.Refused => !(IsPeriodNeverRaised(outcome) || IsPeriodEndedNotPaid(outcome)) || kind is not (IpPeriodClosedRaise.CompletedKind or IpPeriodClosedRaise.NotPayableKind),
         _ => true,
     };
+
+    /// <summary>Whether the engine took the raise.</summary>
+    internal static bool IsTaken(IpRaiseOutcome outcome) => outcome.Kind is IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued;
+
+    /// <summary>Whether the engine took the raise and nothing is left to say about it.</summary>
+    internal static bool IsFinished(IpRaiseOutcome outcome) => IsTaken(outcome) && !outcome.IsUnassigned && FinishedCodes.Contains(outcome.Code, StringComparer.Ordinal);
+
+    /// <summary>Whether the engine planned nothing because its renewals are switched off, whether or not it took the raise.</summary>
+    internal static bool IsSwitchedOff(IpRaiseOutcome outcome) => outcome.Code == IpRenewalCompletionCodes.SwitchedOff;
 
     /// <summary>Whether the engine answered a close with <see cref="PeriodNeverRaisedCode"/>.</summary>
     internal static bool IsPeriodNeverRaised(IpRaiseOutcome outcome) => outcome is { Kind: IpRaiseOutcomeKind.Refused, Code: PeriodNeverRaisedCode };
