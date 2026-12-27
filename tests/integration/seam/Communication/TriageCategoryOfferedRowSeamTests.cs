@@ -100,6 +100,7 @@ public sealed class TriageCategoryOfferedRowSeamTests
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<IFieldMappingDataverseService>(),
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
 
         await sut.EnrichAsync(Guid.NewGuid(), CommunicationDirection.Incoming,
