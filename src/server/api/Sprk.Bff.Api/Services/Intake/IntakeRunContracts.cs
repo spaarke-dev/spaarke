@@ -122,7 +122,8 @@ public static class IntakeRunCodes
 
     /// <summary>
     /// Task 021b: the outputs were released but the return message could not be posted (no author, the thread step failed, or a fault).
-    /// A re-drive counts the release as done and posts the message once.
+    /// A re-drive counts the release as done and posts the message once. Task 043: also the email door's return email; when an input
+    /// of it is missing or the outputs are too large to email, nothing is released either.
     /// </summary>
     public const string ReturnMessageFailed = "intake.return_message_failed";
 }

@@ -68,7 +68,13 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
     /// Releases the run's approved outputs to the requester (select, plan, execute). Null when the outputs are released (or were already);
     /// otherwise the held outcome the door returns, with nothing released.
     /// </summary>
-    protected async Task<IntakeDoorReturnOutcome?> ReleaseOutputsAsync(IntakeReturnContext context, CancellationToken cancellationToken)
+    /// <param name="context">The run's return context.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="beforeRelease">Optional (task 043), a door's own last check before anything is written: it is given the selected
+    /// output ids and how many of them the release leaves restricted (narrowed by hand). A held outcome from it stops the release.</param>
+    protected async Task<IntakeDoorReturnOutcome?> ReleaseOutputsAsync(
+        IntakeReturnContext context, CancellationToken cancellationToken,
+        Func<IReadOnlyList<Guid>, int, Task<IntakeDoorReturnOutcome?>>? beforeRelease = null)
     {
         var selected = await SelectOutputsAsync(context, cancellationToken).ConfigureAwait(false);
         if (selected.Refusal is { } refusal)
@@ -80,6 +86,13 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
         if (plan.Held is { } held)
         {
             return HoldRelease(context, held);
+        }
+
+        if (beforeRelease is not null
+            && await beforeRelease(selected.DocumentIds, plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand))
+                .ConfigureAwait(false) is { } stopped)
+        {
+            return stopped;
         }
 
         int released;

@@ -89,6 +89,16 @@ public sealed record SendCommunicationRequest
     public string[]? AttachmentDocumentIds { get; init; }
 
     /// <summary>
+    /// Spaarke-intake-pipeline-r1 task 043: the file version to attach for each entry of <see cref="AttachmentDocumentIds"/>, in the
+    /// same order, or <c>null</c> to attach the current files (the default; every other send is unchanged). Shared-mailbox email only;
+    /// every entry names its document, a version id and a drive item id. Anything else is refused before anything is sent. The
+    /// attachment size limit also applies to the bytes read. Internal and
+    /// <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it, a request body never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<CommunicationPostSendAttachment>? PinnedAttachments { get; init; }
+
+    /// <summary>
     /// For reply/forward sends: the parent message's RFC-2822 <c>Internet-Message-Id</c> (Email) or the
     /// parent message's <c>sprk_communication</c> id (Message — task 062). When provided, it is stamped
     /// onto <c>sprk_communication.sprk_inreplyto</c> to preserve reply-thread continuity (feeds the W1
