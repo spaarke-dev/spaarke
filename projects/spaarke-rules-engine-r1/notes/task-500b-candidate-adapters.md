@@ -57,7 +57,7 @@ The engine takes them as two Actions. A Task's key holds the id of its source Ac
 ### The evaluation of the Action
 
 - The evaluate job takes an Action for a candidate's only when its id is the one derived from the candidate in its claim, its origin is System and this application created it on nobody's behalf, all from columns it read. Any other Action is checked as before, at no extra read.
-- It then reads the candidate as the application (the column metadata and one query) and compares: confirmed or corrected by a person in the payload, the copied state equal to it, this Action's id or none yet, and the same type, date and right.
+- It then reads the candidate as the application (the column metadata and one query) and compares: confirmed or corrected by a person in the payload, this Action's id or none yet, and the same type, date and right.
 - Different: `rules.evaluate.candidate_mismatch`, final, with a review item that says `moved` or `not_as_confirmed`; `EvaluateActionJobHandler.CandidateMismatchText` has the words of each. The candidate cannot be read: `rules.evaluate.candidate_unavailable`, retried. Nothing is planned, and the Tasks that are there stay. An Action that is put back is evaluated by its next job.
 - A recalculation does not read candidates yet: it answers `rules.recalc.base_date_mismatch` for a candidate's Action. The registration of slice 2b waits for that part, and for the screen that shows the review item.
 
@@ -107,7 +107,7 @@ The card and the dispositions ask the resolver for their one right, as before.
 
 - Done: the registration, behind a setting.
 - Done: the reports to people of a stopped confirmation, a deleted candidate and an event that joins a decided one ("Slice 2b: notices"). A refused row is a case on the attention list only.
-- The reviewer at the create.
+- Done: the reviewer at the create ("The reviewer of a new candidate").
 
 ### Component justification of slice 2a (root CLAUDE.md section 11)
 
@@ -157,10 +157,28 @@ Reassign: no is 422 `rules.candidate.assignee_invalid` with one fixed text, also
 
 The list shows the reviewer as stored and checks none: one check is nine Dataverse reads for a right with a family, a parent right and one above it, plus two questions for the user's rights and those of the lists. Reading changes nothing in the store. `needsOwner` is for yellow and red.
 
+### The reviewer of a new candidate
+
+Owner decision 2026-12-27: the responsible person on the right's matter reviews it, or the one on its family's matter if the right has none. If there is no such person, or they may not see the right, the candidate needs a reviewer.
+
+`CandidateDefaultReviewer`, asked by the store before it creates a row that names no reviewer, so no channel can leave it out:
+
+1. The right's matter, and on it the contact a Task would be assigned to (`AssignedToDefaults.ResponsibleContactOf`: in-house person, then attorney).
+2. "The right has none" is read as: the right names no matter, or its matter names nobody. Then the family's matter is asked in the same way.
+3. The one enabled user that contact is (`NotifyRecipients.SingleEnabledUserAsync`), who may read the right (`CanUserReadAsync`).
+
+- A matter that names a person has answered. When that person is no single user, or may not read the right, the candidate needs a reviewer; nobody else is looked for.
+- A row that is not found or a read that faults: the candidate needs a reviewer. It is stored all the same. The log names the right and a reason, no person.
+- It is looked up once, at the create. A later change of the matter's person, or an event that joins, changes no reviewer. The card asks again whether the stored one may review it, as before.
+- Being the reviewer gives no access: the row keeps the owner of a record of its right, and nothing is shared.
+- The reviewer gets the notices of slice 2b; no other rule for their recipients is needed.
+- No answer shape changes. A second correction that ends in a refusal or a conflict of an earlier stored one now says in its text that the values just sent were not applied.
+
 ### Component justification of this part (root CLAUDE.md section 11)
 
 | New surface | Existing | Extension | Without it |
 |---|---|---|---|
+| `CandidateDefaultReviewer` | `AssignedToDefaults`, `NotifyRecipients`, `CanUserReadAsync` | It calls the three; `AssignedToDefaults.ApplyAsync` writes a contact on an event and does not check that they may read it | Every candidate waits for an administrator, and its notices reach nobody |
 | `IpRightParents` | `WatchedRightReader`'s own read and walk | It is that code, moved; that class decides what goes to an office | A second copy of the walk with its own bound |
 | `reviewerState` on the card | `ownerId`, `needsOwner` | Two values cannot say "not known" | A card claims that a reviewer is missing, or is right, when neither was checked |
 
@@ -225,7 +243,16 @@ It is in the BFF for the reasons under "BFF placement justification". The check 
 - **An event joins a decided candidate.** The event is marked seen when somebody was told, or, when nobody can be, once the entry says `EventNotTold`. Otherwise it stays unseen, and the next poll offers it again; the right's other events and its cursor go on. The intake then answers "unchanged", because the event has joined already, so the poller looks at unchanged events too. An event that joined before the day of the decision is not told: the person had it before them. A source keeps the day only, so an event that joined on the day of the decision counts as later. That can be one notice too many, never one too few. A candidate that was corrected and waits for a person again is not decided: nobody is told, and the run counts it as before.
 - **Setting off.** The store answers unavailable, so no case arises and nothing is sent.
 - **Tests.** `CandidateNoticeTests` (with `.Joined.cs`) over the real store, register, resumer, check, poller, intake and delivery. 42 conditions of the notices and of the two register changes were broken one at a time; for each a test failed.
-- **Not covered.** A confirmation whose row the check refuses is not told to anybody; it is a `rowRefused` case. An event nobody can be told of, on a decided candidate without a register entry that can be used, stays unseen, and each poll says that it was not successful until the entry is there.
+- **Not covered.** A confirmation whose row the check refuses is not told to anybody; it is a `rowRefused` case. An event nobody can be told of, on a decided candidate without a register entry that can be used, stays unseen. Each poll is not successful until the entry is there, and `nobodyTold` in its stored result counts it.
+
+## For an administrator
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `notAllShown` on the attention list | Something is not in the list: a case of a right you cannot open, an open candidate whose register entry is gone, renamed, closed or changed by somebody else, or more rows than one read takes | Ask a docketing administrator who can open more rights. For the other causes, look for the warnings of the check's last run in the log; they give the count or the ids. Do not edit entries or candidates by hand: a changed one is not trusted again |
+| A log line that names an event that holds the key of a candidate, or a refused candidate row | A row looks like a candidate or holds its key, and is not one the application wrote unchanged. While it is there, candidates of that key, or for a refused row of that right, are not stored | Open the row by the id in the line. An event that a person made with the candidate type gets its right type. A candidate that somebody changed cannot be used again: enter its event as an Action first, then delete the row |
+| `nobodyTold` above 0 in a poll's result | An event joined a decided candidate, and neither the decider nor the reviewer can open the right | Give the right a reviewer who can open it; the next poll tells them |
+| `rules.candidate.earlier_correction` | Another correction was stored first and stands | Open the recorded Action and change it there |
 
 ### Component justification of this part (root CLAUDE.md section 11)
 
@@ -262,7 +289,7 @@ One `sprk_event` of type `SYS.DOCKET_CANDIDATE`, created by the system principal
 - It is filed under the matched right, which decides its owner and its security. The right's family is stamped on it, no matter or project.
 - Origin is Engine, `sprk_engineright` is the same right, `sprk_intentkey` is the candidate's key (`cand:`), and `sprk_engineseal` seals the row. It has no rule stamps, member, block, source Action, person or due date.
 - The name is always "Docket candidate". Fact values and source references are in `sprk_candidatepayload` only. The source document is not linked on the row.
-- State, band, channel and candidate id are also written to their columns, the band as it is shown. No reader follows them in place of the payload; the evaluation refuses a candidate whose state column differs from it.
+- State, band, channel and candidate id are also written to their columns, the band as it is shown. No reader follows them; the evaluation logs a state column that differs from the payload.
 - `sprk_candidatefinished` (Yes/No) is No at the create. It becomes Yes in the update that writes a finished payload, and never goes back. Finished: dismissed, or confirmed or corrected with its Action recorded. "Confirmed, no Action yet" is not finished. An empty column says "not finished".
 - The store chooses the row id, and that is the candidate's id. `CandidateStoreResult.Candidate` carries it.
 - A right that is gone, cannot be read or is no right: nothing is written, and the store is unavailable.

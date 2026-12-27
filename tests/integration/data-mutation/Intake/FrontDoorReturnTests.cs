@@ -64,6 +64,9 @@ public class FrontDoorReturnTests
     /// <summary>Console bell: the Console submitter (the run's <c>sprk_initiatedby</c> systemuser).</summary>
     private static readonly Guid Submitter = Guid.Parse("021b0000-0000-4000-8000-0000000000a5");
 
+    /// <summary>The outputs' SPE files.</summary>
+    private readonly IntakeOutputFiles _files = new(ApprovedVersion, External, Clean, Redline);
+
     /// <summary>Console bell: every <c>appnotification</c> created, in order.</summary>
     private readonly List<Entity> _bells = new();
 
@@ -617,6 +620,80 @@ public class FrontDoorReturnTests
         _markers.Should().NotContainKey(ConsoleReturn.BellMarker);
     }
 
+    // ── Task 043: the approval is for these files ───────────────────────────────────────────────────────────────
+
+    public static TheoryData<bool, string, string?> ChangedFiles()
+    {
+        var data = new TheoryData<bool, string, string?>();
+        foreach (var console in new[] { false, true })
+        {
+            data.Add(console, "nothing", null);
+            data.Add(console, "a returned output names another item", "output_location_changed");
+            data.Add(console, "a returned output is on another drive", "output_location_changed");
+            data.Add(console, "the redline names another item", "output_location_changed");
+            data.Add(console, "the redline names no file", "output_location_changed");
+            data.Add(console, "the redline cannot be read", "output_unreadable");
+        }
+
+        return data;
+    }
+
+    private void ChangeAFile(string shape)
+    {
+        var other = Guid.NewGuid();
+        _files.Versions[other] = ApprovedVersion; // the other item carries the same version label
+        switch (shape)
+        {
+            case "a returned output names another item":
+                IntakeOutputFiles.Point(_world, Clean, IntakeOutputFiles.Item(other));
+                break;
+            case "a returned output is on another drive":
+                IntakeOutputFiles.Point(_world, Clean, drive: "drive-other");
+                break;
+            case "the redline names another item":
+                IntakeOutputFiles.Point(_world, Redline, IntakeOutputFiles.Item(other));
+                break;
+            case "the redline names no file":
+                _world.Set(Document, Redline, IntakeRunStore.DocumentItemId, null);
+                break;
+            case "the redline cannot be read":
+                _world.FailingRowReadsOf(Document, Redline);
+                break;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangedFiles))]
+    public async Task ReturnAsync_AFileThatIsNotTheApprovedOne_HoldsAndReleasesNothing(bool console, string shape, string? detail)
+    {
+        ChangeAFile(shape);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        var outcome = await door.ReturnAsync(Context() with { ApprovedFiles = IntakeOutputFiles.Approved(External, Clean, Redline) }, default);
+
+        outcome.Detail.Should().Be(detail);
+        if (detail is null)
+        {
+            outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+            return;
+        }
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        NothingReleasedAndNothingPosted(shape == "the redline cannot be read" ? Redline : null);
+        _bells.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_ARunApprovedBeforeTheFilesWereStored_IsReturnedAsBefore(bool console)
+    {
+        ChangeAFile("a returned output names another item");
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        (await door.ReturnAsync(Context() with { ApprovedFiles = null }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+    }
+
     // ── The handler (criterion 5, the hold; criterion 6, the marker across deliveries) ───────────────────────────
 
     [Fact]
@@ -664,17 +741,22 @@ public class FrontDoorReturnTests
 
     // ── seams ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The door, with its SPE, provenance, author and post seams answered by the test.</summary>
-    private sealed class TestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
-        : FrontDoorReturn(null!, null!, release, null!, null!, null!, entities, test._logs.CreateLogger<FrontDoorReturn>())
+    /// <summary>The REAL run store over the test's Dataverse (the doors read an output's location through it).</summary>
+    private static IntakeRunStore StoreOver(IGenericEntityService entities)
     {
-        public Dictionary<Guid, string?> Versions { get; } = new() { [External] = ApprovedVersion, [Clean] = ApprovedVersion, [Redline] = ApprovedVersion };
+        var bed = new IntakeRunTestBed();
+        return new IntakeRunStore(entities, bed.Ownership.Object, bed.Signals.Object, bed.Status.Notifier, TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<IntakeRunStore>.Instance);
+    }
+
+    /// <summary>The door, with its provenance, author and post seams and its SPE files answered by the test.</summary>
+    private sealed class TestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
+        : FrontDoorReturn(StoreOver(entities), test._files.Object, release, null!, null!, null!, entities, test._logs.CreateLogger<FrontDoorReturn>())
+    {
+        public Dictionary<Guid, string?> Versions => test._files.Versions;
         public HashSet<Guid> CreatedByTheBff { get; } = [External, Clean, Redline];
         public Guid? Author { get; set; } = Attorney;
         public Exception? PostFault { get; set; }
-
-        internal override Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct) =>
-            Task.FromResult(Versions.TryGetValue(documentId, out var version) ? version : null);
 
         internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
             Task.FromResult(CreatedByTheBff.Contains(row.Id));
@@ -694,14 +776,11 @@ public class FrontDoorReturnTests
     /// <summary>Task 022: the Console door, with the same SPE-version and provenance seams answered by the test; the submitter read and
     /// the bell are the REAL ones over this world (the <c>appnotification</c> create is captured in <see cref="_bells"/>).</summary>
     private sealed class ConsoleTestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
-        : ConsoleReturn(null!, null!, release, null!, entities,
+        : ConsoleReturn(StoreOver(entities), test._files.Object, release, null!, entities,
             new Sprk.Bff.Api.Services.NotificationService(entities, test._logs.CreateLogger<Sprk.Bff.Api.Services.NotificationService>()),
             test._logs.CreateLogger<ConsoleReturn>())
     {
-        public Dictionary<Guid, string?> Versions { get; } = new() { [External] = ApprovedVersion, [Clean] = ApprovedVersion, [Redline] = ApprovedVersion };
-
-        internal override Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct) =>
-            Task.FromResult(Versions.TryGetValue(documentId, out var version) ? version : null);
+        public Dictionary<Guid, string?> Versions => test._files.Versions;
 
         internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
             Task.FromResult(row.Id is var id && (id == External || id == Clean || id == Redline));
@@ -824,6 +903,7 @@ public class FrontDoorReturnTests
             _world.Set(Document, id, InheritedAccessPermission.Column, new OptionSetValue(level));
         _world.Set(Document, id, AccessInheritance.Column, create.AccessInheritanceRecord);
         _world.Set(Document, id, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
+        IntakeOutputFiles.Point(_world, id);
     }
 
     /// <summary>

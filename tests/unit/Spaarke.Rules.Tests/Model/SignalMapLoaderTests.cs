@@ -220,4 +220,15 @@ public class SignalMapLoaderTests
         Assert.Equal("stated", bad.Code);
         Assert.Equal("#/entries/0/facts/0/name", bad.Location);
     }
+
+    [Fact(DisplayName = "500b must-fire: a map that writes an Action type's code in small letters does not load, so a signal always carries the catalog's own spelling")]
+    public void ACodeInSmallLetters_DoesNotLoad()
+    {
+        var small = CatalogExampleFiles.Edit(CatalogExampleFiles.Read(UsPat), root =>
+            root["entries"]![0]!["actionTypeCode"] = root["entries"]![0]!["actionTypeCode"]!.GetValue<string>().ToLowerInvariant());
+
+        var error = Assert.Single(SignalMapLoader.Load(small).Errors);
+
+        Assert.Equal(("PATTERN", "/entries/0/actionTypeCode"), (error.Id, error.Pointer));
+    }
 }

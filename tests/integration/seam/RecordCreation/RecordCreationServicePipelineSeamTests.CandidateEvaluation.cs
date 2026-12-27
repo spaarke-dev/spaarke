@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -34,6 +35,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 {
     private EvaluationRig _eval = null!;
     private readonly TaskClaims _tasks = new();
+    private readonly ListLogger<EvaluateActionJobHandler> _evaluationLog = new();
     private Guid _evaluatedRight;
     private string _evaluatedCode = "";
 
@@ -90,7 +92,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             .AddSingleton(_eval.Facts)
             .AddSingleton<IPlanExecutor>(RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), _tasks))
             .BuildServiceProvider();
-        return _eval.Handler(services).ProcessAsync(job, CancellationToken.None);
+        return _eval.Handler(services, _evaluationLog).ProcessAsync(job, CancellationToken.None);
     }
 
     [Fact(DisplayName = "500b must-fire, the whole way: a person confirms a candidate, its Action is recorded and evaluated, and every Task of its plan is there once, also after a second delivery")]
@@ -206,7 +208,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
     private Task<IpBaseDateResult> CheckTheAction(Entity? row, IReadOnlyCollection<string>? columns, bool withReader = true, string? code = null) =>
         IpActionEntry.CheckBaseDateAsync(_eval.Rows.Service, _evaluations[0].Payload!.RootElement.GetProperty("actionEventId").GetGuid(), row, code ?? _evaluatedCode,
-            _evaluatedRight, new NodaTime.LocalDate(2026, 12, 9), CancellationToken.None, columns, withReader ? CandidateActionCheck.ReaderOver(_eval.Rows.Service) : null);
+            _evaluatedRight, new NodaTime.LocalDate(2026, 12, 9), CancellationToken.None, columns, withReader ? CandidateActionCheck.ReaderOver(_eval.Rows.Service, NullLogger.Instance) : null);
 
     [Fact(DisplayName = "500b must-fire: a caller that hands over no reader of candidates (recalculation) gets a mismatch for a candidate's Action that is as confirmed, and reads no candidate")]
     public async Task WithoutAReader_ACandidatesActionIsRefused()
@@ -300,9 +302,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("dismissed")]
     [InlineData("confirmed by nobody")]
     [InlineData("another Action")]
-    [InlineData("the copy says waiting")]
     [InlineData("the copy says confirmed, the payload waiting")]
-    [InlineData("no copy")]
     [InlineData("not this application's row")]
     [InlineData("not its seal")]
     public async Task ACandidateThatDoesNotConfirmIt_IsAMismatch(string how)
@@ -316,16 +316,29 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             case "dismissed": Restate(candidate, c => c with { State = CandidateState.Dismissed, ActionEventId = null }); break;
             case "confirmed by nobody": Restate(candidate, c => c with { ActionEventId = null, DispositionedBy = null }); break;
             case "another Action": Restate(candidate, c => c with { ActionEventId = Guid.NewGuid() }); break;
-            case "the copy says waiting": _candidates.Change(candidate.Id, row => row["sprk_confirmationstate"] = new OptionSetValue((int)CandidateState.Pending)); break;
             case "the copy says confirmed, the payload waiting":
                 Restate(candidate, Waiting, row => row["sprk_confirmationstate"] = new OptionSetValue((int)CandidateState.Confirmed));
                 break;
-            case "no copy": _candidates.Change(candidate.Id, row => row.Attributes.Remove("sprk_confirmationstate")); break;
             case "not this application's row": _candidates.Change(candidate.Id, row => row["createdby"] = new EntityReference("systemuser", Cand.Person)); break;
             case "not its seal": _candidates.Change(candidate.Id, row => row["sprk_engineseal"] = "v1:sha256:" + new string('0', 64)); break;
         }
 
         IsRefused(await Evaluate(job), action.Id, EvaluateActionJobHandler.CandidateNotAsConfirmedReason);
+    }
+
+    [Theory(DisplayName = "500b must-fire: the payload alone says that a candidate was confirmed: another state in its column is logged and the evaluation goes on")]
+    [InlineData((int)CandidateState.Pending)]
+    [InlineData((int)CandidateState.Dismissed)]
+    [InlineData(null)]
+    public async Task AStateColumnThatDiffers_IsLoggedOnly(int? copy)
+    {
+        var (candidate, _, job) = await AConfirmedCandidatesAction();
+        _candidates.Change(candidate.Id, row => row["sprk_confirmationstate"] = copy is { } state ? new OptionSetValue(state) : null);
+
+        (await Evaluate(job)).Status.Should().Be(JobStatus.Completed);
+
+        _tasks.Creates.Should().BeGreaterThan(1);
+        _evaluationLog.Entries.Should().ContainSingle(e => e.Message.Contains("the payload counts") && e.Message.Contains(candidate.Id.ToString()));
     }
 
     [Fact(DisplayName = "500b must-fire: a corrected candidate's Action is compared with the corrected type and date")]

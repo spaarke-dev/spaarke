@@ -542,6 +542,9 @@ public static class EndpointMappingExtensions
         // an app-only token with the route's own app role (OwnerAnswersAuthorizationFilter, ADR-008).
         app.MapOwnerAnswersEndpoints();
 
+        // spaarke-data-onboarding-r1 task 035 — POST /api/onboarding/batches/{batchId}/person-answers. Same caller and same gate.
+        app.MapPersonAnswersEndpoints();
+
         // R3 task 035 (FR-1A.9) — User-facing membership endpoint.
         // GET /api/users/me/memberships/{entityType} — resolves caller's memberships per
         // entity, grouped by role; supports filtering by roles/identityTypes + pagination.
