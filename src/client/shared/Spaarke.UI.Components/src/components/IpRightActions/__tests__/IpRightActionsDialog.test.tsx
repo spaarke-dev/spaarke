@@ -11,7 +11,8 @@
  *   5. Negative: nothing is written through the data service (`Xrm.WebApi`) at any point; Apply is disabled while nothing changed.
  *   6. A right on a PCT phase route: the filing date is the international one, and its PCT application's date is shown, not edited.
  *      A filing type change into or out of those routes asks for the filing date, or shows the PCT application's.
- *   7. A change saved with notices keeps the dialog open on them until the person closes it.
+ *   7. A change saved with notices keeps the dialog open on them until the person closes it. Saved dates of a PCT application also show
+ *      what each right below it holds, by name, or as a number per outcome when the names can't all be read.
  *   8. Embedded (the code page) renders the same body and footer without a modal.
  *
  * ADR-038 class: MAINTAIN - the user-visible change flow of an IP right after create.
@@ -583,7 +584,7 @@ describe('IpRightActionsDialog: the international filing date', () => {
         embedded={over.embedded}
       />
     );
-    return { bff, onClose, onChanged, write: data.write };
+    return { bff, data, onClose, onChanged, write: data.write };
   }
   const PCT: Parent = { code: 'WO-PAT-PCT', date: '2024-05-06' };
   const NO_DATE: Parent = { code: 'WO-PAT-PCT', date: null };
@@ -851,6 +852,103 @@ describe('IpRightActionsDialog: the international filing date', () => {
       expect(onChanged).toHaveBeenCalledTimes(1);
       expect(bff.patches()).toHaveLength(1);
     });
+
+    const FOLLOW = [
+      { code: 'ip_filing_date.others_follow', message: 'What the other rights hold, as sent.' },
+      { code: 'ip_filing_date.tasks_keep_dates', message: 'What the Tasks keep, as sent.' },
+    ];
+
+    test('the two sentences about a corrected PCT filing date are shown for key fields too', async () => {
+      renderRight(RIGHT_ROW, PCT, { patchAnswer: async () => response({ notices: FOLLOW }, 200) });
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(applyButton('Save key fields'));
+      expect((await screen.findAllByRole('alert')).map(w => w.textContent)).toEqual(FOLLOW.map(n => n.message));
+    });
+
+    const RIGHTS = [
+      { id: G(61), outcome: 'NOT_YET' },
+      { id: G(62), outcome: 'FOLLOWED' },
+      { id: G(63), outcome: 'OTHER_DATE' },
+      { id: G(64), outcome: 'FOLLOWED' },
+    ];
+    const NAMES = RIGHTS.map((right, i) => ({ sprk_iprightid: right.id, sprk_name: `Phase right ${i + 1}` }));
+
+    /** Saves dates; the server answers `body`, and the names of the rights below are `names` (a read that fails without them). */
+    async function saveDates(body: unknown, names?: Array<Record<string, unknown>>) {
+      const rendered = renderRight(RIGHT_ROW, PCT, { patchAnswer: async () => response(body, 200) });
+      const retrieve = rendered.data.dataService.retrieveMultipleRecords as jest.Mock;
+      const lists = retrieve.getMockImplementation() as (entity: string, options: string) => Promise<unknown>;
+      retrieve.mockImplementation(async (entity: string, options: string) => {
+        if (entity !== 'sprk_ipright') return lists(entity, options);
+        if (!names) throw new Error('Forbidden');
+        return { entities: names };
+      });
+      await ready();
+      fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+      fireEvent.change(screen.getByLabelText('National-phase entry date'), { target: { value: '2026-03-01' } });
+      fireEvent.click(applyButton('Save dates'));
+      return { ...rendered, retrieve };
+    }
+    const items = async () =>
+      within(await screen.findByRole('list', { name: 'National and regional phase rights' }))
+        .getAllByRole('listitem')
+        .map(item => item.textContent);
+
+    test('saved dates of a PCT application show the sentences and each right by name with its outcome', async () => {
+      const { onClose, onChanged, retrieve } = await saveDates({ rights: RIGHTS, notices: FOLLOW }, NAMES);
+      expect((await screen.findAllByRole('alert')).map(w => w.textContent)).toEqual(FOLLOW.map(n => n.message));
+      await waitFor(async () =>
+        expect(await items()).toEqual([
+          'Phase right 2: Followed',
+          'Phase right 4: Followed',
+          'Phase right 3: Has another date',
+          'Phase right 1: Will follow',
+        ])
+      );
+      const reads = retrieve.mock.calls.filter(([entity]) => entity === 'sprk_ipright');
+      expect(reads).toHaveLength(1);
+      expect(reads[0][1]).toBe(
+        `?$select=sprk_iprightid,sprk_name&$filter=${RIGHTS.map(right => `sprk_iprightid eq ${right.id}`).join(' or ')}`
+      );
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    test.each<[string, Array<Record<string, unknown>> | undefined]>([
+      ['cannot be read', undefined],
+      ['are not all there', NAMES.slice(1)],
+    ])('when the names %s, the number of rights per outcome is shown', async (_, names) => {
+      const { retrieve } = await saveDates({ rights: RIGHTS, notices: FOLLOW }, names);
+      await waitFor(() => expect(retrieve.mock.calls.filter(([entity]) => entity === 'sprk_ipright')).toHaveLength(1));
+      await act(async () => undefined);
+      expect(await items()).toEqual(['Followed: 2', 'Has another date: 1', 'Will follow: 1']);
+    });
+
+    test('saved dates about which the server says nothing close the dialog', async () => {
+      const { onClose } = await saveDates({ rights: [], notices: [] }, NAMES);
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    });
+
+    test.each(['ip_pct_filing_date_not_available', 'ip_change_not_available'])(
+      "a 503 %s shows the server's own text, for dates and for key fields",
+      async errorCode => {
+        const { onClose } = renderRight(RIGHT_ROW, PCT, {
+          patchAnswer: async () =>
+            response({ title: 'Not available', detail: `The text of ${errorCode}.`, errorCode }, 503),
+        });
+        await ready();
+        fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+        fireEvent.change(screen.getByLabelText('National-phase entry date'), { target: { value: '2026-03-01' } });
+        fireEvent.click(applyButton('Save dates'));
+        expect(await screen.findByText(new RegExp(`The text of ${errorCode}`))).toBeInTheDocument();
+        await openKeys();
+        choose(/^Filing type/, NS);
+        fireEvent.click(applyButton('Save key fields'));
+        expect(await screen.findByText(new RegExp(`The text of ${errorCode}`))).toBeInTheDocument();
+        expect(onClose).not.toHaveBeenCalled();
+      }
+    );
 
     test('a 200 whose body cannot be read is a saved change: the dialog closes', async () => {
       const { onClose, onChanged } = renderRight(RIGHT_ROW, PCT, {

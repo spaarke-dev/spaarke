@@ -88,6 +88,7 @@ import {
   type IIpActionProblem,
   type IIpClosedReasonChoice,
   type IIpDatesForm,
+  type IIpFollowedRight,
   type IIpKeyFieldsForm,
   type IIpRightCurrent,
   type IIpStageChoice,
@@ -97,6 +98,7 @@ import {
 import { DatesSection, KeyFieldsSection, StageSection, type IIpList } from './IpRightActionsSections';
 import { IP_LAPSED_REASON_CODE, IP_REINSTATEMENT_CODES, canReinstate, isLapsedRight } from './ipReinstatementService';
 import { LapsedChoice, ReinstateSection, ReinstatementProblem, type IpLapsedChoice } from './ReinstateSection';
+import { FollowedRights } from './FollowedRights';
 import { useIpReinstatement } from './useIpReinstatement';
 
 // ---------------------------------------------------------------------------
@@ -300,6 +302,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const [problem, setProblem] = React.useState<IIpActionProblem | null>(null);
   /** What the server said about the saved change; while there is any, the dialog shows only that. */
   const [notices, setNotices] = React.useState<readonly string[]>(NO_ITEMS);
+  /** What the rights below a PCT application hold after its date was saved, as the server said; shown with the notices. */
+  const [followed, setFollowed] = React.useState<readonly IIpFollowedRight[]>(NO_ITEMS);
 
   const [stageForm, setStageForm] = React.useState<IIpStageForm>({ stageId: '', closedReasonId: '' });
   const [datesForm, setDatesForm] = React.useState<IIpDatesForm>({
@@ -345,7 +349,10 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   );
 
   // Not in the effect below: a host that rebuilds its data service must not take the notices away.
-  React.useEffect(() => setNotices(NO_ITEMS), [open, rightId]);
+  React.useEffect(() => {
+    setNotices(NO_ITEMS);
+    setFollowed(NO_ITEMS);
+  }, [open, rightId]);
 
   // ── Load the right, its stages and the closed reasons (as the caller); again after a 409 "Reload" ──────────────────────
   React.useEffect(() => {
@@ -469,10 +476,16 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     setBusy(true);
     setProblem(null);
     let said: string[] = [];
+    let rights: IIpFollowedRight[] = [];
     try {
       if (tab === 'stage' && stageBody) await changeIpRightStage(authenticatedFetch, bffBaseUrl, current.id, stageBody);
       else if (tab === 'dates' && datesBody)
-        await changeIpRightBaseDates(authenticatedFetch, bffBaseUrl, current.id, datesBody);
+        ({ notices: said, rights } = await changeIpRightBaseDates(
+          authenticatedFetch,
+          bffBaseUrl,
+          current.id,
+          datesBody
+        ));
       else if (tab === 'keys' && keysBody)
         said = await changeIpRightKeyFields(authenticatedFetch, bffBaseUrl, current.id, keysBody);
       else return;
@@ -483,8 +496,10 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
       setBusy(false);
     }
     onChanged?.();
-    if (said.length > 0) setNotices(said);
-    else onClose();
+    if (said.length > 0 || rights.length > 0) {
+      setNotices(said);
+      setFollowed(rights);
+    } else onClose();
   }, [current, busy, tab, stageBody, datesBody, keysBody, authenticatedFetch, bffBaseUrl, onChanged, onClose]);
 
   /** Sends a reinstatement (the form's, or the one whose answer was lost); its refusal is the reinstatement's own state. */
@@ -543,7 +558,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     </MessageBar>
   );
 
-  const saved = notices.length > 0;
+  const saved = notices.length > 0 || followed.length > 0;
   let content: React.ReactNode;
   if (saved) {
     content = (
@@ -555,6 +570,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             <MessageBarBody>{message}</MessageBarBody>
           </MessageBar>
         ))}
+        {followed.length > 0 && <FollowedRights rights={followed} dataService={dataService} />}
       </>
     );
   } else if (loadError) {

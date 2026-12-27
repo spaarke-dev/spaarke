@@ -7,6 +7,8 @@
  *   - `PATCH /api/ip/rights/{id}/stage`        — `sprk_stageid` (required) and `sprk_closedreasonid` (a closing stage needs one).
  *                                                A non-routine close is written with its Decision Record by the route itself.
  *   - `PATCH /api/ip/rights/{id}/base-date`    — `sprk_filingdate` and/or `sprk_nationalphaseentrydate`, `yyyy-MM-dd` or `null`.
+ *                                                It answers 200 with `notices` and, for a PCT application, `rights`: what the
+ *                                                rights below it hold after the change.
  *   - `PATCH /api/ip/sprk_ipright/{id}/key-fields` — the key fields the route's closed set accepts for a right (`ParseChange`):
  *                                                a lookup as a bare GUID or `null`, a choice as its number or `null`, text or `null`;
  *                                                and `sprk_filingdate` beside a new filing type that asks for it. It answers 204, or
@@ -602,16 +604,78 @@ async function patch(
   return sendIpRequest(authenticatedFetch, bffBaseUrl, 'PATCH', path, body);
 }
 
-/** The messages of `{"notices":[{"code","message"}]}`, verbatim. A body that can't be read has none: the change is saved either way. */
-async function noticesOf(response: Response): Promise<string[]> {
+/** The body of a saved change; one that can't be read is empty: the change is saved either way. */
+async function savedAnswerOf(response: Response): Promise<Record<string, unknown>> {
   try {
-    const { notices } = JSON.parse(await response.text()) as { notices?: unknown };
-    return (notices as Array<{ message?: unknown } | null>)
-      .map(notice => notice?.message)
-      .filter((message): message is string => typeof message === 'string' && message.trim() !== '');
+    const body = JSON.parse(await response.text()) as unknown;
+    return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
   } catch {
-    return [];
+    return {};
   }
+}
+
+function listOf(body: Record<string, unknown>, name: string): Array<Record<string, unknown> | null> {
+  const list = body[name];
+  return Array.isArray(list) ? (list as Array<Record<string, unknown> | null>) : [];
+}
+
+/** The messages of `{"notices":[{"code","message"}]}`, verbatim. */
+function noticesOf(body: Record<string, unknown>): string[] {
+  return listOf(body, 'notices')
+    .map(notice => text(notice?.['message']))
+    .filter(message => message.trim() !== '');
+}
+
+/** What a right below a PCT application holds after a change of the application's filing date. */
+export type IpFollowOutcome = 'FOLLOWED' | 'OTHER_DATE' | 'NOT_YET';
+
+/** One right below the PCT application, as the server names it: only rights the person can read are in the answer. */
+export interface IIpFollowedRight {
+  id: string;
+  outcome: IpFollowOutcome;
+}
+
+/** What the server said about saved dates. */
+export interface IIpBaseDateAnswer {
+  /** Its sentences, verbatim. */
+  notices: string[];
+  rights: IIpFollowedRight[];
+}
+
+const FOLLOW_OUTCOMES: readonly unknown[] = ['FOLLOWED', 'OTHER_DATE', 'NOT_YET'];
+
+/** The rights of a base-date answer; an entry without an id or with another outcome is left out. */
+function followedRightsOf(body: Record<string, unknown>): IIpFollowedRight[] {
+  return listOf(body, 'rights')
+    .map(right => ({ id: bareGuidOrEmpty(text(right?.['id'])), outcome: right?.['outcome'] as IpFollowOutcome }))
+    .filter(right => right.id !== '' && FOLLOW_OUTCOMES.includes(right.outcome));
+}
+
+/** How many rights one read of names asks for. */
+export const RIGHT_NAMES_PER_READ = 50;
+
+/** The names of rights, read as the person through the data service. Rejects when one of the reads fails; a right without a name is left out. */
+export async function readIpRightNames(
+  dataService: IDataService,
+  rightIds: readonly string[]
+): Promise<ReadonlyMap<string, string>> {
+  const names = new Map<string, string>();
+  for (let from = 0; from < rightIds.length; from += RIGHT_NAMES_PER_READ) {
+    const filter = rightIds
+      .slice(from, from + RIGHT_NAMES_PER_READ)
+      .map(id => `sprk_iprightid eq ${rightPathId(id)}`)
+      .join(' or ');
+    const result = await dataService.retrieveMultipleRecords(
+      'sprk_ipright',
+      `?$select=sprk_iprightid,sprk_name&$filter=${filter}`
+    );
+    for (const row of result.entities) {
+      const id = bareGuidOrEmpty(text(row['sprk_iprightid']));
+      const name = text(row['sprk_name']);
+      if (id && name) names.set(id, name);
+    }
+  }
+  return names;
 }
 
 /** `PATCH /api/ip/rights/{id}/stage`. Rejects with an {@link IpRightActionError}: nothing was changed. */
@@ -624,14 +688,20 @@ export async function changeIpRightStage(
   await patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/stage`, body);
 }
 
-/** `PATCH /api/ip/rights/{id}/base-date`. Rejects with an {@link IpRightActionError}: nothing was changed. */
+/**
+ * `PATCH /api/ip/rights/{id}/base-date`. Resolves with what the server said about the saved dates (nothing for a 204). Rejects with an
+ * {@link IpRightActionError}: nothing was changed.
+ */
 export async function changeIpRightBaseDates(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   rightId: string,
   body: Record<string, string | null>
-): Promise<void> {
-  await patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/base-date`, body);
+): Promise<IIpBaseDateAnswer> {
+  const answer = await savedAnswerOf(
+    await patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/base-date`, body)
+  );
+  return { notices: noticesOf(answer), rights: followedRightsOf(answer) };
 }
 
 /**
@@ -645,6 +715,8 @@ export async function changeIpRightKeyFields(
   body: Record<string, string | number | null>
 ): Promise<string[]> {
   return noticesOf(
-    await patch(authenticatedFetch, bffBaseUrl, `/api/ip/sprk_ipright/${rightPathId(rightId)}/key-fields`, body)
+    await savedAnswerOf(
+      await patch(authenticatedFetch, bffBaseUrl, `/api/ip/sprk_ipright/${rightPathId(rightId)}/key-fields`, body)
+    )
   );
 }

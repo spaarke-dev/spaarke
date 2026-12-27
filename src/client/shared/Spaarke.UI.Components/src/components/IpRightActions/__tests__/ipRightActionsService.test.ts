@@ -30,6 +30,8 @@ import {
   NO_RIGHT_NAMED,
   readIpRightActionsLaunch,
   readIpRightForActions,
+  readIpRightNames,
+  RIGHT_NAMES_PER_READ,
   type IIpRightCurrent,
   type IIpStageChoice,
 } from '../ipRightActionsService';
@@ -492,5 +494,49 @@ describe('ids are GUIDs before they reach a URL or a body (uac-r2)', () => {
       })),
     } as unknown as IDataService;
     expect((await readIpRightForActions(dataService, RIGHT)).office).toEqual({ id: '', name: '' });
+  });
+});
+
+describe('the answer of saved dates', () => {
+  const answered = (status: number, raw: string) =>
+    changeIpRightBaseDates(
+      (async () => ({ ok: true, status, text: async () => raw })) as never,
+      'https://bff.test',
+      RIGHT,
+      { sprk_filingdate: null }
+    );
+
+  test('the sentences verbatim and the rights with a known outcome; anything else is nothing said', async () => {
+    const id = '00000000-0000-4000-8000-00000000000A';
+    const rights = [{ id, outcome: 'NOT_YET' }, { id, outcome: 'OTHER' }, { id: 'x', outcome: 'FOLLOWED' }, null];
+    expect(await answered(200, JSON.stringify({ rights, notices: [{ code: 'a', message: 'Said.' }] }))).toEqual({
+      notices: ['Said.'],
+      rights: [{ id: id.toLowerCase(), outcome: 'NOT_YET' }],
+    });
+    for (const [status, raw] of [
+      [204, ''],
+      [200, '<html>'],
+      [200, 'null'],
+      [200, '{"rights":7,"notices":{}}'],
+    ] as Array<[number, string]>)
+      expect(await answered(status, raw)).toEqual({ notices: [], rights: [] });
+  });
+
+  test('the names of many rights are read in parts, and one part that fails fails the read', async () => {
+    const ids = Array.from(
+      { length: RIGHT_NAMES_PER_READ + 1 },
+      (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    );
+    const read = jest.fn(async (_: string, options: string) => ({
+      entities: ids
+        .filter(id => options.includes(id))
+        .map(id => ({ sprk_iprightid: id.toUpperCase(), sprk_name: `N${id}` })),
+    }));
+    const names = await readIpRightNames({ retrieveMultipleRecords: read } as never, ids);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(ids.map(id => names.get(id))).toEqual(ids.map(id => `N${id}`));
+
+    read.mockResolvedValueOnce({ entities: [] }).mockRejectedValueOnce(new Error('no'));
+    await expect(readIpRightNames({ retrieveMultipleRecords: read } as never, ids)).rejects.toThrow('no');
   });
 });

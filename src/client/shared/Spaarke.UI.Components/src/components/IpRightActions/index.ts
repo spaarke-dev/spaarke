@@ -25,16 +25,20 @@ export {
   fetchIpRightStageChoices,
   readIpRightActionsLaunch,
   readIpRightForActions,
+  readIpRightNames,
 } from './ipRightActionsService';
 export type {
   IIpActionProblem,
+  IIpBaseDateAnswer,
   IIpClosedReasonChoice,
   IIpDatesForm,
+  IIpFollowedRight,
   IIpKeyFieldsForm,
   IIpRightCurrent,
   IIpStageChoice,
   IIpStageForm,
   IpBaseDateColumn,
+  IpFollowOutcome,
   IpRightKeyField,
 } from './ipRightActionsService';
 
