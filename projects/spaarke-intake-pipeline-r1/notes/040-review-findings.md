@@ -32,3 +32,20 @@ Owner decision before the door goes on: spoofed From (rotating addresses avoid t
 - Also: order attachments by name, size, id (Graph ids differ per mailbox); skip a file whose size is 0.
 - **11** tests: `Cache.Lose("")` really clears; add those listed. **12** rename. **13** issue + tell the owner.
 - **ArchTests (5 failures at cfde7b5726):** ingestion dedupe control text (the door call now sits before `return;`); `IntakeStatusNotifier` named by the submit service (use an own constant); two `Allowed` runner entries (`IncomingCommunicationJobHandler`, `IntakeRunStarter`; consolidation-r1 reviews); ownership question in `SubmitMailAsync` not built by `ForRow`; the text `IJobHandler<` in a comment.
+
+## Scoped re-check of f8e7a05ab6 (2026-12-26): second fix round. ArchTests 4,923/4,923 at be948aa073
+
+| # | Finding | Fix |
+|---|---|---|
+| N1 | Resubmitting a failed email after 3 days ends as `TooOld`, silently | A marker on the email once the door failed on it; the age rule skips such an email |
+| N2 | Old finished mail without a marker is fetched again at every mailbox; a 404 raises a false alert | Owed-door path only for an intake mailbox; a gone message there: finish, Warning, no alert |
+| N3, 6 | A transient read failure (`container_ancestor_unverifiable`) became final; other permanent refusals say "resubmit" | Refusals from the container rule or the submit retry, then dead-letter with the "by hand" alert (new reason `IntakeRefused`). Final at once: under a secure record, too many files |
+| N4 | Final refusals log only Warnings | Error log |
+| N5 | Unlimited alerts from one sender | One such alert per sender per day |
+| 5 | Reply processed before the first email's request row exists gets its own request | A door-decided marker per email; a fresh answered email without it: retry |
+| N6 | No test for a reply to an email we sent, resubmit after 3 days, message gone on the owed path | Add |
+| N7 | Guard allows the two types for any runner | Only with runner `IntakeRunJobHandler` |
+
+Known limits to tell the owner: anyone holding a message id of the request's mail (forwardees, third parties we emailed about it) can add files by replying; same name and size with other content across two mailboxes after a partial failure can lose one file.
+
+**How round 2 is built** (scratchpad scripts `fix2.py`, `t3.py`): per-email markers in the idempotency store under `comm-intake:{id}` (`decided` after any door answer, `failed` after a door fault); `IntakeMail` gains `FailedBefore` (skips the age rule) and `IsDecidedAsync` (an answered incoming email under 1 hour old, no request, not decided: throw and retry; the job retries with back-off). `IntakeMailUnfinishedException.Outcome == ContainerRefused` maps to reason and alert `IntakeRefused`; `AlertIntakeRefusedAsync` tells once per sender per day. The owed path asks `IsIntakeMailboxAsync` before the Graph read.

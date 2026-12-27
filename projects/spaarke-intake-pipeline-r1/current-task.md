@@ -7,10 +7,10 @@
 | Field | Value |
 |---|---|
 | **Task** | 040 Intake mailbox (`tasks/040-intake-mailbox.poml`), FULL, opus / high, directional |
-| **Step** | Step 7. Review findings 1-12 and the 5 guard failures fixed (f8e7a05ab6), master merged (be948aa073) in `wt-intake-040`, not pushed. 7,674 Intake/Communication tests pass on the merge. ArchTests and the scoped re-check of the fix commit are running |
+| **Step** | Step 7, second fix round. `wt-intake-040` at be948aa073 (master merged, not pushed): 7,674 Intake/Communication tests and all 4,923 ArchTests pass there. The scoped re-check found N1-N7 (table in `notes/040-review-findings.md`) |
 | **Status** | in progress. Owner's go 2026-12-26: continue without the two Tony Howe checks ("will do it later") |
 | **Worktree** | `C:\code_files\wt-intake-040`, branch `work/intake-040-mailbox` (from master a3c96ea498), local commits not pushed |
-| **Next Action** | Read both results and fix; then publish size + CVE (`.claude/constraints/azure-deployment.md`), adr-check, uac-r2 (owner from the mailbox, container rule, requester from From) and consolidation-r1 (two `Allowed` runner entries) review, push, PR |
+| **Next Action** | Finish round 2 in `wt-intake-040` (check `git status` there), rerun the Intake/Communication/Inbound filter and ArchTests, one scoped re-check of that diff, publish size + CVE with the `C:/tmp/pubsize` procedure (`azure-deployment.md`), adr-check, uac-r2 and consolidation-r1 reviews, push, PR. Issue #4741 filed (inbound log line) |
 
 ### Critical context
 The door ships switched off. The schema script needs the owner's OK before it runs on dev. Never add the new columns to `ReceiveEnabledSelect`: it can stop all inbound mail (see the notes).
