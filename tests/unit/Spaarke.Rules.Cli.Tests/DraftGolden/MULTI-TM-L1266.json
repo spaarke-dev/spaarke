@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "MULTI-TM-L1266",
+  "description": "Draft - not counsel-verified. Non-use of a trademark. Synthetic facts.",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "BX",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "BX-TM-APP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": null,
+    "asset.dates.earliestPriority": null,
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": null,
+    "asset.filingType.routeCode": "REGIONAL"
+  },
+  "cases": [
+    {
+      "key": "starts-at-bx",
+      "title": "A direct filing at BX has the regional route; before, the draft asked for the national one and planned nothing there",
+      "source": "records the draft, not the law: rule MULTI-TM-L1266 (legacy rule 1266)",
+      "action": {
+        "typeCode": "ASSET.REGISTRATION.RECORDED",
+        "baseDate": "2024-09-02"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.NON_USE_GRACE_PERIOD",
+            "class": "Mandatory",
+            "computed": "2029-03-14",
+            "due": "2029-03-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "starts-at-a-national-office",
+      "title": "As before at a national office",
+      "source": "records the draft, not the law: rule MULTI-TM-L1266 (legacy rule 1266)",
+      "action": {
+        "typeCode": "ASSET.REGISTRATION.RECORDED",
+        "baseDate": "2024-09-02"
+      },
+      "facts": {
+        "asset.office.st3Code": "DK",
+        "asset.filingType.code": "XX-TM-APP",
+        "asset.filingType.routeCode": "NATIONAL"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.NON_USE_GRACE_PERIOD",
+            "class": "Mandatory",
+            "computed": "2029-03-14",
+            "due": "2029-03-14"
+          }
+        ]
+      }
+    }
+  ]
+}

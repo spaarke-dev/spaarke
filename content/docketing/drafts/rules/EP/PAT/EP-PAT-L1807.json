@@ -10,7 +10,7 @@
   "assurance": "migrated-draft",
   "migratedFrom": [1807],
   "migrationConfidence": "low",
-  "gaps": ["G11", "MG-03", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
+  "gaps": ["G11", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -40,7 +40,7 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": ["EP-PAT-APP", "EP-PAT-EPCT"]
+        "values": ["EP-PAT-APP"]
       }
     ]
   },

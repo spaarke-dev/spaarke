@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "MULTI-PAT-L1812",
+  "description": "Draft - not counsel-verified. Examination of a direct filing. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "SK",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "direct-filing-starts-on-the-filing",
+      "title": "A direct filing: the same period, from its own dates",
+      "source": "records the draft, not the law: rule MULTI-PAT-L1812 (legacy rule 1812); no law read for direct filings",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "facts": {
+        "asset.filingType.code": "XX-PAT-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_REQUEST_FOR_EXAMINATION",
+            "class": "Mandatory",
+            "computed": "2027-03-14",
+            "due": "2027-03-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "phase-right-not-here",
+      "title": "Must not fire: a phase right belongs to the other draft",
+      "source": "records the draft, not the law: rule MULTI-PAT-L1812 (legacy rule 1812); no law read for direct filings",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "phase-right-not-on-the-entry",
+      "title": "Must not fire: the entry starts the other draft only",
+      "source": "records the draft, not the law: rule MULTI-PAT-L1812 (legacy rule 1812); no law read for direct filings",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

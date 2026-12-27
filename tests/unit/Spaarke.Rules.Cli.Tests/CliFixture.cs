@@ -111,6 +111,9 @@ internal sealed class TempContent : IDisposable
         content.Copy(RepoContent.Example("parameters.valid.treaty-periods.json"), "parameters/treaty-periods.json");
         content.Copy(RepoContent.Example("rule.valid.deadline-family.json"), "rules/US/PAT/US-PAT-OA-NONFINAL.json");
 
+        // The example rule is a migrated draft, and a release with those needs the list of open questions (task 203b); it has none here.
+        content.Write("migration/phase-date-classes.json", """{ "rules": [] }""");
+
         // Every rule of a release needs a per-rule golden case (task 205): the example rule's, so golden passes on this tree.
         content.Write("golden/US/PAT/US-PAT-OA-NONFINAL.json", RuleGoldenCases.ExampleRuleCases);
         return content;
