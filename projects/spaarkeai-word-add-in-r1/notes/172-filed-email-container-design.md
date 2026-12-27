@@ -1,6 +1,6 @@
 # 172 - Filed emails stored in their record's container (design draft)
 
-> Status: draft 2026-12-26, read on master 5d2bb252cb. Nothing built. Owner asked for the change on 2026-12-26; section 2 and 3 are new facts the owner has not yet decided on. uac-r2 (2026-12-27): no objection to option A.
+> Status: owner chose option B, both slices, on 2026-12-27 ("We need to build it"). Section 6 is the build design, read on master 8a1fcac69b; sent to uac-r2 before code.
 
 ## 1. Today
 - An email Spaarke stores itself (sent, or captured from a mailbox) goes to `Communication:ArchiveContainerId`, unless a record above it is secure; then it goes to that record's own container. One decision: `CommunicationContainerResolver` -> `RecordContainerResolver.ResolveForRecordWithFixedFallbackAsync`.
@@ -35,4 +35,19 @@ An email or record with a narrowed Access Permission stays in the archive (uac-r
 - **B. Build both slices.** The wish is met everywhere, at the cost in section 3 and a change to the file mover.
 - **C. Slice 1 only.** Meets the wish mainly for emails sent from Spaarke; most captured emails stay in the archive.
 
-Recommendation: **A**, until a customer is to have more than one container.
+**Decided 2026-12-27 (owner): B.**
+
+## 6. Build design (task 172)
+**One new answer in `RecordContainerResolver`: the preferred container of an email.** Asked only after the existing secure walk answered "ordinary". It gives the governing record's container (`EmailDocumentFilingMap.GoverningOf`, then `ResolveForRecordAsync`) when all of these hold: the communication is an email (`EmailDocumentFilingMirror.IsEmail`), its filing is Resolved (`IsConfirmed`), it has a governing record, neither it nor its records carry a narrowed Access Permission, and it was created on or after the switch-on date below. Otherwise there is no preferred container and the archive is used. If the governing record resolves secure, that secure answer wins. A failed read throws; it is never read as "ordinary".
+
+**Switch-on date.** One setting, `Communication:FiledEmailContainerSince` (UTC). Unset: files are stored and moved exactly as today. It is needed because the re-file pass also lists any document that was merely edited, so without it old emails would drift out of the archive with no count, dry run or go. Setting it is a per-environment change with the owner's go. The "allowed" answers below do not depend on it, so turning it off strands nothing.
+
+**Slice 0, own PR.** One check right before the write for every attachments-only add, and the comment on `MayStillStoreBesideEmlAsync`.
+
+**Slice 1, first write.** `CommunicationContainerResolver.ResolveContainerAsync` returns the preferred container for emails. Sent emails and their attachment copies, and captured emails and their attachments, already share this call. Captured emails are matched to a record (step 4.5) before they are stored (steps 5 and 6), so those matched with confidence land correctly at once. `DeriveCommunicationContainersAsync` and `DeriveCoreAsync` allow both the preferred container and the archive. `ResolvePreparedContainerAsync` (Messages) is unchanged, and `IsEmail` keeps saved Messages on the archive.
+
+**Slice 2, filed later.** `DocumentContainerDerivation` gets one more value: the container to move to when the file is in the archive. Two places decide "in place" today: `SecureChildReconciliationJob` (re-file pass) and `DocumentContainerRelocator.RelocateIfMisplacedAsync`. For purpose Refile only, both treat an email document (source type Email Archive or Email Attachment) in the archive as not in place when that value is set. The move, its checks, limits and attachment-row re-keying are the existing ones. Hand-linked documents never move. The .eml and each attachment are separate documents, so for a short time they can be in different containers; both are allowed meanwhile.
+
+**Retries.** `EnsureContainerUnchangedAsync` already stops a capture whose container changed between the upload and the document row; the next run stores it in the new place.
+
+**Component justification.** Existing: the resolver and the re-file mover. Extension: both are extended, no new service, job, table or column. Without it: a filed email stays outside its record's container.

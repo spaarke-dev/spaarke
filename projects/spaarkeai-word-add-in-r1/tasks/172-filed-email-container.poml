@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="172" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Store filed emails in their record's container</title>
+    <phase>7</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <tags>bff-api, communication, spe, security, data-mutation</tags>
+    <dependencies>154, 158, 171</dependencies>
+  </metadata>
+  <goal>An email filed to a record is stored in that record's container, also when it is filed later. Owner 2026-12-27: "We need to build it".</goal>
+  <knowledge><files>
+    <file>projects/spaarkeai-word-add-in-r1/notes/172-filed-email-container-design.md</file>
+    <file>.claude/constraints/bff-extensions.md</file>
+    <file>docs/adr/ADR-038-testing-strategy.md</file>
+  </files></knowledge>
+  <constraints>
+    <constraint source="uac-r2">No secure path changes. A failed read refuses. No second mover. uac-r2 agrees at the exact head of each PR.</constraint>
+    <constraint source="owner">Emails already in the archive stay until a separate go per environment.</constraint>
+    <constraint source="ADR-029">Publish size measured against a fresh master build.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step>Slice 0: check right before the write for every attachments-only add; own PR.</step>
+    <step>Slice 1: preferred container at the first write; both containers allowed; own PR.</step>
+    <step>Slice 2: the re-file pass moves email documents out of the archive; own PR.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">With the date set, a Resolved ordinary email and its attachments are stored in the governing record's container.</criterion>
+    <criterion testable="true">Unfiled, Suggested, narrowed, older than the date, or a unit with no container: the archive. A secure record: its own container, as before. A failed read: refused.</criterion>
+    <criterion testable="true">With the date unset, every stored and moved file goes where it goes today.</criterion>
+    <criterion testable="true">An email filed later has its .eml and attachments moved by the existing pass; hand-linked documents and Messages do not move.</criterion>
+    <criterion testable="true">A record that becomes secure between the decision and the write is never given a file in a shared container by an attachments-only add.</criterion>
+  </acceptance-criteria>
+  <escalation><trigger>A slice needs a change to a secure path, or uac-r2 does not agree.</trigger></escalation>
+</task>

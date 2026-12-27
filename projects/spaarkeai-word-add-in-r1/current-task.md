@@ -6,10 +6,12 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 171 - attachments can be added to an email Spaarke stored itself (owner "Yes, build it", 2026-12-26) |
-| **Step** | 171 merged: PR #4747, 2671a192d2 (2026-12-26). The Release coordinator was told; it deploys dev and reports the build |
-| **Status** | complete; waiting for the dev deploy and the owner's answer on 172 |
-| **Next Action** | When dev has the build: ask the owner to try adding an attachment to a sent email in Outlook. Owner's answer pending: build the filed-email storage change or not (`notes/172-filed-email-container-design.md`, options A/B/C, recommended A). |
+| **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27) |
+| **Step** | Design written (`notes/172-filed-email-container-design.md` section 6), sent to uac-r2; no code yet |
+| **Status** | in progress; worktree `C:\wt172`, branch `work/word-add-in-172-filed-email-container` from 8a1fcac69b |
+| **Next Action** | Build slice 0 (check before every attachments-only write), then slice 1 with uac-r2's answer on the design, then slice 2. One PR each. |
+
+171 is live on dev in build 104 (2026-12-27 06:00Z); the owner's Outlook try is pending.
 
 ### Task 171
 Found on dev 2026-12-26 04:14Z: a Word document emailed from the Word Email tab; the .eml went to `Communication:ArchiveContainerId`, the matter's container is its business unit's, so the add in Outlook was refused (OFFICE_009, nothing saved). The document the owner saw in the matter was the Word original.
