@@ -98,8 +98,8 @@ public sealed class ExplicitReferenceRung : IAssociationRung
                 if (string.IsNullOrWhiteSpace(referenceNumber))
                     continue;
 
-                var matter = await _communicationService.QueryMatterByReferenceNumberAsync(referenceNumber, ct)
-                             ?? await _communicationService.QueryMatterByReferenceNumberAsync($"MAT-{referenceNumber}", ct);
+                var matter = await _communicationService.QueryMatterByReferenceNumberAsync(referenceNumber, ct, context.ReportFailedLookup)
+                             ?? await _communicationService.QueryMatterByReferenceNumberAsync($"MAT-{referenceNumber}", ct, context.ReportFailedLookup);
 
                 if (matter is not null)
                 {

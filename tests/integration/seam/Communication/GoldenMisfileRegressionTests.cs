@@ -186,7 +186,7 @@ public sealed class GoldenMisfileRegressionTests
         var dv = new Mock<IDataverseService>();
         SetupRoster(dv); // no identifier tokens match → no core record
         var contact = new DataverseEntity("contact") { Id = Guid.NewGuid() };
-        dv.Setup(d => d.QueryContactByEmailAsync("ralph.schroeder@client.com", It.IsAny<CancellationToken>()))
+        dv.Setup(d => d.QueryContactByEmailAsync("ralph.schroeder@client.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(contact);
         var resolver = BuildSpine(dv, out var writes);
 

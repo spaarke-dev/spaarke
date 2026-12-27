@@ -74,6 +74,8 @@ public sealed class AffinityStore
     /// <paramref name="signals"/> within <paramref name="tenantKey"/>, in one round-trip; null when none
     /// qualify or on any failure (best-effort). Ties break arbitrarily on the highest count.
     /// </summary>
+    /// <param name="reportFailedLookup">Told when the lookup failed, a row that qualifies names another record than the one returned, or the
+    /// row that would be returned names none.</param>
     public async Task<AffinityHit?> GetTopAffinityAsync(
         IReadOnlyCollection<AffinitySignal> signals,
         string? tenantKey,
@@ -91,7 +93,6 @@ public sealed class AffinityStore
                 ColumnSet = new ColumnSet(
                     "sprk_targetentity", "sprk_targetid", "sprk_confirmationcount",
                     "sprk_signaltype", "sprk_signalvalue"),
-                TopCount = 1,
                 Orders = { new OrderExpression("sprk_confirmationcount", OrderType.Descending) },
             };
 
@@ -118,6 +119,9 @@ public sealed class AffinityStore
                 return null;
             query.Criteria.AddFilter(orFilter);
 
+            // One record has at most one row per signal (the row's name is the upsert key), so one row more shows another record.
+            query.TopCount = orFilter.Filters.Count + 1;
+
             var result = await _genericEntityService.RetrieveMultipleAsync(query, ct);
             if (result.Entities.Count == 0)
                 return null;
@@ -126,7 +130,14 @@ public sealed class AffinityStore
             var targetEntity = row.GetAttributeValue<string>("sprk_targetentity");
             var targetId = row.GetAttributeValue<string>("sprk_targetid");
             if (string.IsNullOrWhiteSpace(targetEntity) || string.IsNullOrWhiteSpace(targetId))
+            {
+                reportFailedLookup?.Invoke();
                 return null; // a dirty row (no target) is a non-match, never a throw (NFR-04)
+            }
+
+            // A full page of one record (rows written twice) can hide another one, so it is reported too.
+            if (result.Entities.Count >= query.TopCount || result.Entities.Any(other => !NamesTheSameRecord(other, targetEntity, targetId)))
+                reportFailedLookup?.Invoke();
 
             var count = row.GetAttributeValue<int>("sprk_confirmationcount");
             var signalType = (AffinitySignalType)(row.GetAttributeValue<OptionSetValue>("sprk_signaltype")?.Value
@@ -205,6 +216,10 @@ public sealed class AffinityStore
                 type, targetEntity, targetId);
         }
     }
+
+    private static bool NamesTheSameRecord(Entity row, string targetEntity, string targetId) =>
+        string.Equals(row.GetAttributeValue<string>("sprk_targetentity")?.Trim(), targetEntity.Trim(), StringComparison.OrdinalIgnoreCase)
+        && string.Equals(row.GetAttributeValue<string>("sprk_targetid")?.Trim(), targetId.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private async Task<Entity?> FindByNameAsync(string name, CancellationToken ct)
     {
