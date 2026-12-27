@@ -3562,3 +3562,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: PR 4746 (intake, email door, off): AGREE at 9755c4b8c927377c7473c2953cd079b51bfad591 with green ArchTests and CI; three more switch-on items answered by message.
 - 2026-12-27: rules 405an commit A (owner kind for run rows, tests only, no lines): AGREE at e891eaecaee8248d3b389567543e78181d95a60a with green CI; same content on the IP branch covered; every line comes with its code.
 - 2026-12-27: PR 4746: AGREE moved to 9ac9ac4ad4ac2b7b5d0f806477f4b4c644548506 (a refused run that was never sent is held); same conditions.
+- 2026-12-27: PR 4752 (rules 405an commit A): AGREE moved to 32e93d8f3bb8c66fc13d592ed93f9d4a05e47748 (a write to a field of the answer counts as another source); same conditions.
