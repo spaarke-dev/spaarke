@@ -1,6 +1,6 @@
 # 172 - Filed emails stored in their record's container (design draft)
 
-> Status: draft 2026-12-26, read on master 5d2bb252cb. Nothing built. Owner asked for the change on 2026-12-26; section 2 and 3 are new facts the owner has not yet decided on. Not yet reviewed by uac-r2.
+> Status: draft 2026-12-26, read on master 5d2bb252cb. Nothing built. Owner asked for the change on 2026-12-26; section 2 and 3 are new facts the owner has not yet decided on. uac-r2 (2026-12-27): no objection to option A.
 
 ## 1. Today
 - An email Spaarke stores itself (sent, or captured from a mailbox) goes to `Communication:ArchiveContainerId`, unless a record above it is secure; then it goes to that record's own container. One decision: `CommunicationContainerResolver` -> `RecordContainerResolver.ResolveForRecordWithFixedFallbackAsync`.
@@ -12,15 +12,13 @@ Provisioning creates ONE container per customer (H8). It is written to `Communic
 
 So in a standard customer environment a filed email is already in its record's container, and this change does nothing there. It matters only where an administrator gives a business unit its own container (optional), and on dev, which has several.
 
-## 3. Who can reach a business unit's container
-`SpeContainerMembershipSync` makes every enabled internal user of a business unit a standing WRITER on that unit's container (uac-r2 task 171, owner rounds 69-70), so that Office can open its files. That role is on the container, not on the document, so it does not follow Spaarke's per-record or per-email rules. The external path grants no container role.
-
-Moving an email from the archive to a unit's container therefore adds that unit's internal users to the people SharePoint itself would let open or change the file. How much this adds depends on whether the archive is itself a unit's container (then that unit's users have it already). This corrects the premise that no access reason separates the two. Ordinary documents already carry the same exposure.
-
-Not verified: the live roles on dev's containers (needs a read-only check with the owner's go).
+## 3. Access
+The two containers can have different standing members (`SpeContainerMembershipSync`: every enabled internal user who isn't flagged external). So where a unit has its own container, the choice of container is also an access decision. uac-r2 confirmed this on 2026-12-27 and corrected its earlier ruling. Detail: private notes folder, `filed-email-container-rulings-2026-12-26.md`.
 
 ## 4. The change, if wanted
 **Rule.** For an email whose filing is Resolved, with no secure record on any set link: the container of its governing record (`EmailSaveFiling.Governing`, the rule the Outlook save uses). Unfiled, not Resolved, no governing record, or a unit with no container: the archive. Two secure records, or a failed read: refused, as today. The secure answer is decided first and is not changed.
+
+An email or record with a narrowed Access Permission stays in the archive (uac-r2, 2026-12-27).
 
 **Slice 1, first write.** The rule goes into the one resolver, so the .eml and its attachments land together. While Resolved and ordinary, both the record's container and the archive are allowed for the email's documents and attachment rows (`DeriveCommunicationContainersAsync`, `DeriveCoreAsync`), so existing files stay valid. Messages keep the archive in this slice unless messaging-r4 agrees.
 
@@ -28,7 +26,7 @@ Not verified: the live roles on dev's containers (needs a read-only check with t
 
 **Existing emails** stay where they are; moving them is a separate step (count, dry run, owner's go per environment).
 
-**Attachments-only adds** (uac-r2, 2026-12-26): one check right before the write for every such add, allowing a unit's container that is also the archive. The comment on `MayStillStoreBesideEmlAsync` must state that it relies on the planner adding only under an .eml filed to the pick.
+**Attachments-only adds** (uac-r2, 2026-12-26): one check right before the write for every such add, allowing a unit's container that is also the archive. The comment on `MayStillStoreBesideEmlAsync` must state that it relies on the planner adding only under an .eml filed to the pick. If option A is chosen, this is a small PR of its own.
 
 **Tests:** ordinary, secure, Suggested, unfiled, two units, faulted read, secure flag set between decision and write, archive = unit container (nothing changes), Messages unchanged.
 
