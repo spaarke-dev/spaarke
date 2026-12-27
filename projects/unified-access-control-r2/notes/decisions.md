@@ -3576,3 +3576,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: Intake PR 4757 MERGED as 1945a50521 at the agreed head (door off). Issue 4758: an email naming a number that two matters share should be suggested, not filed. Items m and n come as a PR of their own.
 - 2026-12-27: Intake PR 4759 (switch-on items m and n): AGREE at d680cb5be1f93f7671a4761e4a74f4283990fe0d, door off, on green checks. Still open before the door goes on: g, h, i, l, the semantic-rung measurement, the owner's go.
 - 2026-12-27: Rules 405an, fixes after both reviews: three points ruled (by message and private note); a kept Action is filed under its own right only. The fix diff is checked by a reviewer again; full SHA and complete runs to uac-r2.
+- 2026-12-27: DEV build 105 (bc95e5efb4) live since 12:28:42Z, watch passed (Release coordinator); inbound email not seen in the watch, still to be looked at with the first one.
