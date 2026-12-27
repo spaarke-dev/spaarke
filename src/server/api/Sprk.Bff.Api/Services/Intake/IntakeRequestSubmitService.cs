@@ -367,6 +367,8 @@ public class IntakeRequestSubmitService
                 ?? throw new InvalidOperationException($"Request {requestId}: created, but not found.");
         }
 
+        // Read ahead of the work; the starter decides again on the conditional write, because another reply can arrive in between.
+        var holdCode = mail.ReplyToRequestId is null ? null : IntakeRunCodes.ReplyWaitsForOpenReview;
         var openReview = mail.ReplyToRequestId is not null && request.CurrentRunId is { } current && current != runId
             && await _store.ReadRunAsync(current, ct).ConfigureAwait(false) is { } currentRun && !IntakeRunStore.IsTerminalStatus(currentRun.Status);
 
@@ -381,7 +383,8 @@ public class IntakeRequestSubmitService
         if (existing is not null && existing.State.Held is null)
         {
             // The run id names the email, so an existing run is this email's own.
-            return Result(OutcomeOf(await _starter.ResubmitAsync(mail.Pass, requestId, runId, existing, _ => true, correlation, ct).ConfigureAwait(false)));
+            return Result(OutcomeOf(await _starter.ResubmitAsync(
+                mail.Pass, requestId, runId, existing, _ => true, correlation, ct, holdCode).ConfigureAwait(false)));
         }
 
         if (existing is not null)
@@ -424,7 +427,8 @@ public class IntakeRequestSubmitService
 
         return Result(OutcomeOf(openReview
             ? await _starter.CreateHeldAsync(mail.Pass, requestId, content, seed, IntakeRunCodes.ReplyWaitsForOpenReview, correlation, ct).ConfigureAwait(false)
-            : await _starter.CreateAndSendAsync(mail.Pass, requestId, content, seed, initiatedBy: null, _ => true, correlation, ct).ConfigureAwait(false)));
+            : await _starter.CreateAndSendAsync(
+                mail.Pass, requestId, content, seed, initiatedBy: null, _ => true, correlation, ct, holdCode).ConfigureAwait(false)));
     }
 
     private static IntakeSubmitOutcome OutcomeOf(IntakeRunStartResult started) => started.Outcome switch

@@ -312,6 +312,25 @@ public sealed class IntakeRunnerBehaviourPinTests
         bed.Enqueued.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData(IntakeRunCodes.ReplyWaitsForOpenReview, 0)]
+    public async Task ResubmitAsync_AnotherLiveRunIsCurrent_SendsTheUnsentRun_UnlessItMustBeCurrent(string? holdUnlessCurrent, int sent)
+    {
+        // Task 040: a reply whose earlier attempt created the run and stopped, while another reply took the request's current run.
+        var bed = new IntakeRunTestBed();
+        var current = await bed.CreateRunAsync("other");
+        (await bed.Store.MakeCurrentRunAsync(IntakeRunTestBed.RequestId, current, CancellationToken.None)).Should().BeTrue();
+        var runId = await bed.CreateRunAsync(FrontDoorPass.PassKey);
+
+        var result = await Starter(bed).ResubmitAsync(
+            FrontDoorPass, IntakeRunTestBed.RequestId, runId, bed.Run(runId), _ => true, IntakeRunTestBed.CorrelationId, CancellationToken.None, holdUnlessCurrent);
+
+        result.Should().Be(IntakeRunStartResult.Accepted(runId));
+        bed.Enqueued.Should().HaveCount(sent);
+        (bed.Run(runId).State.Held?.Code).Should().Be(holdUnlessCurrent);
+    }
+
     // ── 6. The state column's size ──────────────────────────────────────────────────────────────────
 
     [Fact]

@@ -537,6 +537,68 @@ public sealed class IntakeMailboxStepTests
     }
 
     [Fact]
+    public async Task AReplyWhoseReviewSlotIsTakenWhileItIsPrepared_IsHeld_NotSent()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        var first = world.Runs.Single();
+        world.EndRun(first.Id);
+        var requestId = world.Requests.Single().Id;
+        var other = Guid.Parse("04000000-0000-4000-8000-0000000000f1");
+        void AnotherReplyTakesTheSlot()
+        {
+            var run = new Entity(IntakeRunStore.RunEntity, other);
+            foreach (var (column, value) in world.Intake.Bed.Dataverse.Get(IntakeRunStore.RunEntity, first.Id).Attributes)
+                run[column] = value;
+            run[IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Pending);
+            world.Intake.Bed.Dataverse.Seed(run);
+            var request = world.Intake.Bed.Dataverse.Get(IntakeRunStore.RequestEntity, requestId);
+            request[IntakeRunStore.RequestCurrentRun] = new EntityReference(IntakeRunStore.RunEntity, other);
+            world.Intake.Bed.Dataverse.Seed(request);
+        }
+
+        world.Intake.UploadFault = _ =>
+        {
+            AnotherReplyTakesTheSlot();
+            return null;
+        };
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Intake.RunJobsSent.Should().Be(1, "only the first review was sent; a run that is not current can never be approved");
+        world.Requests.Single().GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id.Should().Be(other);
+        var reply = world.Runs.Single(r => r.Id != first.Id && r.Id != other);
+        world.Intake.Bed.Run(reply.Id).State.Held!.Code.Should().Be(IntakeRunCodes.ReplyWaitsForOpenReview);
+    }
+
+    [Fact]
+    public async Task FilesOfOneNameAndSize_AreAllCopied_WhenAnotherMailboxFinishesTheRequest()
+    {
+        var world = new DoorWorld();
+        world.SetMailbox(InboundMailWorld.OtherMailboxId, intake: true);
+        byte[]? failed = null;
+        var uploads = 0;
+        world.Intake.UploadFault = file => ++uploads == 3 ? Fail(file.Content) : null;
+        Exception Fail(byte[] content)
+        {
+            failed = content;
+            return new InvalidOperationException("storage is down");
+        }
+
+        (await world.Mail.DeliverAsync(graphId: "copy-1", mailbox: InboundMailWorld.OtherMailbox)).Status.Should().Be(JobStatus.Failed);
+        world.Intake.Uploads.Clear();
+
+        // The other mailbox's copy: the same files, other attachment ids, listed the other way round.
+        world.Mail.Attachments = [.. world.Mail.Attachments.AsEnumerable().Reverse().Select((file, i) => file with { Id = $"other-{i}" })];
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(jobId: Guid.NewGuid())).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.Uploads.Should().ContainSingle().Which.Bytes.Should().Equal(failed, "the two finished files are not copied again");
+        world.Runs.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task AReplyToAnEmailWeNeverReceived_IsANewRequest()
     {
         var world = new DoorWorld();

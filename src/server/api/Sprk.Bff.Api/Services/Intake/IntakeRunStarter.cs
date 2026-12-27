@@ -97,6 +97,8 @@ public class IntakeRunStarter
     /// <param name="seed">What the door decided before the run starts; null when it decided nothing (the run selects its subjects).</param>
     /// <param name="initiatedBy">The systemuser the run records as its initiator; null for a door with no internal person.</param>
     /// <param name="isSameSubmission">The door's test of an existing run: true when it is this submission's own run (a retry or a concurrent twin).</param>
+    /// <param name="holdUnlessCurrent">Task 040, a reply: the run is sent only once it IS the request's current run. When another live run is
+    /// current (two replies at the same moment), it is held with this code instead: a run that is not current can never be approved.</param>
     public virtual async Task<IntakeRunStartResult> CreateAndSendAsync(
         IntakeRunPass pass,
         Guid requestId,
@@ -105,7 +107,8 @@ public class IntakeRunStarter
         Guid? initiatedBy,
         Func<IntakeRunSnapshot, bool> isSameSubmission,
         string correlation,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? holdUnlessCurrent = null)
     {
         ArgumentNullException.ThrowIfNull(pass);
         ArgumentNullException.ThrowIfNull(isSameSubmission);
@@ -140,7 +143,16 @@ public class IntakeRunStarter
                 }
 
                 createAttempted = false;
-                return await ResubmitAsync(pass, requestId, runId, created, isSameSubmission, correlation, ct).ConfigureAwait(false);
+                return await ResubmitAsync(pass, requestId, runId, created, isSameSubmission, correlation, ct, holdUnlessCurrent).ConfigureAwait(false);
+            }
+
+            if (holdUnlessCurrent is not null)
+            {
+                // The conditional write decides. A fault leaves the run unsent (Unavailable), and the door's retry asks again.
+                createAttempted = false;
+                return await MakeCurrentAsync(pass, requestId, runId, ct).ConfigureAwait(false)
+                    ? await SendAsync(pass, requestId, runId, correlation, ct).ConfigureAwait(false)
+                    : await HoldAsync(pass, requestId, runId, holdUnlessCurrent).ConfigureAwait(false);
             }
 
             // Current from the create on, best effort (task 021 review): a fault here must not hold a run whose send can still go. The
@@ -188,18 +200,22 @@ public class IntakeRunStarter
             return IntakeRunStartResult.OwnerUnresolved(runId);
         }
 
-        return await HoldUnsentRunAsync(pass, requestId, runId, code: code).ConfigureAwait(false)
+        return await HoldAsync(pass, requestId, runId, code).ConfigureAwait(false);
+    }
+
+    private async Task<IntakeRunStartResult> HoldAsync(IntakeRunPass pass, Guid requestId, Guid runId, string code) =>
+        await HoldUnsentRunAsync(pass, requestId, runId, code: code).ConfigureAwait(false)
             ? IntakeRunStartResult.Accepted(runId)
             : IntakeRunStartResult.Unavailable(runId);
-    }
 
     /// <summary>
     /// The same submission again: <paramref name="isSameSubmission"/> true returns the same run (making it current and sending it if it
-    /// still awaits its first send); false is refused. Faults propagate (the caller's own catch answers them).
+    /// still awaits its first send); false is refused. <paramref name="holdUnlessCurrent"/> as in <see cref="CreateAndSendAsync"/>. Faults
+    /// propagate (the caller's own catch answers them).
     /// </summary>
     public virtual async Task<IntakeRunStartResult> ResubmitAsync(
         IntakeRunPass pass, Guid requestId, Guid runId, IntakeRunSnapshot existing, Func<IntakeRunSnapshot, bool> isSameSubmission,
-        string correlation, CancellationToken ct)
+        string correlation, CancellationToken ct, string? holdUnlessCurrent = null)
     {
         ArgumentNullException.ThrowIfNull(pass);
         ArgumentNullException.ThrowIfNull(isSameSubmission);
@@ -217,10 +233,8 @@ public class IntakeRunStarter
         }
 
         // A run that ended was current when it had to be; a late repeat of it must not replace a newer run that ended too.
-        if (!IntakeRunStore.IsTerminalStatus(existing.Status))
-        {
-            await MakeCurrentAsync(pass, requestId, runId, ct).ConfigureAwait(false);
-        }
+        var isCurrent = !IntakeRunStore.IsTerminalStatus(existing.Status)
+            && await MakeCurrentAsync(pass, requestId, runId, ct).ConfigureAwait(false);
 
         if (!AwaitsItsFirstSend(pass, existing, requestId))
         {
@@ -228,15 +242,20 @@ public class IntakeRunStarter
             return IntakeRunStartResult.Accepted(runId);
         }
 
-        return await SendAsync(pass, requestId, runId, correlation, ct).ConfigureAwait(false);
+        return isCurrent || holdUnlessCurrent is null
+            ? await SendAsync(pass, requestId, runId, correlation, ct).ConfigureAwait(false)
+            : await HoldAsync(pass, requestId, runId, holdUnlessCurrent).ConfigureAwait(false);
     }
 
-    private async Task MakeCurrentAsync(IntakeRunPass pass, Guid requestId, Guid runId, CancellationToken ct)
+    private async Task<bool> MakeCurrentAsync(IntakeRunPass pass, Guid requestId, Guid runId, CancellationToken ct)
     {
-        if (!await _store.MakeCurrentRunAsync(requestId, runId, ct).ConfigureAwait(false))
+        if (await _store.MakeCurrentRunAsync(requestId, runId, ct).ConfigureAwait(false))
         {
-            _logger.LogWarning("{Door} submit: run {RunId} could not become request {RequestId}'s current run", pass.Label, runId, requestId);
+            return true;
         }
+
+        _logger.LogWarning("{Door} submit: run {RunId} could not become request {RequestId}'s current run", pass.Label, runId, requestId);
+        return false;
     }
 
     /// <summary>

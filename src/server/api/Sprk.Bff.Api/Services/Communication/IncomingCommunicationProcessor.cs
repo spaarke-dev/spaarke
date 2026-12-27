@@ -2904,8 +2904,9 @@ public sealed class IncomingCommunicationProcessor
     }
 
     /// <summary>
-    /// The email's own files for its intake request: the same filter as the filing (<see cref="IsFilteredAsync"/>), in the same order, whether or
-    /// not this mailbox files attachments. A file that cannot be read throws: a review never starts on part of an email.
+    /// The email's own files for its intake request: the same filter as the filing (<see cref="IsFilteredAsync"/>), whether or not this mailbox
+    /// files attachments. A file's key is its place by name and content, which are the same in every mailbox's copy of the email; the
+    /// attachment ids are not. A file that cannot be read throws: a review never starts on part of an email.
     /// </summary>
     private async Task<IReadOnlyList<Sprk.Bff.Api.Services.Intake.IntakeMailFile>> ReadIntakeFilesAsync(
         IServiceScope scope, InboundRun run, Message message, string mailboxEmail, CancellationToken ct)
@@ -2916,18 +2917,15 @@ public sealed class IncomingCommunicationProcessor
         }
 
         var filter = scope.ServiceProvider.GetRequiredService<IEmailAttachmentProcessor>();
-        // Not by id: the same email has other attachment ids in another mailbox, and a file's place is part of its document's key.
-        var attachments = (message.Attachments ?? []).OfType<FileAttachment>()
-            .OrderBy(file => file.Name, StringComparer.Ordinal).ThenBy(file => file.Size).ThenBy(file => file.Id, StringComparer.Ordinal).ToList();
-        var kept = new List<(string Key, string Name, FileAttachment File)>();
+        var attachments = (message.Attachments ?? []).OfType<FileAttachment>().ToList();
+        var kept = new List<FileAttachment>();
         for (var index = 0; index < attachments.Count; index++)
         {
-            var name = OwnNameOf(attachments[index], index);
-            var filtered = await IsFilteredAsync(filter, attachments[index], name, mailboxEmail, run.GraphMessageId, ct)
+            var filtered = await IsFilteredAsync(filter, attachments[index], OwnNameOf(attachments[index], index), mailboxEmail, run.GraphMessageId, ct)
                 ?? throw new InvalidOperationException("An attachment of the email could not be read for its intake request.");
             if (!filtered && attachments[index].Size != 0) // an empty file has nothing to review
             {
-                kept.Add(($"{index}|{name}", name, attachments[index]));
+                kept.Add(attachments[index]);
             }
         }
 
@@ -2936,17 +2934,21 @@ public sealed class IncomingCommunicationProcessor
             throw new Sprk.Bff.Api.Services.Intake.IntakeMailTooManyFilesException(kept.Count);
         }
 
-        var files = new List<Sprk.Bff.Api.Services.Intake.IntakeMailFile>();
-        foreach (var (key, name, attachment) in kept)
+        var files = new List<(FileAttachment File, byte[] Content, string Hash)>();
+        foreach (var attachment in kept)
         {
             await run.RenewAsync(ct);
             var content = attachment.ContentBytes is { Length: > 0 } listed
                 ? listed
                 : attachment.ContentBytes = await FetchAttachmentContentAsync(attachment, mailboxEmail, run.GraphMessageId, ct);
-            files.Add(new(key, new(name, content, attachment.ContentType)));
+            files.Add((attachment, content, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content))));
         }
 
-        return files;
+        return [.. files.OrderBy(f => f.File.Name, StringComparer.Ordinal).ThenBy(f => f.Hash, StringComparer.Ordinal).Select((f, index) =>
+        {
+            var name = OwnNameOf(f.File, index);
+            return new Sprk.Bff.Api.Services.Intake.IntakeMailFile($"{index}|{name}", new(name, f.Content, f.File.ContentType));
+        })];
     }
 
     /// <summary>
