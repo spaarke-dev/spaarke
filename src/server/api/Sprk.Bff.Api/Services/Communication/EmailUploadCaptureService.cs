@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
@@ -274,7 +275,7 @@ public sealed class EmailUploadCaptureService
             //    row, its association and its thread. No archived document id: the .eml + attachments are RAG-indexed / AI-analyzed
             //    by the Office finalization job (OfficeJobQueue.QueueUploadFinalizationAsync), so EnrichAsync's RAG/analysis steps
             //    intentionally no-op, identical to the inbound path. ──
-            await QueueEnrichmentAsync(communicationId);
+            await QueueEnrichmentAsync(communicationId, userId);
 
             _logger.LogInformation(
                 "Captured user-saved email as communication {CommunicationId} (association ran, enrichment handed off) | " +
@@ -300,10 +301,10 @@ public sealed class EmailUploadCaptureService
     /// under the job's own lock and markers, so a submit that still lands late does nothing. It takes no caller token (the row exists;
     /// a caller that stops waiting must not lose the enrichment) and never throws.
     /// </summary>
-    private async Task QueueEnrichmentAsync(Guid communicationId)
+    private async Task QueueEnrichmentAsync(Guid communicationId, string? savedByObjectId)
     {
         var payload = new CommunicationPostSendPayload(
-            communicationId, RequestedByObjectId: null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true);
+            communicationId, RequestedByObjectId: Guid.TryParse(savedByObjectId, out var savedBy) ? savedBy : null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true);
         var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? communicationId.ToString("N");
         var job = CommunicationPostSendJobHandler.CreateJob(payload, correlationId);
 
@@ -394,7 +395,7 @@ public sealed class EmailUploadCaptureService
         var isHtml = email.IsBodyHtml;
         var body = email.Body;
 
-        return new NormalizedMessage
+        var envelope = new NormalizedMessage
         {
             Direction = CommunicationDirection.Incoming,
             From = email.SenderEmail,
@@ -414,7 +415,21 @@ public sealed class EmailUploadCaptureService
             SentAt = email.SentDate ?? email.ReceivedDate,
             Attachments = MapAttachments(email.Attachments),
         };
+
+        // Task 040 (intake): attachment text is never read here, and a reply can come without its headers.
+        return envelope with { MatchSurfaceIncomplete = HasAttachments(email) || HasReplyHeaders(envelope) || HasReplySubject(email.Subject) };
     }
+
+    /// <summary>The email has attachments. The add-in sends a selection for every email that has some, also when none of them was sent.</summary>
+    private static bool HasAttachments(EmailMetadata email) =>
+        email.Attachments is { Count: > 0 } || email.SelectedAttachments is not null || email.SelectedAttachmentFileNames is not null;
+
+    /// <summary>The subject starts as a reply's does, after any <c>[tag]</c>, in the languages mail clients use.</summary>
+    private static bool HasReplySubject(string? subject) => subject is not null && ReplySubject.IsMatch(subject);
+
+    private static readonly Regex ReplySubject = new(
+        @"^\s*(?:\[[^\]]*\]\s*)*(?:RE|AW|ANTW|SV|VS|ODP|RIF|R)\s*(?:\[\d+\])?\s*[:\uFF1A]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Builds the ambient <see cref="AssociationContext"/>. The add-in save-pane selection

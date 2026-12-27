@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
@@ -32,17 +33,23 @@ internal static class OwnerFixture
 
     public static EntityReference Team(Guid id) => new("team", id);
 
-    /// <summary>The two owner facts: <see cref="Answer"/>, and <see cref="OwnerTeam"/> is in scope.</summary>
+    /// <summary>The two owner facts: <see cref="Answer"/>, and <see cref="OwnerTeam"/> is in scope; and no active field-mapping profile
+    /// for any table, so that a test of another row maps nothing.</summary>
     /// <param name="types">Record type ids and the tables they name.</param>
     /// <param name="intermediates">The stamps the records a row is filed under give.</param>
+    /// <param name="plans">The field-mapping rules; by default there are none.</param>
+    /// <param name="answer">The owner's answer; by default <see cref="Answer"/>.</param>
     public static IReferenceFactLoader[] Loaders(
         IReadOnlyDictionary<Guid, string>? types = null,
-        IReadOnlyDictionary<IntermediateRowKey, CoreAncestorRowDerivation>? intermediates = null) =>
+        IReadOnlyDictionary<IntermediateRowKey, CoreAncestorRowDerivation>? intermediates = null,
+        Func<MappingPlanKey, MappingPlan>? plans = null,
+        Func<OwnerQuestion, OwnerAnswer>? answer = null) =>
     [
         new FactLoader<OwnerQuestion, OwnerAnswer>(
-            OwnerAnswer.Fact, question => Answer(question, types, intermediates)),
+            OwnerAnswer.Fact, answer ?? (question => Answer(question, types, intermediates))),
         new FactLoader<Guid, OwnerTeamScope>(
             OwnerScopeCheck.TeamScope, team => team == OwnerTeam ? OwnerTeamScope.InScope : OwnerTeamScope.Undetermined),
+        new FactLoader<MappingPlanKey, MappingPlan>(MappingPlan.Fact, plans ?? (_ => MappingPlan.NoProfile)),
     ];
 
     /// <summary>The answer the BFF gives when every record is ordinary: <see cref="OwnerTeam"/>, decided over the parents the row ends
@@ -134,19 +141,23 @@ internal static class OwnerFixture
         return parents;
     }
 
-    /// <summary>A loader that answers every key with <paramref name="answer"/> and records what was asked.</summary>
+    /// <summary>A loader that answers every key with <paramref name="answer"/> and records what was asked. Test classes that run at the
+    /// same time share one (<see cref="RecordNumberFixture.Registry"/>), so the record takes several writers.</summary>
     internal sealed class FactLoader<TKey, TValue>(ReferenceFactKind<TKey, TValue> kind, Func<TKey, TValue> answer)
         : ReferenceFactLoader<TKey, TValue>
         where TKey : notnull
     {
-        public List<TKey> Asked { get; } = [];
+        private readonly ConcurrentQueue<TKey> _asked = [];
+
+        public IReadOnlyCollection<TKey> Asked => _asked;
 
         public override ReferenceFactKind<TKey, TValue> Kind => kind;
 
         protected override Task<IReadOnlyDictionary<TKey, TValue>> LoadAsync(
             IReadOnlyCollection<TKey> keys, InvariantWriteContext context, CancellationToken ct)
         {
-            Asked.AddRange(keys);
+            foreach (var key in keys)
+                _asked.Enqueue(key);
             return Task.FromResult<IReadOnlyDictionary<TKey, TValue>>(keys.ToDictionary(k => k, answer, kind.KeyComparer));
         }
     }

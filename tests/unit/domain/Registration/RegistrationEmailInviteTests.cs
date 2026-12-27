@@ -150,6 +150,32 @@ public class RegistrationEmailInviteTests
     }
 
     /// <summary>
+    /// #4448: the demo welcome email is system mail too. The recipient alone gets the temporary password: it is not stored, not
+    /// enriched, not logged, and not copied to the system mailbox.
+    /// </summary>
+    [Fact]
+    public async Task TheWelcomeEmail_IsStoredWithoutThePassword_AndSentToTheRecipientAlone()
+    {
+        const string password = "Tmp-7f3!<Qx>";
+
+        await Sut().SendWelcomeEmailAsync(
+            Recipient, "Pat", "pat@demo.test", password, "https://demo.test/?a=1", DateTimeOffset.UtcNow.AddDays(14), "Demo");
+
+        var sent = _channel.LastRequest.Should().NotBeNull().And.Subject.As<ChannelSendRequest>().Communication;
+        var encoded = System.Net.WebUtility.HtmlEncode(password);
+        sent.Body.Should().Contain(encoded).And.NotContain("{{", "every placeholder is filled");
+        sent.To.Should().Equal(Recipient);
+        (sent.Cc ?? []).Should().BeEmpty();
+        (sent.Bcc ?? []).Should().BeEmpty("a copy to the system mailbox would carry the password");
+
+        _stored.Should().NotBeNull().And.Subject.As<Entity>().GetAttributeValue<string>("sprk_body")
+            .Should().Be(sent.Body.Replace(encoded, RegistrationEmailService.RemovedPasswordText));
+        _enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync));
+        _log.Lines.Should().NotContain(line => line.Contains(password, StringComparison.Ordinal)
+            || line.Contains(encoded, StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// UAC task 193 (F-final): the REAL mailer, through the real communication pipeline, writes no log line naming the
     /// invitee's email (the recipient) — on both invite emails. MUTATION: putting the recipient back into either
     /// "Sending CIAM …" log template fails its row.

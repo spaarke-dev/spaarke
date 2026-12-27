@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
@@ -12,6 +13,19 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 
 /// <summary>What the miss notice of one Task did: delivered recipients and every drop, by stable code.</summary>
 internal sealed record MissNoticeResult(int Delivered, IReadOnlyDictionary<string, int> Counts);
+
+/// <summary>Task 405ac: what telling one assignee of an overdue Task that is not verified came to. A fault is no answer: it is thrown.</summary>
+internal enum UnverifiedNoticeAnswer
+{
+    /// <summary>The Task, read again, is no longer an open, overdue Task that is not verified, or no longer names this assignee: nothing sent, nothing settled.</summary>
+    NotAsked,
+
+    /// <summary>Told, now or by an earlier run.</summary>
+    Told,
+
+    /// <summary>This assignee is not a person who can be told: not one enabled person, external, or not able to read the Task.</summary>
+    CannotBeTold,
+}
 
 /// <summary>
 /// The miss notice (spaarke-rules-engine-r1 task 411d; FR-21; uac-r2 ruling, path b): when the sweep marks a Task missed, each of the Task's
@@ -40,6 +54,10 @@ internal sealed record MissNoticeResult(int Delivered, IReadOnlyDictionary<strin
 /// <para><b>Faults.</b> A contact read that fails, an access check that could not be made or an outbox write that failed throws
 /// <see cref="NotifyTransientFaultException"/> before the final delivery; the sweep then leaves the Task unmarked and the next run retries it.
 /// The drops of an attempt that throws are not counted (they are held in <see cref="RulesNoticeCounts"/> until the notice settles).</para>
+/// <para><b>An overdue Task that is not verified (task 405ac; uac-r2, 2026-12-24).</b> <see cref="TellUnverifiedAsync"/> tells one assignee through the same
+/// delivery, under a key of its own (<see cref="UnverifiedKeyOf"/>: the Task alone, no due date), so the ordinary notice of a Task that is verified later is
+/// sent in full. The envelope holds the Task's id and no rule, and the words are <see cref="RulesNoticeEnvelope.TaskUnverifiedText"/>. No fallback person, and
+/// no final delivery: a fault is thrown every time, for a retry.</para>
 /// <para>App-only; logs carry ids and codes only (ADR-015).</para>
 /// <para>§11: (1) Existing: <see cref="NotifyHandler"/> (a Notify intent's notice) and <see cref="RulesNoticeDelivery"/>. (2) Extension: the
 /// handler takes an executor intent and a planned role, which a sweep has neither of; this class only names the Task's assignees and calls the
@@ -100,6 +118,9 @@ internal sealed class MissNotifier
     /// <summary>The intent key of the miss of <paramref name="taskId"/> decided on <paramref name="dueDate"/> (the outbox row id's input).</summary>
     internal static string IntentKeyOf(Guid taskId, DateOnly dueDate) =>
         $"{taskId:D}|{dueDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}|miss";
+
+    /// <summary>Task 405ac: the key of the notice that <paramref name="taskId"/> is overdue and not verified: the Task alone, and never the key of a miss.</summary>
+    internal static string UnverifiedKeyOf(Guid taskId) => $"{taskId:D}|overdue-unverified";
 
     /// <summary>
     /// THE fallback seam (task 411d; owner decision 2026-12-14): the one person told when no slot assignee is eligible, or the code of why there
@@ -238,6 +259,36 @@ internal sealed class MissNotifier
 
         pending.Flush();
         return new MissNoticeResult(delivered, counts);
+    }
+
+    /// <summary>
+    /// Task 405ac: tells the person <paramref name="contactId"/> represents that the Task is overdue and could not be verified, once per Task and person.
+    /// The Task is read again just before sending and must still be what the sweep decided on, with this assignee. Only its id, its assignees and what
+    /// <see cref="MissDecision.Decide"/> answers are used. The code says why an assignee cannot be told. Every fault is thrown.
+    /// </summary>
+    internal async Task<(UnverifiedNoticeAnswer Answer, string? Code)> TellUnverifiedAsync(
+        Guid taskId, Guid contactId, Guid runId, Guid app, Instant now, CancellationToken ct)
+    {
+        var (person, outcome, fault) = await NotifyRecipients.SingleEnabledUserAsync(_people, contactId, ct).ConfigureAwait(false);
+        if (person is not { } user)
+        {
+            if (outcome == NotifyRecipients.Outcomes.Unreadable)
+                throw new NotifyTransientFaultException(AssigneeUnreadableCode, fault);
+            return (UnverifiedNoticeAnswer.CannotBeTold, AssigneeUnresolvedCode);
+        }
+
+        var task = await _dataverse.RetrieveAsync(TaskTable, taskId, [.. MissQuery.Columns], ct).ConfigureAwait(false);
+        if (MissDecision.Decide(task, app, now).Unproven is null || !SlotContacts(task).Contains(contactId))
+            return (UnverifiedNoticeAnswer.NotAsked, null);
+
+        var pending = new RulesNoticeCounts();
+        var refusal = await _delivery.DeliverAsync(
+            new RulesNoticeRequest(
+                NotifyHandler.OutboxRowIdFor(UnverifiedKeyOf(taskId), user), user, (TaskTable, taskId), RuleKey: string.Empty,
+                RulesNoticeEnvelope.TaskUnverifiedOutcomeKind, runId, FinalDelivery: false, ExternalFaultIsTransient: true),
+            pending, ct).ConfigureAwait(false);
+        pending.Flush();
+        return refusal is null ? (UnverifiedNoticeAnswer.Told, null) : (UnverifiedNoticeAnswer.CannotBeTold, refusal);
     }
 
     /// <summary>

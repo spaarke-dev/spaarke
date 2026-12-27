@@ -33,8 +33,8 @@ namespace Spaarke.ArchTests;
 /// <c>//</c>, so <c>"https://x" + RecordColumnSets.EventWriterOnlyColumns…</c> hid the reference).</para>
 /// <para><b>Backed by an IL scan (uac-r2 pass 2, bypasses i and ii).</b> The text scan matches a NAME; the compiled code says
 /// what is actually read, whatever the source spelled. Over the production assemblies (<see cref="ProductionAssemblies"/>: the
-/// BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name; uac-r2 pass 3 added
-/// <c>Spaarke.Scheduling</c>; there is no onboarding job assembly in this tree yet), with <see cref="IlCallScan"/>'s decoder,
+/// BFF, the onboarding job and their <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name; uac-r2 pass 3 added
+/// <c>Spaarke.Scheduling</c>), with <see cref="IlCallScan"/>'s decoder,
 /// four pins hold, each exactly
 /// (a new reader fails, and so does a pinned one that stops reading, so the pin cannot go stale):
 /// <list type="number">
@@ -276,13 +276,14 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
     // ── The IL scan (uac-r2 pass 2, bypasses i and ii) ─────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The production assemblies the IL pins scan (uac-r2 pass 3, F3): the BFF and every assembly in its referenced-assembly
+    /// The production assemblies the IL pins scan (uac-r2 pass 3, F3): the BFF, the onboarding job and every assembly in their referenced-assembly
     /// closure (<see cref="Assembly.GetReferencedAssemblies"/>, recursively, each loaded with <see cref="Assembly.Load(AssemblyName)"/>)
     /// whose name starts <c>Spaarke.</c> or <c>Sprk.</c>, in ordinal name order. <see cref="ExpectedProductionAssemblyNames"/> pins
     /// the names exactly, so a new assembly shows up as a diff. <see cref="DerivationServerOwnedColumnsSnapshotTests"/> reads the
-    /// same list.
+    /// same list, and <see cref="RecordInvariantRegistrySourceGuardTests"/> proves that it holds every production assembly that references
+    /// <c>Spaarke.Dataverse</c>.
     /// </summary>
-    internal static readonly Assembly[] ProductionAssemblies = BffClosure();
+    internal static readonly Assembly[] ProductionAssemblies = HostClosure(typeof(Program).Assembly, OnboardingJobHostAssembly.Value);
 
     /// <summary>The names <see cref="ProductionAssemblies"/> must hold, exactly (ordinal order).</summary>
     private static readonly string[] ExpectedProductionAssemblyNames =
@@ -292,16 +293,16 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
         "Spaarke.Rules",
         "Spaarke.Scheduling",
         "Sprk.Bff.Api",
+        "Sprk.Onboarding.Job",
     ];
 
     private static readonly Lazy<Type[]> ProductionTypes = new(() => [.. ProductionAssemblies.Distinct().SelectMany(a => a.GetTypes())]);
 
-    /// <summary>The BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, in ordinal name order.</summary>
-    private static Assembly[] BffClosure()
+    /// <summary>The hosts and their <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, in ordinal name order.</summary>
+    private static Assembly[] HostClosure(params Assembly[] hosts)
     {
-        var bff = typeof(Program).Assembly;
-        var found = new SortedDictionary<string, Assembly>(StringComparer.Ordinal) { [bff.GetName().Name!] = bff };
-        var pending = new Stack<Assembly>([bff]);
+        var found = new SortedDictionary<string, Assembly>(hosts.ToDictionary(h => h.GetName().Name!), StringComparer.Ordinal);
+        var pending = new Stack<Assembly>(hosts);
         while (pending.Count > 0)
         {
             foreach (var reference in pending.Pop().GetReferencedAssemblies())
@@ -320,12 +321,12 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
         return [.. found.Values];
     }
 
-    [Fact(DisplayName = "uac-r2 pass 3 (F3): the IL pins scan the BFF's whole Spaarke./Sprk. referenced-assembly closure, and its names equal the pinned list")]
-    public void TheScannedProductionAssemblies_AreTheBffClosure_Exactly()
+    [Fact(DisplayName = "uac-r2 pass 3 (F3): the IL pins scan the BFF's and the onboarding job's whole Spaarke./Sprk. referenced-assembly closure, and its names equal the pinned list")]
+    public void TheScannedProductionAssemblies_AreTheHostsClosure_Exactly()
     {
         var names = ProductionAssemblies.Select(a => a.GetName().Name!).ToArray();
         Assert.True(names.SequenceEqual(ExpectedProductionAssemblyNames),
-            "The BFF's Spaarke./Sprk. referenced-assembly closure changed. A new assembly must be reviewed for the IL pins it now feeds " +
+            "The Spaarke./Sprk. referenced-assembly closure of the BFF and the onboarding job changed. A new assembly must be reviewed for the IL pins it now feeds " +
             $"(this class and DerivationServerOwnedColumnsSnapshotTests). Expected [{string.Join(", ", ExpectedProductionAssemblyNames)}], " +
             $"found [{string.Join(", ", names)}].");
     }

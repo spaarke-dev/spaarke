@@ -148,10 +148,8 @@ internal static class CandidateGate
         switch (signal.Resolution.Method)
         {
             case ResolutionMethod.Ai:
-                if (!IsFraction(signal.Resolution.Confidence) || !IsFraction(signal.AiHighThreshold))
-                    reasons.Add(GateCodes.AiConfidenceUnusable);
-                else if (signal.Resolution.Confidence < signal.AiHighThreshold)
-                    reasons.Add(GateCodes.AiBelowThreshold);
+                if (AiScoreReason(signal.Resolution.Confidence, signal.AiHighThreshold) is { } aiReason)
+                    reasons.Add(aiReason);
                 break;
 
             default:
@@ -165,6 +163,15 @@ internal static class CandidateGate
         return reasons.Count == 0
             ? new GateDecision(ConfidenceBand.Yellow, [])
             : new GateDecision(ConfidenceBand.Red, reasons);
+    }
+
+    /// <summary>Why an AI score does not earn yellow, or null when it does. The one place the score rule lives (the interpreter's result reads it too).</summary>
+    internal static string? AiScoreReason(double? confidence, double? highThreshold)
+    {
+        if (!IsFraction(confidence) || !IsFraction(highThreshold))
+            return GateCodes.AiConfidenceUnusable;
+
+        return confidence < highThreshold ? GateCodes.AiBelowThreshold : null;
     }
 
     private static bool IsFraction(double? value) => value is { } number && !double.IsNaN(number) && number >= 0d && number <= 1d;

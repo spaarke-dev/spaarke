@@ -41,7 +41,11 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
     private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService _identity;
     private readonly ICommunicationDataverseService _recordTypes;
     private readonly ILogger<CreateTaskNodeExecutor> _logger;
+    private readonly IServiceScopeFactory? _scopes;
 
+    /// <param name="scopes">spaarke-ip-module-r1 task 032 fix (uac-r2 review K): the scope the acting user's rights on the
+    /// regarding record are asked from (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe"/>, a typed
+    /// HttpClient this singleton resolves per run). Absent (tests that name no regarding): a run that must ask is refused.</param>
     public CreateTaskNodeExecutor(
         ITemplateEngine templateEngine,
         IGenericEntityService entityService,
@@ -49,8 +53,10 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService identity,
         ICommunicationDataverseService recordTypes,
-        ILogger<CreateTaskNodeExecutor> logger)
+        ILogger<CreateTaskNodeExecutor> logger,
+        IServiceScopeFactory? scopes = null)
     {
+        _scopes = scopes;
         _templateEngine = templateEngine;
         _entityService = entityService;
         _coreAncestors = coreAncestors;
@@ -116,6 +122,53 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
     /// <inheritdoc />
     public ExecutorConfigSchema GetConfigSchema() => ConfigSchemaInstance;
 
+    /// <summary>spaarke-ip-module-r1 task 032 fix (uac-r2 review K): the acting user may not file under the regarding record.</summary>
+    internal const string RegardingAccessDeniedCode = "task_regarding_access_denied";
+
+    /// <summary>The acting user's rights on the regarding record could not be told (fail closed).</summary>
+    internal const string RegardingAccessUnverifiedCode = "task_regarding_access_unverified";
+
+    /// <summary>A run with no acting person names an IP regarding target.</summary>
+    internal const string IpRegardingNeedsAPersonCode = "task_regarding_ip_needs_a_person";
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 032 fix (uac-r2 review K): why a task may not be filed under <paramref name="regardingType"/>
+    /// <paramref name="regardingId"/> for this run, or <c>null</c> when it may. With an acting user: Dataverse's rights for that
+    /// user on the record (<c>RetrievePrincipalAccess</c> asked app-only, Principal = the user) must include AppendTo and Read; an
+    /// answer that cannot be had refuses (fail closed). A person's run whose user is unknown never gets here: ExecuteAsync refuses
+    /// it first, for every create (uac-r2 review F1, <see cref="PlaybookRunWriteIdentity.TryResolve"/>). With no acting person in
+    /// a system run (a background run): only an IP regarding target is refused.
+    /// Codes and ids only, never a record name (ADR-015).
+    /// </summary>
+    private async Task<string?> RegardingAccessRefusalAsync(
+        NodeExecutionContext context, string regardingType, Guid regardingId, CancellationToken ct)
+    {
+        var actingUserId = context.UserId;
+        if (actingUserId is not { } person || person == Guid.Empty)
+        {
+            return TaskActionCore.IsIpRegardingTarget(regardingType)
+                ? $"{IpRegardingNeedsAPersonCode}: a run with no acting person cannot file a task under a {regardingType.Trim()}."
+                : null;
+        }
+
+        if (_scopes is null)
+            return $"{RegardingAccessUnverifiedCode}: the acting user's rights on the regarding record cannot be asked here.";
+
+        var entitySet = await _entityService.GetEntitySetNameAsync(regardingType, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(entitySet))
+            return $"{RegardingAccessUnverifiedCode}: the regarding table's entity set could not be read.";
+
+        using var scope = _scopes.CreateScope();
+        var probe = scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>();
+        var rights = await probe.GetPrincipalRightsAppOnlyOrUnknownAsync(person, entitySet, regardingId, ct).ConfigureAwait(false);
+        if (rights is not { } answered)
+            return $"{RegardingAccessUnverifiedCode}: the acting user's rights on the regarding record could not be read.";
+
+        return answered.HasFlag(AccessRights.AppendTo) && answered.HasFlag(AccessRights.Read)
+            ? null
+            : $"{RegardingAccessDeniedCode}: the acting user may not file a task under this {regardingType.Trim()}.";
+    }
+
     /// <inheritdoc />
     public NodeValidationResult Validate(NodeExecutionContext context)
     {
@@ -172,6 +225,23 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
                     context.Node.OutputVariable,
                     string.Join("; ", validation.Errors),
                     NodeErrorCodes.ValidationFailed,
+                    NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
+            }
+
+            // spaarke-ip-module-r1 task 032 (uac-r2 review F1, round 2): every create is app-only, so a person's run whose user
+            // is unknown writes nothing — filed or unfiled, whatever owner the config names. The gate and the code are
+            // UpdateRecordNodeExecutor's (#2257); a system run is unchanged.
+            if (!PlaybookRunWriteIdentity.TryResolve(context.StartedBy, context.UserId, out _))
+            {
+                _logger.LogWarning(
+                    "CreateTask node {NodeId} refused: the run was started by a person whose systemuserid is unknown ({Code})",
+                    context.Node.Id, PlaybookRunWriteIdentity.RunUserUnresolvedCode);
+
+                return NodeOutput.Error(
+                    context.Node.Id,
+                    context.Node.OutputVariable,
+                    $"{PlaybookRunWriteIdentity.RunUserUnresolvedCode}: the user who started this run could not be resolved, so nothing was written.",
+                    PlaybookRunWriteIdentity.RunUserUnresolvedCode,
                     NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
             }
 
@@ -249,6 +319,31 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
                     $"Task was not created: {regardingRefusal}",
                     NodeErrorCodes.ValidationFailed,
                     NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
+            }
+
+            // spaarke-ip-module-r1 task 032 fix (uac-r2 review K): the create is app-only, so the record a task is FILED under is
+            // checked for the person the run acts for, before anything is read or written about it: Dataverse's rights for the
+            // acting user must include AppendTo (filing under it) and Read. (A person's run whose user is unknown was refused
+            // above.) A system run with no acting person keeps today's behaviour, except that it never files under an IP record
+            // (the IP family or right): nobody would be asked.
+            if (regardingObjectId is { } regardingId && TaskActionCore.FilesRegarding(config.RegardingObjectType))
+            {
+                var accessRefusal = await RegardingAccessRefusalAsync(
+                    context, config.RegardingObjectType!, regardingId, cancellationToken).ConfigureAwait(false);
+                if (accessRefusal is not null)
+                {
+                    _logger.LogError(
+                        "CreateTask node {NodeId} refused: {Refusal}",
+                        context.Node.Id,
+                        accessRefusal);
+
+                    return NodeOutput.Error(
+                        context.Node.Id,
+                        context.Node.OutputVariable,
+                        $"Task was not created: {accessRefusal}",
+                        NodeErrorCodes.ValidationFailed,
+                        NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
+                }
             }
 
             // Task 152: the playbook's acting user (PlaybookSchedulerService sets NodeExecutionContext.UserId for

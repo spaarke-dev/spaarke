@@ -210,6 +210,39 @@ public sealed class EmailCreateTaskSeamTests
         suggestion.GetProperty("dueDate").GetString().Should().Be("2026-08-21");
     }
 
+    // ── (b2) #4448: a task found in a SENT message waits for a person, with or without a due date ──
+
+    [Theory]
+    [InlineData(CommunicationDirection.Outgoing, false)]
+    [InlineData(CommunicationDirection.Incoming, true)] // saved from the person's own Sent Items
+    public async Task EnrichAsync_SentMessage_UndatedCandidate_StoresPendingForConfirm_AndCreatesNothing(
+        CommunicationDirection direction, bool mayBeSentBySaver)
+    {
+        const string body = "Done, attached. On Monday you wrote: please send the signed report to the client.";
+        var capturedCreates = new List<Entity>();
+        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
+        var createTaskAi = CreateTaskAiReturning(new TaskCandidate(
+            Subject: "Send the signed report",
+            Description: "The client needs the signed report.",
+            DueDate: null,
+            Citation: new ProposalCitation("body", "body: sentence 2", "please send the signed report to the client"),
+            Reason: "The quoted message asks for the report.",
+            Confidence: 0.9));
+        var sut = CreateService(CreateEntityService(capturedCreates).Object, createTaskAi.Object, actionSeam.Object);
+
+        await sut.EnrichAsync(
+            Guid.NewGuid(), direction,
+            Message("RE: Report", body) with { Direction = direction, MayBeSentBySaver = mayBeSentBySaver },
+            archivedDocumentId: null, CancellationToken.None);
+
+        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never,
+            "a reply quotes the request it answers: creating at once would repeat a task that already exists");
+        var row = capturedCreates.Should().ContainSingle("only the open Proposed row is written").Subject;
+        ((OptionSetValue)row["sprk_action"]).Value.Should().Be(ReviewActionProposed);
+        JsonDocument.Parse((string)row["sprk_aisuggestion"]).RootElement
+            .GetProperty("requireConfirm").GetBoolean().Should().BeTrue();
+    }
+
     // ── (c) NEGATIVE: a candidate whose cited text is absent from the source is NOT created or stored ──
 
     [Fact]

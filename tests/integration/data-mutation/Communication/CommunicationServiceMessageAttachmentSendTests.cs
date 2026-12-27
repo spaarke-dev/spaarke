@@ -597,6 +597,19 @@ public class CommunicationServiceMessageAttachmentSendTests
             "grant", "grant:files", "arrived");
     }
 
+    /// <summary>#4504: the readers get the files before the answer, after the message's own grant ran once more (they go to the people who
+    /// hold the message). The queue is not reached here, so the rest runs in the request.</summary>
+    [Fact]
+    public async Task SendMessage_DeferringItsPostSendWork_GrantsItsFilesBeforeTheEnrichment()
+    {
+        var contract = await SeedAsync("Contract.pdf");
+
+        await Service().SendAsync(WithAttachments(contract) with { DeferPostSend = true }, Caller(), CancellationToken.None);
+
+        _events.SkipWhile(e => e != "ownDirect").Should().Equal(
+            "ownDirect", "grant", "grant:files", "enrich", "grant", "grant:files", "arrived");
+    }
+
     /// <summary>
     /// Task 090: the attach button accepts a file by the type the browser reports, and a browser reports an allowed type for these
     /// extensions too. The pre-flight judges by extension, so it must know them, or the file uploads and every send is a 415.

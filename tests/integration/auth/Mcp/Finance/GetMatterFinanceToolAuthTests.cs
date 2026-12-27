@@ -74,7 +74,7 @@ public sealed class GetMatterFinanceToolAuthTests
     [InlineData(Refusal.LookupFault, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(Refusal.RightsWithoutRead, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
     [InlineData(Refusal.NoRights, FinanceAuthorizationFilter.InsufficientRightsReasonCode)] // a matter that is absent has no rights: the same answer
-    [InlineData(Refusal.NoRightsOnAFault, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
+    [InlineData(Refusal.NoRightsOnAFault, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(Refusal.RightsQueryThrows, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(Refusal.EmptyMatterId, FinanceAuthorizationFilter.NoTargetReasonCode)]
     public async Task EveryRefusalTheRouteGives_IsRefusedByTheTool_WithTheSameReasonCode_AndNoServiceIsCalled(Refusal refusal, string expectedReasonCode)

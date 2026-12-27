@@ -1,0 +1,198 @@
+using System.Text.Json;
+using FluentAssertions;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 062 (FR-23; rules-engine-r1 Q4 answer and uac-r2 rulings, notes/task-062-notes.md): the pure parts of a right's
+/// creating Action. The filing type's code column and its seed (every row, the owner's list), the firm-edit refusal of that column, when a
+/// right raises (<see cref="IpCreatingActionRaiser.Decide"/>), the Action's deterministic id and the pre-write date read. Domain-logic tests
+/// (ADR-038): no mocks, no I/O beyond reading the seed file.
+/// </summary>
+public class IpCreatingActionTests
+{
+    private const string Filing = IpCreatingActionRaiser.FilingCode;
+    private const string Npe = IpCreatingActionRaiser.NationalPhaseEntryCode;
+    private static readonly Guid Right = Guid.Parse("06200000-0000-4000-8000-0000000000a1");
+    private static readonly DateOnly Day = new(2026, 3, 14);
+
+    // =====================================================================================
+    // The code column: seed and firm edits
+    // =====================================================================================
+
+    private static readonly string[] NationalPhaseEntryTypes =
+        ["US-PAT-NS", "XX-PAT-NP", "XX-UM-NP", "EP-PAT-EPCT", "XX-PAT-REGPCT", "XX-UM-REGPCT"];
+
+    [Fact]
+    public void TheSeed_CarriesTheCreatingActionCode_OnEveryRow_AsTheRulesEngineConfirmed()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(SeedFolder(), "sprk_ipfilingtype_ref.json")));
+        doc.RootElement.GetProperty("columns").EnumerateArray().Select(c => c.GetString())
+            .Should().Contain(IpCreatingActionRaiser.CreatingActionCodeColumn);
+
+        var rows = doc.RootElement.GetProperty("rows").EnumerateArray().ToList();
+        rows.Should().HaveCount(50);
+        foreach (var row in rows)
+        {
+            var code = row.GetProperty("sprk_code").GetString()!;
+            row.TryGetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn, out var value).Should().BeTrue($"{code} names the column");
+            // EP-PAT-UP carries the explicit NONE sentinel; a null or empty code fails closed, so no row may be left null.
+            var expected = code == "EP-PAT-UP" ? IpCreatingActionRaiser.NoActionSentinel : NationalPhaseEntryTypes.Contains(code) ? Npe : Filing;
+            (value.ValueKind == JsonValueKind.Null ? null : value.GetString()).Should().Be(expected, code);
+        }
+
+        rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).ValueKind == JsonValueKind.Null).Should().Be(0);
+        rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == IpCreatingActionRaiser.NoActionSentinel).Should().Be(1);
+        rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == Npe).Should().Be(6);
+        rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == Filing).Should().Be(43);
+    }
+
+    [Theory]
+    [InlineData("""{"sprk_creatingactioncode":"ASSET.FILING.RECORDED"}""")]
+    [InlineData("""{"sprk_creatingactioncode":null}""")]
+    [InlineData("""{"sprk_firmnameoverride":"Mine","sprk_creatingactioncode":""}""")]
+    [InlineData("""{" SPRK_CreatingActionCode ":"X"}""")]
+    public void AFirm_CannotChangeTheCreatingActionCode(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+
+        var (change, refusal) = IpAdminService.ParseFilingTypeChange(doc.RootElement);
+
+        change.Should().BeNull();
+        refusal!.Code.Should().Be(IpErrorCodes.ReferenceRowProtected, "the code is Spaarke reference data (FR-04)");
+        IpAdminService.FirmColumns.Should().NotContain(IpCreatingActionRaiser.CreatingActionCodeColumn);
+    }
+
+    // =====================================================================================
+    // When a right raises
+    // =====================================================================================
+
+    /// <summary>A right in an active stage (Pending) by default; <c>lifecycle: null</c> is a right created with no stage.</summary>
+    private const long Pending = Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle + 1;
+
+    private static IpRightRaiseFacts RightWith(DateOnly? filing = null, DateOnly? npe = null, long? lifecycle = Pending) =>
+        new(Right, Guid.NewGuid(), Guid.NewGuid(), filing, npe, lifecycle);
+
+    [Fact]
+    public void ACreate_OfARightInPlanned_OrWithNoLifecycle_DecidesNothing_ButAConfirmStillRaises()
+    {
+        var planned = RightWith(filing: Day, lifecycle: Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle);
+        var none = RightWith(filing: Day, lifecycle: null);
+
+        IpCreatingActionRaiser.Decide(planned, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.PlannedCode));
+        IpCreatingActionRaiser.Decide(none, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.NoLifecycleCode));
+        IpCreatingActionRaiser.Decide(planned, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue();
+        IpCreatingActionRaiser.Decide(none, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ACreate_WithTheCodesBaseDate_RaisesCreated_OnThatDate()
+    {
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Filing, IpCreatingTrigger.Created)
+            .Should().Be(new IpRaiseDecision(IpCreatingTrigger.Created, Day, IpCreatingActionRaiser.RaiseCode));
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day.AddYears(-1), npe: Day), Npe, IpCreatingTrigger.Created)
+            .Should().Be(new IpRaiseDecision(IpCreatingTrigger.Created, Day, IpCreatingActionRaiser.RaiseCode),
+                "a national phase entry's base date is its entry date, never its filing date");
+    }
+
+    [Fact]
+    public void APlannedRight_WithOnlyATargetDate_RaisesNothing()
+    {
+        // sprk_targetfilingdate is not even read: a Planned right has neither base date.
+        var decision = IpCreatingActionRaiser.Decide(RightWith(), Filing, IpCreatingTrigger.Created);
+
+        decision.Raises.Should().BeFalse();
+        decision.Code.Should().Be(IpCreatingActionRaiser.NoBaseDateCode);
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Npe, IpCreatingTrigger.Created).Code
+            .Should().Be(IpCreatingActionRaiser.NoBaseDateCode, "an entry type raises on its entry date only, not on the filing date");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void AnEmptyCode_RaisesNothing(string? code)
+    {
+        var decision = IpCreatingActionRaiser.Decide(RightWith(filing: Day), code, IpCreatingTrigger.Created);
+
+        decision.Raises.Should().BeFalse();
+        decision.Code.Should().Be(IpCreatingActionRaiser.NoCodeCode);
+    }
+
+    [Theory]
+    [InlineData("NONE")]
+    [InlineData("  NONE ")]
+    public void TheNoneCode_DecidesNoAction_ForEitherTrigger(string code)
+    {
+        // NONE is the explicit "this filing type creates no Action" (EP-PAT-UP), even when the right has both dates.
+        var right = RightWith(filing: Day, npe: Day);
+
+        IpCreatingActionRaiser.Decide(right, code, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.NoActionCode));
+        IpCreatingActionRaiser.Decide(right, code, IpCreatingTrigger.Confirmed).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.NoActionCode));
+        IpCreatingActionRaiser.BaseDateColumnOf(code).Should().BeNull("NONE names no date");
+    }
+
+    [Fact]
+    public void ANullOrEmptyCode_IsNotTheNoneExemption()
+    {
+        IpCreatingActionRaiser.NoActionCode.Should().NotBe(IpCreatingActionRaiser.NoCodeCode);
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), null, IpCreatingTrigger.Confirmed).Code.Should().Be(IpCreatingActionRaiser.NoCodeCode);
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), "none", IpCreatingTrigger.Confirmed).Code
+            .Should().Be(IpCreatingActionRaiser.UnknownCodeCode, "the sentinel is case sensitive, like the two catalog codes");
+    }
+
+    [Fact]
+    public void ACreate_OfAClosedRight_DecidesNothing_ButAConfirmStillDecidesByItsDate()
+    {
+        var closed = RightWith(filing: Day, lifecycle: Spaarke.Dataverse.Ip.IpStatus.ClosedLifecycle);
+
+        IpCreatingActionRaiser.Decide(closed, Filing, IpCreatingTrigger.Created).Should().Be(new IpRaiseDecision(null, null, IpCreatingActionRaiser.ClosedCode));
+        IpCreatingActionRaiser.Decide(closed, Filing, IpCreatingTrigger.Confirmed).Raises.Should().BeTrue("the Closed rule is for CREATED only");
+    }
+
+    [Fact]
+    public void AnUnknownCode_RaisesNothing()
+    {
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), "ASSET.GRANT.RECORDED", IpCreatingTrigger.Created).Code
+            .Should().Be(IpCreatingActionRaiser.UnknownCodeCode);
+    }
+
+    [Fact]
+    public void AMoveOutOfPlanned_WithTheCodesBaseDate_RaisesConfirmed_AndWithoutItNothing()
+    {
+        IpCreatingActionRaiser.Decide(RightWith(filing: Day), Filing, IpCreatingTrigger.Confirmed)
+            .Should().Be(new IpRaiseDecision(IpCreatingTrigger.Confirmed, Day, IpCreatingActionRaiser.RaiseCode));
+        IpCreatingActionRaiser.Decide(RightWith(), Filing, IpCreatingTrigger.Confirmed).Code
+            .Should().Be(IpCreatingActionRaiser.NoBaseDateCode);
+    }
+
+    // =====================================================================================
+    // The Action's id
+    // =====================================================================================
+
+    [Fact]
+    public void TheActionId_IsDerivedFromTheRightAndTheTrigger()
+    {
+        var created = IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created);
+
+        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Created).Should().Be(created, "every delivery names the same row");
+        IpCreatingActionWriter.ActionIdOf(Right, IpCreatingTrigger.Confirmed).Should().NotBe(created);
+        IpCreatingActionWriter.ActionIdOf(Guid.Parse("06200000-0000-4000-8000-0000000000a2"), IpCreatingTrigger.Created).Should().NotBe(created);
+        created.ToString("D")[14].Should().Be('8', "a version 8 (RFC 9562) name-based id");
+    }
+
+    private static string SeedFolder()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var folder = Path.Combine(dir.FullName, "scripts", "seed-data", "reference");
+            if (Directory.Exists(folder))
+                return folder;
+        }
+
+        throw new DirectoryNotFoundException("scripts/seed-data/reference not found above " + AppContext.BaseDirectory);
+    }
+}

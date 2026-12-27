@@ -77,8 +77,8 @@ public sealed class FindingsJsonAppOnlyReadGuardTests
         typeof(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules), // names the column only to keep field mapping from writing it (095d-1c F4-1); reads nothing
     ];
 
-    /// <summary>The assemblies whose types may read Dataverse: the BFF and its data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly];
+    /// <summary>The assemblies whose types may read Dataverse: the BFF, the onboarding job and their data layer.</summary>
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "122 (#2235) C1: only the reviewed types name sprk_findingsjson (a new reader must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumn()

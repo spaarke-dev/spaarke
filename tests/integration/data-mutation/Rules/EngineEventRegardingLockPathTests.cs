@@ -25,8 +25,9 @@ namespace Sprk.Bff.Api.Tests.DataMutation.Rules;
 /// re-filed and re-typed as before; a fault of the origin read refuses with <c>record_update.regarding_locked.check_unavailable</c> and
 /// nothing is written. The re-file core (<see cref="OwnedChildWrite.RefileAsync"/>) is the path of the browser child routes and the chat
 /// update tool. Repair is in <c>RecordRepairModeTests.EngineEventLock</c>; the guard's own rules in <c>EngineEventRegardingLockTests</c>.
+/// Task 405ag, an Action deadlines were made from, is in <c>EngineEventRegardingLockPathTests.Deadlines.cs</c>.
 /// </summary>
-public class EngineEventRegardingLockPathTests
+public partial class EngineEventRegardingLockPathTests
 {
     private const string Event = EngineEventColumns.Table;
     private static readonly Guid Row = Guid.Parse("e408b000-0000-4000-8000-0000000e0e01");
@@ -37,6 +38,7 @@ public class EngineEventRegardingLockPathTests
 
     private readonly Mock<IFieldMappingDataverseService> _writes = new();
     private int? _origin;
+    private string? _seal;
     private Exception? _fault;
     private int _lockReads;
 
@@ -55,6 +57,14 @@ public class EngineEventRegardingLockPathTests
         return data;
     }
 
+    private const string BaseDateChange = "base date";
+
+    /// <summary>Task 405h: an engine row by its origin, and one by its seal alone.</summary>
+    public static TheoryData<int, string?> EngineRows() => new() { { EngineEventColumns.EngineSourceValue, null }, { 0, "v1:sha256:x" } };
+
+    /// <summary>Task 405h: a person's row and a System row keep an editable base date.</summary>
+    public static TheoryData<int> OtherRows() => new() { 0, EngineEventRegardingLock.SystemSourceValue };
+
     public static TheoryData<string> Changes() => new() { "re-file right", "re-file family", "re-type code", "re-type lookup" };
 
     private static Dictionary<string, object?> Change(string change) => change switch
@@ -62,6 +72,7 @@ public class EngineEventRegardingLockPathTests
         "re-file right" => new() { ["sprk_regardingipright@odata.bind"] = $"/sprk_iprights({Right:D})" },
         "re-file family" => new() { ["sprk_RegardingIpFamily@odata.bind"] = $"/sprk_ipfamilies({Family:D})" },
         "re-type code" => new() { ["sprk_eventtypecode"] = "US-PAT-OTHER" },
+        BaseDateChange => new() { ["sprk_basedate"] = "2027-03-01" },
         _ => new() { ["sprk_EventType_Ref@odata.bind"] = $"/sprk_eventtype_refs({TaskType:D})" },
     };
 
@@ -74,6 +85,8 @@ public class EngineEventRegardingLockPathTests
         app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression query, CancellationToken _) =>
             {
+                if (_stored.Events.Count > 0 && ActionLockReads.IsOne(query))
+                    return _stored.Answer(query);
                 if (query.EntityName != Event || !query.ColumnSet.Columns.Contains(EngineEventColumns.Source))
                     return Task.FromResult(new EntityCollection());
                 _lockReads++;
@@ -84,8 +97,11 @@ public class EngineEventRegardingLockPathTests
                 var row = new Entity(Event, Row);
                 if (_origin is { } origin)
                     row[EngineEventColumns.Source] = new OptionSetValue(origin);
+                if (_seal is not null)
+                    row[EngineEventColumns.EngineSeal] = _seal;
                 return Task.FromResult(new EntityCollection(new List<Entity> { row }));
             });
+        app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ActionLockReads.App);
         app.Setup(a => a.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, CancellationToken _) => EntitySetNameFixtures.SetOf(table));
         return app.Object;
@@ -349,6 +365,7 @@ public class EngineEventRegardingLockPathTests
             Lookups = [new DataverseWriteItemMapper.MappedLookup("sprk_regardingipfamily", "sprk_ipfamily", "sprk_ipfamilies", Family)],
         },
         "re-type code" => new("{}", ["sprk_eventtypecode"]),
+        BaseDateChange => new("{}", ["sprk_basedate"]),
         _ => new("{}", ["sprk_eventtype_ref"])
         {
             Lookups = [new DataverseWriteItemMapper.MappedLookup("sprk_eventtype_ref", "sprk_eventtype_ref", "sprk_eventtype_refs", TaskType)],
@@ -379,16 +396,37 @@ public class EngineEventRegardingLockPathTests
         _ownership.Invocations.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "408b must not fire: the re-file core lets a person's event be re-filed and re-typed")]
-    [MemberData(nameof(Changes))]
-    public async Task RefileCore_APersonsEvent_GoesOn(string change)
+    [Theory(DisplayName = "408b must not fire: the re-file core lets a person's event be re-typed (no ownership parent, so the caller's own PATCH follows)")]
+    [InlineData("re-type code")]
+    [InlineData("re-type lookup")]
+    public async Task RefileCore_APersonsEvent_ReTyped_GoesOn(string change)
     {
         _origin = 0;
 
         var outcome = await Refile(change, App());
 
         outcome.OwnerRefusal.Should().BeNull();
-        outcome.NotARefile.Should().BeTrue("none of these columns is an ownership parent, so the caller's own PATCH follows");
+        outcome.NotARefile.Should().BeTrue("neither column is an ownership parent, so the caller's own PATCH follows");
+        _lockReads.Should().Be(1);
+        _user.Invocations.Should().BeEmpty("no caller read is needed for a change that files nothing");
+    }
+
+    [Theory(DisplayName = "408b must not fire: the re-file core lets a person's event be re-filed; the IP right and family are ownership parents, so it takes the reparent path (the caller's WhoAmI first)")]
+    [InlineData("re-file right")]
+    [InlineData("re-file family")]
+    public async Task RefileCore_APersonsEvent_ReFiled_TakesTheReparentPath(string change)
+    {
+        _origin = 0;
+        var unavailable = DataverseUserResponse.Fail(503, "test_whoami_unavailable", "Test: WhoAmI is unavailable.");
+        _user.Setup(u => u.GetAsync("WhoAmI()", It.IsAny<CancellationToken>())).ReturnsAsync(unavailable);
+
+        var outcome = await Refile(change, App());
+
+        outcome.OwnerRefusal.Should().BeNull("the lock does not refuse a person's event");
+        outcome.NotARefile.Should().BeFalse("the right and the family are ownership parents, so this is a re-file, not an ordinary update");
+        outcome.ClientFailure.Should().BeSameAs(unavailable, "the reparent path asks WhoAmI as the caller before anything else, and answers its failure");
+        _user.Verify(u => u.GetAsync("WhoAmI()", It.IsAny<CancellationToken>()), Times.Once());
+        _user.Invocations.Should().ContainSingle("nothing else is read or written as the caller once WhoAmI fails");
         _lockReads.Should().Be(1);
     }
 
@@ -413,6 +451,55 @@ public class EngineEventRegardingLockPathTests
         outcome.Written.Should().BeFalse();
         _user.Invocations.Should().BeEmpty("nothing is written as the caller");
     }
+
+    // ── Task 405h: the base date, on each of these paths ──
+
+    [Theory(DisplayName = "405h must fire: no generic update path changes the base date of an engine row; each refuses with the base date's own code and writes nothing")]
+    [MemberData(nameof(EngineRows))]
+    public async Task ABaseDate_OfAnEngineRow_IsRefusedOnEachPath(int origin, string? seal)
+    {
+        (_origin, _seal) = (origin, seal);
+
+        (await ((Func<Task>)(() => HandlerUpdate(Change(BaseDateChange)))).Should().ThrowAsync<RecordOwnerUnresolvedException>())
+            .Which.RefusalCode.Should().Be(EngineEventRegardingLock.BaseDateReasonCode, "a playbook's output mapping");
+        foreach (var source in new[] { UpdateRecordPayloadSource.Configuration, UpdateRecordPayloadSource.ConfirmedProposal })
+        {
+            (await ((Func<Task>)(() => CoreUpdate(Change(BaseDateChange), source))).Should().ThrowAsync<RecordOwnerUnresolvedException>())
+                .Which.RefusalCode.Should().Be(EngineEventRegardingLock.BaseDateReasonCode, $"the Update Record node ({source})");
+        }
+
+        var push = await Push(BaseDateRule);
+        (push.Updated, push.Failed).Should().Be((0, 1));
+        push.Errors.Should().ContainSingle().Which.Should().Match<PushFieldMappingsError>(e =>
+            e.ReasonCode == EngineEventRegardingLock.BaseDateReasonCode && e.Error.Contains("base date"), "the field-mapping push");
+
+        (await Refile(BaseDateChange, App())).OwnerRefusal!.RefusalCode.Should().Be(EngineEventRegardingLock.BaseDateReasonCode, "the child routes and the chat update tool");
+
+        Written.Should().BeFalse();
+        _user.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405h must not fire: each generic update path changes the base date of a person's row and of a System row")]
+    [MemberData(nameof(OtherRows))]
+    public async Task ABaseDate_OfAnotherRow_IsWrittenOnEachPath(int origin)
+    {
+        _origin = origin;
+        int Writes() => _writes.Invocations.Count(i => i.Method.Name.StartsWith("Update", StringComparison.Ordinal));
+
+        await HandlerUpdate(Change(BaseDateChange));
+        Writes().Should().Be(1);
+        await CoreUpdate(Change(BaseDateChange));
+        Writes().Should().Be(2);
+        (await Push(BaseDateRule)).Updated.Should().Be(1);
+        Writes().Should().Be(3);
+
+        var outcome = await Refile(BaseDateChange, App());
+        outcome.OwnerRefusal.Should().BeNull();
+        outcome.NotARefile.Should().BeTrue("the caller's own PATCH follows");
+    }
+
+    private static readonly FieldMappingRuleDto BaseDateRule =
+        new() { SourceField = "sprk_name", TargetField = "sprk_basedate", SourceFieldType = "Text", TargetFieldType = "Text" };
 
     // ── The work-product persister: shape only ──────────────────────────────────────────────────────────────────────
 

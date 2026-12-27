@@ -258,6 +258,18 @@ function buildAdHocBody(form: TaskFormState, regarding: ReconcileRegarding): Rec
   };
 }
 
+/** The BFF's refusal of a base date on an engine Task. The task exists by then; the fields sent with it were not saved. */
+const ENGINE_BASE_DATE_REFUSAL = 'record_update.regarding_locked.base_date';
+
+/** What a failed create says. Read structurally: `authenticatedFetch` throws an error carrying `problemDetails`. */
+function createFailureMessage(err: unknown): string {
+  const detail = (err as { problemDetails?: { detail?: unknown } | null } | null)?.problemDetails?.detail;
+  if (typeof detail === 'string' && detail.includes(ENGINE_BASE_DATE_REFUSAL)) {
+    return 'The task was created, but the other changes were not saved: the base date of this task is set by the rules engine and cannot be changed here.';
+  }
+  return 'Create failed — try again.';
+}
+
 type LoadState = 'gated' | 'loading' | 'error' | 'ready';
 
 export const TaskReconcileTab: React.FC<TaskReconcileTabProps> = ({
@@ -406,8 +418,8 @@ export const TaskReconcileTab: React.FC<TaskReconcileTabProps> = ({
         // Keep the row visible in a "Created" state carrying an Undo affordance (do NOT remove it).
         setCreated(prev => ({ ...prev, [p.reviewLogId]: { taskId: createdTaskId } }));
         onTaskResolved?.(p.reviewLogId, 'applied');
-      } catch {
-        setRowError(prev => ({ ...prev, [p.reviewLogId]: 'Create failed — try again.' }));
+      } catch (err) {
+        setRowError(prev => ({ ...prev, [p.reviewLogId]: createFailureMessage(err) }));
       } finally {
         setBusyId(null);
       }
@@ -479,8 +491,8 @@ export const TaskReconcileTab: React.FC<TaskReconcileTabProps> = ({
       await post(`/communications/${encodeURIComponent(communicationId)}/create-task`, buildAdHocBody(form, regarding));
       setAdhoc(null);
       onTaskResolved?.(null, 'applied');
-    } catch {
-      setRowError(prev => ({ ...prev, adhoc: 'Create failed — try again.' }));
+    } catch (err) {
+      setRowError(prev => ({ ...prev, adhoc: createFailureMessage(err) }));
     } finally {
       setBusyId(null);
     }

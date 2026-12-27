@@ -25,12 +25,24 @@
       "reason": "completion Action: recorded when a person completes the maintenance Task; the maintenance-fee payment event codes were not found in a published list (G209-07)"
     },
     {
+      "actionTypeCode": "US.PAT.MAINT.FEE.NOT_PAYABLE",
+      "reason": "completion Action: recorded when a person closes the period as not payable; no office states it"
+    },
+    {
       "actionTypeCode": "US.TM.RENEWAL.FILED",
       "reason": "completion Action: recorded when a person completes the renewal Task; no verified TSDR entry (G209-05)"
     },
     {
+      "actionTypeCode": "US.TM.RENEWAL.NOT_PAYABLE",
+      "reason": "completion Action: recorded when a person closes the period as not payable; no office states it"
+    },
+    {
       "actionTypeCode": "US.TM.S71.TENTH_YEAR.FILED",
       "reason": "completion Action: recorded when a person completes the Section 71 Task; no verified TSDR entry (G209-05)"
+    },
+    {
+      "actionTypeCode": "US.TM.S71.TENTH_YEAR.NOT_PAYABLE",
+      "reason": "completion Action: recorded when a person closes the period as not payable; no office states it"
     }
   ]
 }

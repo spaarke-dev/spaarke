@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "FR-PAT-ANNUITY",
+  "version": 1,
+  "title": "French annuities of a national patent application or patent",
+  "description": "Draft - not counsel-verified. Yearly fees for years 2 to 20 (year 1 is part of the filing fee), due on the last day of the month of the filing anniversary, payable from one year before and with a surcharge for six months. The end of the late period, the last day of the sixth month, is derived: the office gives no example. An unpaid patent ends back on the due day. Due while the application is pending as well as after grant. Counted from the right's own filing date. A divisional is not planned: the fees since the first filing are payable within four months of its papers. France has no national phase from the PCT. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-03", "AN-13", "AN-21", "AN-24", "AN-25", "AN-26", "MG-01"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["FR"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-APP"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "FR-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.filing" },
+    "firstTermNumber": 2,
+    "firstPeriod": "P1Y",
+    "period": "P1Y",
+    "until": { "kind": "count", "count": 19 },
+    "grace": { "period": "P6M", "asTier": false },
+    "windowOpenBefore": "P1Y",
+    "endOfMonth": true,
+    "roll": { "mode": "none" },
+    "startStageCodes": [
+      "APPROVED_TO_FILE",
+      "FILED",
+      "PUBLISHED",
+      "SEARCH",
+      "EXAMINATION",
+      "ALLOWED",
+      "GRANT_FEE_DUE",
+      "GRANTED",
+      "IN_GRACE_PERIOD",
+      "UNDER_OPPOSITION_OR_REVIEW"
+    ],
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    {
+      "authorityCode": "FR-CPI-R613-46",
+      "part": "offset",
+      "locator": "Code de la propriete intellectuelle, article R. 613-46, as quoted in the INPI guidelines, Livre II, A.1",
+      "url": "https://www.inpi.fr/inpi-block/download-document?id=19998"
+    },
+    {
+      "authorityCode": "FR-CPI-L613-22",
+      "part": "extension",
+      "locator": "Code de la propriete intellectuelle, article L. 613-22, as cited in the INPI guidelines, Livre II",
+      "url": "https://www.inpi.fr/inpi-block/download-document?id=19998"
+    },
+    {
+      "authorityCode": "FR-INPI-ANNUITES",
+      "part": "general",
+      "locator": "INPI, annuities page",
+      "url": "https://www.inpi.fr/realiser-demarches/propriete-intellectuelle/prolonger-validite-de-son-brevet-annuites"
+    }
+  ]
+}

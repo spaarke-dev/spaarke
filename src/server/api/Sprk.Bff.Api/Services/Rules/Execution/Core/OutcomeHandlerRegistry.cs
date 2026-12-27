@@ -8,7 +8,8 @@ internal enum OutcomeHandlerStatus
     /// <summary>A handler is registered.</summary>
     Available,
 
-    /// <summary>The kind is in the closed set but its handler is not built yet (tasks 403 to 407): the intent is held, never guessed at.</summary>
+    /// <summary>The kind is in the closed set but its handler is not built yet (tasks 403 to 407) or is switched off
+    /// (<see cref="IOutcomeHandler.IsEnabled"/>, task 405b): the intent is held, never guessed at.</summary>
     NotAvailable,
 
     /// <summary>The kind is not in the closed set: the plan is not one this build can apply, and the run fails (task 106).</summary>
@@ -48,6 +49,8 @@ internal sealed class OutcomeHandlerRegistry
     {
         if (!_kinds.Contains(kind))
             return (OutcomeHandlerStatus.Unknown, null);
-        return _handlers.TryGetValue(kind, out var handler) ? (OutcomeHandlerStatus.Available, handler) : (OutcomeHandlerStatus.NotAvailable, null);
+        return _handlers.TryGetValue(kind, out var handler) && handler.IsEnabled
+            ? (OutcomeHandlerStatus.Available, handler)
+            : (OutcomeHandlerStatus.NotAvailable, null);
     }
 }

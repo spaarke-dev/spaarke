@@ -3,14 +3,16 @@
     Rules Engine R1 task 300 (FR-14, NFR-07) - adds the engine stamp, block, intake and outcome columns, the sprk_intentkey
     alternate key and the sprk_source option Engine = 5 to sprk_event. -PlanOnly lists the plan with no connection, -WhatIf is a
     read-only dry run against the environment, -Apply writes, -Verify checks. Task 405h adds the field-secured column
-    sprk_engineseal and the start of sealing, which -RecordSealStart records once per environment.
+    sprk_engineseal and the start of sealing, which -RecordSealStart records once per environment, and the field security of the five
+    changing values, a part of its own that runs only with -SecureChangingValues.
 
 .DESCRIPTION
     WRITTEN ONLY IN TASK 300; NEVER RUN BY IT. The live apply is task 700, with the owner's go. Task 500b-1 added one column,
     sprk_candidatepayload, and did not run the script either (the main session applies it on DEV). Task 411-pre added one column,
     sprk_officetimezone, and did not run the script either (the DEV apply is the owner's go). Task 411c S1 (R3, owner decision
     2026-12-15) added one column, sprk_engineright, and did not run the script either (the DEV apply is the owner's go). Task 405h
-    slice 1 added sprk_engineseal and the start of sealing, and did not run the script either: every live step is the owner's go.
+    slice 1 added sprk_engineseal and the start of sealing, and slice 6 added -SecureChangingValues; neither ran the script: every live
+    step is the owner's go.
 
     Idempotent, additive Dataverse Web API metadata script. Every item is check-then-create; a second -Apply run reports every item
     as skipped and creates nothing. Nothing is ever deleted, renamed, retyped or relabelled, and no sprk_event row is written (no
@@ -75,6 +77,21 @@
         every row as not verified, which is the safe direction. Never un-secure the column.
       - The profile, its members and every existing permission are checked before the first write, in -WhatIf and -Apply.
 
+    The five changing values (task 405h slice 6): sprk_runid, sprk_confirmationstate, sprk_confidenceband, sprk_completionoutcome and
+    sprk_fieldprovenance change during an event's life, so the seal does not cover them. -SecureChangingValues gives them the same field
+    security as the seal column: secured, with Read, Create and Update for the writer profile and for no other profile, no shares.
+      - It is a part of its own and OFF by default. With the switch, -PlanOnly, -WhatIf and -Apply do this part ONLY; without it they do
+        everything else and never this part. -Apply without the switch comes first: it creates the columns.
+      - It first lists what names one of the five in the environment: saved views, forms, charts, flows and processes, and the personal
+        views and charts the signed-in account can read. A person who is not in the writer profile reads these columns as empty there.
+        -WhatIf -SecureChangingValues is the read-only way to get the list. If the list cannot be read in full the run says so and stops
+        with exit 1 before any write; the list never says that nothing was found when it was not read.
+      - It refuses (exit 2) before any write when a column does not exist, has another type or cannot be secured, or when the writer
+        profile, a member, a permission or a share is not as "Field security" says.
+      - IF THE GRANT FAILS THE COLUMN IS SET BACK as it was before the run, unlike the seal column: the application must be able to
+        read these columns at all times. Columns the run finished before that stay done. A re-run does what is missing.
+      - -Verify reports the part on its own (part 3): not applied, applied in part, or as required.
+
     Start of sealing (task 405h): the environment variable sprk_RulesSealStartedOn holds the UTC instant at which sealing started in
     this environment. -Apply creates its definition with no default value. -RecordSealStart writes the value, once: the time comes from
     Dataverse's own response, and an environment that has a value keeps it. The value belongs to the environment, not to the build: a
@@ -94,7 +111,7 @@
     CONFLICTS (exit 2, nothing further changed): a same-name column of another type, a choice with other options, a lookup to
     another table, an alternate key named sprk_event_intentkey on other columns, the sprk_source conflicts above, a SECURED column
     that is not secured, a writer profile, member, permission or share that is not as "Field security" says, or a sprk_RulesSealStartedOn
-    definition of another type or with a default value.
+    definition of another type or with a default value. With -SecureChangingValues: what that part refuses, as above.
 
     Publish is entity-scoped (PublishXml for sprk_event only, never the tenant-wide publish). Every -Apply run publishes, also when
     nothing was created, so a first run whose publish did not finish is healed by a re-run.
@@ -116,6 +133,10 @@
 .PARAMETER Apply
     Write: create the columns, the key, the option and the environment variable definition, then publish sprk_event.
 
+.PARAMETER SecureChangingValues
+    Used with -PlanOnly, -WhatIf or -Apply: do only the field security of the five changing values (see above), and list what names them.
+    Used with -Verify: part 3 must be applied, so "not applied" fails. Not a mode of its own, and refused with -RecordSealStart.
+
 .PARAMETER RecordSealStart
     Write: record the start of sealing, once. Runs the column checks of -Verify first and is refused until they pass. Run it after the
     BFF that writes and requires the seal is deployed and the old process has stopped, and before the engine jobs start. A second run
@@ -123,9 +144,11 @@
     what is wrong and exits 1, and never replaces or deletes a value. Cannot be combined with another mode.
 
 .PARAMETER Verify
-    Read-only check with a pass / fail exit code; names every gap. Two parts, each reported on its own: 1 the column checks (columns,
-    key, option, field security), 2 the start of sealing. Part 2 is judged only when sprk_engineseal exists. Before the start is
-    recorded, part 2 is the only part that may fail. Run it as a System Administrator of the environment: the answer counts only for
+    Read-only check with a pass / fail exit code; names every gap. Three parts, each reported on its own: 1 the column checks (columns,
+    key, option, field security), 2 the start of sealing, 3 the field security of the five changing values. Part 2 is judged only when
+    sprk_engineseal exists. Before the start is recorded, part 2 is the only part that may fail. Part 3 says which columns are applied and
+    which are not. While none is, it reads NOT APPLIED and does not change the exit code, unless -SecureChangingValues is given; applied in
+    part, or not as required, fails. Run it as a System Administrator of the environment: the answer counts only for
     such an account. The script says so in its output and does not check the account. Cannot be combined with another mode.
 
 .PARAMETER PlanOnly
@@ -139,10 +162,17 @@
     pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify
     pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordSealStart
 
+.EXAMPLE
+    pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -PlanOnly -SecureChangingValues
+    pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -WhatIf -SecureChangingValues
+    pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Apply -SecureChangingValues
+    pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify -SecureChangingValues
+
 .NOTES
     Project: spaarke-rules-engine-r1, task 300. Dataverse helpers: scripts/ebilling/EbillingSchema.psm1 (shared; do not copy them).
     Pattern: scripts/ebilling/Deploy-EbillingFirmDescriptionColumn.ps1 (modes) and Deploy-EbillingRuleTypeOptions.ps1 (option insert);
-    scripts/Set-AccessInheritanceSchema.ps1 (a column created already secured, and left secured when its grant fails).
+    scripts/Set-AccessInheritanceSchema.ps1 (a column created already secured, and left secured when its grant fails); the five changing
+    values: Deploy-RulesPolicyStoreSchema.ps1 (an existing column secured, granted, and set back when its grant fails).
     Order: Deploy-RulesPolicyStoreSchema.ps1 -Apply runs first in a new environment, because it creates the writer profile.
     Needs PowerShell 7 (pwsh). Auth: the operator's own az CLI identity. No secrets.
     Exit codes: 0 = pass / done, 1 = a gap or an error, 2 = escalation (a conflicting existing item).
@@ -160,7 +190,8 @@ param(
     [switch]$Apply,
     [switch]$Verify,
     [switch]$PlanOnly,
-    [switch]$RecordSealStart
+    [switch]$RecordSealStart,
+    [switch]$SecureChangingValues
 )
 
 $ErrorActionPreference = 'Stop'
@@ -169,6 +200,7 @@ $DryRun = [bool]$WhatIfPreference
 $modes = @(@($DryRun, [bool]$Apply, [bool]$Verify, [bool]$PlanOnly, [bool]$RecordSealStart) | Where-Object { $_ })
 if ($modes.Count -eq 0) { throw 'Choose a mode: -PlanOnly (list, no connection), -WhatIf (read-only dry run), -Apply (write), -Verify (check) or -RecordSealStart (record the start of sealing, once).' }
 if ($modes.Count -gt 1) { throw '-PlanOnly, -WhatIf, -Apply, -Verify and -RecordSealStart are separate modes: choose one.' }
+if ($SecureChangingValues -and $RecordSealStart) { throw '-SecureChangingValues is used with -PlanOnly, -WhatIf, -Apply or -Verify, never with -RecordSealStart.' }
 # `pwsh -File` passes a comma list as ONE string: split it.
 $BffApplicationIds = @($BffApplicationIds | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
 if ($BffApplicationIds.Count -eq 0) { throw '-BffApplicationIds is empty: it names the only members the writer profile may have.' }
@@ -200,6 +232,7 @@ $CallerStatement = 'The answer below counts only when the signed-in account is a
 # The closed list of columns. One source for -PlanOnly, -WhatIf / -Apply and -Verify.
 # Kind: String (Max), Memo (Max), Choice (Labels, values 100000000 upward in this order), Lookup (self-lookup to sprk_event).
 # Secured (String only so far): the column is created field-secured and audited, and only $WriterProfileName is granted it (task 405h).
+# Changing: one of the five values the seal does not cover; -SecureChangingValues secures the existing column with the same grant (slice 6).
 $Specs = @(
     @{ Group = 'provenance'; Kind = 'String'; Column = 'sprk_rulekey'; Schema = 'sprk_RuleKey'; Display = 'Rule Key'; Max = 200
         Desc = 'Stable key of the rule that created this event (FR-14). Empty on events that are not rule-derived.' }
@@ -212,7 +245,7 @@ $Specs = @(
     @{ Group = 'provenance'; Kind = 'Lookup'; Column = 'sprk_sourceaction'; Schema = 'sprk_SourceAction'; Display = 'Source Action'
         Rel = 'sprk_event_sourceaction'
         Desc = 'The Action (an event of an Action type) that caused this event, or that closed it (FR-14). Written only by the engine.' }
-    @{ Group = 'provenance'; Kind = 'String'; Column = 'sprk_runid'; Schema = 'sprk_RunId'; Display = 'Run Id'; Max = 100
+    @{ Group = 'provenance'; Kind = 'String'; Column = 'sprk_runid'; Schema = 'sprk_RunId'; Display = 'Run Id'; Max = 100; Changing = $true
         Desc = 'Id of the engine run that wrote this event (FR-14, NFR-07).' }
     @{ Group = 'provenance'; Kind = 'String'; Column = 'sprk_engineversion'; Schema = 'sprk_EngineVersion'; Display = 'Engine Version'; Max = 50
         Desc = 'Version of the rules engine that evaluated the rule (FR-14, FR-27).' }
@@ -228,7 +261,7 @@ $Specs = @(
     @{ Group = 'provenance'; Kind = 'Lookup'; Column = 'sprk_engineright'; Schema = 'sprk_EngineRight'; Display = 'Engine Right'; Target = 'sprk_ipright'
         Rel = 'sprk_ipright_event_engineright'
         Desc = 'The right the rules engine run that created this event evaluated. Set once by the engine at create and never changed; it does not follow a re-file (task 411c).' }
-    @{ Group = 'provenance'; Kind = 'Memo'; Column = 'sprk_fieldprovenance'; Schema = 'sprk_FieldProvenance'; Display = 'Field Provenance'; Max = 100000
+    @{ Group = 'provenance'; Kind = 'Memo'; Column = 'sprk_fieldprovenance'; Schema = 'sprk_FieldProvenance'; Display = 'Field Provenance'; Max = 100000; Changing = $true
         Desc = 'JSON written only by the engine: for each field the engine wrote, the value hash, run id and time. A field whose current value no longer matches its stamp reads as manual (task 010 section 5).' }
     @{ Group = 'block'; Kind = 'String'; Column = 'sprk_blockid'; Schema = 'sprk_BlockId'; Display = 'Block Id'; Max = 100
         Desc = 'The block (family instance) this member belongs to (FR-05, task 010 decision U-09: a column, not an event set).' }
@@ -239,7 +272,7 @@ $Specs = @(
     @{ Group = 'block'; Kind = 'Choice'; Column = 'sprk_familystatus'; Schema = 'sprk_FamilyStatus'; Display = 'Family Status'
         Labels = @('Active', 'Dormant', 'Superseded')
         Desc = 'Where this member stands in its family: Active, Dormant (not yet in play) or Superseded (replaced by a later member or a completion) (FR-14, design 5.2).' }
-    @{ Group = 'outcome'; Kind = 'Choice'; Column = 'sprk_completionoutcome'; Schema = 'sprk_CompletionOutcome'; Display = 'Completion Outcome'
+    @{ Group = 'outcome'; Kind = 'Choice'; Column = 'sprk_completionoutcome'; Schema = 'sprk_CompletionOutcome'; Display = 'Completion Outcome'; Changing = $true
         Labels = @('Completed', 'Extended', 'Waived', 'Abandoned', 'Date passed', 'Closed by block', 'Not applicable')
         Desc = 'How a Task was closed: Completed, Extended, Waived, Abandoned, Date passed, Closed by block (a sibling completed) or Not applicable (FR-05, design 5.2).' }
     @{ Group = 'intent'; Kind = 'String'; Column = $IntentColumn; Schema = 'sprk_IntentKey'; Display = 'Intent Key'; Max = 200
@@ -247,7 +280,7 @@ $Specs = @(
     @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_intakechannel'; Schema = 'sprk_IntakeChannel'; Display = 'Intake Channel'
         Labels = @('Email', 'Request', 'Office feed', 'Third-party data', 'Manual')
         Desc = 'The channel an intake candidate arrived through (FR-14, design section 9).' }
-    @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_confidenceband'; Schema = 'sprk_ConfidenceBand'; Display = 'Confidence Band'
+    @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_confidenceband'; Schema = 'sprk_ConfidenceBand'; Display = 'Confidence Band'; Changing = $true
         Labels = @('Green', 'Yellow', 'Red')
         Desc = 'Confirmation band of an intake candidate: Green auto-created, Yellow one-click confirm, Red manual (design section 9).' }
     @{ Group = 'intake'; Kind = 'String'; Column = 'sprk_candidateid'; Schema = 'sprk_CandidateId'; Display = 'Candidate Id'; Max = 100
@@ -255,7 +288,7 @@ $Specs = @(
     @{ Group = 'intake'; Kind = 'Lookup'; Column = 'sprk_sourcedocument'; Schema = 'sprk_SourceDocument'; Display = 'Source Document'; Target = 'sprk_document'
         Rel = 'sprk_document_event_sourcedocument'
         Desc = 'The document the intake candidate was read from (an email, attachment or filed notice). Same lookup pattern as sprk_ruleset.sprk_sourcedocument (FR-14, design 5.2).' }
-    @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_confirmationstate'; Schema = 'sprk_ConfirmationState'; Display = 'Confirmation State'
+    @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_confirmationstate'; Schema = 'sprk_ConfirmationState'; Display = 'Confirmation State'; Changing = $true
         Labels = @('Pending', 'Confirmed', 'Corrected', 'Auto-created', 'Dismissed')
         Desc = 'Where an intake candidate stands at the confirmation gate: Pending (yellow or red, awaiting review), Confirmed, Corrected (confirmed after a change), Auto-created (green, logged) or Dismissed (FR-28, FR-36).' }
     # Task 500b-1 (main-session decision 2026-12-11, task 500 open item 1): the candidate's JSON payload. Its width is
@@ -266,6 +299,19 @@ $Specs = @(
         Desc = 'Hash the rules engine writes over this event''s id and its engine stamps. Field-secured: read and written only by the BFF as the application, never by hand or by a script (task 405h).' }
 )
 $SecuredSpecs = @($Specs | Where-Object { $_.Secured })
+$ChangingSpecs = @($Specs | Where-Object { $_.Changing })
+$ChangingNames = ($ChangingSpecs | ForEach-Object { $_.Column }) -join ', '
+
+# What the listing of -SecureChangingValues reads. Text: the columns that hold the definition. EventRows: every environment has rows of this
+# kind on sprk_event, so none in the answer means the account could not read them.
+$UseSources = @(
+    @{ Kind = 'saved view'; Set = 'savedqueries'; Id = 'savedqueryid'; Table = 'returnedtypecode'; Text = @('fetchxml', 'layoutxml'); EventRows = $true }
+    @{ Kind = 'personal view'; Set = 'userqueries'; Id = 'userqueryid'; Table = 'returnedtypecode'; Text = @('fetchxml', 'layoutxml') }
+    @{ Kind = 'form'; Set = 'systemforms'; Id = 'formid'; Table = 'objecttypecode'; Text = @('formxml'); EventRows = $true }
+    @{ Kind = 'chart'; Set = 'savedqueryvisualizations'; Id = 'savedqueryvisualizationid'; Table = 'primaryentitytypecode'; Text = @('datadescription', 'presentationdescription') }
+    @{ Kind = 'personal chart'; Set = 'userqueryvisualizations'; Id = 'userqueryvisualizationid'; Table = 'primaryentitytypecode'; Text = @('datadescription', 'presentationdescription') }
+    @{ Kind = 'flow or process'; Plural = 'flows and processes'; Set = 'workflows'; Id = 'workflowid'; Table = 'primaryentity'; Text = @('clientdata', 'xaml'); Filter = 'type eq 1' }
+)
 
 # Type as the metadata read names it (AttributeType).
 function Get-SpecAttributeType($Spec) {
@@ -308,6 +354,18 @@ function Write-Plan {
     Write-Host ("  {0,2}. option {1}.{2}: add {3} = {4}; value {5} (onboarding's Migration) is never defined or reused here" -f ($n + 2), $Table, $SourceColumn, $EngineValue, $EngineLabel, $OnboardingValue)
     Write-Host ("  {0,2}. environment variable definition {1} (text, no default value); -Apply never writes its value" -f ($n + 3), $SealStartVariable)
     Write-Host ("  Field security on {0}: '{1}' read=4 create=4 update=4, no other profile. Its only members: the BFF application user(s) {2}" -f (($SecuredSpecs | ForEach-Object { $_.Column }) -join ', '), $WriterProfileName, ($BffApplicationIds -join ', '))
+    Write-Host "  Publish: PublishXml for $Table only, on every -Apply run."
+    Write-Host "  A part of its own, not in this plan: field security of $ChangingNames (add -SecureChangingValues)"
+}
+
+# The plan of -SecureChangingValues, with no connection at all. Pure.
+function Write-ChangingValuesPlan {
+    Write-Host "Plan for the five changing values of ${Table} (no connection made). Nothing else is in this part." -ForegroundColor Cyan
+    Write-Host ("   1. list what names one of them (read only): {0}" -f (($UseSources | ForEach-Object { $_.Plural ?? "$($_.Kind)s" }) -join ', '))
+    $n = 1
+    foreach ($s in $ChangingSpecs) { $n++; Write-Host ("  {0,2}. {1,-24} field-secured, then '{2}' read=4 create=4 update=4, no other profile" -f $n, $s.Column, $WriterProfileName) }
+    Write-Host "  The only members of '$WriterProfileName': the BFF application user(s) $($BffApplicationIds -join ', ')"
+    Write-Host '  If a grant fails, that column is set back as it was before the run.'
     Write-Host "  Publish: PublishXml for $Table only, on every -Apply run."
 }
 
@@ -483,7 +541,7 @@ function Get-ColumnGrantState([string]$Column, [string]$WriterId) {
     return @{ Granted = $granted; Problems = $problems }
 }
 
-function Get-SecurityState([string]$Column) { return Get-Attr $Table $Column 'LogicalName,AttributeType,IsSecured,IsAuditEnabled,MetadataId' }
+function Get-SecurityState([string]$Column) { return Get-Attr $Table $Column 'LogicalName,AttributeType,IsSecured,IsAuditEnabled,MetadataId,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate' }
 
 # Whether the column is shared on single records, or $null when it is not. A share names the column by its metadata id (attributeid). Read
 # only; a failed read throws.
@@ -494,38 +552,51 @@ function Get-ColumnShareGap([string]$Column, $Attribute) {
     return $null
 }
 
+# Why an existing column cannot be secured by -SecureChangingValues, or $null when it can. Pure.
+function Get-ChangingColumnProblem($Spec, $Attribute) {
+    if (-not $Attribute) { return "$Table.$($Spec.Column) does not exist (-Apply without -SecureChangingValues creates it)" }
+    if ($Attribute.AttributeType -ne (Get-SpecAttributeType $Spec)) { return "$Table.$($Spec.Column) is '$($Attribute.AttributeType)', expected $(Get-SpecAttributeType $Spec)" }
+    if (-not ($Attribute.CanBeSecuredForRead -and $Attribute.CanBeSecuredForCreate -and $Attribute.CanBeSecuredForUpdate)) { return "$Table.$($Spec.Column) cannot be field-secured for read, create and update" }
+    return $null
+}
+
 # Before any write: the profile, its members and what already exists of each secured column must be as required (exit 2, an owner
-# decision). A missing column or a missing permission of the writer profile is what -Apply adds, so neither is a problem here.
-function Assert-FieldSecurityReady {
+# decision). A missing column or a missing permission of the writer profile is what -Apply adds, so neither is a problem here. The changing
+# values are the other way round: this part never creates them, so they must exist, and securing them is what it does.
+function Assert-FieldSecurityReady($Columns = $SecuredSpecs) {
     $writer = Get-WriterProfile
     $problems = @($writer.Problems)
-    foreach ($s in $SecuredSpecs) {
+    foreach ($s in $Columns) {
         $attr = Get-SecurityState $s.Column
-        if ($attr -and $attr.IsSecured -ne $true) { $problems += "$Table.$($s.Column) exists and is not field-secured; it must be secured from the moment it is created" }
+        if ($s.Changing) { $unfit = Get-ChangingColumnProblem $s $attr; if ($unfit) { $problems += $unfit } }
+        elseif ($attr -and $attr.IsSecured -ne $true) { $problems += "$Table.$($s.Column) exists and is not field-secured; it must be secured from the moment it is created" }
         if ($attr) { $shareGap = Get-ColumnShareGap $s.Column $attr; if ($shareGap) { $problems += $shareGap } }
         $problems += @((Get-ColumnGrantState $s.Column $writer.Id).Problems)
     }
-    if ($problems.Count -gt 0) { throw [EscalationException]::new("The field security of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ') cannot be set as required:`n    - $($problems -join "`n    - ")`n    This script never changes a profile, its members, an existing permission, a share or an existing column. Owner decision needed.") }
+    if ($problems.Count -gt 0) { throw [EscalationException]::new("The field security of $(($Columns | ForEach-Object { $_.Column }) -join ', ') cannot be set as required:`n    - $($problems -join "`n    - ")`n    This script never changes a profile, its members, an existing permission$(if ($Columns[0].Changing) { ' or a share' } else { ', a share or an existing column' }). Owner decision needed.") }
     $script:WriterId = $writer.Id
 }
 
-# The column was just created, or was there: it must READ as secured before anything else is done with it.
-function Assert-ColumnSecured([string]$Column) {
+# The column was just created, was there, or was just secured: it must READ as secured before anything else is done with it.
+function Assert-ColumnSecured($Spec) {
+    $Column = $Spec.Column
     for ($i = 0; $i -lt 12; $i++) {
         $attr = Get-SecurityState $Column
         if ($attr -and $attr.IsSecured -eq $true) { return }
         Start-Sleep -Seconds 5
     }
+    if ($Spec.Changing) { throw [EscalationException]::new("$Table.$Column was set to field-secured but does not read as field-secured. It was not granted to any profile. Owner decision needed.") }
     throw [EscalationException]::new("$Table.$Column was created but does not read as field-secured. It was not granted to any profile. No build that uses it may be deployed. Owner decision needed.")
 }
 
-# The writer profile's permission on one secured column. A failure leaves the column secured, on purpose.
+# The writer profile's permission on one secured column. A failure leaves the column secured, on purpose; for a changing value the caller
+# (Protect-ExistingColumn) sets the column back.
 function Grant-SecuredColumn($Spec) {
     $tag = "$Table.$($Spec.Column)"
     $what = "permission of '$WriterProfileName' on $tag"
     if ((Get-ColumnGrantState $Spec.Column $script:WriterId).Granted) { $script:Skipped.Add($what); Write-Host "  skipped  $what (exists, read=4 create=4 update=4)" -ForegroundColor Yellow; return }
     if ($DryRun) { $script:Created.Add($what); Write-Host "  WOULD GRANT $what (read=4 create=4 update=4)" -ForegroundColor Cyan; return }
-    Assert-ColumnSecured $Spec.Column
+    Assert-ColumnSecured $Spec
     for ($attempt = 1; ; $attempt++) {
         try {
             Invoke-Dv -Path 'fieldpermissions' -Method POST -Body @{
@@ -536,10 +607,139 @@ function Grant-SecuredColumn($Spec) {
         } catch {
             # The field-permission service sees a new column late: "is NOT secured" (0x8004f508) or "doesn't contain attribute". Retry those only.
             if ($attempt -lt 12 -and $_.Exception.Message -match "0x8004f508|does(n't| not) contain attribute") { Start-Sleep -Seconds 5; continue }
+            if ($Spec.Changing) { throw "the grant of $tag failed: $($_.Exception.Message). Fix the cause and re-run -Apply -SecureChangingValues, which does what is missing" }
             throw "the grant failed: $($_.Exception.Message). $tag is left field-secured on purpose: do not un-secure it. Fix the cause and re-run -Apply, which grants what is missing"
         }
     }
     $script:Created.Add($what); Write-Host "  GRANTED  $what (read=4 create=4 update=4)" -ForegroundColor Green
+}
+
+# -- The five changing values (task 405h slice 6) ------------------------------------------------------------------------------
+
+# Every row of one query, over all its pages. An answer without a list of rows is a failed read, never an empty list.
+function Get-AllRows([string]$Path) {
+    $rows = [System.Collections.Generic.List[object]]::new()
+    for ($next = $Path; $next; $next = $page.'@odata.nextLink') {
+        $page = Invoke-Dv -Path $next -ExtraHeaders @{ Prefer = 'odata.maxpagesize=250' }
+        if (-not $page -or -not $page.PSObject.Properties['value']) { throw "the answer to $Path holds no list of rows" }
+        foreach ($row in @($page.value)) { $rows.Add($row) }
+    }
+    return , $rows
+}
+
+# Pure. The changing values a definition names, also inside a longer name such as sprk_confidencebandname (the display text of a choice).
+# The one name that only starts alike is another table's: sprk_completionoutcomes on the event type.
+function Get-NamedChangingValue([string]$Text) {
+    return @($ChangingSpecs | ForEach-Object { $_.Column } | Where-Object { $Text -match "$_(?!s)" })
+}
+
+# What names the changing values in the environment. Read only; throws when a kind could not be read, so that an answer with nothing in it is
+# never taken for "nothing names them". On another table a column can have the same name (sprk_runid), so a definition that is not on
+# sprk_event and does not name it is reported apart, never left out.
+function Get-ChangingValueUse {
+    $use = @{ Counts = [ordered]@{}; Found = [System.Collections.Generic.List[string]]::new(); Elsewhere = [System.Collections.Generic.List[string]]::new(); NoText = [System.Collections.Generic.List[string]]::new() }
+    foreach ($source in $UseSources) {
+        $filter = if ($source.Filter) { "&`$filter=$($source.Filter)" } else { '' }
+        try { $rows = Get-AllRows "$($source.Set)?`$select=$($source.Id),name,$($source.Table),$($source.Text -join ',')$filter" }
+        catch { throw "the $($source.Plural ?? "$($source.Kind)s") could not be read: $($_.Exception.Message)" }
+        $withText = 0
+        $onEvent = 0
+        foreach ($row in $rows) {
+            $text = ($source.Text | ForEach-Object { "$($row.$_)" }) -join "`n"
+            $line = "$($source.Kind) '$($row.name)' ($($row.($source.Id))) on $($row.($source.Table))"
+            if ([string]::IsNullOrWhiteSpace($text)) { $use.NoText.Add($line); continue }
+            $withText++
+            $isEvent = $row.($source.Table) -eq $Table
+            if ($isEvent) { $onEvent++ }
+            $named = Get-NamedChangingValue $text
+            if ($named.Count -eq 0) { continue }
+            if ($isEvent -or $text -match "${Table}s?(?![a-z0-9_])") { $use.Found.Add("${line}: $($named -join ', ')") } else { $use.Elsewhere.Add("${line}: $($named -join ', ')") }
+        }
+        if ($source.EventRows -and $onEvent -eq 0) { throw "no $($source.Kind) of $Table was in the answer, so the signed-in account cannot read them all" }
+        if ($rows.Count -gt 0 -and $withText -eq 0) { throw "$($rows.Count) $($source.Kind)(s) were in the answer, none with its definition, so the signed-in account cannot read them" }
+        $use.Counts[$source.Kind] = $rows.Count
+    }
+    return $use
+}
+
+function Write-ChangingValueUse {
+    Write-Host "What names $ChangingNames (read only)" -ForegroundColor Cyan
+    try { $use = Get-ChangingValueUse } catch { throw "THE LIST COULD NOT BE READ, so it is not known what names these columns: $($_.Exception.Message). Nothing was written. Fix the cause and run again" }
+    Write-Host ("  read: {0}" -f (($use.Counts.Keys | ForEach-Object { "$_ $($use.Counts[$_])" }) -join ', '))
+    if ($use.Found.Count -eq 0) { Write-Host '  NAMED BY: none of the definitions read.' -ForegroundColor Green }
+    else {
+        Write-Host "  NAMED BY $($use.Found.Count). A person who is not in '$WriterProfileName' reads the column as empty there once it is field-secured:" -ForegroundColor Yellow
+        foreach ($line in $use.Found) { Write-Host "    $line" -ForegroundColor Yellow }
+    }
+    if ($use.Elsewhere.Count -gt 0) { Write-Host "  The same column name, without $Table in the definition ($($use.Elsewhere.Count)); most likely another table's column:"; foreach ($line in $use.Elsewhere) { Write-Host "    $line" } }
+    if ($use.NoText.Count -gt 0) { Write-Host "  No definition in the answer, to be checked by hand ($($use.NoText.Count)):" -ForegroundColor Yellow; foreach ($line in $use.NoText) { Write-Host "    $line" -ForegroundColor Yellow } }
+    Write-Host '  The list holds published definitions as the signed-in account reads them. Personal views and charts of other people, flows that are not in Dataverse, reports and grid configuration rows are not in it.'
+    Write-Host ''
+}
+
+# IsSecured on an existing column: the attribute as it is read, sent back with that one value changed.
+function Set-ColumnSecured($Spec, [bool]$Value) {
+    $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$($Spec.Column)')/Microsoft.Dynamics.CRM.$(Get-SpecAttributeType $Spec)AttributeMetadata"
+    # A choice's options are a navigation property the plain read leaves out. If the platform refuses the attribute without them, send it once
+    # more with them, as Deploy-EbillingProcedureSchema.ps1 does.
+    foreach ($query in @('') + @(if ($Spec.Kind -eq 'Choice') { '?$expand=OptionSet' })) {
+        $attribute = Get-DvOrNull "$path$query" -Retries 4
+        if (-not $attribute) { throw "$Table.$($Spec.Column) was not found" }
+        $attribute.IsSecured = $Value
+        try { Invoke-Dv -Path $path -Method 'PUT' -Body $attribute -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null; return }
+        catch { $refusal = $_ }
+    }
+    throw $refusal
+}
+
+function Publish-Table {
+    Invoke-Dv -Path 'PublishXml' -Method POST -Body @{
+        ParameterXml = "<importexportxml><entities><entity>$Table</entity></entities></importexportxml>"
+    } | Out-Null
+}
+
+# Secures one existing column and grants it to the writers. When that fails, a column this run secured is set back as it was.
+function Protect-ExistingColumn($Spec) {
+    $what = "$Table.$($Spec.Column) field-secured"
+    if ((Get-SecurityState $Spec.Column).IsSecured -eq $true) {
+        $script:Skipped.Add($what); Write-Host "  skipped  $what (is so already)" -ForegroundColor Yellow
+        Grant-SecuredColumn $Spec
+        return
+    }
+    if ($DryRun) { $script:Changed.Add($what); Write-Host "  WOULD SET $what" -ForegroundColor Cyan; Grant-SecuredColumn $Spec; return }
+    try {
+        Set-ColumnSecured $Spec $true
+        Assert-ColumnSecured $Spec
+        Grant-SecuredColumn $Spec
+    } catch {
+        $cause = $_
+        $undoError = $null
+        try { Set-ColumnSecured $Spec $false } catch { $undoError = $_.Exception.Message }
+        try { Publish-Table; $now = (Get-SecurityState $Spec.Column).IsSecured } catch { $now = $null; $undoError = $_.Exception.Message }
+        if ($now -eq $false) { Write-Host "  SET BACK $Table.$($Spec.Column) as it was before this run: not field-secured" -ForegroundColor Yellow }
+        else { Write-Host "  RECOVERY REQUIRED: $Table.$($Spec.Column) could not be set back as it was$(if ($undoError) { " ($undoError)" }). Re-run -Apply -SecureChangingValues, which grants what is missing, or clear column security on it and publish $Table." -ForegroundColor Red }
+        throw $cause
+    }
+    $script:Changed.Add($what); Write-Host "  SET      $what" -ForegroundColor Green
+}
+
+# Part 3 of -Verify: 'applied', 'not applied' (none of the five is field-secured), or 'gaps', with each gap. Read only.
+function Get-ChangingValuesState {
+    $writer = Get-WriterProfile
+    $applied = [System.Collections.Generic.List[string]]::new()
+    $missing = [System.Collections.Generic.List[string]]::new()
+    $gaps = [System.Collections.Generic.List[string]]::new()
+    $anySecured = $false
+    foreach ($p in $writer.Problems) { $gaps.Add($p) }
+    foreach ($s in $ChangingSpecs) {
+        $attr = Get-SecurityState $s.Column
+        $unfit = Get-ChangingColumnProblem $s $attr
+        $columnGaps = @(if ($unfit) { $unfit }; if ($attr) { Get-SecurityGaps $s $attr $writer.Id })
+        if ($attr -and $attr.IsSecured -eq $true) { $anySecured = $true }
+        if ($columnGaps.Count -eq 0) { $applied.Add($s.Column) } else { $missing.Add($s.Column) }
+        foreach ($g in $columnGaps) { $gaps.Add($g) }
+    }
+    return @{ State = $(if (-not $anySecured) { 'not applied' } elseif ($gaps.Count -eq 0) { 'applied' } else { 'gaps' }); Applied = $applied; Missing = $missing; Gaps = $gaps }
 }
 
 # -- Start of sealing (task 405h) ---------------------------------------------------------------------------------------------
@@ -657,6 +857,18 @@ function Set-SealStart {
     else { Write-Host "ALREADY RECORDED: sealing started on $($after.Values[0].value) in this environment. Nothing was changed." -ForegroundColor Green }
 }
 
+# Every way the field security of one existing column differs from what it must be. Read only. Auditing belongs to a column this script
+# creates secured; -SecureChangingValues does not change it, so it is not asked of a changing value.
+function Get-SecurityGaps($Spec, $Attribute, [string]$WriterId) {
+    if ($Attribute.IsSecured -ne $true) { "$Table.$($Spec.Column) is not field-secured" }
+    if ($Spec.Secured -and $Attribute.IsAuditEnabled.Value -ne $true) { "$Table.$($Spec.Column) is not audited" }
+    $grants = Get-ColumnGrantState $Spec.Column $WriterId
+    if ($WriterId -and -not $grants.Granted) { "'$WriterProfileName' has no permission on $Table.$($Spec.Column)" }
+    foreach ($p in $grants.Problems) { $p }
+    $shareGap = Get-ColumnShareGap $Spec.Column $Attribute
+    if ($shareGap) { $shareGap }
+}
+
 # Every way the environment differs from the plan; empty when it matches. Read only. These are the COLUMN CHECKS of -Verify, on which
 # -RecordSealStart depends: the start of sealing is never one of them.
 function Get-SchemaGaps {
@@ -703,13 +915,7 @@ function Get-SchemaGaps {
     foreach ($s in $SecuredSpecs) {
         $attr = Get-SecurityState $s.Column
         if (-not $attr) { continue } # already reported as missing
-        if ($attr.IsSecured -ne $true) { $gaps.Add("$Table.$($s.Column) is not field-secured") }
-        if ($attr.IsAuditEnabled.Value -ne $true) { $gaps.Add("$Table.$($s.Column) is not audited") }
-        $grants = Get-ColumnGrantState $s.Column $writer.Id
-        if ($writer.Id -and -not $grants.Granted) { $gaps.Add("'$WriterProfileName' has no permission on $Table.$($s.Column)") }
-        foreach ($p in $grants.Problems) { $gaps.Add($p) }
-        $shareGap = Get-ColumnShareGap $s.Column $attr
-        if ($shareGap) { $gaps.Add($shareGap) }
+        foreach ($g in @(Get-SecurityGaps $s $attr $writer.Id)) { $gaps.Add($g) }
     }
     return , $gaps
 }
@@ -721,7 +927,7 @@ Write-Host "Rules Engine R1 task 300 - engine columns on $Table" -ForegroundColo
 if ($PlanOnly) {
     Write-Host "Mode: PLAN ONLY (no connection, nothing read or written)"
     Write-Host ""
-    Write-Plan
+    if ($SecureChangingValues) { Write-ChangingValuesPlan } else { Write-Plan }
     exit 0
 }
 
@@ -768,7 +974,28 @@ if ($Verify -or $RecordSealStart) {
     } catch {
         Write-Host "Part 2, start of sealing: FAIL. It could not be read: $($_.Exception.Message)" -ForegroundColor Red
     }
-    if ($columnsPass -and $startPass) { exit 0 }
+
+    # Part 3: the field security of the five changing values. Not applied at all is not a failure, unless it was asked for.
+    $changingPass = $false
+    try {
+        $changing = Get-ChangingValuesState
+        switch ($changing.State) {
+            'applied' { $changingPass = $true; Write-Host "Part 3, field security of the five changing values: PASS. Applied: $ChangingNames, as the signed-in account reads them." -ForegroundColor Green }
+            'not applied' {
+                $changingPass = -not $SecureChangingValues
+                Write-Host "Part 3, field security of the five changing values: $(if ($SecureChangingValues) { 'FAIL. ' })NOT APPLIED. Not applied yet: $ChangingNames. It is a step of its own: -Apply -SecureChangingValues." -ForegroundColor $(if ($changingPass) { 'Yellow' } else { 'Red' })
+                # What that step would refuse, apart from what it does itself.
+                foreach ($g in @($changing.Gaps | Where-Object { $_ -notmatch 'is not field-secured$|has no permission on' })) { Write-Host "  to be resolved before that step: $g" -ForegroundColor Yellow }
+            }
+            default {
+                Write-Host "Part 3, field security of the five changing values: FAIL. As required: $(if ($changing.Applied.Count) { $changing.Applied -join ', ' } else { 'none' }). Not as required: $(if ($changing.Missing.Count) { $changing.Missing -join ', ' } else { 'none' }). GAPS:" -ForegroundColor Red
+                foreach ($g in $changing.Gaps) { Write-Host "  $g" -ForegroundColor Red }
+            }
+        }
+    } catch {
+        Write-Host "Part 3, field security of the five changing values: FAIL. It could not be read: $($_.Exception.Message)" -ForegroundColor Red
+    }
+    if ($columnsPass -and $startPass -and $changingPass) { exit 0 }
     exit 1
 }
 
@@ -783,33 +1010,43 @@ try {
 
     if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=LogicalName" -Retries 4)) { throw "$Table does not exist in $EnvironmentUrl." }
 
-    Assert-ExistingChoicesMatch
-    Assert-FieldSecurityReady
-    $startDefinitionGap = Get-SealStartDefinitionGap @{ Definitions = (Get-SealStartDefinitions) }
-    if ($startDefinitionGap) { throw [EscalationException]::new("$startDefinitionGap. Owner decision needed.") }
-
     $step = 0
-    foreach ($group in 'provenance', 'block', 'outcome', 'intent', 'intake', 'seal') {
+    if ($SecureChangingValues) {
+        Write-Host $CallerStatement -ForegroundColor Yellow
+        Write-ChangingValueUse
+        Assert-FieldSecurityReady $ChangingSpecs
         $step++
-        Write-Host "$step. $Table $group columns" -ForegroundColor Cyan
-        foreach ($s in @($Specs | Where-Object { $_.Group -eq $group })) {
-            Write-Host ("   {0}: {1}" -f $s.Column, (Get-SpecText $s)) -ForegroundColor DarkGray
-            Add-SpecColumn $s
-            if ($s.Secured) { Grant-SecuredColumn $s }
-        }
+        Write-Host "$step. $Table field security of the five changing values" -ForegroundColor Cyan
+        foreach ($s in $ChangingSpecs) { Protect-ExistingColumn $s }
     }
+    else {
+        Assert-ExistingChoicesMatch
+        Assert-FieldSecurityReady
+        $startDefinitionGap = Get-SealStartDefinitionGap @{ Definitions = (Get-SealStartDefinitions) }
+        if ($startDefinitionGap) { throw [EscalationException]::new("$startDefinitionGap. Owner decision needed.") }
 
-    $step++
-    Write-Host "$step. Alternate key $IntentKeySchema on ($IntentColumn)" -ForegroundColor Cyan
-    Add-AlternateKey $Table $IntentKeySchema 'Intent Key' @($IntentColumn)
+        foreach ($group in 'provenance', 'block', 'outcome', 'intent', 'intake', 'seal') {
+            $step++
+            Write-Host "$step. $Table $group columns" -ForegroundColor Cyan
+            foreach ($s in @($Specs | Where-Object { $_.Group -eq $group })) {
+                Write-Host ("   {0}: {1}" -f $s.Column, (Get-SpecText $s)) -ForegroundColor DarkGray
+                Add-SpecColumn $s
+                if ($s.Secured) { Grant-SecuredColumn $s }
+            }
+        }
 
-    $step++
-    Write-Host "$step. $Table.$SourceColumn option $EngineValue = $EngineLabel (value $OnboardingValue is onboarding's: not touched)" -ForegroundColor Cyan
-    Add-SourceEngineOption
+        $step++
+        Write-Host "$step. Alternate key $IntentKeySchema on ($IntentColumn)" -ForegroundColor Cyan
+        Add-AlternateKey $Table $IntentKeySchema 'Intent Key' @($IntentColumn)
 
-    $step++
-    Write-Host "$step. Environment variable definition $SealStartVariable (its value is written only by -RecordSealStart)" -ForegroundColor Cyan
-    Add-SealStartDefinition
+        $step++
+        Write-Host "$step. $Table.$SourceColumn option $EngineValue = $EngineLabel (value $OnboardingValue is onboarding's: not touched)" -ForegroundColor Cyan
+        Add-SourceEngineOption
+
+        $step++
+        Write-Host "$step. Environment variable definition $SealStartVariable (its value is written only by -RecordSealStart)" -ForegroundColor Cyan
+        Add-SealStartDefinition
+    }
 
     $step++
     Write-Host "$step. Publish" -ForegroundColor Cyan
@@ -817,9 +1054,7 @@ try {
         Write-Host "  WhatIf: publish skipped" -ForegroundColor Cyan
     } else {
         # Entity-scoped (never the tenant-wide publish). Also on a re-run that wrote nothing: an earlier run's publish may not have finished.
-        Invoke-Dv -Path 'PublishXml' -Method POST -Body @{
-            ParameterXml = "<importexportxml><entities><entity>$Table</entity></entities></importexportxml>"
-        } | Out-Null
+        Publish-Table
         Write-Host "  published $Table" -ForegroundColor Green
     }
 }
@@ -831,7 +1066,7 @@ catch [EscalationException] {
 catch {
     Write-Host ""
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host "Items already created stay (the script is re-runnable)." -ForegroundColor Red
+    Write-Host $(if ($SecureChangingValues) { "Finished before this, and stays (the script is re-runnable): $(if ($script:Changed.Count) { $script:Changed -join ', ' } else { 'nothing' })." } else { 'Items already created stay (the script is re-runnable).' }) -ForegroundColor Red
     exit 1
 }
 

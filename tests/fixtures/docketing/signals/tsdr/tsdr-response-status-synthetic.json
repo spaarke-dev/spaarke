@@ -1,0 +1,20 @@
+{
+  "trademarks": [
+    {
+      "status": {
+        "serialNumber": 99000001,
+        "status": 641,
+        "markElement": "SYNTHETIC MARK",
+        "usRegistrationNumber": "",
+        "correspondence": { "firmName": "SYNTHETIC FIRM" }
+      },
+      "parties": { "ownerGroups": { "10": [{ "name": "SYNTHETIC OWNER", "serialNumber": 99000001 }] } },
+      "prosecutionHistory": [
+        { "entryNumber": 5, "entryCode": "SYN1", "entryType": "O", "proceedingNum": 0, "entryDate": "2026-09-30T04:00:00.000+0000", "entryDesc": "NOTIFICATION OF NON-FINAL ACTION E-MAILED" },
+        { "entryNumber": 4, "entryCode": "SYN2", "entryType": "O", "proceedingNum": 0, "entryDate": "2026-09-30T04:00:00.000+0000", "entryDesc": "NON-FINAL ACTION E-MAILED" },
+        { "entryNumber": 3, "entryCode": "SYN3", "entryType": "D", "proceedingNum": 0, "entryDate": "2026-09-28T04:00:00.000+0000", "entryDesc": "ASSIGNED TO EXAMINER" }
+      ],
+      "internationalData": false
+    }
+  ]
+}

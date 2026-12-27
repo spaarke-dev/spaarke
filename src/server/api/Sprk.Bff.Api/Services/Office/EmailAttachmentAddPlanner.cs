@@ -119,6 +119,10 @@ public class EmailAttachmentAddPlanner
         /// </summary>
         public IReadOnlyList<string> NotStored { get; init; } = Array.Empty<string>();
 
+        /// <summary>Task 171: the add was accepted only because Spaarke itself keeps the <c>.eml</c> in the shared email archive
+        /// (set by the save; <c>UploadFinalizationPayload.BesideArchivedEml</c>).</summary>
+        public bool BesideArchivedEml { get; init; }
+
         /// <summary>
         /// Task 141 review: the names the selection asked for that the stored <c>.eml</c> DOES hold but an email save never
         /// creates a document for: the noise filter drops them (<see cref="AttachmentFilterService"/>: a calendar file, a

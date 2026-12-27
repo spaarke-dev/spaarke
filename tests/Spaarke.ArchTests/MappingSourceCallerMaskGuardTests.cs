@@ -83,7 +83,8 @@ public class MappingSourceCallerMaskGuardTests
                 "read nor passed to the engine (#4409). Source metadata that does not say whether a mapped column is secured maps " +
                 "nothing, and so does a secure source unless the row is isolated with it, or a Restricted source unless the row is " +
                 "Restricted. alsoNeverFill is required, and the member's own floor (MappingFloor) adds to it. The callers are pinned " +
-                "by TheFilingParentMapping_IsCalledOnlyByRepair; Repair runs in production through RecordRepairPassJob."),
+                "by TheFilingParentMapping_IsCalledOnlyByRepairAndTheLoad; Repair runs in production through RecordRepairPassJob, and the load's " +
+                "call is in the invariant registry, for tables no load may write yet (RecordInvariants.ClosedToLoads)."),
             ["src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs|FieldMappingEndpoints.ApplyMappingRule"] = (1,
                 "The field-mapping push (field-mapping-server-write-path-r1 task 040) reads its source AS THE CALLER through the " +
                 "impersonated query (RetrieveSourceRecordValuesAsCallerAsync), so Dataverse has already applied the caller's " +
@@ -157,31 +158,46 @@ public class MappingSourceCallerMaskGuardTests
             "UnmaskedCallExemptions entry or the mask. Callers: " + string.Join(", ", callers));
     }
 
-    /// <summary>The one member that may call <c>FilingParentMapping.PlanFill</c> today, and the never-fill set it must pass.</summary>
     private const string FilingParentMapCaller =
         "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs|RecordCreationService.RepairMappingAsync";
 
-    private const string RepairNeverFillSet = "ColumnsRepairNeverMaps";
+    private const string LoadFile = "src/server/shared/Spaarke.Dataverse/Invariants/FieldMappingFromFilingParentJudgment.cs";
 
-    [Fact(DisplayName = "015 slice 4d-4: FilingParentMapping.PlanFill is called only by Repair, which passes its never-mapped columns")]
-    public void TheFilingParentMapping_IsCalledOnlyByRepair()
+    private const string LoadMapCaller = LoadFile + "|FieldMappingFromFilingParentJudgment.Apply";
+
+    /// <summary>
+    /// The two members that may call <c>FilingParentMapping.PlanFill</c>, each with the never-fill set it must pass and what it must
+    /// say of the access-conferring columns: Repair adds them; a load adds none on a create, and on an update adds them, but for the
+    /// empty ones the batch that created the row may fill before its release (uac-r2 rulings 0a.2, 0a.9 and 0c, 2026-12-24).
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, (string NeverFillSet, string Conferring)> FilingParentMapCallers =
+        new Dictionary<string, (string NeverFillSet, string Conferring)>
+        {
+            [FilingParentMapCaller] = ("ColumnsRepairNeverMaps", "ConferringColumns.Added"),
+            [LoadMapCaller] = ("ColumnsALoadNeverFills",
+                "isNew?ConferringColumns.NoneOnCreate:refillisnull?ConferringColumns.Added:ConferringColumns.AddedUnlessRefilled(refill)"),
+        };
+
+    [Fact(DisplayName = "015 slice 4d-4: FilingParentMapping.PlanFill is called only by Repair and the load, each with its never-filled columns")]
+    public void TheFilingParentMapping_IsCalledOnlyByRepairAndTheLoad()
     {
         var scans = SourceScan.ServerSourceFiles()
             .Select(f => ScanFilingParentMap(SourceScan.Relative(f).Replace('\\', '/'), SourceScan.ReadText(f)))
             .ToList();
 
-        Assert.Equal([FilingParentMapCaller], scans.SelectMany(s => s.Callers));
+        Assert.Equal([FilingParentMapCaller, LoadMapCaller], scans.SelectMany(s => s.Callers).Order(StringComparer.Ordinal));
         var violations = scans.SelectMany(s => s.Violations).ToList();
         Assert.True(violations.Count == 0,
             "FilingParentMapping.PlanFill copies a filing parent's values past the caller's column view. A new caller needs field-mapping-r1's " +
-            "and uac-r2's review, and passes the columns it never fills. " + string.Join("\n", violations));
+            "and uac-r2's review, passes the columns it never fills, and states what it did about the columns that give access. " +
+            string.Join("\n", violations));
     }
 
     /// <summary>
     /// The members of a file that name <c>FilingParentMapping.PlanFill</c>, and what is wrong with them: a member other than
-    /// <see cref="FilingParentMapCaller"/>, the method taken without a call, the type imported (<c>using static</c>, an alias or a
-    /// global using), and a call whose <c>AlsoNeverFill</c> is not a local built from <c>ColumnsRepairNeverMaps(...)</c>, or that
-    /// takes a column out of that local again.
+    /// <see cref="FilingParentMapCallers"/>, the method taken without a call, the type imported (<c>using static</c>, an alias or a
+    /// global using), and a call whose <c>AlsoNeverFill</c> is not a local built from its caller's set, that takes a column out of that
+    /// local again, or that states anything else about the access-conferring columns than its caller's pinned expression.
     /// </summary>
     internal static (IReadOnlyList<string> Callers, IReadOnlyList<string> Violations) ScanFilingParentMap(string path, string text)
     {
@@ -200,22 +216,32 @@ public class MappingSourceCallerMaskGuardTests
             var scope = ScopeOf(access);
             var member = $"{path}|{MemberKey(scope)}";
             callers.Add(member);
-            if (member != FilingParentMapCaller)
+            if (!FilingParentMapCallers.TryGetValue(member, out var pinned))
+            {
                 violations.Add($"{path}:{Line(access)}: {member} is not a reviewed caller");
+                continue;
+            }
+
             if (access.Parent is not InvocationExpressionSyntax call || call.Expression != access)
             {
                 violations.Add($"{path}:{Line(access)}: takes the method without calling it");
                 continue;
             }
 
-            if (!PassesRepairsNeverFillSet(call, scope))
-                violations.Add($"{path}:{Line(access)}: AlsoNeverFill is not a local built from {RepairNeverFillSet}(...)");
+            if (!PassesItsNeverFillSet(call, scope, pinned.NeverFillSet))
+                violations.Add($"{path}:{Line(access)}: AlsoNeverFill is not a local built from {pinned.NeverFillSet}(...)");
+            if (call.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+                    .Where(a => a.Left is IdentifierNameSyntax { Identifier.ValueText: "Conferring" }).ToList() is not [{ Right: { } stated }]
+                || string.Concat(stated.DescendantTokens().Select(t => t.Text)) != pinned.Conferring)
+            {
+                violations.Add($"{path}:{Line(access)}: Conferring is not {pinned.Conferring}");
+            }
         }
 
         return (callers, violations);
     }
 
-    private static bool PassesRepairsNeverFillSet(InvocationExpressionSyntax call, SyntaxNode scope)
+    private static bool PassesItsNeverFillSet(InvocationExpressionSyntax call, SyntaxNode scope, string set)
     {
         var passed = call.DescendantNodes().OfType<AssignmentExpressionSyntax>()
             .Where(a => a.Left is IdentifierNameSyntax { Identifier.ValueText: "AlsoNeverFill" })
@@ -226,7 +252,7 @@ public class MappingSourceCallerMaskGuardTests
         var name = local.Identifier.ValueText;
         var declared = scope.DescendantNodes().OfType<VariableDeclaratorSyntax>().Where(v => v.Identifier.ValueText == name).ToList();
         return declared is [{ Initializer.Value: { } value }]
-               && IsWholeNeverFillSet(value)
+               && IsWholeNeverFillSet(value, set)
                // Afterwards the local only grows: it is read, or a column is added with TryAdd.
                && scope.DescendantNodes().OfType<IdentifierNameSyntax>()
                    .Where(i => i.Identifier.ValueText == name && i != local)
@@ -234,12 +260,12 @@ public class MappingSourceCallerMaskGuardTests
     }
 
     /// <summary>The set itself, or a dictionary copied from exactly it: a filtered or projected set is not the whole one.</summary>
-    private static bool IsWholeNeverFillSet(ExpressionSyntax value) =>
-        IsNeverFillCall(value)
-        || (value is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: [{ Expression: { } first }, ..] } && IsNeverFillCall(first));
+    private static bool IsWholeNeverFillSet(ExpressionSyntax value, string set) =>
+        IsNeverFillCall(value, set)
+        || (value is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: [{ Expression: { } first }, ..] } && IsNeverFillCall(first, set));
 
-    private static bool IsNeverFillCall(ExpressionSyntax value) =>
-        value is InvocationExpressionSyntax call && LastName(call.Expression) == RepairNeverFillSet;
+    private static bool IsNeverFillCall(ExpressionSyntax value, string set) =>
+        value is InvocationExpressionSyntax call && LastName(call.Expression) == set;
 
     private const string RepairFile = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs";
 
@@ -248,14 +274,27 @@ public class MappingSourceCallerMaskGuardTests
 
     private const string SanctionedMapCall =
         "var never = new Dictionary<string, string>(ColumnsRepairNeverMaps(table)); never.TryAdd(c, r); " +
-        "var result = FilingParentMapping.PlanFill(new FilingParentMappingInput { Table = table, AlsoNeverFill = never }, warnings, logger);";
+        "var result = FilingParentMapping.PlanFill(new FilingParentMappingInput { Table = table, AlsoNeverFill = never, " +
+        "Conferring = ConferringColumns.Added }, warnings, logger);";
 
-    [Fact(DisplayName = "015 slice 4d-4 control: Repair's own call passes, and a comment, a string or PlanSource is no call")]
-    public void TheFilingParentMapPin_StaysQuietOnRepairsCall()
+    private const string SanctionedLoadCall =
+        "var refill = isNew ? null : SameBatchRefill.Of(row, context, refs); var never = ColumnsALoadNeverFills(row, plan, refill); " +
+        "var result = FilingParentMapping.PlanFill(new FilingParentMappingInput { AlsoNeverFill = never, Conferring = isNew " +
+        "? ConferringColumns.NoneOnCreate : refill is null ? ConferringColumns.Added : ConferringColumns.AddedUnlessRefilled(refill) }, [], logger);";
+
+    private static string LoadLike(string body, string member = "Apply") =>
+        "class FieldMappingFromFilingParentJudgment { void " + member + "() { " + body + " } }";
+
+    [Fact(DisplayName = "015 slice 4d-4 control: Repair's and the load's own calls pass, and a comment, a string or PlanSource is no call")]
+    public void TheFilingParentMapPin_StaysQuietOnTheReviewedCalls()
     {
         var (callers, violations) = ScanFilingParentMap(RepairFile, RepairLike(SanctionedMapCall));
         Assert.Equal([FilingParentMapCaller], callers);
         Assert.Empty(violations);
+
+        var (load, quiet) = ScanFilingParentMap(LoadFile, LoadLike(SanctionedLoadCall));
+        Assert.Equal([LoadMapCaller], load);
+        Assert.Empty(quiet);
 
         var (other, none) = ScanFilingParentMap("src/server/x/Other.cs", RepairLike(
             "// FilingParentMapping.PlanFill(input)\n var s = \"FilingParentMapping.PlanFill(input)\"; FilingParentMapping.PlanSource(rules, columns);"));
@@ -279,9 +318,18 @@ public class MappingSourceCallerMaskGuardTests
             RepairLike(SanctionedMapCall.Replace("ColumnsRepairNeverMaps(table)", "ColumnsRepairNeverMaps(table).Where(c => c.Value != r)")) },
         { "a column taken out again", RepairFile, RepairLike(SanctionedMapCall.Replace("never.TryAdd(c, r);", "never.Remove(c);")) },
         { "an input built elsewhere", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); FilingParentMapping.PlanFill(input, w, l);") },
+        { "Repair saying it added no access-conferring column", RepairFile,
+            RepairLike(SanctionedMapCall.Replace("ConferringColumns.Added", "ConferringColumns.NoneOnCreate")) },
+        { "Repair saying nothing of them", RepairFile, RepairLike(SanctionedMapCall.Replace(", Conferring = ConferringColumns.Added", "")) },
+        { "the load with Repair's set", LoadFile, LoadLike(SanctionedLoadCall.Replace("ColumnsALoadNeverFills(row, plan, refill)", "ColumnsRepairNeverMaps(table)")) },
+        { "the load saying it added none on an update", LoadFile,
+            LoadLike(SanctionedLoadCall.Replace("refill is null ? ConferringColumns.Added", "refill is null ? ConferringColumns.NoneOnCreate")) },
+        { "the load taking a column out again", LoadFile, LoadLike(SanctionedLoadCall.Replace("var result", "never.Remove(c); var result")) },
+        { "another member of the load", LoadFile, LoadLike(SanctionedLoadCall, member: "Judge") },
+        { "the load's call in another file", RepairFile, LoadLike(SanctionedLoadCall) },
     };
 
-    [Theory(DisplayName = "015 slice 4d-4 control: any other caller, and a call without Repair's never-mapped columns, fires")]
+    [Theory(DisplayName = "015 slice 4d-4 control: any other caller, and a call without its caller's never-filled columns or statement, fires")]
     [MemberData(nameof(FilingParentMapBypasses))]
     public void TheFilingParentMapPin_Fires(string shape, string path, string code) =>
         Assert.True(ScanFilingParentMap(path, code).Violations.Count > 0, shape);

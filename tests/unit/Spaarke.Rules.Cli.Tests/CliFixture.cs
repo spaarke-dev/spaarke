@@ -116,6 +116,24 @@ internal sealed class TempContent : IDisposable
         return content;
     }
 
+    /// <summary>
+    /// Adds the example CycleSchedule rule to a <see cref="WithValidRule"/> tree as <c>rules/US/PAT/US-PAT-MAINTENANCE.json</c>, with the
+    /// service-start flag when <paramref name="serviceStartFlag"/> is true (task 405i). Without it the tree stays valid.
+    /// </summary>
+    internal void AddCycleRule(bool serviceStartFlag)
+    {
+        const string Path = "rules/US/PAT/US-PAT-MAINTENANCE.json";
+        Copy(RepoContent.Example("rule.valid.cycle-schedule.json"), Path);
+        Edit(Path, rule =>
+        {
+            rule["ruleKey"] = "US-PAT-MAINTENANCE";
+            if (serviceStartFlag)
+            {
+                rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+            }
+        });
+    }
+
     /// <summary>Adds an Action type (office kind, US patent scope, a <c>mailDate</c> fact) to <c>catalog/US-PAT.json</c> of a <see cref="WithValidRule"/> tree.</summary>
     internal void AddActionType(string code) => Edit(
         "catalog/US-PAT.json",
@@ -152,7 +170,8 @@ internal sealed class TempContent : IDisposable
         }
     }
 
-    private static void CopyFolder(string from, string to)
+    /// <summary>Copies a folder and everything in it; files that are already there are not overwritten but refused.</summary>
+    internal static void CopyFolder(string from, string to)
     {
         Directory.CreateDirectory(to);
         foreach (var file in Directory.EnumerateFiles(from))

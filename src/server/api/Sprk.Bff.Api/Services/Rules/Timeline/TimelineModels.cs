@@ -203,6 +203,9 @@ public static class TimelineCodes
     /// <summary>The fact source cannot be read by this build (MAJOR contract version, 503).</summary>
     public const string FactsContractVersion = "rules.timeline.facts_contract_version";
 
+    /// <summary>A right's family cannot be read now: try again (503). Only for a caller who may read the right and its family; anyone else gets the uniform "not found".</summary>
+    public const string FamilyUnreadable = "rules.timeline.family_unreadable";
+
     /// <summary>No rules release is available (503).</summary>
     public const string ReleaseUnavailable = "rules.timeline.release_unavailable";
 

@@ -643,6 +643,8 @@ public class DecisionActionCatalogTests
     [InlineData("sprk_project", "sprk_projects")]
     [InlineData("sprk_workassignment", "sprk_workassignments")]
     [InlineData("sprk_servicerequest", "sprk_servicerequests")]
+    // spaarke-ip-module-r1 task 030: the IP family is a core record (uac-r2 conditions 2026-12, §3a).
+    [InlineData("sprk_ipfamily", "sprk_ipfamilies")]
     public async Task EveryCoreType_IsHandledByTheSameCode_BecauseTheTypeComesFromTheCatalogRow_D36(string table, string set)
     {
         var users = Users(signal: SignalRow(), core: Ok(new { createdon = "x" }));
@@ -659,7 +661,7 @@ public class DecisionActionCatalogTests
     {
         // The route accepts what CoreAncestorResolver.CoreRecordEntities lists; this pins that the test above covers all of it.
         CoreAncestorResolver.CoreRecordEntities.Should().BeEquivalentTo(
-            "sprk_matter", "sprk_project", "sprk_workassignment", "sprk_servicerequest");
+            "sprk_matter", "sprk_project", "sprk_workassignment", "sprk_servicerequest", "sprk_ipfamily");
     }
 
     [Theory]

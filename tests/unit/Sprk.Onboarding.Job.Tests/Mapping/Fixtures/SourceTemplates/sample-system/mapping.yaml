@@ -1,0 +1,9 @@
+# A synthetic source template.
+mapping:
+  name: Sample system
+  source: { system: sample-system, format: csv }
+  entities:
+    sprk_matter:
+      source: CASES
+      fields:
+        sprk_sourceid: { fn: source_key, args: [CASE_ID] }

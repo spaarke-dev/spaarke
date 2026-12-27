@@ -74,14 +74,14 @@ internal sealed class CoreAncestorStampJudgment
             throw new ArgumentException($"'{table}' is not a table that carries a core ancestor stamp.", nameof(table));
         }
 
+        _unsupported = RecordColumnSets.R1UnsupportedRegardingLookups[_table].Order(StringComparer.Ordinal).ToArray();
         _stampColumns = stampColumns;
-        _sources = sources.Select(s => (s.Column, Target: s.Intermediate)).ToArray();
+        _sources = sources.Where(s => !_unsupported.Contains(s.Column)).Select(s => (s.Column, Target: s.Intermediate)).ToArray();
         _parties = CoreAncestorTaxonomy.PartyRegardingColumns.TryGetValue(_table, out var parties) ? parties : [];
         _coreColumns = CoreAncestorTaxonomy.CoreAncestorLookups
             .Select(l => l.LookupAttribute)
             .Where(stampColumns.Contains)
             .ToArray();
-        _unsupported = RecordColumnSets.R1UnsupportedRegardingLookups[_table].Order(StringComparer.Ordinal).ToArray();
         _typed =
         [
             .. _sources,
@@ -158,7 +158,8 @@ internal sealed class CoreAncestorStampJudgment
         if (merged.Unsupported is { } unsupported)
         {
             return StampOutcome.Of(Refuse(CoreAncestorStampCheck.UnsupportedRegardingTableCode, unsupported,
-                $"A load does not support '{unsupported}' on a {_table}, so who may see it cannot be told. It is not written."));
+                $"A load does not support '{unsupported}' on a {_table}, so who may see it cannot be told. It is not written.",
+                isLasting: Supplies(OwnerJudgment.AsHandedIn(row), unsupported)));
         }
 
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -178,7 +179,8 @@ internal sealed class CoreAncestorStampJudgment
             StampSourceKind.AmbiguousSource => StampOutcome.Of(Refuse(
                 CoreAncestorStampCheck.AmbiguousSourceCode, decision.Carriers[0].Column,
                 $"A {_table} is filed under more than one record ({Quoted(decision.Carriers.Select(c => c.Column))}) and its "
-                + $"regarding pair ('{IdColumn}') does not say which one; name it in the pair, or send only one of them.")),
+                + $"regarding pair ('{IdColumn}') does not say which one; name it in the pair, or send only one of them.",
+                isLasting: row.Operation.Kind == InvariantOperationKind.Create)), // a stored link or pair can change
             StampSourceKind.InconsistentPair => StampOutcome.Of(InconsistentPair()),
             StampSourceKind.DirectRootLink => StampOutcome.Accepted(derived),
             StampSourceKind.NotFiledUnderAnIntermediate => merged.Pair.Shape == RegardingPairShape.Undecided
@@ -188,6 +190,16 @@ internal sealed class CoreAncestorStampJudgment
             _ => StampOutcome.Of(Undecided(null, "which record it is filed under could not be told")),
         };
     }
+
+    /// <summary>The stamps <see cref="Judge"/> compares the row with, when the record <paramref name="id"/> of <paramref name="table"/> is
+    /// the one they are copied from; not loaded when it is not, or an Update does not move the filing.</summary>
+    internal FactLookup<CoreAncestorRowDerivation> AnswerFrom(InvariantRow row, string table, Guid id, IReferenceSnapshot refs) =>
+        Read(row, out _) is { } merged
+        && Classify(merged.Row) is { Kind: StampSourceKind.Source, Source: { } source }
+        && source.Id == id
+        && string.Equals(source.Intermediate, table, StringComparison.OrdinalIgnoreCase)
+            ? refs.Lookup(CoreAncestorStampCheck.IntermediateRow, CoreAncestorStampCheck.IntermediateKey(source.Intermediate, source.Id))
+            : FactLookup<CoreAncestorRowDerivation>.NotLoaded;
 
     private StampSourceDecision Classify(Entity merged) =>
         CoreAncestorTaxonomy.ClassifyStampSource(_table, merged, _parties.Select(p => p.Column));
@@ -239,19 +251,15 @@ internal sealed class CoreAncestorStampJudgment
             merged[column] = reference;
         }
 
-        switch (values[IdColumn])
+        if (!RegardingPair.TryIdText(values[IdColumn], out var idText))
         {
-            case null:
-                break;
-            case string text:
-                merged[IdColumn] = text;
-                break;
-            case Guid id:
-                merged[IdColumn] = id.ToString("D");
-                break;
-            default:
-                decided = Undecided(IdColumn, $"'{IdColumn}' is not text");
-                return null;
+            decided = Undecided(IdColumn, $"'{IdColumn}' is not text");
+            return null;
+        }
+
+        if (idText is not null)
+        {
+            merged[IdColumn] = idText;
         }
 
         var pair = RegardingPair.Of(values[TypeColumn], values[IdColumn]);
@@ -284,7 +292,7 @@ internal sealed class CoreAncestorStampJudgment
         InvariantRow row, Merged merged, string target, Dictionary<string, object?> derived)
     {
         var core = CoreAncestorTaxonomy.CoreAncestorLookups.FirstOrDefault(l => l.EntityType == target).LookupAttribute;
-        if (core is not null)
+        if (core is not null && !_unsupported.Contains(core))
         {
             if (!_stampColumns.Contains(core))
             {
@@ -478,7 +486,8 @@ internal sealed class CoreAncestorStampJudgment
 
     private static string Quoted(IEnumerable<string> columns) => string.Join(", ", columns.Select(c => $"'{c}'"));
 
-    private static CheckResult Refuse(string code, string? column, string reason) => CheckResult.Reject(code, column, reason);
+    private static CheckResult Refuse(string code, string? column, string reason, bool isLasting = false) =>
+        CheckResult.Reject(code, column, reason, isLasting);
 
     private CheckResult Undecided(string? column, string why) =>
         Refuse(CoreAncestorStampCheck.UndecidedCode, column,

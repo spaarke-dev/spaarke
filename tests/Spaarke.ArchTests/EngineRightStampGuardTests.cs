@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -7,6 +10,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
@@ -15,7 +19,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 411c R3, uac-r2 condition 4: <c>sprk_event.sprk_engineright</c> (the right an engine row is about) is set
-/// once, by the engine creator, from a right the caller verified. Three pins, each with must-fire controls:
+/// once, by the engine creator, from a right the caller verified. Three pins, each with must-fire controls (and a fourth on the same create
+/// record, task 405c: who may create a row already closed, section 1c):
 /// <list type="number">
 /// <item><b>Who names the right (IL).</b> Only the four reviewed create sites build an <see cref="EngineEventCreate"/> (whose
 /// <see cref="EngineEventCreate.EngineRightId"/> the creator binds): <see cref="PlanExecutor"/> (the job-verified right),
@@ -25,9 +30,12 @@ namespace Spaarke.ArchTests;
 /// <item><b>Where the column is named (source).</b> <c>sprk_engineright</c> (any casing, its constant, its bind and every helper named
 /// after it) appears in <c>src/server</c> only in the reviewed rules-engine files (<see cref="NamingFiles"/>), never in
 /// <c>EngineEventWriter.cs</c> (no update path writes it) or any other Rules file (a direct update elsewhere would re-write the stamp). So
-/// no family edge, ownership map, membership allow-list or filing map names it.</item>
+/// no family edge, ownership map, membership allow-list or filing map names it. One exception, accepted by uac-r2 (2026-12-17): the
+/// <c>("sprk_event", "sprk_engineright")</c> entry of <c>OwnershipParents.Citations</c>, exactly ONE mention in that file
+/// (<see cref="IsTheAllowedCitationMention"/>).</item>
 /// <item><b>What it files (runtime).</b> The bind the creator sends is no filing lookup, no family edge, no lineage or core-ancestor lookup,
-/// and <c>sprk_ipright</c> is no ownership parent (a lookup to one would file the engine row under the right).</item>
+/// and, because <c>sprk_ipright</c> IS an ownership parent (spaarke-ip-module-r1 task 030), it is declared a citation lookup on
+/// <c>sprk_event</c> (<c>RecordOwnershipResolver.IsCitation</c>), so it files the engine row under nothing.</item>
 /// </list>
 /// </summary>
 public class EngineRightStampGuardTests
@@ -89,15 +97,22 @@ public class EngineRightStampGuardTests
     /// <c>NoActionRightSource</c>, which answers Unavailable, so it runs nothing); recalculation's matched Task's own right
     /// (<c>TaskEngineRightAsync</c>, ruling C), passed through <see cref="FieldWriteRequest.EngineRightId"/> to
     /// <see cref="UpdateFieldHandler"/>, the one builder of a held change's request. No code re-points a request's right with a <c>with</c>.
+    /// Task 405b part 2: a renewal period's completion takes its right from the intake (the right its verified claim row carries) or from the
+    /// RaiseRenewal handler (the run's own right).
+    /// Task 405n: <c>RenewalTaskWrites</c> builds a request for the renewal guard's comparison only (no intents, never executed) from the matched Task's own
+    /// verified right (<c>TaskEngineRightAsync</c>, ruling C), the one its caller stamps with.
     /// </summary>
     private static readonly (Type Target, string Member, Type[] Allowed)[] RightOrigins =
     [
-        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService)]),
+        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService), typeof(RenewalTaskWrites),
+            typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem)]), // task 405n slice 2c: the verified held item's own right; the request is compared, never executed
         (typeof(PlanExecutionRequest), "set_" + nameof(PlanExecutionRequest.RightId), []),
         (typeof(ClaimOnlyRow), nameof(ClaimOnlyRow.Create), [typeof(RecalculationService)]),
         (typeof(FieldWriteRequest), "set_" + nameof(FieldWriteRequest.EngineRightId), [typeof(RecalculationService)]),
         (typeof(HeldFieldChangeRequest), ".ctor", [typeof(UpdateFieldHandler)]),
         (typeof(HeldFieldChangeRequest), "set_" + nameof(HeldFieldChangeRequest.EngineRightId), []),
+        (typeof(RenewalPeriodCompletion), ".ctor", [typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler)]),
+        (typeof(RenewalPeriodCompletion), "set_" + nameof(RenewalPeriodCompletion.RightId), []),
     ];
 
     [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, the interactive right source, recalculation's Task read)")]
@@ -133,6 +148,79 @@ public class EngineRightStampGuardTests
             .Distinct()
             .ToArray();
 
+    // ── 1c. Who creates a row already closed (task 405c) ──
+
+    /// <summary>
+    /// The one method that may name the closed part of an engine create: <c>PlanExecutor.ClaimOf</c>, compared by metadata identity, so an
+    /// overload or a lambda inside it is another method. The lookup throws when the name is no longer unique.
+    /// </summary>
+    private static readonly MethodInfo ClosedCreateSite =
+        typeof(PlanExecutor).GetMethod(nameof(PlanExecutor.ClaimOf), BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance)!;
+
+    [Fact(DisplayName = "405c: only PlanExecutor.ClaimOf sets EngineEventCreate.Closed or builds an EngineEventClosed (IL)")]
+    public void OnlyTheExecutorsClaim_CreatesARowClosed()
+    {
+        var outside = ClosedCreateUses(BffTypes.Value, ClosedCreateSite);
+        Assert.True(outside.Length == 0,
+            "A row is created already closed only for a Task the plan names closed (CreateTaskIntent.ClosedOutcome), and PlanExecutor.ClaimOf is the one " +
+            "place that decides it. Set nothing closed elsewhere; a Task somebody closes goes through ClosureService. Found:\n" + string.Join("\n", outside));
+
+        // Armed, and not stale: with no method allowed, the claim is the one site found, for both members.
+        Assert.Equal(
+            new[]
+            {
+                $"{typeof(PlanExecutor).FullName}.{nameof(PlanExecutor.ClaimOf)} -> EngineEventClosed..ctor",
+                $"{typeof(PlanExecutor).FullName}.{nameof(PlanExecutor.ClaimOf)} -> EngineEventCreate.set_Closed",
+            },
+            ClosedCreateUses(BffTypes.Value, allowed: null));
+    }
+
+    [Fact(DisplayName = "405c controls: a closed create named by another method of PlanExecutor, an overload, a lambda, another class (an initializer, a with, a constructor, a changed copy) fires; reading or naming it does not")]
+    public void WhoCreatesARowClosed_MustFireAndMustNotFire()
+    {
+        // Another method of PlanExecutor: with one of its other methods as the allowed one, the real claim fires.
+        var sibling = typeof(PlanExecutor).GetMethod(nameof(PlanExecutor.HeldItemColumns), BindingFlags.NonPublic | BindingFlags.Static)!;
+        Assert.Contains(ClosedCreateUses(IlCallScan.WithNested(typeof(PlanExecutor)), sibling), u => u.EndsWith("ClaimOf -> EngineEventCreate.set_Closed", StringComparison.Ordinal));
+
+        // The same shape in a control class: its allowed method is quiet; its sibling, its overload and its lambda fire.
+        var allowed = typeof(ClosedCreateControlExecutor).GetMethod(nameof(ClosedCreateControlExecutor.Claim), BindingFlags.NonPublic | BindingFlags.Static, [typeof(EngineEventCreate), typeof(EngineEventClosed)])!;
+        Assert.Equal(2, ClosedCreateUses(IlCallScan.WithNested(typeof(ClosedCreateControlExecutor)), allowed: null).Count(u => u.Contains("ClosedCreateControlExecutor.Claim ->", StringComparison.Ordinal)));
+        var siblings = ClosedCreateUses(IlCallScan.WithNested(typeof(ClosedCreateControlExecutor)), allowed);
+        Assert.Equal(3, siblings.Length);
+        Assert.Single(siblings, u => u.Contains("ClosedCreateControlExecutor.Claim ->", StringComparison.Ordinal)); // the overload only
+        Assert.Single(siblings, u => u.Contains("ClosedCreateControlExecutor.Sibling ->", StringComparison.Ordinal));
+        Assert.Single(siblings, u => u.Contains("b__", StringComparison.Ordinal)); // the lambda
+
+        // Another class, each shape alone.
+        (Type Control, string Member)[] fire =
+        [
+            (typeof(ClosedCreateControlInitializer), "EngineEventCreate.set_Closed"),
+            (typeof(ClosedCreateControlWith), "EngineEventCreate.set_Closed"),
+            (typeof(ClosedCreateControlConstructor), "EngineEventClosed..ctor"),
+            (typeof(ClosedCreateControlChangedCopy), "EngineEventClosed.set_Outcome"),
+        ];
+        foreach (var (control, member) in fire)
+            Assert.Contains(ClosedCreateUses(IlCallScan.WithNested(control), ClosedCreateSite), u => u.EndsWith("-> " + member, StringComparison.Ordinal));
+
+        Assert.Empty(ClosedCreateUses(IlCallScan.WithNested(typeof(ClosedCreateControlQuiet)), ClosedCreateSite));
+    }
+
+    /// <summary>
+    /// Every method outside <paramref name="allowed"/> that sets a create's closed part, builds one, or changes a copy of one. An object
+    /// initializer and a <c>with</c> are both the init setter in IL. The two records' own compiler-generated members are left out.
+    /// </summary>
+    private static string[] ClosedCreateUses(IEnumerable<Type> types, MethodInfo? allowed) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => (r.Target.DeclaringType == typeof(EngineEventCreate) && r.Target.Name == "set_" + nameof(EngineEventCreate.Closed))
+                        || (r.Target.DeclaringType == typeof(EngineEventClosed)
+                            && (r.Target.Name is ".ctor" or "<Clone>$" || r.Target.Name.StartsWith("set_", StringComparison.Ordinal))))
+            .Where(r => !((r.Caller == typeof(EngineEventCreate) || r.Caller == typeof(EngineEventClosed))
+                          && (r.CallerMethod.Name.StartsWith('<') || r.CallerMethod.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false))))
+            .Where(r => allowed is null || IlCallScan.SourceMethod(r.Caller, r.CallerMethod)?.HasSameMetadataDefinitionAs(allowed) != true)
+            .Select(r => $"{IlCallScan.Outermost(r.Caller).FullName}.{IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)} -> {r.Target.DeclaringType!.Name}.{r.Target.Name}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
     // ── 2. Where the column is named ──
 
     /// <summary>
@@ -141,14 +229,19 @@ public class EngineRightStampGuardTests
     /// </summary>
     private static readonly string[] NamingFiles =
     [
+        "Services/Rules/Closures/ClosureRightSource.cs", // task 408b B1: reads the closed row's own stamp and its Action's (K3), never writes
         "Services/Rules/Evaluation/EngineOpenBlockReader.cs", // task 411c S3: reads by the stamp (the query's filter and its K3 re-check), never writes
         "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
         "Services/Rules/Execution/ClaimOnlyRow.cs",
         "Services/Rules/Execution/EngineEventColumns.cs",
         "Services/Rules/Execution/EngineEventCreator.cs",
+        "Services/Rules/Execution/EngineRowSeal.cs", // task 405h: one of the values the seal covers; read to check the row, never written
+        "Services/Rules/Execution/SourceDeletedAction.cs", // task 405h (uac-r2 2026-12-23): the sealed values with the candidate source Action; compares, never writes
+        "Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs", // task 405n: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
         "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
+        "Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs", // task 405b part 2: reads by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
     ];
@@ -196,6 +289,41 @@ public class EngineRightStampGuardTests
         return end > start && mentions[0] > start && mentions[0] < end;
     }
 
+    /// <summary>
+    /// Task 405h: the pure form of the seal, whose input record has the right as one of its values. It reads and writes nothing (<c>Spaarke.Rules</c> has
+    /// no data access), so the whole file is allowed, by repo-relative path equality.
+    /// </summary>
+    private const string SealFile = "src/server/shared/Spaarke.Rules/Plans/EventSeal.cs";
+
+    /// <summary>The ownership parents, whose <c>Citations</c> declares the engine right a citation (uac-r2, 2026-12-17: accepted).</summary>
+    private const string CitationFile = "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs";
+
+    /// <summary>The one allowed mention, as written: the tuple of the <c>Citations</c> entry, the literal in plain sight (never behind a constant).</summary>
+    private static readonly System.Text.RegularExpressions.Regex CitationEntry = new(
+        @"\(\s*""sprk_event""\s*,\s*""sprk_engineright""\s*\)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether this is the allowed citation mention: the file IS <see cref="CitationFile"/> (repo-relative path equality), it names the column
+    /// (any casing, in code or a comment) exactly ONCE, and that one mention is the <c>("sprk_event", "sprk_engineright")</c> tuple. A
+    /// second mention anywhere in the file, or the one mention in another shape (a constant, another table's tuple), is not allowed.
+    /// </summary>
+    private static bool IsTheAllowedCitationMention(string path, string text)
+    {
+        if (!string.Equals(path.Replace('\\', '/'), CitationFile, StringComparison.Ordinal))
+            return false;
+
+        var mentions = new List<int>();
+        for (var at = text.IndexOf("engineright", StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = text.IndexOf("engineright", at + 1, StringComparison.OrdinalIgnoreCase))
+            mentions.Add(at);
+        if (mentions.Count != 1)
+            return false;
+
+        var entries = CitationEntry.Matches(text);
+        return entries.Count == 1 && mentions[0] > entries[0].Index && mentions[0] < entries[0].Index + entries[0].Length;
+    }
+
     [Fact(DisplayName = "411c condition 4: sprk_engineright is named in src/server only by the reviewed rules-engine files, never by the engine writer")]
     public void TheColumn_IsNamedOnlyByTheRulesEngine()
     {
@@ -210,6 +338,8 @@ public class EngineRightStampGuardTests
         foreach (var allowed in NamingFiles)
             Assert.Contains(files, f => f.Item1.Replace('\\', '/').EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal) && Names(f.Item2));
         Assert.Contains(files, f => IsTheAllowedSharedMention(f.Item1, f.Item2));
+        Assert.Contains(files, f => IsTheAllowedCitationMention(f.Item1, f.Item2));
+        Assert.Contains(files, f => f.Item1.Replace('\\', '/') == SealFile && Names(f.Item2));
     }
 
     [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
@@ -237,6 +367,18 @@ public class EngineRightStampGuardTests
                 + "    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(\"sprk_rulekey\");\n"),
             ("src/server/shared/Copy/" + SharedNamingFile, SharedFile(initializerMentions: 1)), // a path that only ENDS with the file's
             ("other/" + SharedNamingFile, SharedFile(initializerMentions: 1)),
+            // uac-r2 2026-12-17: the ownership parents may name it exactly once, as the Citations tuple, and nowhere else.
+            (CitationFile, CitationFileText() + "         // sprk_engineright names the right the row is about\n"), // a second mention, in a comment
+            (CitationFile, CitationFileText() + "    private const string EngineRight = \"sprk_engineright\";\n"), // a second mention, behind a constant
+            (CitationFile, CitationFileText() + "    (\"sprk_event\", \"sprk_engineright\"),\n"), // a second tuple
+            (CitationFile, CitationFileText().Replace("(\"sprk_event\", \"sprk_engineright\")", "(\"sprk_task\", \"sprk_engineright\")")), // the one mention, on another table
+            (CitationFile, "private const string EngineRight = \"sprk_engineright\";\n"), // the one mention, behind a constant
+            (CitationFile + ".bak/Other.cs", CitationFileText()), // a path that only STARTS with the file's
+            ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs", CitationFileText()), // the resolver asks the list; it keeps no copy
+            ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", CitationFileText()), // the same mention, another file
+            ("other/" + CitationFile, CitationFileText()),
+            ("other/" + SealFile, "public Guid? EngineRight { get; init; }"), // task 405h: the seal's own file only
+            ("src/server/shared/Spaarke.Rules/Plans/Other.cs", "public Guid? EngineRight { get; init; }"),
         ];
         foreach (var file in fire)
             Assert.True(NamedOutsideTheEngine([file]).Length == 1, file.Item1 + " must fire");
@@ -246,9 +388,16 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", "body[EngineRightBind] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", "new Edge(Event, \"sprk_regardingipright\", IpRight)"),
             (SharedNamingFile, SharedFile(initializerMentions: 1)), // the one mention, inside the initializer
+            (CitationFile, CitationFileText()), // the one mention, the Citations tuple
+            (SealFile, "public Guid? EngineRight { get; init; }"),
         ];
         Assert.Empty(NamedOutsideTheEngine(quiet));
     }
+
+    /// <summary>A stand-in for <c>OwnershipParents.cs</c>: the citation set, naming the column once, as its tuple.</summary>
+    private static string CitationFileText() =>
+        "public static class OwnershipParents\n{\n    private static readonly FrozenSet<(string Table, string Column)> Citations = new[]\n        {\n"
+        + "            (\"sprk_signal\", \"sprk_policy\"),\n            (\"sprk_event\", \"sprk_engineright\"),\n        }.ToFrozenSet();\n";
 
     /// <summary>A stand-in for <c>RecordColumnSets.cs</c>: the writer-only initializer, naming the column <paramref name="initializerMentions"/> times.</summary>
     private static string SharedFile(int initializerMentions) =>
@@ -259,9 +408,9 @@ public class EngineRightStampGuardTests
     private static bool Names(string text) => text.Contains("engineright", StringComparison.OrdinalIgnoreCase);
 
     private static string[] NamedOutsideTheEngine(IEnumerable<(string Path, string Text)> files) =>
-        files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text))
+        files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text) && !IsTheAllowedCitationMention(f.Path, f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
-            .Where(p => !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
+            .Where(p => p != SealFile && !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)
             .ToArray();
 
@@ -304,9 +453,98 @@ public class EngineRightStampGuardTests
             .Distinct()
             .ToArray();
 
+    // ── 2c. Who compares an engine row's right (tasks 405b, 405h) ──
+
+    /// <summary>
+    /// The only BFF types that may read an engine row's right from the row itself: <see cref="VerifiedEngineRow.RightId"/>, the sealed value behind it
+    /// (<see cref="Spaarke.Rules.Plans.EventSealValues.EngineRight"/>) and <see cref="EngineEventColumns.StillNames"/>. They carry <c>sprk_engineright</c>
+    /// under names the source pin above does not match, as in 2b. Each compares the right with the one its write, evaluation, notice or renewal is about, or
+    /// hands the verified one on. A new reader is a uac-r2 review item.
+    /// </summary>
+    private static readonly Type[] RightReaders =
+    [
+        typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService),
+        typeof(EngineEventCreator), // a claim holder's own right, for the caller to compare
+        typeof(EngineEventWriter), // in the read a close's or a confirm's conditional write is bound to
+        typeof(EngineEventRegardingLock), // task 405ag: an Action may go back only to the right all its verified rows are sealed to
+        typeof(CompletionActionEnqueuer), typeof(CompletionRegarding), typeof(TaskMissedRegarding),
+        typeof(EngineRenewalTaskConfirmation), typeof(IpRenewalCompletionIntake),
+        typeof(Sprk.Bff.Api.Services.Rules.Evaluation.EngineOpenBlockReader),
+        typeof(RecalculationService),
+        typeof(SourceDeletedAction), // task 405h: the right the key is for, and the one its answer gives the run (its readers: EngineRowSealGuardTests)
+        typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
+        typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem), // task 405n (uac-r2 2026-12-24, item 1): the comparison is about the held item's own right
+        typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields.AcceptHeldChangeService), // task 405n: a held change and its Task must name the same right
+    ];
+
+    /// <summary>
+    /// The one method of <c>RenewalPeriodTaskGuard</c> that reads a row's right (uac-r2 2026-12-22). Reason: before a renewal Task is created, a row counts as the
+    /// Task the period already has only when this application created it for nobody, it is verified and it is about this right. It reads, and answers ids only.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig PeriodTaskLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindAsync",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Spaarke.Rules.Plans.CreateTaskIntent", "System.Nullable`1<System.Guid>", "System.Threading.CancellationToken");
+
+    /// <summary>
+    /// The other one (task 405n, slices 2e and 2g). Reason: an evaluation plans a held renewal Task again only when it is a verified row. It asks for the
+    /// rows of one right, and answers verified rows.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig PeriodHeldItemLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindHeldAsync",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Sprk.Bff.Api.Services.Rules.Evaluation.RenewalCheckPeriod", "System.Threading.CancellationToken");
+
+    private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString()];
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period's two look-ups, for its Task and for its held items, each ask the shared check, and the first alone reads the right, pinned by full signature")]
+    public void ThePeriodLookUps_AskTheCheck()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        var references = IpCloseWriterCallSiteGuardTests.References(module).Where(r => r.Outer == PeriodTaskLookUp.Type).ToList();
+        List<string> Askers(Type target, params string[] names) =>
+            references.Where(r => r.TargetType == target.FullName && names.Contains(r.TargetName)).Select(r => r.Source).Distinct().ToList();
+
+        Assert.Equal(PeriodLookUps.Order(StringComparer.Ordinal), Askers(typeof(EngineRowSeal), nameof(EngineRowSeal.Verify), nameof(EngineRowSeal.VerifyAndLog)).Order(StringComparer.Ordinal));
+        Assert.Equal([PeriodTaskLookUp.ToString()], Askers(typeof(VerifiedEngineRow), "get_" + nameof(VerifiedEngineRow.RightId)));
+        Assert.Empty(Askers(typeof(EngineEventColumns), nameof(EngineEventColumns.StillNames), nameof(EngineEventColumns.ReadEngineRight)));
+    }
+
+    [Fact(DisplayName = "405b, 408b B1, 405h: only the reviewed types read an engine row's right from the row (IL)")]
+    public void OnlyTheReviewedTypes_ReadTheRowsRight()
+    {
+        var users = RightReadersIn(BffTypes.Value);
+
+        Assert.True(users.All(RightReaders.Contains),
+            "A verified row hands out sprk_engineright past the source pin. Found:\n" +
+            string.Join("\n", users.Where(u => !RightReaders.Contains(u)).Select(u => u.FullName)));
+        Assert.All(RightReaders, reviewed => Assert.Contains(reviewed, users)); // armed, and not stale
+    }
+
+    [Fact(DisplayName = "405b, 405h controls: another type reading a row's right fires (a method, a static initializer, a lambda, the sealed value); a name only does not")]
+    public void WhoReadsTheRowsRight_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[]
+                 {
+                     typeof(RowRightControlMethod), typeof(RowRightControlStaticInitializer), typeof(RowRightControlLambda), typeof(RowRightControlSealedValue),
+                 })
+            Assert.Equal([control], RightReadersIn(IlCallScan.WithNested(control)));
+
+        Assert.Empty(RightReadersIn([typeof(RowRightControlNameOnly)]));
+    }
+
+    private static Type[] RightReadersIn(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => (r.Target.DeclaringType == typeof(VerifiedEngineRow) && r.Target.Name == "get_" + nameof(VerifiedEngineRow.RightId))
+                        || (r.Target.DeclaringType == typeof(Spaarke.Rules.Plans.EventSealValues)
+                            && r.Target.Name == "get_" + nameof(Spaarke.Rules.Plans.EventSealValues.EngineRight))
+                        || (r.Target.DeclaringType == typeof(EngineEventColumns) && r.Target.Name == nameof(EngineEventColumns.StillNames)))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Where(t => t != typeof(EngineEventColumns) && t != typeof(VerifiedEngineRow))
+            .Distinct()
+            .ToArray();
+
     // ── 3. What it files ──
 
-    [Fact(DisplayName = "411c condition 4: the engine right files nothing: no filing lookup, family edge, lineage or core-ancestor lookup; sprk_ipright is no ownership parent")]
+    [Fact(DisplayName = "411c condition 4: the engine right files nothing: no filing lookup, family edge, lineage or core-ancestor lookup; it is a citation, never an ownership parent lookup")]
     public void TheEngineRight_FilesNothing()
     {
         var bind = new DataverseWriteItemMapper.MappedLookup(Column, EngineEventColumns.EngineRightTable, "sprk_iprights", Guid.NewGuid());
@@ -315,7 +553,11 @@ public class EngineRightStampGuardTests
         Assert.DoesNotContain(RecordFamilyEdges.All, e => string.Equals(e.LookupColumn, Column, StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(Column, SecureChildLineage.Children[EngineEventColumns.Table].Lookups.Keys);
         Assert.DoesNotContain(CoreAncestorResolver.CoreAncestorLookups, l => string.Equals(l.LookupAttribute, Column, StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(EngineEventColumns.EngineRightTable, RecordOwnershipResolver.OwnershipParentEntities);
+        // Merge with spaarke-ip-module-r1 task 030 (2026-12-17): sprk_ipright IS an ownership parent there (a right files its links,
+        // classes and the activities regarding it), so the engine right is declared a citation on sprk_event instead: it names the right
+        // the row is about and files nothing (OwnershipParents.Citations). The filing check above reads that declaration.
+        Assert.True(RecordOwnershipResolver.IsCitation(EngineEventColumns.Table, Column),
+            "sprk_event.sprk_engineright must be a citation lookup while sprk_ipright is an ownership parent");
     }
 
     [Fact(DisplayName = "411c condition 4 control: the filing check fires for a lookup to an ownership parent (the same shape, another table)")]
@@ -327,6 +569,36 @@ public class EngineRightStampGuardTests
 }
 
 // Compiled control fixtures for EngineRightStampGuardTests. Never run; only their IL is read.
+
+/// <summary>MUST FIRE (2c): compares the row's right in a method.</summary>
+internal static class RowRightControlMethod
+{
+    internal static bool Ask(Microsoft.Xrm.Sdk.Entity row, Guid action, Guid right) => EngineEventColumns.StillNames(row, action, right);
+}
+
+/// <summary>MUST FIRE (2c): takes the comparison in a static initializer.</summary>
+internal static class RowRightControlStaticInitializer
+{
+    internal static readonly Func<Microsoft.Xrm.Sdk.Entity, Guid?, Guid?, bool> Compare = EngineEventColumns.StillNames;
+}
+
+/// <summary>MUST FIRE (2c): reads a verified row's right in a lambda.</summary>
+internal static class RowRightControlLambda
+{
+    internal static Func<Guid?> Of(VerifiedEngineRow row) => () => row.RightId;
+}
+
+/// <summary>MUST FIRE (2c): reads the sealed value behind it.</summary>
+internal static class RowRightControlSealedValue
+{
+    internal static Guid? Of(VerifiedEngineRow row) => row.Values.EngineRight;
+}
+
+/// <summary>MUST NOT FIRE (2c): names the members only.</summary>
+internal static class RowRightControlNameOnly
+{
+    internal static string Name() => nameof(EngineEventColumns.StillNames) + nameof(VerifiedEngineRow.RightId);
+}
 
 /// <summary>MUST FIRE: a class that is not a reviewed create site builds an engine create.</summary>
 internal static class EngineRightControlOutsideBuilder
@@ -344,7 +616,8 @@ internal static class EngineRightControlRepoint
 /// <summary>MUST FIRE (each origin pin): hands a right to a create site from a class that is no verified source.</summary>
 internal static class EngineRightControlOrigins
 {
-    internal static object[] Build(PlanExecutionRequest request, FieldWriteRequest write, HeldFieldChangeRequest held, EngineEventStamp stamp, Guid right) =>
+    internal static object[] Build(PlanExecutionRequest request, FieldWriteRequest write, HeldFieldChangeRequest held, EngineEventStamp stamp, Guid right,
+        RenewalPeriodCompletion period) =>
     [
         new PlanExecutionRequest(Guid.NewGuid(), Guid.NewGuid(), right, null, "evaluate", default!, default!, default!),
         request with { RightId = right },
@@ -352,6 +625,8 @@ internal static class EngineRightControlOrigins
         write with { EngineRightId = right },
         new HeldFieldChangeRequest(Guid.NewGuid(), right, stamp, Guid.NewGuid(), "c", null, "v", null),
         held with { EngineRightId = right },
+        new RenewalPeriodCompletion(Guid.NewGuid(), right, 1, "t", default, stamp, "r"),
+        period with { RightId = right },
     ];
 }
 
@@ -383,4 +658,52 @@ internal static class EngineReadSetControlLambda
 internal static class EngineReadSetControlNameOnly
 {
     internal static string Name() => nameof(EvaluateActionJobHandler.ClaimsEngineReadColumns);
+}
+
+/// <summary>CONTROL (task 405c): <see cref="Claim(EngineEventCreate, EngineEventClosed)"/> is the allowed method; every other member MUST FIRE.</summary>
+internal static class ClosedCreateControlExecutor
+{
+    internal static EngineEventCreate Claim(EngineEventCreate create, EngineEventClosed closed) => create with { Closed = closed };
+
+    internal static EngineEventCreate Claim(EngineEventCreate create) => create with { Closed = null };
+
+    internal static EngineEventCreate Sibling(EngineEventCreate create, EngineEventClosed closed) => create with { Closed = closed };
+
+    internal static Func<EngineEventCreate, EngineEventCreate> InALambda() => static create => create with { Closed = null };
+}
+
+/// <summary>MUST FIRE: an object initializer sets the closed part.</summary>
+internal static class ClosedCreateControlInitializer
+{
+    internal static EngineEventCreate Build(EngineEventStamp stamp, EngineEventClosed closed) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), "k", stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green) { Closed = closed };
+}
+
+/// <summary>MUST FIRE: a <c>with</c> sets the closed part of a create somebody else built.</summary>
+internal static class ClosedCreateControlWith
+{
+    internal static EngineEventCreate Close(EngineEventCreate create, EngineEventClosed closed) => create with { Closed = closed };
+}
+
+/// <summary>MUST FIRE: builds the closed part, whoever sets it.</summary>
+internal static class ClosedCreateControlConstructor
+{
+    internal static EngineEventClosed Build() => new(ContentCompletionOutcome.Abandoned, new DateOnly(2026, 12, 22));
+}
+
+/// <summary>MUST FIRE: a <c>with</c> on the closed part itself.</summary>
+internal static class ClosedCreateControlChangedCopy
+{
+    internal static EngineEventClosed Change(EngineEventClosed closed) => closed with { Outcome = ContentCompletionOutcome.Completed };
+}
+
+/// <summary>MUST NOT FIRE: reads and names the closed part, and builds and copies a create without it.</summary>
+internal static class ClosedCreateControlQuiet
+{
+    internal static string Name() => nameof(EngineEventCreate.Closed) + nameof(EngineEventClosed);
+
+    internal static bool Read(EngineEventCreate create) => create.Closed is { Outcome: ContentCompletionOutcome.Abandoned };
+
+    internal static EngineEventCreate Open(EngineEventStamp stamp) =>
+        new EngineEventCreate(Guid.NewGuid(), Guid.NewGuid(), "k", stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green) with { MemberKey = "m" };
 }

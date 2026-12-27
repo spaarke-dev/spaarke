@@ -87,7 +87,10 @@ public sealed class SpikeDraftsAnalysisTests(ITestOutputHelper output)
             var ipTypes = rule.Scope.IpTypes;
             if (rule.Match.Trigger is ActionTypeTrigger trigger)
             {
-                Add(trigger.Code, "office", offices, ipTypes);
+                foreach (var code in trigger.Codes)
+                {
+                    Add(code, "office", offices, ipTypes);
+                }
             }
 
             foreach (var member in rule.Members ?? [])
@@ -225,7 +228,7 @@ public sealed class SpikeDraftsAnalysisTests(ITestOutputHelper output)
         var unexpected = report.Findings.Where(f => !known.Contains(f.CheckId + "|" + f.Source + "|" + f.Pointer)).ToList();
         Assert.True(unexpected.Count == 0, "new findings in the draft rules:" + Environment.NewLine + string.Join(Environment.NewLine, unexpected.Select(f => f.ToString())));
 
-        var triggers = rules.Select(r => (r.Document.Match.Trigger as ActionTypeTrigger)?.Code).OfType<string>().ToList();
+        var triggers = rules.Select(r => r.Document.Match.Trigger).OfType<ActionTypeTrigger>().SelectMany(t => t.Codes).ToList();
         var mapped = map.Entries.Select(e => e.ActionTypeCode).ToHashSet(StringComparer.Ordinal);
         output.WriteLine("signal-map entries: " + map.Entries.Count + "; distinct Action codes: " + mapped.Count);
         output.WriteLine("rule triggers: " + triggers.Count + "; triggers some signal-map entry maps to: " + triggers.Count(mapped.Contains));

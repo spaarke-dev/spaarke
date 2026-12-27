@@ -66,8 +66,8 @@ public sealed class CandidateAccessAuthTests
 
         var results = new[]
         {
-            await dispositions.ConfirmAsync(hidden.Id, caller, Cand.Person, "c", CancellationToken.None),
-            await dispositions.CorrectAsync(hidden.Id, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null), caller, Cand.Person, "c", CancellationToken.None),
+            await dispositions.ConfirmAsync(hidden.Id, hidden.Version, caller, Cand.Person, "c", CancellationToken.None),
+            await dispositions.CorrectAsync(hidden.Id, hidden.Version, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null), caller, Cand.Person, "c", CancellationToken.None),
             await dispositions.DismissAsync(hidden.Id, caller, Cand.Person, CancellationToken.None),
             await dispositions.ReassignAsync(hidden.Id, Cand.Reviewer, caller, CancellationToken.None),
         };
@@ -90,6 +90,33 @@ public sealed class CandidateAccessAuthTests
         (await dispositions.GetAsync(hidden.Id, caller, CancellationToken.None)).Should().BeNull();
         ip.Calls.Should().OnlyContain(c => c.Caller.Kind == FactCallerKind.User, "the check runs as the signed-in user, never upgraded to the background identity");
         ip.Calls.Select(c => c.Caller.User).Should().OnlyContain(u => ReferenceEquals(u, caller));
+    }
+
+    [Fact]
+    public async Task TheAccessQuestion_NamesTheRightAlone_AndAFamilyThatCannotBeRead_IsNoAnswer()
+    {
+        var facts = new RecordingFacts();
+        var access = new FactResolverCandidateAccess(new ServiceCollection().AddSingleton<IFactResolver>(facts).BuildServiceProvider(), TimeProvider.System);
+
+        (await access.CanCallerReadAsync(Open, Cand.User(), CancellationToken.None)).Should().BeFalse("the test's premise: this resolver finds nothing");
+        facts.Requests.Should().ContainSingle().Which.Should().Match<FactRequest>(r => r.RightId == Open && r.FamilyId == null);
+
+        facts.Fault = new IpFamilyUnreadException();
+        var ask = () => access.CanCallerReadAsync(Open, Cand.User(), CancellationToken.None);
+        await ask.Should().ThrowAsync<IpFamilyUnreadException>("an unreadable family is neither \"may read\" nor \"may not\"");
+    }
+
+    private sealed class RecordingFacts : IFactResolver
+    {
+        public List<FactRequest> Requests { get; } = [];
+
+        public Exception? Fault { get; set; }
+
+        public Task<FactResolution> ResolveAsync(FactRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Fault is { } fault ? Task.FromException<FactResolution>(fault) : Task.FromResult(FactResolution.NotFound);
+        }
     }
 
     [Fact]

@@ -269,11 +269,7 @@ internal static class IpCreatingActionBaseDate
 internal class IpActionEntry
 {
     /// <summary>The Action columns read: the type code, base date and right link, the state, and what K3 and <c>ClaimsEngine</c> read.</summary>
-    internal static readonly string[] ActionColumns =
-    [
-        "sprk_eventtypecode", EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, EventStateColumns.StateCode,
-        .. EvaluateActionJobHandler.ClaimsEngineReadColumns,
-    ];
+    internal static readonly string[] ActionColumns = [EventStateColumns.StateCode, .. EvaluateActionJobHandler.ClaimsEngineReadColumns];
 
     /// <summary>
     /// How long <c>ServiceBusJobProcessor</c> renews a message's lock: its <c>MaxAutoLockRenewalDuration</c> (10 minutes,

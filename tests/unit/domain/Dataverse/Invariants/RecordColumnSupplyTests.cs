@@ -62,7 +62,9 @@ public class RecordColumnSupplyTests
             || (RecordColumnSets.R1CoreAncestorColumns.TryGetValue(table, out var core) && core.Contains(column))).ToList();
 
         governed.Should().NotBeEmpty("the scan reads the solution file");
-        governed.Where(column => RecordColumnSupply.For(table, column) is null).Should().BeEmpty("each says who may supply it");
+        var refusedByTheStampRule = RecordColumnSets.R1UnsupportedRegardingLookups.TryGetValue(table, out var unsupported) ? unsupported.ToArray() : [];
+        governed.Where(column => RecordColumnSupply.For(table, column) is null).Should().BeEquivalentTo(refusedByTheStampRule,
+            "each says who may supply it, but the lookups a load does not take: a row that holds one is refused by the stamp rule");
     }
 
     [Theory]
@@ -140,16 +142,20 @@ public class RecordColumnSupplyTests
     }
 
     [Fact]
-    public void ADocumentsIpLinks_AreRefused_WhileNoFilingDefinitionHoldsThem()
+    public void ADocumentsIpLinks_AreRefused_ThoughSpaarkeFilesADocumentUnderThem()
     {
         foreach (var column in new[] { "sprk_relatedipright", "sprk_relatedipfamily" })
-            RecordColumnSupply.For("sprk_document", column)!.FromSource.Should().Be(DocumentLinkFields.LogicalNames.Contains(column));
+        {
+            DocumentLinkFields.LogicalNames.Should().Contain(column, "Spaarke's own writers file under it");
+            RecordColumnSupply.For("sprk_document", column)!.FromSource.Should().BeFalse("what a loaded document gets from it is not decided");
+        }
+
         RecordColumnSupply.For("sprk_document", "sprk_relatedservicerequest")!.FromSource.Should().BeTrue();
 
         string Reason(string column) => new ColumnSupplyCheck("sprk_document").Check(
             new InvariantRow(new Entity("sprk_document") { [column] = "v" }, InvariantOperation.Create), Context, ReferenceSnapshot.Empty).Reason!;
-        Reason("sprk_relatedipright").Should().Contain("no rule yet").And.Contain("sprk_relatedipright");
-        Reason("sprk_relatedipfamily").Should().Contain("no rule yet");
+        Reason("sprk_relatedipright").Should().Contain("does not take a link to an IP right").And.Contain("sprk_relatedipright");
+        Reason("sprk_relatedipfamily").Should().Contain("does not take a link to an IP right");
         Reason("sprk_containerid").Should().NotContain("IP right").And.Contain("omit it");
     }
 
@@ -158,6 +164,17 @@ public class RecordColumnSupplyTests
     [InlineData("sprk_event", Level, "SomethingElse", false)]
     [InlineData("sprk_event", "sprk_containerid", "InheritedAccessPermission", false)]
     [InlineData("sprk_event", "sprk_assignedattorney1", "FieldMapping", false)]
+    [InlineData("sprk_event", "sprk_assignedattorney1", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_event", "sprk_assignedto2", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_communication", "sprk_assignedtoexternal", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_document", "sprk_assignedtointernal", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_matter", "sprk_assignedattorney1", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_project", "sprk_assignedattorney1", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_event", Level, "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_event", "sprk_regardingmatter", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_event", RecordColumnSets.RegardingPairIdColumn, "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_document", "sprk_relatedcontact", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_document", "sprk_relatedorganization", "FieldMappingFromFilingParent", false)]
     [InlineData("sprk_event", "sprk_regardingmatter", "CoreAncestorStamp", true)]
     [InlineData("sprk_event", "sprk_regardingmatter", "SomethingElse", false)]
     [InlineData("sprk_event", "sprk_regardinginvoice", "CoreAncestorStamp", false)]
@@ -181,6 +198,24 @@ public class RecordColumnSupplyTests
         decision.IsAccepted.Should().Be(accepted);
         if (!accepted)
             (decision.Code, decision.Column).Should().Be((ColumnSupplyCheck.NotFromDerivationCode, column));
+    }
+
+    /// <summary>What the mapping from the filing parent may supply, literally: the assigned people and firms, and nothing else.</summary>
+    [Theory]
+    [InlineData("contact", "")]
+    [InlineData("sprk_matter", "")]
+    [InlineData("sprk_project", "")]
+    [InlineData("sprk_event", "sprk_assignedattorney1 sprk_assignedattorney2 sprk_assignedlawfirm1 sprk_assignedlawfirm2 "
+        + "sprk_assignedparalegal1 sprk_assignedparalegal2 sprk_assignedto sprk_assignedto1 sprk_assignedto2 sprk_assignedtoexternal "
+        + "sprk_assignedtointernal")]
+    [InlineData("sprk_communication", "sprk_assignedtoexternal sprk_assignedtointernal")]
+    [InlineData("sprk_document", "sprk_assignedtoexternal sprk_assignedtointernal")]
+    public void TheMappingDerivation_SuppliesExactlyTheAssignedColumns(string table, string columns)
+    {
+        var mapped = RecordColumnSupply.ByTable[table].Where(c => c.Value.Derivations.Contains("FieldMappingFromFilingParent")).ToList();
+
+        mapped.Select(c => c.Key).Should().BeEquivalentTo(columns.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        mapped.Where(c => !c.Value.FromSource || c.Value.Derivations.Count != 1).Should().BeEmpty("the source may supply each too");
     }
 
     /// <summary>What a source MAY supply, literally, so that a sound column is not closed unnoticed.</summary>

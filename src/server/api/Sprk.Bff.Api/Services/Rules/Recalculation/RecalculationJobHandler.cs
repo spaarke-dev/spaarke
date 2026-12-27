@@ -256,7 +256,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
             {
                 if (!string.Equals(evaluation.ReleaseId, releaseId, StringComparison.Ordinal))
                     return JobOutcome.Failure(job.JobId, JobType, ActionEvaluationCodes.ReleaseChanged, job.Attempt, stopwatch.Elapsed);
-                inputs.Add(new RecalculationInput(actionId, plan, releaseId, actionRight));
+                inputs.Add(new RecalculationInput(actionId, plan, releaseId, actionRight) { Renewal = evaluation.Renewal });
                 continue;
             }
 
@@ -279,7 +279,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
 
         // 6. Compute (writes nothing) and store.
         var changeSet = await _services.GetRequiredService<RecalculationService>()
-            .ComputeAsync(runId, releaseId, inputs, unevaluated, ct).ConfigureAwait(false);
+            .ComputeAsync(runId, releaseId, ChangeSetOrigin.Release, inputs, unevaluated, ct).ConfigureAwait(false);
         var saved = await store.SaveAsync(changeSet, requestedBy: null, ct).ConfigureAwait(false);
         if (saved.IsStored)
         {

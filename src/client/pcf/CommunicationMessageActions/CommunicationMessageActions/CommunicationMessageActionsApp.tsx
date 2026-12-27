@@ -35,6 +35,11 @@ import {
   cleanGuid,
   getXrm,
 } from '@spaarke/ui-components';
+import { createXrmEmailComposeHandlers } from '@spaarke/ui-components/dist/components/EmailComposer';
+import {
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+} from '@spaarke/ui-components/dist/services/publicFeatureFlags';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
@@ -143,6 +148,14 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
     getClientUrl,
   });
 
+  // Attach: the upload and document-picker handlers the email composer gets in PCFs, passed only once the BFF reports
+  // `messageAttachments: true` on its anonymous `GET /api/config` (absent, failed or not yet loaded: no attach control).
+  const composeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
+    [bffBaseUrl]
+  );
+  const attachmentsEnabled = usePublicFeatureFlag(bffBaseUrl, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
+
   // Load the sprk_communication record's channel + thread lookup when placed on that entity.
   React.useEffect(() => {
     if (hostEntityName !== SPRK_COMMUNICATION || !hostRecordId) return;
@@ -223,6 +236,8 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         );
         setStatus(describeSendOutcome(target.mode, result));
         await refreshHostForm();
+        // The box keeps the files this names as not attached; the notice above tells the user which ones.
+        return result;
       } finally {
         setIsSending(false);
       }
@@ -261,6 +276,13 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         isSending={isSending}
         onSend={handleSend}
         disabled={readOnly}
+        // Only the thread's audience can read a message posted into it (#4522), so naming recipients would mislead.
+        hideRecipients={!!target.threadId}
+        onUploadLocalAttachment={attachmentsEnabled ? composeHandlers.onUploadLocalAttachment : undefined}
+        onLookupRecord={attachmentsEnabled ? composeHandlers.onLookupRecord : undefined}
+        allowEmptyBodyWithAttachments
+        discardUploadsAfterSend
+        hostShowsNotAttached
       />
     </PcfShellFrame>
   );

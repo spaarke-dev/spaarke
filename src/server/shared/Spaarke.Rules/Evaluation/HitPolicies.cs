@@ -29,14 +29,43 @@ internal sealed class SlotResult
 /// </remarks>
 internal static class HitPolicies
 {
-    /// <summary>The decisions grouped by slot, slot order (ordinal), each resolved by its policy. Rules that do not apply are dropped.</summary>
-    internal static IReadOnlyList<SlotResult> Resolve(IReadOnlyList<RuleDecision> decisions) =>
-        decisions
-            .Where(decision => decision.Kind != DecisionKind.NotHit)
+    /// <summary>
+    /// The decisions grouped by slot, slot order (ordinal), each resolved by its policy. Rules that do not apply are dropped; when the Action
+    /// triggers CycleSchedule rules and none applies, each says so for information (task 405k: a renewal plan is never empty without a reason).
+    /// In a slot where no rule applies, a rule that no value of the right rules out is undecided: a renewal may be owed, so it is said for review,
+    /// or, when the state of the right decides it all the same, for information (<see cref="RuleDecision.NotCertain"/>, task 405al).
+    /// </summary>
+    internal static IReadOnlyList<SlotResult> Resolve(IReadOnlyList<RuleDecision> matched)
+    {
+        var decisions = matched.GroupBy(decision => decision.Slot, StringComparer.Ordinal)
+            .SelectMany(slot => slot.All(decision => decision.Kind == DecisionKind.NotHit) ? slot.Select(OrUndecided) : slot)
+            .ToList();
+        var cycles = decisions.Where(decision => decision.Rule.Document.RuleType == RuleType.CycleSchedule).ToList();
+        var noCycleApplies = cycles.All(decision => decision.Kind == DecisionKind.NotHit);
+        return decisions
+            .Where(decision => decision.Kind != DecisionKind.NotHit || (noCycleApplies && cycles.Contains(decision)))
             .GroupBy(decision => decision.Slot, StringComparer.Ordinal)
             .OrderBy(group => group.Key, StringComparer.Ordinal)
-            .Select(group => ResolveSlot(group.Key, group.OrderBy(d => d.RuleKey, StringComparer.Ordinal).ThenBy(d => d.Rule.Document.Version).ToList()))
+            .Select(group => ResolveApplying(group.Key, group.OrderBy(d => d.RuleKey, StringComparer.Ordinal).ThenBy(d => d.Rule.Document.Version).ToList()))
             .ToList();
+    }
+
+    private static RuleDecision OrUndecided(RuleDecision decision) => decision.NotCertain.Count == 0
+        ? decision
+        : new RuleDecision { Kind = DecisionKind.Undecided, Rule = decision.Rule, Run = decision.Run, Diagnostics = decision.NotCertain };
+
+    private static SlotResult ResolveApplying(string slot, IReadOnlyList<RuleDecision> decisions)
+    {
+        var applying = decisions.Where(decision => decision.Kind != DecisionKind.NotHit).ToList();
+        return applying.Count > 0
+            ? ResolveSlot(slot, applying)
+            : new SlotResult
+            {
+                Slot = slot,
+                Winners = [],
+                Diagnostics = decisions.Select(decision => Diagnostics.RuleNotMatched(decision.RuleKey, decision.NotHitReason!)).ToList(),
+            };
+    }
 
     private static SlotResult ResolveSlot(string slot, IReadOnlyList<RuleDecision> decisions)
     {

@@ -2,8 +2,8 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
-using Spaarke.Dataverse;
 using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication;
@@ -26,16 +26,14 @@ public partial class DirectMessageRecipientStampTests
 {
     private readonly List<string> _deletes = new();
 
-    /// <summary>The message's owner as the recheck reads it: the Direct team once the owner step's write landed, else its creator.</summary>
+    /// <summary>The message's owner as the recheck reads it: as its create, or an owner write that landed, says.</summary>
     private void MessageOwnerReadsAsStored() =>
         _entities
             .Setup(e => e.RetrieveAsync(
                 "sprk_communication", MessageId, It.Is<string[]>(c => c.Length == 1 && c[0] == "ownerid"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new Entity("sprk_communication", MessageId)
             {
-                ["ownerid"] = _messageOwnerTeam is { } team
-                    ? new EntityReference("team", team)
-                    : new EntityReference("systemuser", AppUser),
+                ["ownerid"] = StoredMessage()["ownerid"],
             });
 
     /// <summary>Every delete, in order, as "table:id".</summary>
@@ -106,7 +104,7 @@ public partial class DirectMessageRecipientStampTests
     // ── Must fire ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task ReplyIntoAStrictPair_WhenTheDirectTeamIsNotConfigured_AndItsSenderCannotRead_Is503_AndUndoesBeforeEnrichment()
+    public async Task ReplyIntoAStrictPair_WhenTheDirectTeamIsNotConfigured_Is409_AndWritesNothing()
     {
         ArrangeTheStrictPairReply();
         ArrangeTheOwnerStepWorld();
@@ -114,34 +112,28 @@ public partial class DirectMessageRecipientStampTests
 
         var act = () => ReplyIntoTheStrictPair(DirectMessageOwnerTeamDouble.Unconfigured());
 
-        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
-        _messageOwnerTeam.Should().BeNull("no Direct team is configured, so the owner step moved nothing");
-        AssertTheUndoRemovedTheParticipantRowsThenTheMessage_AndKeptTheThread();
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(DirectMessageOwnerTeamRefusal.NotConfigured);
+        _created.Should().NotContain(e => e.LogicalName == "sprk_communication", "it is refused before its create, so nothing is undone");
+        _participantRows.Should().BeEmpty();
+        _deletes.Should().BeEmpty();
+        _sender.Sends.Should().Be(0);
         EnrichmentNeverRan();
-        _shares.Verify(
-            s => s.GetPrincipalRightsOrUnknownAsync(Sender, "sprk_communications", MessageId, It.IsAny<CancellationToken>()),
-            Times.Exactly(6), "asked three times at the join and three times after the owner step");
     }
 
     [Fact]
-    public async Task RoutedPairSend_WhoseOwnerWriteFaults_AndWhoseSenderCannotRead_Is503_AndUndoesBeforeEnrichment_AndRemovesItsNewEmptyThread()
+    public async Task RoutedPairSend_WhoseOwnerReadsBackAsAnotherTeam_AndWhoseSenderCannotRead_Is503_AndUndoesBeforeEnrichment_AndRemovesItsNewEmptyThread()
     {
         NoThreadStoredYet();
         NoOtherMessageIsInTheThread(); // before the owner step's by-id reads, which are set up after it and win for those reads
         ArrangeTheParticipantIndex();
-        MessageOwnerReadsAsStored();
+        MessageOwnerReads(Guid.NewGuid());
         RecordDeletes();
         var team = ArrangeTheOwnerStepWorld();
-        _entities
-            .Setup(e => e.UpdateIfRowVersionMatchesAsync(
-                "sprk_communication", MessageId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("simulated 500 on the owner write"));
         SenderReadsTheMessage(AccessRights.None);
 
         var act = () => RoutedPairSend(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup());
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
-        _messageOwnerTeam.Should().BeNull("the owner write faulted");
         _pairThreadsCreated.Should().Be(1);
         AssertTheUndoRemovedTheParticipantRowsThenTheMessage();
         _deletes.Last().Should().Be($"sprk_communicationthread:{DirectThread}",
@@ -195,12 +187,12 @@ public partial class DirectMessageRecipientStampTests
     {
         _messageRow[RecipientColumn] = new EntityReference("systemuser", Other);
         ArrangeTheParticipantIndex();
-        MessageOwnerReadsAsStored();
-        ArrangeTheOwnerStepWorld();
+        MessageOwnerReads(Guid.NewGuid());
+        var team = ArrangeTheOwnerStepWorld();
         RecordDeletes(_ => new HttpRequestException("simulated 500 on delete"));
         SenderReadsTheMessage(AccessRights.None);
 
-        var act = () => ReplyIntoTheStrictPair(DirectMessageOwnerTeamDouble.Unconfigured());
+        var act = () => ReplyIntoTheStrictPair(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup());
 
         var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
         problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
@@ -216,7 +208,8 @@ public partial class DirectMessageRecipientStampTests
     public async Task PairSendUndo_WhoseParticipantReadAnswersNothing_StillAnswers503_AndLogsTheRowsAsLeftForCleanup()
     {
         ArrangeTheStrictPairReply();
-        ArrangeTheOwnerStepWorld();
+        MessageOwnerReads(Guid.NewGuid());
+        var team = ArrangeTheOwnerStepWorld();
         // The undo's read of the message's participant rows (TopCount 500) answers no result at all.
         _entities
             .Setup(e => e.RetrieveMultipleAsync(
@@ -224,7 +217,7 @@ public partial class DirectMessageRecipientStampTests
             .ReturnsAsync((EntityCollection)null!);
         SenderReadsTheMessage(AccessRights.None);
 
-        var act = () => ReplyIntoTheStrictPair(DirectMessageOwnerTeamDouble.Unconfigured());
+        var act = () => ReplyIntoTheStrictPair(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup());
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
         _serviceLog.Entries.Should().Contain(e => e.Level == LogLevel.Error
@@ -240,12 +233,12 @@ public partial class DirectMessageRecipientStampTests
         // NFR-01: a refused send to a real internal user must not tell the sender more than one to an address nobody holds.
         NoThreadStoredYet();
         ArrangeTheParticipantIndex();
-        MessageOwnerReadsAsStored();
+        MessageOwnerReads(Guid.NewGuid());
         RecordDeletes();
         NoOtherMessageIsInTheThread();
-        ArrangeTheOwnerStepWorld();
+        var team = ArrangeTheOwnerStepWorld();
         SenderReadsTheMessage(AccessRights.None);
-        var lookup = DirectMessageOwnerTeamDouble.Unconfigured();
+        var lookup = new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup();
 
         var routed = (await FluentActions.Awaiting(() => RoutedPairSend(lookup)).Should().ThrowAsync<SdapProblemException>()).Which;
         var unknown = (await FluentActions.Awaiting(() =>
@@ -263,7 +256,7 @@ public partial class DirectMessageRecipientStampTests
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task ReplyIntoAStrictPair_MovedToTheDirectTeam_WhoseSenderCannotReadYet_IsSent_AndGrantsAgainAfterEnrichment()
+    public async Task ReplyIntoAStrictPair_OwnedByTheDirectTeam_WhoseSenderCannotReadYet_IsSent_AndGrantsAgainAfterEnrichment()
     {
         ArrangeTheStrictPairReply();
         var team = ArrangeTheOwnerStepWorld();
@@ -275,16 +268,20 @@ public partial class DirectMessageRecipientStampTests
             .Returns(Task.CompletedTask);
         _directAccess
             .Setup(a => a.GrantMessageAccessAsync(MessageId, It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _sequence.Add("grant"))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) =>
+            {
+                _sequence.Add("grant");
+                assignment.JoinReaders?.Decide(_joinReaders);
+            })
             .Returns(Task.CompletedTask);
 
         await ReplyIntoTheStrictPair(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup());
 
         _deletes.Should().BeEmpty();
-        _messageOwnerTeam.Should().Be(team);
+        OwningTeamOf(StoredMessage()).Should().Be(team);
         _serviceLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning
             && e.Message.Contains("owned by the Direct message owner team", StringComparison.Ordinal));
-        var owner = _sequence.IndexOf("owner");
+        var owner = _sequence.LastIndexOf("row-owner");
         var enrich = _sequence.IndexOf("enrich");
         enrich.Should().BeGreaterThan(owner, "enrichment runs after the owner step and its recheck");
         _sequence.LastIndexOf("grant").Should().BeGreaterThan(enrich, "rows enrichment writes are granted after it");

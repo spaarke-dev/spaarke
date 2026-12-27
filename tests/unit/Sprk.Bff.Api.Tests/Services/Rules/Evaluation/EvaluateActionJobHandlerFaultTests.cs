@@ -5,8 +5,10 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 
@@ -26,7 +28,7 @@ public class EvaluateActionJobHandlerFaultTests
 
     private static IServiceProvider Provider(EvaluationRig rig, Func<IServiceProvider, RuleStore> store, IFactResolver? facts = null) =>
         new ServiceCollection()
-            .AddSingleton(rig.Rows.Service).AddSingleton(rig.Recorder).AddSingleton(store)
+            .AddSingleton(rig.Rows.Service).AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(rig.Rows.Service)).AddSingleton(rig.Recorder).AddSingleton(store)
             .AddSingleton(facts ?? rig.Facts).AddSingleton<IPlanExecutor>(rig.Executor)
             .BuildServiceProvider();
 

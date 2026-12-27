@@ -228,6 +228,10 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes the access-permission column only (and a document's access record with it: the Return release, " +
             "spaarke-intake-pipeline-r1 task 021b, ExecuteReturnReleaseAsync writes only sprk_document rows)",
             ["ExecuteReturnReleaseAsync", "RefreshDocumentAccessPermissionAsync", "RefreshInheritedAccessPermissionAsync"]),
+        ["Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite"] = new(
+            "(a) rules-engine task 405ag: the caller's PATCH of an event (sprk_events, named in the method) on the row version its lock read; it addresses no "
+            + "other table. RefileAsync, which calls it, decides every family row and writes it through InvoiceFamilyLockedWrite",
+            ["PatchEventOnVersionAsync"]),
         ["Sprk.Bff.Api.Services.Finance.InvoiceAdjustmentService"] = new(
             "(a) writes a line's active state and the invoice totals; the added line's row is decided by Check where it is built",
             ["ApplyRemoveAsync", "FinishAddAsync", "UndoRemovalAsync"]),

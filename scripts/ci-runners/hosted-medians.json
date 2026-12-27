@@ -1,21 +1,18 @@
 {
-  "note": "Minutes of the measured steps (restore, build, test) on GitHub-hosted runners, 2026-12-16 to 2026-12-23, from projects/ci-self-hosting-r1/notes/baseline-2026-12.md section 3: the sum of the step medians. approximate: no step medians exist. The office legs are job averages of the first measurement; client-lint and client-typecheck are guesses. Replace these from the Actions API before a decision rests on them. Format: header of analyze_benchmark.py.",
+  "note": "Minutes of the measured steps (restore, build, test) on GitHub-hosted runners, 2026-12-16 to 2026-12-23, from projects/ci-self-hosting-r1/notes/baseline-2026-12.md section 3: the sum of the step medians. approximate: no step medians exist. shard-api-integration is the median of the four shards it replaced, their tests summed plus one setup (30 PR runs, 2026-12-24 to 25). The office legs are job averages of the first measurement; client-lint and client-typecheck are guesses. Replace these from the Actions API before a decision rests on them. Format: header of analyze_benchmark.py.",
   "commands": {
-    "build": {"minutes": 3.8},
-    "shard-rest": {"minutes": 18.1},
-    "shard-api-seam": {"minutes": 13.4},
-    "shard-api-ai-finance-external": {"minutes": 10.5},
-    "shard-api-insights-integration": {"minutes": 7.4},
-    "shard-office-version-save": {"minutes": 5.4},
-    "shard-api-office": {"minutes": 5.3},
-    "arch-tests": {"minutes": 8.6},
-    "bff-seam-tests": {"minutes": 11.2},
-    "office-api-office-create": {"minutes": 4.8, "approximate": true},
-    "office-api-office": {"minutes": 4.8, "approximate": true},
-    "office-office-email-save": {"minutes": 4.8, "approximate": true},
-    "office-office-version-save": {"minutes": 4.8, "approximate": true},
-    "office-rest": {"minutes": 7.2, "approximate": true},
-    "client-lint": {"minutes": 6, "approximate": true},
-    "client-typecheck": {"minutes": 6, "approximate": true}
+    "build": { "minutes": 3.8 },
+    "shard-rest": { "minutes": 18.1 },
+    "shard-api-ai-finance-external": { "minutes": 10.5 },
+    "shard-api-integration": { "minutes": 16.3, "approximate": true },
+    "arch-tests": { "minutes": 8.6 },
+    "bff-seam-tests": { "minutes": 11.2 },
+    "office-api-office-create": { "minutes": 4.8, "approximate": true },
+    "office-api-office": { "minutes": 4.8, "approximate": true },
+    "office-office-email-save": { "minutes": 4.8, "approximate": true },
+    "office-office-version-save": { "minutes": 4.8, "approximate": true },
+    "office-rest": { "minutes": 7.2, "approximate": true },
+    "client-lint": { "minutes": 6, "approximate": true },
+    "client-typecheck": { "minutes": 6, "approximate": true }
   }
 }

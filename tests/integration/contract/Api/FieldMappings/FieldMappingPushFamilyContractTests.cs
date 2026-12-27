@@ -119,6 +119,47 @@ public partial class FieldMappingPushFamilyContractTests
         world.Host.Writes.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// DI-071 (#4657): two rules on one column with one Execution Order. The higher rule id counts in whichever order the profile
+    /// read returned them, on the apply and on the preview, and the preview lists that one value only.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TwoRulesOnOneColumnWithOneExecutionOrder_TheHigherRuleIdCounts_WhateverTheReadOrder(bool higherIdFirst, bool preview)
+    {
+        var lower = PushHost.Rule(Column, 0, Column, 0);
+        lower.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var higher = PushHost.Rule("sprk_matterid", 0, Column, 0);
+        higher.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        await using var world = await World.StartAsync(writable: [ChildA], rules: higherIdFirst ? [higher, lower] : [lower, higher]);
+        world.Dataverse.Current[ChildA] = "OLD";
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_event",
+            preview,
+            childIds = new[] { ChildA },
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        if (preview)
+        {
+            JsonNode.Parse(body)!["changes"]!.AsArray().Should().ContainSingle().Which!["to"]!.GetValue<string>()
+                .Should().Be(MatterId.ToString());
+            world.Host.Writes.Should().BeEmpty();
+        }
+        else
+        {
+            world.Host.Writes.Should().ContainSingle().Which.Payload[Column].Should().Be(MatterId.ToString());
+        }
+    }
+
     // ───────────────────────── confirmed children ─────────────────────────
 
     [Fact]
@@ -919,7 +960,8 @@ public partial class FieldMappingPushFamilyContractTests
             var dataverse = new ScriptedDataverse { Table = target, Set = targetSet, FilingColumn = filingColumn };
             dataverse.Children.AddRange([ChildA, ChildB, ChildC]);
             var probe = new FamilyProbe(writable) { SourceRights = sourceRights };
-            var reader = new RecordFamilyReader(dataverse, new EphemeralDataProtectionProvider(), NullLogger<RecordFamilyReader>.Instance);
+            var reader = new RecordFamilyReader(
+                dataverse, new EphemeralDataProtectionProvider(), Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(), NullLogger<RecordFamilyReader>.Instance);
             var host = await PushHost.StartAsync(configure: services =>
             {
                 services.AddSingleton<IImpersonatedCommunicationQuery>(dataverse);
@@ -954,16 +996,27 @@ public partial class FieldMappingPushFamilyContractTests
 
         public AccessRights SourceRights { get; set; } = AccessRights.Read | AccessRights.Write;
 
+        /// <summary>The source <see cref="SourceRights"/> is about, and every question asked about one record.</summary>
+        public Guid SourceId { get; init; } = MatterId;
+
+        public List<(string Set, Guid Id)> Asked { get; init; } = [];
+
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
-            => Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == MatterId ? SourceRights : AccessRights.None);
+        {
+            Asked.Add((entitySet, recordId));
+            return Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == SourceId ? SourceRights : AccessRights.None);
+        }
 
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
             => Task.FromResult<Guid?>(string.IsNullOrEmpty(callerBearerToken) ? null : CallerSystemUserId);
 
         public override Task<IReadOnlyList<AccessRights>> GetCallerRightsForRecordsAsync(
             string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<AccessRights>>(
-                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList());
+            => Task.FromResult(Answers(
+                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList()));
+
+        /// <summary>The answers of one question about several records, as they come back.</summary>
+        public Func<IReadOnlyList<AccessRights>, IReadOnlyList<AccessRights>> Answers { get; set; } = answers => answers;
     }
 
     /// <summary>
@@ -988,6 +1041,9 @@ public partial class FieldMappingPushFamilyContractTests
 
         public HashSet<string> AttributeNames { get; } = [Column];
 
+        /// <summary>The lookups the target's catalogue lists, besides <see cref="AttributeNames"/>.</summary>
+        public HashSet<string> LookupNames { get; } = [];
+
         /// <summary>Every query that reached the event table (the walk's, the ordinary discovery's, the preview's).</summary>
         public List<string?> Queries { get; } = [];
 
@@ -996,11 +1052,11 @@ public partial class FieldMappingPushFamilyContractTests
         {
             if (entitySetName == $"EntityDefinitions(LogicalName='{Table}')/Attributes")
             {
-                return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(AttributeNames
+                return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(AttributeNames.Concat(LookupNames)
                     .Select(name => new Dictionary<string, JsonElement>
                     {
                         ["LogicalName"] = JsonSerializer.SerializeToElement(name),
-                        ["AttributeType"] = JsonSerializer.SerializeToElement("String"),
+                        ["AttributeType"] = JsonSerializer.SerializeToElement(LookupNames.Contains(name) ? "Lookup" : "String"),
                         ["IsValidODataAttribute"] = JsonSerializer.SerializeToElement(true),
                     }).ToList());
             }

@@ -59,7 +59,8 @@ public class ParametersCycleScheduleTests
         Assert.Equal(new ParametersPeriod(1, 0, 0), cycle.Period);
         Assert.Empty(cycle.Instalments);
         Assert.Equal(ParametersCycleUntilKind.AssetDate, cycle.Until.Kind);
-        Assert.Equal("asset.dates.expiry", cycle.Until.Fact);
+        Assert.Equal("asset.dates.filing", cycle.Until.Fact);
+        Assert.Equal(new ParametersPeriod(20, 0, 0), cycle.Until.Period);
         Assert.Null(cycle.Until.Count);
 
         // 6 grace, 7 window open, 8 end of month, 9 roll
@@ -114,6 +115,34 @@ public class ParametersCycleScheduleTests
         Assert.Null(cycle.TermsPerBlock);
         Assert.Null(cycle.DecisionFlow);
         Assert.Null(cycle.GraceAndWindowFrom); // absent: read as anchor, written back absent (R4c-3)
+    }
+
+    [Fact(DisplayName = "405al: the first term by a date and a stop a period after a date load typed; both are optional")]
+    public void FirstTermAndStopPeriodLoad()
+    {
+        var loaded = ParametersCycleScheduleLoader.Load(EditCycle(Maintenance, c =>
+        {
+            c["firstTermOnOrAfter"] = "asset.dates.grant";
+            c["until"] = JsonNode.Parse("{\"kind\":\"assetDate\",\"fact\":\"asset.dates.filing\",\"period\":\"P20Y\"}");
+        }));
+
+        Assert.True(loaded.Succeeded, string.Join("; ", loaded.Diagnostics));
+        Assert.Equal("asset.dates.grant", loaded.Value!.FirstTermOnOrAfter);
+        Assert.Equal(new ParametersCycleUntil(ParametersCycleUntilKind.AssetDate, null, "asset.dates.filing") { Period = new ParametersPeriod(20, 0, 0) }, loaded.Value.Until);
+
+        Assert.Null(LoadCycle(Maintenance, out _).FirstTermOnOrAfter);
+        Assert.Null(LoadCycle(Maintenance, out _).Until.Period);
+    }
+
+    [Fact(DisplayName = "405al negative: a first-term date that is no asset date, a period on a count stop, a period without its fact or in another spelling, is not loaded")]
+    public void FirstTermAndStopPeriodAreChecked()
+    {
+        Assert.Equal("PATTERN", Only(Maintenance, c => c["firstTermOnOrAfter"] = "asset.status.stageCode"));
+        Assert.Equal("TYPE-MISMATCH", Only(Maintenance, c => c["firstTermOnOrAfter"] = true));
+        Assert.Equal("CYCLE-UNTIL-FIELDS", Only(Maintenance, c => c["until"]!["period"] = "P20Y"));
+        Assert.Equal("CYCLE-UNTIL-FIELDS", Only(Helios, c => c["until"]!.AsObject().Remove("fact")));
+        Assert.Equal("PATTERN", Only(Helios, c => c["until"]!["period"] = "P240M"));
+        Assert.Equal("UNKNOWN-PROPERTY", Only(Helios, c => c["until"]!["plus"] = "P20Y"));
     }
 
     [Fact(DisplayName = "Negative: a cycle with no stop is not loaded (legacy G6: no unbounded series), at the rule file's own pointer")]

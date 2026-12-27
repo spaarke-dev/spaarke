@@ -18,11 +18,14 @@ internal enum OfficeNoticeKind
     /// <summary>An office notice the signal map placed on an Action type (a document code, a form number, a standard title or a template fingerprint).</summary>
     OfficeNotice,
 
-    /// <summary>Plainly an office notice (the office's mail or name, a number and a date it prints) that no signal-map entry places: for the AI interpreter (task 508), never guessed here.</summary>
+    /// <summary>Plainly an office notice (the office's mail or name, a number and a date it prints) that no signal-map entry places: for the AI interpreter (task 508), never guessed here. Also an office's own mail that was not read to the end in time (<see cref="OfficeNoticeDetector.TimedOutCode"/>).</summary>
     OfficeNoticeUnclassified,
 
     /// <summary>A foreign associate's report or a client's instruction: not an office event, handed to the docketing intake harness (task 511).</summary>
     RoutedToIntake,
+
+    /// <summary>The text was not read to the end within the time limit and its sender is no office's: nothing is known about it, so a person looks. Never the same as <see cref="NotOffice"/>.</summary>
+    Undetermined,
 }
 
 /// <summary>The request types of the docketing intake harness (design 9.2).</summary>
@@ -75,7 +78,10 @@ internal sealed record OfficeNoticeRecognition
 /// An ambiguous map answer stays red with its alternatives (Q-115-1).</para>
 /// <para><b>Fail closed.</b> The detector is off until <c>Rules:OfficeNotice:Enabled</c> (ADR-018) and silent until a release's signal maps
 /// have been published to <see cref="OfficeSignalMapSource"/>; a cold or disabled detector answers null, which is what the engine had before
-/// it existed. It reads no store and logs nothing: the answer carries codes only (ADR-015).</para>
+/// it existed. It reads no store; the answer carries codes only (ADR-015).</para>
+/// <para><b>A time-out is not an answer.</b> When a pattern reaches its time limit, everything read so far is dropped and the outcome says so
+/// (<see cref="TimedOutCode"/>): mail from an office's own domain is unclassified, any other mail is undetermined. It is never "not an office
+/// notice", never placed and never routed. <see cref="Detect"/> logs it once, with the message id and the code.</para>
 /// <para><b>Pure.</b> <see cref="Detect"/> is synchronous like every <see cref="IStructuralDetector"/>. The asset match needs Dataverse and is
 /// the processor's, not the detector's.</para>
 /// </remarks>
@@ -89,30 +95,29 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
     /// <summary>The rung-3 confidence of a notice nothing placed.</summary>
     internal const double UnclassifiedConfidence = 0.70;
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
-    private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.Compiled;
-
-    private static readonly Regex DocumentCodeLine = new(
-        @"^[ \t>]*Document[ \t]+Code[ \t]*:[ \t]*(?<code>[A-Za-z0-9][A-Za-z0-9./\-]{0,30})",
-        Options | RegexOptions.IgnoreCase | RegexOptions.Multiline, Timeout);
-
-    private static readonly Regex BracketCode = new(@"\[(?<code>[A-Z0-9][A-Za-z0-9./\-]{1,30})\]", Options, Timeout);
-
-    private static readonly Regex FormNumber = new(
-        @"(?<![A-Za-z0-9])(?<form>PTOL-\d{1,4}[A-Z]?|PTO/[A-Z]{2,3}/\d{1,3}[A-Za-z]?)(?![A-Za-z0-9])",
-        Options, Timeout);
-
-    private static readonly Regex ReplyPrefix = new(@"^(?:(?:RE|FW|FWD)[ \t]*:[ \t]*)+", Options | RegexOptions.IgnoreCase, Timeout);
+    /// <summary>The code of an email that was not read to the end within the time limit.</summary>
+    internal const string TimedOutCode = "rules.office.timed_out";
 
     private readonly IOptions<OfficeNoticeOptions> _options;
     private readonly OfficeSignalMapSource _maps;
     private readonly TimeProvider _time;
+    private readonly OfficeNoticePatterns _patterns;
+    private readonly ILogger<OfficeNoticeDetector> _logger;
 
-    public OfficeNoticeDetector(IOptions<OfficeNoticeOptions> options, OfficeSignalMapSource maps, TimeProvider time)
+    public OfficeNoticeDetector(IOptions<OfficeNoticeOptions> options, OfficeSignalMapSource maps, TimeProvider time, ILogger<OfficeNoticeDetector> logger)
+        : this(options, maps, time, logger, OfficeNoticePatterns.Default)
+    {
+    }
+
+    /// <summary>With patterns of the caller's choice (tests: no time limit, or a time-out at one chosen place).</summary>
+    internal OfficeNoticeDetector(
+        IOptions<OfficeNoticeOptions> options, OfficeSignalMapSource maps, TimeProvider time, ILogger<OfficeNoticeDetector> logger, OfficeNoticePatterns patterns)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _maps = maps ?? throw new ArgumentNullException(nameof(maps));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _patterns = patterns ?? throw new ArgumentNullException(nameof(patterns));
     }
 
     public string Name => "office-notice";
@@ -126,6 +131,11 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
         }
 
         var recognition = Recognise(message, resolver);
+        if (recognition.Code == TimedOutCode)
+        {
+            _logger.LogWarning("[RULES-OFFICE] message {MessageId} was not read in time ({Code}, {Kind}).", message.InternetMessageId, recognition.Code, recognition.Kind);
+        }
+
         return recognition.Kind switch
         {
             OfficeNoticeKind.OfficeNotice => new StructuralMatch
@@ -153,20 +163,39 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
         ArgumentNullException.ThrowIfNull(resolver);
 
         var options = _options.Value;
-        var scan = OfficeNoticeReader.ScanText(message, Math.Max(options.MaxScanCharacters, 1_000));
+        var sender = OfficeOfSender(message.From, options.EffectiveOffices);
+        try
+        {
+            return Read(message, resolver, options, sender);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // What was read so far is dropped: half a text can name the wrong right or the wrong date.
+            return new OfficeNoticeRecognition
+            {
+                Kind = sender is null ? OfficeNoticeKind.Undetermined : OfficeNoticeKind.OfficeNoticeUnclassified,
+                Code = TimedOutCode,
+                Office = sender,
+            };
+        }
+    }
+
+    private OfficeNoticeRecognition Read(NormalizedMessage message, SignalMapResolver resolver, OfficeNoticeOptions options, string? sender)
+    {
+        var scan = OfficeNoticeReader.ScanText(message, Math.Max(options.MaxScanCharacters, 1_000), _patterns);
         if (scan.Length == 0)
         {
             return new OfficeNoticeRecognition { Kind = OfficeNoticeKind.NotOffice, Code = "rules.office.empty" };
         }
 
-        var (office, senderIsOffice) = OfficeOf(message.From, scan, options.EffectiveOffices);
+        var office = sender ?? OfficeNamedIn(scan, options.EffectiveOffices);
         if (office is null)
         {
             return Route(scan, senderIsOffice: false);
         }
 
-        var numbers = OfficeNoticeReader.Numbers(office, message.Subject, scan);
-        var (date, dateProblem) = OfficeNoticeReader.OfficeDate(office, scan);
+        var numbers = OfficeNoticeReader.Numbers(office, message.Subject, scan, _patterns);
+        var (date, dateProblem) = OfficeNoticeReader.OfficeDate(office, scan, _patterns);
 
         var asOf = AsOf(message);
         var ipType = OfficeNoticeReader.IpTypeOf(numbers);
@@ -199,12 +228,12 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
             };
         }
 
-        return Route(scan, senderIsOffice);
+        return Route(scan, senderIsOffice: sender is not null);
     }
 
     private OfficeNoticeRecognition Route(string scan, bool senderIsOffice)
     {
-        var request = senderIsOffice ? null : OfficeNoticeRouting.Classify(scan);
+        var request = senderIsOffice ? null : OfficeNoticeRouting.Classify(scan, _patterns);
         return request is { } type
             ? new OfficeNoticeRecognition { Kind = OfficeNoticeKind.RoutedToIntake, Code = "rules.office.routed_" + (type == DocketIntakeRequestType.IpInstruction ? "instruction" : "report"), RequestType = type }
             : new OfficeNoticeRecognition { Kind = OfficeNoticeKind.NotOffice, Code = "rules.office.not_office" };
@@ -217,31 +246,16 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
         return new LocalDate(utc.Year, utc.Month, utc.Day);
     }
 
-    /// <summary>The office of an email: the sender's domain (or a sub-domain), else an office name in the text; and whether it was the sender.</summary>
-    private static (string? Office, bool SenderIsOffice) OfficeOf(string? from, string scan, IReadOnlyList<OfficeNoticeOffice> offices)
+    /// <summary>The office whose domain (or a sub-domain of it) the sender mails from; null when it is no office's.</summary>
+    private static string? OfficeOfSender(string? from, IReadOnlyList<OfficeNoticeOffice> offices)
     {
         var domain = DomainOf(from);
-        if (domain is not null)
-        {
-            foreach (var office in offices)
-            {
-                if (office.SenderDomains.Any(d => IsDomainOrSub(domain, d)))
-                {
-                    return (office.Office.ToUpperInvariant(), true);
-                }
-            }
-        }
-
-        foreach (var office in offices)
-        {
-            if (office.NamePhrases.Any(p => ContainsWord(scan, p)))
-            {
-                return (office.Office.ToUpperInvariant(), false);
-            }
-        }
-
-        return (null, false);
+        return domain is null ? null : offices.FirstOrDefault(o => o.SenderDomains.Any(d => IsDomainOrSub(domain, d)))?.Office.ToUpperInvariant();
     }
+
+    /// <summary>The first office whose name the text holds; null when it names none.</summary>
+    private static string? OfficeNamedIn(string scan, IReadOnlyList<OfficeNoticeOffice> offices) =>
+        offices.FirstOrDefault(o => o.NamePhrases.Any(p => ContainsWord(scan, p)))?.Office.ToUpperInvariant();
 
     private static string? DomainOf(string? address)
     {
@@ -290,7 +304,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
     /// Lifts every signal the text can carry (labelled and bracketed codes, form numbers, each line as a title and a fingerprint), lets the map
     /// resolve each, and keeps the best tier. Two different Action types at the best tier are a conflict: nothing is picked (a person decides).
     /// </summary>
-    private static Picked? Resolve(SignalMapResolver resolver, string office, LocalDate asOf, ContentIpType? ipType, string? subject, string scan, int maxLines)
+    private Picked? Resolve(SignalMapResolver resolver, string office, LocalDate asOf, ContentIpType? ipType, string? subject, string scan, int maxLines)
     {
         var results = new List<(SignalResolution Resolution, ResolutionMethod Method)>();
 
@@ -303,21 +317,14 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
             }
         }
 
-        try
+        foreach (var code in Codes(subject, scan))
         {
-            foreach (var code in Codes(subject, scan))
-            {
-                Try(new SignalInput(office, asOf, IpType: ipType, Code: code, CodeKind: SignalMapKind.IfwDocumentCode), ResolutionMethod.Code);
-            }
-
-            foreach (var form in Forms(scan))
-            {
-                Try(new SignalInput(office, asOf, IpType: ipType, FormNumber: form), ResolutionMethod.Form);
-            }
+            Try(new SignalInput(office, asOf, IpType: ipType, Code: code, CodeKind: SignalMapKind.IfwDocumentCode), ResolutionMethod.Code);
         }
-        catch (RegexMatchTimeoutException)
+
+        foreach (var form in Forms(scan))
         {
-            return null;
+            Try(new SignalInput(office, asOf, IpType: ipType, FormNumber: form), ResolutionMethod.Form);
         }
 
         foreach (var line in Lines(subject, scan, maxLines))
@@ -350,10 +357,10 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
     private static SignalResolution CapForEmail(SignalResolution resolution) =>
         resolution.Trust == SignalMapTrust.Green ? resolution with { Trust = SignalMapTrust.Yellow } : resolution;
 
-    private static IEnumerable<string> Codes(string? subject, string scan)
+    private IEnumerable<string> Codes(string? subject, string scan)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match match in DocumentCodeLine.Matches(scan))
+        foreach (Match match in _patterns.DocumentCodeLine.Matches(scan))
         {
             var code = match.Groups["code"].Value.TrimEnd('.', '-', '/');
             if (code.Length > 0 && seen.Add(code))
@@ -364,7 +371,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
 
         if (!string.IsNullOrWhiteSpace(subject))
         {
-            foreach (Match match in BracketCode.Matches(subject))
+            foreach (Match match in _patterns.BracketCode.Matches(subject))
             {
                 var code = match.Groups["code"].Value.TrimEnd('.', '-', '/');
                 if (code.Length > 0 && seen.Add(code))
@@ -375,10 +382,10 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
         }
     }
 
-    private static IEnumerable<string> Forms(string scan)
+    private IEnumerable<string> Forms(string scan)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match match in FormNumber.Matches(scan))
+        foreach (Match match in _patterns.FormNumber.Matches(scan))
         {
             if (seen.Add(match.Groups["form"].Value))
             {
@@ -388,7 +395,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
     }
 
     /// <summary>The subject (whole, and each " - " part, reply prefixes removed) and the first non-empty lines of the text, each trimmed and bounded.</summary>
-    private static IEnumerable<string> Lines(string? subject, string scan, int maxLines)
+    private IEnumerable<string> Lines(string? subject, string scan, int maxLines)
     {
         const int MaxLength = 200;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -400,7 +407,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
                 yield break;
             }
 
-            var bare = ReplyPrefix.Replace(subject.Trim(), string.Empty).Trim();
+            var bare = _patterns.ReplyPrefix.Replace(subject.Trim(), string.Empty).Trim();
             yield return bare;
             foreach (var part in bare.Split([" - ", " – ", " — "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {

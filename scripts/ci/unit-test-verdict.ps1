@@ -17,6 +17,9 @@
     Only a method that failed in pass 1 can count as "failed both passes": the pass-2 filter is
     a substring match, so it also re-runs neighbours (A.Save re-runs A.SaveAll), and a neighbour
     that fails only in pass 2 has failed once.
+
+    A `pass` that needed the retry also writes `retried-<verdict file name>` next to the verdict: the number of
+    methods that failed pass 1 and passed pass 2. It is information; the verdict never depends on it.
 #>
 [CmdletBinding()]
 param(
@@ -116,6 +119,11 @@ try {
         exit 0
     }
     Write-Host "No new failure: every pass-1 failure passed on retry or is a known failure"
+    $retried = @($p1Failed | Where-Object { $_ -cnotin $p2Failed }).Count
+    if ($retried -gt 0) {
+        try { Set-Content -LiteralPath (Join-Path (Split-Path -Parent $VerdictFile) "retried-$(Split-Path -Leaf $VerdictFile)") -Value $retried -NoNewline }
+        catch { Write-Host "::warning::the number of retried tests could not be written: $($_.Exception.Message)" }
+    }
     Write-Verdict "pass"
 } catch {
     Write-Host "::error::Unit-test verdict: fail — the verdict could not be computed: $($_.Exception.Message)"

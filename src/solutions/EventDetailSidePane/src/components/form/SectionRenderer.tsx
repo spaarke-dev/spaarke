@@ -16,6 +16,10 @@ import type {
   IFieldMetadata,
   FieldChangeCallback,
 } from "../../types/FormConfig";
+import { isBaseDateReadOnly } from "../../types/EventRecord";
+
+/** The change handler of a read-only field: the value is never taken, so it is never saved. */
+const ignoreChange: FieldChangeCallback = () => undefined;
 
 const useStyles = makeStyles({
   fieldsContainer: {
@@ -89,16 +93,20 @@ export const SectionRenderer: React.FC<SectionRendererProps> = ({
     [values]
   );
 
-  const fieldElements = config.fields.map((field) => (
-    <FieldRenderer
-      key={field.name}
-      config={field}
-      value={getFieldValue(field.name, field.type)}
-      onChange={onChange}
-      disabled={disabled}
-      metadata={metadata.get(field.name)}
-    />
-  ));
+  const fieldElements = config.fields.map((field) => {
+    // The Base Date of an engine event is read-only; every other field follows the form.
+    const locked = field.name === "sprk_basedate" && isBaseDateReadOnly(values);
+    return (
+      <FieldRenderer
+        key={field.name}
+        config={field}
+        value={getFieldValue(field.name, field.type)}
+        onChange={locked ? ignoreChange : onChange}
+        disabled={disabled || locked}
+        metadata={metadata.get(field.name)}
+      />
+    );
+  });
 
   // Flat mode or non-collapsible: render fields directly without section header
   if (flatMode || config.collapsible === false) {

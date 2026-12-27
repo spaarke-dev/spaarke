@@ -13,7 +13,8 @@
 // elsewhere). The handler never removes a member it did not add, moves a team, or takes a role off anyone. Every other
 // failure is Resumable: every write is guarded by a read, so a resume picks up where the run stopped. #2429 adds the
 // script's refusals for the ontology writer's unit, the Direct-message unit, the tree's shape, the directly assigned role
-// and the org setting (each class on its constant).
+// and the org setting (each class on its constant). The Direct message setup reuses the team and role codes above and adds
+// the unit's own.
 // -----------------------------------------------------------------------------
 
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
@@ -146,6 +147,44 @@ public static class CustomerOwnerTeamsRejectionCodes
     /// with it, ISS-053) — an owner must look at it (QuarantineRequired).
     /// </summary>
     public const string OrgSettingChangedBeyond = "owner_teams.org_setting_changed_beyond";
+
+    // ---- The Direct message setup (one unit, team and role per environment; refused, never repaired) ----
+
+    /// <summary>
+    /// More than one business unit carries the Direct-message unit's name, or the read-back after the create finds a second
+    /// one (two runs at once) (Resumable).
+    /// </summary>
+    public const string DirectBusinessUnitAmbiguous = "owner_teams.direct_bu_ambiguous";
+
+    /// <summary>
+    /// The unit of the Direct-message unit's name is the root, the Secure Record unit, the ontology writer's unit or the
+    /// External Collaborators unit (QuarantineRequired).
+    /// </summary>
+    public const string DirectBusinessUnitIsReserved = "owner_teams.direct_bu_is_reserved";
+
+    /// <summary>The Direct-message unit is not a DIRECT child of the root (QuarantineRequired).</summary>
+    public const string DirectBusinessUnitWrongParent = "owner_teams.direct_bu_wrong_parent";
+
+    /// <summary>The Direct-message unit is disabled, or Dataverse does not say that it is enabled (QuarantineRequired).</summary>
+    public const string DirectBusinessUnitDisabled = "owner_teams.direct_bu_disabled";
+
+    /// <summary>OWNER DECISION: a user is homed in the Direct-message unit; it must have none (QuarantineRequired).</summary>
+    public const string DirectBusinessUnitHasUsers = "owner_teams.direct_bu_has_users";
+
+    /// <summary>The default team of the Direct-message unit holds a role, in a unit this run did not create; it must hold none (QuarantineRequired).</summary>
+    public const string DirectBusinessUnitTeamHoldsRole = "owner_teams.direct_bu_team_holds_role";
+
+    /// <summary>
+    /// A Direct-message owner role this run did not create holds more, or less, than config/direct-message-owner-role.json
+    /// declares, or a declared privilege at another depth. It is never adjusted (QuarantineRequired).
+    /// </summary>
+    public const string DirectRolePrivilegesDiffer = "owner_teams.direct_role_privileges_differ";
+
+    /// <summary>
+    /// The Secure Record unit does not hold exactly one owner team of the Secure Record owner team's name; exactly one is
+    /// required. H7b creates that team (Resumable).
+    /// </summary>
+    public const string SecureOwnerTeamUnresolved = "owner_teams.secure_owner_team_unresolved";
 
     // ---- Shared with H7 / H7b (EnvVarValuesRejectionCodes) ----
 

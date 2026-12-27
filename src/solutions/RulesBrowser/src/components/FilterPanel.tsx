@@ -61,7 +61,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({ facets, filters, searc
   const s = useStyles();
   const set = (name: keyof RuleFilters) => (value: string) => onFilter({ ...filters, [name]: value === '' ? undefined : value });
   const anySet = searchText.trim() !== '' || Object.values(filters).some(v => v !== undefined && v !== '');
-  const stages = facets?.stage;
+  const stages = facets?.stages;
 
   return (
     <nav className={s.root} aria-label="Rule filters" data-testid="rulesbrowser-filters">

@@ -39,7 +39,7 @@ public class InvoiceLookupCoverageGuardTests
         ["sprk_organization.sprk_invoice"] =
             "no writer in src; live count 0 (per RecordContainerResolver.cs:1938); re-decide when a writer is added",
         ["sprk_iprenewal.sprk_invoiceid"] =
-            "the payer's invoice for an IP renewal period: a citation, not a parent (the right is the parent; the invoice never files, stamps or owns the renewal); no reader or writer in src on master (spaarke-ip-module-r1 source-only sync); re-decide when the IP BFF lands",
+            "the payer's invoice for an IP renewal period: a citation, not a parent (the right is the parent; the invoice never files, stamps or owns the renewal). No BFF reader lists renewals by invoice, and every BFF generic update refuses the column (IpRenewalRules, task 063b) until a caller-checked path is built (uac-r2 invoice condition: Read and AppendTo as the caller; no secure, Restricted or walled invoice); re-decide with that path",
         ["sprk_invoice.sprk_supersedesinvoice"] =
             "the invoice's link to the invoice it supersedes: the row is itself an invoice, decided by the invoice rule, and each invoice is decided on its own",
     };

@@ -198,7 +198,8 @@ public sealed record SendCommunicationRequest
     /// instead of in the request. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the archive opt-in
     /// read and the attachment rows stay inline, and the job is queued after the attachment rows exist. Set by the decision senders
     /// (Assign Task, the budget inquiry, the decision's send-email / send-reminder) and, since bff-performance-r1 task 021 (FR-01), by
-    /// <c>POST /api/communications/send</c> for every email (with <see cref="ResolveThreadInline"/>). Email only, and never with system
+    /// <c>POST /api/communications/send</c> for every email (with <see cref="ResolveThreadInline"/>) and (#4504) every Message, whose job
+    /// runs its enrichment and communication-arrived alone: all its other steps decide the answer, so they stay inline. Never with system
     /// mail or server-send options (refused before anything is sent): a server send's in-memory attachments have no document whose
     /// version the job could read, so those sends keep their tail inline. Internal and
     /// <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it, a request body never can.

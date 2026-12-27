@@ -53,6 +53,7 @@ export const PACKAGES = [
   { id: "agent-profile", dir: "src/solutions/AgentProfile", extraDirs: EBILLING_SHARED },
   { id: "procedures-page", dir: "src/solutions/ProceduresPage", extraDirs: EBILLING_SHARED },
   { id: "record-procedures", dir: "src/solutions/RecordProcedures", extraDirs: EBILLING_SHARED },
+  { id: "ip-administration", dir: "src/solutions/IpAdministration", extraDirs: EBILLING_SHARED },
   { id: "rules-browser", dir: "src/solutions/RulesBrowser", extraDirs: EBILLING_SHARED },
   { id: "document-upload-wizard", dir: "src/solutions/DocumentUploadWizard" },
   { id: "spe-admin-app", dir: "src/solutions/SpeAdminApp" },

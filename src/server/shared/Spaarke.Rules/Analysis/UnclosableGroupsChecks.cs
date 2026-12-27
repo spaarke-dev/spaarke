@@ -20,7 +20,7 @@ public static partial class DeepChecks
         }
 
         var recorded = new HashSet<string>(
-            catalog.TaskTypes.SelectMany(t => t.CompletionOutcomes).Select(o => o.CompletionActionCode).OfType<string>(),
+            catalog.TaskTypes.SelectMany(t => t.RecordedActionCodes),
             StringComparer.Ordinal);
 
         // A code the catalog does not define is SA111's; treat it as able to happen so this check does not repeat that one.

@@ -36,7 +36,7 @@ public sealed class CandidateReviewFixTests
         email.Id.Should().NotBe(feed.Id);
         var replacesBefore = _store.Replaces;
 
-        var result = await Dispositions().CorrectAsync(email.Id, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Cand.Person, "c", CancellationToken.None);
+        var result = await Dispositions().CorrectAsync(email.Id, email.Version, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Cand.Person, "c", CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Refused);
         result.Code.Should().Be(GateCodes.KeyHeld);
@@ -50,7 +50,7 @@ public sealed class CandidateReviewFixTests
     {
         var email = await Seed(Cand.Signal(channel: CandidateChannel.Email, signalRef: "mail-1", code: Cand.Code));
 
-        var result = await Dispositions().CorrectAsync(email.Id, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Cand.Person, "c", CancellationToken.None);
+        var result = await Dispositions().CorrectAsync(email.Id, email.Version, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Cand.Person, "c", CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Applied);
         _store.All.Single().Resolution.ActionTypeCode.Should().Be(OtherCode);
@@ -65,13 +65,13 @@ public sealed class CandidateReviewFixTests
         var request = new CandidateCorrectionRequest(OtherCode, null, null);
         _recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
 
-        var first = await Dispositions().CorrectAsync(candidate.Id, request, Caller, Cand.Person, "c1", CancellationToken.None);
+        var first = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, request, Caller, Cand.Person, "c1", CancellationToken.None);
         first.Outcome.Should().Be(DispositionOutcome.Unavailable);
         _store.All.Single().State.Should().Be(CandidateState.Corrected);
         _store.All.Single().ActionEventId.Should().BeNull();
 
         _recorder.Force = null;
-        var retry = await Dispositions().CorrectAsync(candidate.Id, request, Caller, Cand.Person, "c2", CancellationToken.None);
+        var retry = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, request, Caller, Cand.Person, "c2", CancellationToken.None);
 
         retry.Outcome.Should().Be(DispositionOutcome.Applied);
         retry.ActionEventId.Should().NotBeNull();
@@ -85,9 +85,9 @@ public sealed class CandidateReviewFixTests
     {
         var candidate = await Seed(Cand.Signal());
         var request = new CandidateCorrectionRequest(OtherCode, null, null);
-        var first = await Dispositions().CorrectAsync(candidate.Id, request, Caller, Cand.Person, "c1", CancellationToken.None);
+        var first = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, request, Caller, Cand.Person, "c1", CancellationToken.None);
 
-        var again = await Dispositions().CorrectAsync(candidate.Id, request, Caller, Cand.Person, "c2", CancellationToken.None);
+        var again = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, request, Caller, Cand.Person, "c2", CancellationToken.None);
 
         again.Outcome.Should().Be(DispositionOutcome.AlreadyDone);
         again.ActionEventId.Should().Be(first.ActionEventId);
@@ -101,13 +101,13 @@ public sealed class CandidateReviewFixTests
     {
         var candidate = await Seed(Cand.Signal());
         _recorder.Force = new CandidateRecordResult(CandidateRecordState.Refused, null, "rules.exec.claim_refused");
-        var refused = await Dispositions().CorrectAsync(candidate.Id, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Cand.Person, "c1", CancellationToken.None);
+        var refused = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Cand.Person, "c1", CancellationToken.None);
         refused.Outcome.Should().Be(DispositionOutcome.Refused);
         _store.All.Single().State.Should().Be(CandidateState.Pending);
         _store.All.Single().Correction.Should().NotBeNull();
 
         _recorder.Force = null;
-        var confirmed = await Dispositions().ConfirmAsync(candidate.Id, Caller, Cand.Person, "c2", CancellationToken.None);
+        var confirmed = await Dispositions().ConfirmAsync(candidate.Id, _store.All.Single().Version, Caller, Cand.Person, "c2", CancellationToken.None);
 
         confirmed.Outcome.Should().Be(DispositionOutcome.Applied);
         _store.All.Single().State.Should().Be(CandidateState.Corrected);
@@ -124,8 +124,8 @@ public sealed class CandidateReviewFixTests
 
         var results = new[]
         {
-            await dispositions.ConfirmAsync(candidate.Id, Caller, Guid.Empty, "c", CancellationToken.None),
-            await dispositions.CorrectAsync(candidate.Id, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Guid.Empty, "c", CancellationToken.None),
+            await dispositions.ConfirmAsync(candidate.Id, candidate.Version, Caller, Guid.Empty, "c", CancellationToken.None),
+            await dispositions.CorrectAsync(candidate.Id, candidate.Version, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Guid.Empty, "c", CancellationToken.None),
             await dispositions.DismissAsync(candidate.Id, Caller, Guid.Empty, CancellationToken.None),
         };
 

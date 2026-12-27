@@ -1018,6 +1018,12 @@ public class SecureChildOwnershipWriterTests
             public override Task<bool> CallerHoldsPrivilegeAsync(
                 string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
                 Task.FromResult(!string.IsNullOrEmpty(callerBearerToken));
+
+            public override async Task<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(
+                string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
+                await CallerHoldsPrivilegeAsync(callerBearerToken, privilegeName, ct)
+                    ? Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.Held
+                    : Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.NotHeld;
         }
     }
 }

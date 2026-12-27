@@ -88,6 +88,15 @@ public static class RestrictedContentOwnerTeam
     }
 
     /// <summary>
+    /// True when the customer top business unit <paramref name="topBusinessUnitId"/> is the Secure Record unit
+    /// (<paramref name="secureBusinessUnitId"/>, from <see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>): never a
+    /// customer unit (<see cref="RestrictedContentOwnerTeamStatus.CustomerBusinessUnitIsSecureRecord"/>). The one copy of the check;
+    /// <c>ConfiguredOwnerTeam.ResolveInCustomerUnitAsync</c> reuses it.
+    /// </summary>
+    internal static bool IsSecureRecordUnit(Guid topBusinessUnitId, Guid? secureBusinessUnitId) =>
+        secureBusinessUnitId is { } secure && secure == topBusinessUnitId;
+
+    /// <summary>
     /// WHICH team owns the ordinary hard-deny rows of the customer top business unit <paramref name="topBusinessUnitId"/>, and
     /// whether it may: not the Secure Record unit, the named non-default Owner team (exactly one) in it, with no member. Never
     /// throws for an answer; a Dataverse fault propagates.
@@ -97,7 +106,22 @@ public static class RestrictedContentOwnerTeam
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
-        if (secureBusinessUnitId is { } secure && secure == topBusinessUnitId)
+        return await IdentifyAsync(dataverse, OwnerTeamName(configuration), topBusinessUnitId, secureBusinessUnitId, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 038: the same identification for a memberless owner team of ANOTHER name in
+    /// <paramref name="businessUnitId"/> (<see cref="IpRecordOwnerTeam"/>, whose team sits in the record-first unit). It copies the
+    /// shape, never the team: the caller names the team, and the outcome is cached under that name (never under the unit alone).
+    /// </summary>
+    internal static async Task<RestrictedContentOwnerTeamIdentity> IdentifyAsync(
+        IGenericEntityService dataverse, string teamName, Guid businessUnitId, Guid? secureBusinessUnitId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamName);
+        var topBusinessUnitId = businessUnitId;
+        if (IsSecureRecordUnit(topBusinessUnitId, secureBusinessUnitId))
             return new(RestrictedContentOwnerTeamStatus.CustomerBusinessUnitIsSecureRecord, null, topBusinessUnitId, 0);
 
         var teamQuery = new QueryExpression(SecureRecordOwnerTeam.TeamEntity)
@@ -106,7 +130,7 @@ public static class RestrictedContentOwnerTeam
             TopCount = 2,
             NoLock = true,
         };
-        teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.NameColumn, ConditionOperator.Equal, OwnerTeamName(configuration));
+        teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.NameColumn, ConditionOperator.Equal, teamName);
         teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.TeamTypeColumn, ConditionOperator.Equal, SecureRecordOwnerTeam.OwnerTeamType);
         teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.IsDefaultColumn, ConditionOperator.Equal, false);
         teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.BusinessUnitColumn, ConditionOperator.Equal, topBusinessUnitId);

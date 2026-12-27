@@ -90,12 +90,12 @@ public sealed partial class UpdateFieldHandlerTests
         var world = new World(Row(EventStateColumns.DueDate, Stored, FieldValueSource.Human));
         var held = await world.Handler().WriteFieldAsync(Write(EventStateColumns.DueDate, Proposed), CancellationToken.None);
 
-        var accepted = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        var accepted = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
 
         accepted.Should().Be(new FieldWriteResult(FieldWriteOutcome.Written, null, EventStateColumns.DueDate));
         world.Value(EventStateColumns.DueDate).Should().Be(Proposed);
         world.Updates.Single().Keys.Should().BeEquivalentTo(
-            [EventStateColumns.DueDate, EventStateColumns.RescheduledDate, EngineEventColumns.FieldProvenance, EngineEventColumns.RunId]);
+            [EventStateColumns.DueDate, EventStateColumns.RescheduledDate, EngineEventColumns.FieldProvenance, EngineEventColumns.RunId, EngineEventColumns.EngineSeal]);
         var entry = FieldProvenance.Read(world.Target.GetAttributeValue<string>(EngineEventColumns.FieldProvenance))![EventStateColumns.DueDate];
         entry.Source.Should().Be(nameof(FieldValueSource.Human));
         entry.Override.Should().BeTrue();

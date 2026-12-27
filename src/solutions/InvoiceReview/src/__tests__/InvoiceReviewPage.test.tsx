@@ -1325,6 +1325,18 @@ describe('InvoiceReviewPage: Add line (task 164b)', () => {
     noDialog();
   });
 
+  it('must-not-fire (#4351): a 403 whose rights check got no answer keeps the form and does not turn the page read-only', async () => {
+    const api = mockApi(normal());
+    const detail = 'Your permission to do this could not be checked. Try again.';
+    api.addLine.mockResolvedValue(failed(forbidden('sdap.access.error.system_failure', { detail })));
+    renderPage(api);
+    await screen.findByTestId('review-title');
+    submit(await openAndFillFee());
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByTestId('readonly-notice')).not.toBeInTheDocument();
+  });
+
   it('C3: the button shows only when the caller can decide AND the invoice is In Review', async () => {
     const shows = async (overrides: Parameters<typeof review>[1]) => {
       const view = renderPage(mockApi(review([flagged(1)], overrides)));

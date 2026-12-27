@@ -4,7 +4,7 @@ using Spaarke.Rules.Model;
 namespace Spaarke.Rules.Analysis;
 
 // SA231: two rules that both apply to one Action and write the same asset field with different values (design 13.3 "two rules writing
-// the same field under overlapping conditions"). Both apply when their triggers are equal, their conditions overlap (exact, on the normal
+// the same field under overlapping conditions"). Both apply when they share a trigger, their conditions overlap (exact, on the normal
 // form) and the hit policy does not pick one of them: rules of one Unique or Priority slot never both apply (one wins, or the slot plans
 // nothing and SA201/SA202 say so), rules of one Collect slot or of different slots do. Two outcomes of one rule version always apply
 // together. Two writes of the same literal, or of the same date formula, agree and are not a conflict.
@@ -48,26 +48,29 @@ public static partial class DeepChecks
                         continue;
                     }
 
-                    var overlap = Overlaps(a.Rule, b.Rule, out var witness);
-                    if (overlap is null)
+                    foreach (var (left, right) in SharedTriggers(a.Rule, b.Rule))
                     {
-                        AddOverlapIncomplete(context, a.Rule, b.Rule, witness);
-                        continue;
-                    }
+                        var overlap = Overlaps(left, right, out var witness);
+                        if (overlap is null)
+                        {
+                            AddOverlapIncomplete(context, a.Rule, b.Rule, witness);
+                            continue;
+                        }
 
-                    if (overlap == false)
-                    {
-                        continue;
-                    }
+                        if (overlap == false)
+                        {
+                            continue;
+                        }
 
-                    foreach (var (self, other) in new[] { (a, b), (b, a) })
-                    {
-                        context.Add(
-                            self.Rule,
-                            FieldWriteConflict,
-                            self.Pointer,
-                            self.Rule.Name + " and " + other.Rule.Name + " both apply to an Action " + self.Rule.Trigger + " when " + witness + ", and write different values to '" + field.Key + "'",
-                            field.Key);
+                        foreach (var (self, other) in new[] { (a, b), (b, a) })
+                        {
+                            context.Add(
+                                self.Rule,
+                                FieldWriteConflict,
+                                self.Pointer,
+                                self.Rule.Name + " and " + other.Rule.Name + " both apply to an Action " + left.Trigger + " when " + witness + ", and write different values to '" + field.Key + "'",
+                                field.Key);
+                        }
                     }
                 }
             }

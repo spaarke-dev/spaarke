@@ -13,8 +13,9 @@ namespace Sprk.Bff.Api.Services.Rules.Facts;
 internal static class IpFactMapper
 {
     /// <summary>
-    /// Maps the document and checks that it answers the request: the right must be the one asked for, and in the named family when the
-    /// request names one. A document that does not is not found (it must not leak another right's facts).
+    /// Maps the document and checks that it answers the request: the right must be the one asked for, whoever asks; and its family, as the
+    /// document gives it now, must be the one a person names when the request names one. A document that does not is not found (it must not
+    /// leak another right's facts).
     /// </summary>
     public static FactResolution Resolve(JsonElement document, FactRequest request, FactSource source) =>
         Resolve(IpFactDocument.Read(document), request, source);
@@ -78,10 +79,10 @@ internal static class IpFactMapper
 
         // Contract 1.9: parent is null when the right has no procedural parent (parentChain empty), so the parent and every one of its facts
         // do not apply (R4a-2). A null child of a parent that is present stays Unknown (asset.parent is then not a fact). The reader's
-        // earliest ancestor filing date (from parentChain, R4b-1) follows the same rule: null under a present parent means the chain is
-        // missing or incomplete, so it is Unknown.
+        // earliest ancestor filing date and first application (from parentChain, R4b-1 and task 405ak) follow the same rule: null under a
+        // present parent means the chain is missing or incomplete, so they are Unknown.
         if (name == "asset.parent" || name.StartsWith("asset.parent.", StringComparison.Ordinal)
-            || name == IpFactDocument.EarliestAncestorFilingDateFact)
+            || name is IpFactDocument.EarliestAncestorFilingDateFact or IpFactDocument.FirstApplicationFilingTypeFact or IpFactDocument.FirstApplicationFilingDateFact)
         {
             return facts.TryGet("asset.parent", out var parent) && parent.Kind == FactKind.Null ? NullFactMeaning.NotApplicable : NullFactMeaning.Unknown;
         }

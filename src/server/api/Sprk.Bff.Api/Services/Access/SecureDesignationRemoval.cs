@@ -169,6 +169,10 @@ public static class SecureDesignationRemoval
                 return ExternalGrantRoot.BindFor(type).EntitySet;
         }
 
+        // spaarke-ip-module-r1 task 030: the secure root that is no grant root (SecureChildLineage.NonGrantRoots).
+        if (string.Equals(SecureChildLineage.IpFamily, rootEntityLogicalName?.Trim(), StringComparison.OrdinalIgnoreCase))
+            return "sprk_ipfamilies";
+
         throw new ArgumentException($"'{rootEntityLogicalName}' is not a secure-root table.", nameof(rootEntityLogicalName));
     }
 

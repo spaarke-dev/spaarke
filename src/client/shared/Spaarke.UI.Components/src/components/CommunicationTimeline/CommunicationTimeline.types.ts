@@ -8,7 +8,11 @@
  */
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import type { ICommunicationAssociation, CommunicationSendMode } from '../../services/communicationApi';
-import type { EmailComposerBodyFormat } from '../EmailComposer/EmailComposer.types';
+import type {
+  EmailComposerBodyFormat,
+  IPickedRecord,
+  IUploadedLocalAttachment,
+} from '../EmailComposer/EmailComposer.types';
 import type { ILookupItem } from '../../types/LookupTypes';
 
 // ---------------------------------------------------------------------------
@@ -277,15 +281,29 @@ export interface CommunicationTimelineThreadModeProps extends CommunicationTimel
    */
   threadIsPrivate?: boolean;
 
-  /** Entity associations to stamp on any message sent from this timeline. */
+  /**
+   * Attach files from the user's computer to a reply, forwarded to the compose box: the host uploads the file to a
+   * `sprk_document` and returns its id (the contract of `IEmailComposerProps.onUploadLocalAttachment`). Absent: the
+   * option is not offered; with neither this nor `onLookupRecord` there is no attach control.
+   */
+  onUploadLocalAttachment?: (file: File) => Promise<IUploadedLocalAttachment>;
+  /** Attach an existing Spaarke document, forwarded to the compose box (`IEmailComposerProps.onLookupRecord`). */
+  onLookupRecord?: (entityType: string) => Promise<IPickedRecord | null>;
+  /**
+   * The BFF's public `messageAttachments` flag. Without it a reply that goes out as a Message (#4687) offers no attach
+   * control, whatever handlers are passed; an email reply does not need it.
+   */
+  messageAttachmentsEnabled?: boolean;
+
+  /** Entity associations to stamp on an email sent from this timeline; a Message takes them from its conversation. */
   associations?: ICommunicationAssociation[];
-  /** Send mode for outbound messages. Default `'sharedMailbox'` (matches `sendCommunication` default). */
+  /** Send mode for outbound email. Default `'sharedMailbox'` (matches `sendCommunication` default). */
   sendMode?: CommunicationSendMode;
   /** Archive sent `.eml` to SPE. Default `false` (matches `sendCommunication` default). */
   archiveToSpe?: boolean;
 
-  /** Fired after a successful send. */
-  onSendComplete?: (result: { communicationId: string }) => void;
+  /** Fired after a successful send. A Message the server sent but did not record has no communicationId. */
+  onSendComplete?: (result: { communicationId?: string }) => void;
 }
 
 /**

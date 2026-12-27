@@ -156,7 +156,8 @@ public sealed class ArmTemplateInspectorTests
             EnvironmentName: "prod",
             Location: "westus2",
             SignalREnabled: true,
-            OpenAiLocation: "westus3");
+            OpenAiLocation: "westus3",
+            ExistingAppSettings: new Dictionary<string, string> { ["Some__Setting"] = "x" });
         using var payload = JsonDocument.Parse(ArmDeploymentRunner.BuildParametersPayload(request, "7d1f0c3e-2b6a-4c55-9e1d-3a8b5c6d7e8f").ToString());
         var sent = payload.RootElement.EnumerateObject().Select(p => p.Name).ToList();
 
@@ -164,6 +165,81 @@ public sealed class ArmTemplateInspectorTests
         sent.Should().OnlyContain(name => declared.Contains(name),
             "every parameter the runner sends must be declared by customer.json, or ARM rejects the deployment");
     }
+
+    /// <summary>
+    /// #4645: an upgrade keeps the existing app settings. Their values reach the site through a secure parameter in every
+    /// template on the way, and nothing else refers to it: no output, no other resource, no tag.
+    /// </summary>
+    [Fact]
+    public void RealCustomerTemplate_ExistingAppSettings_AreSecureAllTheWay_AndReachOnlyTheSitesOwnSettings()
+    {
+        using var template = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "infrastructure", "bicep", "customer.json")));
+        const string name = ArmDeploymentRunner.ExistingAppSettingsParameter;
+        var root = template.RootElement;
+        var module = BffAppModule(root);
+        var inner = module.GetProperty("properties").GetProperty("template");
+
+        root.GetProperty("parameters").GetProperty(name).GetProperty("type").GetString().Should().Be("secureObject");
+        inner.GetProperty("parameters").GetProperty(name).GetProperty("type").GetString().Should().Be("secureObject");
+        module.GetProperty("properties").GetProperty("expressionEvaluationOptions").GetProperty("scope").GetString()
+            .Should().Be("inner", "an outer scope would write the values into the deployment history");
+        module.GetProperty("properties").GetProperty("parameters").GetProperty(name).GetProperty("value").GetString()
+            .Should().Be($"[parameters('{name}')]");
+
+        var references = Strings(root, "$").Where(s => s.Value.Contains($"parameters('{name}')", StringComparison.Ordinal)).ToList();
+        references.Should().HaveCount(4, "the module's parameter, and the count, name and value of the site's app settings");
+        references.Should().NotContain(r => r.Path.Contains(".outputs", StringComparison.Ordinal));
+        references.Where(r => !r.Path.EndsWith($".parameters.{name}.value", StringComparison.Ordinal))
+            .Should().HaveCount(3).And.OnlyContain(r => r.Path.Contains(".siteConfig.", StringComparison.Ordinal)
+                && r.Value.Contains($"union(parameters('{name}'), parameters('appSettings'))", StringComparison.Ordinal),
+                "the later argument of union wins, so the template's own names do");
+    }
+
+    /// <summary>
+    /// #4645: where both have a name, the template's value wins, which is right for infrastructure and wrong for a feature
+    /// switch (an upgrade never turns one on or off). Redis__Enabled is infrastructure: every stamp has its own cache, and the
+    /// BFF needs it. Another on/off name must be decided here first.
+    /// </summary>
+    [Fact]
+    public void RealCustomerTemplate_SetsNoFeatureSwitch_AndLeavesTheSlotStickyNamesAlone()
+    {
+        var json = File.ReadAllText(Path.Combine(RepoRoot(), "infrastructure", "bicep", "customer.json"));
+        using var template = JsonDocument.Parse(json);
+
+        BffAppModule(template.RootElement).GetProperty("properties").GetProperty("parameters").GetProperty("appSettings").GetProperty("value")
+            .EnumerateObject()
+            .Where(p => p.Value.ValueKind is JsonValueKind.True or JsonValueKind.False
+                || (p.Value.ValueKind == JsonValueKind.String && bool.TryParse(p.Value.GetString(), out _)))
+            .Select(p => p.Name).Should().Equal("Redis__Enabled");
+        json.Should().NotContain("slotConfigNames", "a template that set the sticky names would replace the site's own list");
+        json.Should().NotContain("sites/config", "a separate app-settings resource would replace the set the site was deployed with");
+    }
+
+    [Theory]
+    [InlineData("""{"resources":[]}""")]
+    [InlineData("""{"parameters":{"existingAppSettings":{"type":"object"}},"resources":[]}""")]
+    public void Inspect_ATemplateWithoutTheSecureParameter_IsNamed_OnlyWhenTheRequestSendsSettings(string json)
+    {
+        var request = new BicepDeployRequest("acme", "t", "s", "Model2", new ResolvedArmTemplate("customer", "customer-arm.json", json, "v1"),
+            "prod", "westus2", SignalREnabled: false);
+        var inspector = new ArmTemplateInspector(NullLogger<ArmTemplateInspector>.Instance);
+
+        inspector.Inspect(request).MissingParameters.Should().BeNullOrEmpty();
+        inspector.Inspect(request with { ExistingAppSettings = new Dictionary<string, string> { ["A"] = "x" } })
+            .MissingParameters.Should().Equal("existingAppSettings");
+    }
+
+    /// <summary>The nested deployment that creates the BFF App Service: the one given <c>appSettings</c>.</summary>
+    private static JsonElement BffAppModule(JsonElement root) => root.GetProperty("resources").EnumerateArray().Single(r =>
+        r.TryGetProperty("properties", out var p) && p.TryGetProperty("parameters", out var ps) && ps.TryGetProperty("appSettings", out _));
+
+    private static IEnumerable<(string Path, string Value)> Strings(JsonElement element, string path) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().SelectMany(p => Strings(p.Value, $"{path}.{p.Name}")),
+        JsonValueKind.Array => element.EnumerateArray().SelectMany((e, i) => Strings(e, $"{path}[{i}]")),
+        JsonValueKind.String => [(path, element.GetString()!)],
+        _ => [],
+    };
 
     /// <summary>
     /// Task 247: H0 checks quota and model availability against <see cref="PinnedModelCatalog"/>, and H12c writes its

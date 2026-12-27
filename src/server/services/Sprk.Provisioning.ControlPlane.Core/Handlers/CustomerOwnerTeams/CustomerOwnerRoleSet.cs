@@ -18,8 +18,9 @@
 // CustomerOwnerRoleSetTests pins the embedded set to what the script reads.
 //
 // The Direct-message owner role (config/direct-message-owner-role.json, the script's $DirectMessageRoleFiles) is embedded
-// too, read by the script's Read-DirectConfig rules, for ONE use: its role name, by which H7c finds the Direct unit by
-// what it holds (R6). H7c never sets up the Direct team (the script's separate -DirectMessageBusinessUnitName mode).
+// too, read by the script's Read-DirectConfig rules: its role name, by which H7c finds the Direct unit by what it holds
+// (R6), and its team, role and tables, which H7c sets up in the Direct unit. It is one team per environment, not per
+// customer unit, so it is not one of the Definitions.
 //
 // The Secure Record Owner role is a different file and a different reader (SecureRecordOwnerRoleSet, H7b).
 // -----------------------------------------------------------------------------
@@ -32,7 +33,8 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 
 /// <summary>
 /// The declared customer roles (<see cref="RestrictedContent"/>, <see cref="CustomerConfiguration"/> and
-/// <see cref="BillingRuleReader"/>), parsed from the embedded config files, plus the Direct-message owner role's name.
+/// <see cref="BillingRuleReader"/>), parsed from the embedded config files, plus the Direct-message owner role
+/// (<see cref="DirectMessage"/>).
 /// </summary>
 public sealed class CustomerOwnerRoleSet
 {
@@ -90,7 +92,7 @@ public sealed class CustomerOwnerRoleSet
         CustomerOwnerRoleDefinition restrictedContent,
         CustomerOwnerRoleDefinition customerConfiguration,
         CustomerOwnerRoleDefinition billingRuleReader,
-        string directMessageOwnerRoleName)
+        CustomerOwnerRoleDefinition directMessage)
     {
         RestrictedContent = restrictedContent;
         CustomerConfiguration = customerConfiguration;
@@ -98,7 +100,7 @@ public sealed class CustomerOwnerRoleSet
         Definitions = [restrictedContent, customerConfiguration, billingRuleReader];
         TeamDefinitions = Definitions.Where(d => !d.IsAssignedToUsers).ToArray();
         UserDefinitions = Definitions.Where(d => d.IsAssignedToUsers).ToArray();
-        DirectMessageOwnerRoleName = directMessageOwnerRoleName;
+        DirectMessage = directMessage;
     }
 
     /// <summary>"Spaarke Restricted Content Owners" / "Restricted Content Owner".</summary>
@@ -119,26 +121,31 @@ public sealed class CustomerOwnerRoleSet
     /// <summary>The roles assigned directly to users (the script's <c>$userDefs</c>), in file order.</summary>
     public IReadOnlyList<CustomerOwnerRoleDefinition> UserDefinitions { get; }
 
+    /// <summary>
+    /// The Direct-message owner team and role: one per environment, in the Direct unit. Not one of <see cref="Definitions"/>,
+    /// which are set up in each customer's top unit.
+    /// </summary>
+    public CustomerOwnerRoleDefinition DirectMessage { get; }
+
     /// <summary>The Direct-message owner role's name (R6: the Direct unit is told by a team holding it, found by role id).</summary>
-    public string DirectMessageOwnerRoleName { get; }
+    public string DirectMessageOwnerRoleName => DirectMessage.RoleName;
 
     /// <summary>The set compiled into this assembly. Throws <see cref="InvalidOperationException"/> when a file is missing or invalid.</summary>
     public static CustomerOwnerRoleSet Embedded => EmbeddedSet.Value;
 
     /// <summary>
     /// SHA-256 (lower-case hex) over each definition's file, assignment, team, role, depth, holder privilege, org setting and
-    /// sorted privilege names, and the Direct-message role's name — any change to a declared role changes it, so the next
-    /// run re-applies.
+    /// sorted privilege names, the Direct-message owner role included — any change to a declared role changes it, so the
+    /// next run re-applies.
     /// </summary>
     public string SetHash()
     {
-        var lines = Definitions.SelectMany(d => new[]
+        var lines = Definitions.Append(DirectMessage).SelectMany(d => new[]
             {
                 d.File, d.Assignment, d.TeamName ?? string.Empty, d.RoleName, d.Depth, d.HolderPrivilege ?? string.Empty,
                 d.RequiresOrgSetting ?? string.Empty,
             }
-            .Concat(d.Tables.Select(t => t.PrivilegeName).Order(StringComparer.Ordinal)))
-            .Append(DirectMessageOwnerRoleName);
+            .Concat(d.Tables.Select(t => t.PrivilegeName).Order(StringComparer.Ordinal)));
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines)));
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
@@ -156,7 +163,7 @@ public sealed class CustomerOwnerRoleSet
             ParseOne(CustomerConfigurationFile, customerConfigurationJson),
             ParseOne(BillingRuleReaderFile, billingRuleReaderJson),
         };
-        var directRoleName = ParseDirectRoleName(DirectMessageOwnerFile, directMessageOwnerJson);
+        var direct = ParseDirect(DirectMessageOwnerFile, directMessageOwnerJson);
 
         // The script's cross-file rules (Group-Object: case-insensitive).
         var teams = definitions.Where(d => !d.IsAssignedToUsers).ToArray();
@@ -186,7 +193,7 @@ public sealed class CustomerOwnerRoleSet
                 string.Join("; ", tableDupes.Select(g => $"{g.Key} ({string.Join(", ", g.Select(x => x.File))})")) + ".");
         }
 
-        return new CustomerOwnerRoleSet(definitions[0], definitions[1], definitions[2], directRoleName);
+        return new CustomerOwnerRoleSet(definitions[0], definitions[1], definitions[2], direct);
     }
 
     private static CustomerOwnerRoleDefinition ParseOne(string file, string json)
@@ -287,8 +294,8 @@ public sealed class CustomerOwnerRoleSet
             holderPrivilege, requiresOrgSetting);
     }
 
-    /// <summary>The script's Read-DirectConfig rules; returns the role name (the one value H7c uses).</summary>
-    private static string ParseDirectRoleName(string file, string json)
+    /// <summary>The script's Read-DirectConfig rules: a memberless owner team in the Direct unit, Read at Basic.</summary>
+    private static CustomerOwnerRoleDefinition ParseDirect(string file, string json)
     {
         using var document = ParseDocument(file, json);
         var root = document.RootElement;
@@ -311,8 +318,8 @@ public sealed class CustomerOwnerRoleSet
                 throw Invalid(file, $"it has no '{field}'.");
             }
         }
-        ReadTables(file, root);
-        return Text(root, "roleName")!;
+        return new CustomerOwnerRoleDefinition(file, TeamAssignment, Text(root, "teamName"), Text(root, "roleName")!, depth!,
+            ReadTables(file, root));
     }
 
     private static JsonDocument ParseDocument(string file, string json)
@@ -435,7 +442,7 @@ public sealed class CustomerOwnerRoleSet
 /// <summary>One declared customer role.</summary>
 /// <param name="File">The config file name (e.g. <c>restricted-content-owner-role.json</c>).</param>
 /// <param name="Assignment"><c>team</c> (a memberless owner team) or <c>users</c> (assigned directly to users).</param>
-/// <param name="TeamName">The memberless Owner team in each customer top unit; null for a directly assigned role.</param>
+/// <param name="TeamName">The memberless Owner team in each customer top unit (the Direct-message team: in the Direct unit); null for a directly assigned role.</param>
 /// <param name="RoleName">The role, created once in the root unit (Dataverse copies it into every child unit).</param>
 /// <param name="Depth"><c>Basic</c> for an owner team's role; <c>Deep</c> for a directly assigned role.</param>
 /// <param name="Tables">Every table the role reads, in file order.</param>

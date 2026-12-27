@@ -58,10 +58,28 @@ public class RegardingNameFieldsTests
         var setKeys = SwitchKeys(source, "EntitySetName");
 
         nameKeys.Should().NotBeEmpty();
-        setKeys.Should().BeEquivalentTo(nameKeys.Where(k => k != NameOnlyType),
+        setKeys.Should().BeEquivalentTo(nameKeys.Where(k => k != NameOnlyType && !IpNameOnlyTypes.Contains(k)),
             "a type with a display name must also be addressable, and vice versa — RegardingNameFields' own contract, "
-            + "with the ONE documented name-only exception");
+            + "with the documented name-only exceptions");
         nameKeys.Should().Contain(NameOnlyType);
+        nameKeys.Should().Contain(IpNameOnlyTypes);
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 032 (FR-17): the IP family and right are named (a task, To Do, memo or analysis filed under one
+    /// takes its <c>sprk_regardingrecordname</c> from the map) but not route regarding targets yet: the communication routes'
+    /// allow-list (<see cref="RegardingNameFields.EntitySetName"/>) admits them with the association-engine vocabulary.
+    /// </summary>
+    private static readonly string[] IpNameOnlyTypes = ["sprk_ipfamily", "sprk_ipright"];
+
+    [Theory]
+    [InlineData("sprk_ipfamily")]
+    [InlineData("sprk_ipright")]
+    public void AnIpTable_IsANameOnlyEntry_NamedButNotYetARouteRegardingTarget(string table)
+    {
+        RegardingNameFields.PrimaryNameField(table).Should().Be("sprk_name");
+        RegardingNameFields.EntitySetName(table).Should().BeNull(
+            "the task 161 routes keep refusing an IP regarding until RegardingFieldMap admits it");
     }
 
     /// <summary>

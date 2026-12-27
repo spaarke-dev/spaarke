@@ -129,7 +129,17 @@ public class BillingExportClaimWriterOnlyTests
         RecordTableRules.Get(Invoice).MappingProtectedColumns.Should().Contain(Claim);
         // DEF-061 added the Procedure Version's publish stamp; the claim is still the invoice's only (ProcedureVersionPublishedOnWriterOnlyTests).
         // sprk_event: the engine stamps (spaarke-rules-engine-r1 task 305). Consolidation task 062 (uac-r2 review) added the run row's six read-decision columns (PlaybookRunDecisionColumnsWriterOnlyTests).
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().Equal("sprk_event", Invoice, "sprk_procedureversion", "sprk_playbookrun", "sprk_communication", "sprk_policy", "sprk_policyversion"); // sprk_communication: #4311, its access record
+        // sprk_communication: #4311, its access record. spaarke-ip-module-r1 tasks 021/030: an IP family's and right's reference number
+        // (and a right's lifecycle) are writer-only too. The policy pair: rules-engine task 418.
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
+            .Should().Equal("sprk_event", Invoice, "sprk_procedureversion", "sprk_playbookrun", "sprk_communication", "sprk_ipfamily", "sprk_ipright",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
+                "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // spaarke-ip-module-r1 task 063b: the renewal period (landing columns; who decided, W5's).
+                "sprk_iprenewal",
+                "sprk_policy", "sprk_policyversion");
 
         RecordTableRules.RefuseWriterOnlyColumns(Invoice, ["sprk_description"]).Should().BeNull();
         RecordTableRules.RefuseWriterOnlyColumns(null, [Claim]).Should().BeNull();

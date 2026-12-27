@@ -68,6 +68,6 @@ public sealed class StampSignalRConnectionTests
     [InlineData("  ", null)]
     public void EnabledValue_IsTrueOnlyWhenSignalRWasDeployed(string? host, string? expected)
     {
-        StampSignalRConnection.EnabledValue(host).Should().Be(expected);
+        StampSignalRConnection.EnabledValue(host, null).Should().Be(expected);
     }
 }

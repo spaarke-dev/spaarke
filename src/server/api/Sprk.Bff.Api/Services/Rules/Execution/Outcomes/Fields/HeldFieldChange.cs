@@ -1,4 +1,8 @@
 using System.Text;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 
@@ -42,6 +46,56 @@ internal enum HeldFieldChangeOutcome
 
 /// <summary>The result, with the held change's event id when there is one.</summary>
 internal sealed record HeldFieldChangeResult(HeldFieldChangeOutcome Outcome, Guid? HeldChangeId, string? Code = null);
+
+/// <summary>How the held change of a proposal that was made before stands now (task 405n; <see cref="HeldFieldChange.StandingOf"/>).</summary>
+internal enum HeldChangeStanding
+{
+    /// <summary>Open work: a person can still settle it.</summary>
+    Open,
+
+    /// <summary>A newer recalculation closed it (<see cref="EngineEventWriter.ReplaceHeldChangesAsync"/>), and nobody has written it since.</summary>
+    Replaced,
+
+    /// <summary>Closed, and the Task's own field says a person accepted it.</summary>
+    Accepted,
+
+    /// <summary>A person closed it as cancelled, abandoned or not applicable, and the Task's field does not say it was accepted.</summary>
+    Declined,
+
+    /// <summary>A person closed it; the row does not say whether they accepted it.</summary>
+    ClosedByPerson,
+
+    /// <summary>Closed, and the row does not say by whom.</summary>
+    ClosedUnclear,
+}
+
+/// <summary>
+/// Task 405n (uac-r2 2026-12-24): the codes of a proposal whose held change is there already and is not open, with the words a person reads for each. The words
+/// name no date: the Task's date now and the plan's date are beside them as fields (<see cref="FieldWriteResult.DateNow"/>, <see cref="FieldWriteResult.DatePlanned"/>).
+/// </summary>
+internal static class HeldChangeSettled
+{
+    internal const string Accepted = "rules.field.held_accepted_before";
+    internal const string Declined = "rules.field.held_declined_before";
+    internal const string Closed = "rules.field.held_closed_before";
+    internal const string Unclear = "rules.field.held_closed_unclear";
+
+    internal static readonly IReadOnlyList<string> Codes = [Accepted, Declined, Closed, Unclear];
+
+    private const string Dates =
+        "Compare the Task's date now with the date the plan gives. The Task's date can still be changed by hand; once it is the date the plan gives, this is no longer shown. If you may not change the Task, ask someone who may.";
+
+    /// <summary>What a person reads for <paramref name="code"/>, or null for any other code.</summary>
+    internal static string? TextOf(string? code) => code switch
+    {
+        Accepted => "A person accepted this date change before and its item is closed, so it was not proposed again. " + Dates,
+        Declined => "A person declined this date change before, so it was not proposed again. " + Dates,
+        Closed => "A person closed the item of this date change before, so it was not proposed again. " + Dates,
+        Unclear => "The item of this date change is closed and does not show who closed it, so it was not proposed again. " + Dates,
+        ExecutorCodes.ClaimHolderUnverified => "The item of this date change could not be verified, so it is not used and the date was not proposed again. " + Dates,
+        _ => null,
+    };
+}
 
 /// <summary>The held change's key, parsed back (<see cref="HeldFieldChange.TryParseKey"/>).</summary>
 /// <param name="TargetId">The row whose field was held.</param>
@@ -150,10 +204,24 @@ internal sealed class HeldFieldChange
             IsTask = true, // task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)
         };
         var created = await _creator.CreateAsync(route, create, request.CorrelationId, ct).ConfigureAwait(false);
+        EngineClaimHolder? holder = null;
+        if (created.Outcome == EngineEventCreateOutcome.ClaimHeld)
+        {
+            // Task 405a (uac-r2): claim holders are verified like run rows. One that is not is refused with the code; its id is never reported.
+            holder = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
+            if (holder is { Verified: false })
+            {
+                _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
+                    "[RULES-FIELD] Held change for event {TargetId}, run {RunId}: its claim is held by row {HolderId}, which is not verified ({Code}).",
+                    request.TargetId, route.RunId, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
+                return new HeldFieldChangeResult(HeldFieldChangeOutcome.Refused, null, ExecutorCodes.ClaimHolderUnverified);
+            }
+        }
+
         var result = created.Outcome switch
         {
             EngineEventCreateOutcome.Created => new HeldFieldChangeResult(HeldFieldChangeOutcome.Raised, created.EventId),
-            EngineEventCreateOutcome.ClaimHeld => new HeldFieldChangeResult(HeldFieldChangeOutcome.AlreadyRaised, created.EventId),
+            EngineEventCreateOutcome.ClaimHeld => new HeldFieldChangeResult(HeldFieldChangeOutcome.AlreadyRaised, holder?.EventId ?? created.EventId),
             EngineEventCreateOutcome.Refused => new HeldFieldChangeResult(HeldFieldChangeOutcome.Refused, null, created.Code),
             _ => new HeldFieldChangeResult(HeldFieldChangeOutcome.Unavailable, null, created.Code),
         };
@@ -163,6 +231,40 @@ internal sealed class HeldFieldChange
             request.TargetId, route.RunId, result.Outcome, result.HeldChangeId);
         return result;
     }
+
+    /// <summary>
+    /// How the held change <paramref name="row"/> stands (verified by the caller), from what the rows show. Accepted is read from the entry of the field it is about
+    /// in <paramref name="targetProvenance"/>, which an acceptance writes. "A person" is the outcome's recorded closer or, without one, the row's last writer.
+    /// </summary>
+    internal static HeldChangeStanding StandingOf(Entity row, Guid app, string? targetProvenance, string column)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var status = row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value;
+        if (status is { } value && EventStatusCode.IsOpenWork(value))
+            return HeldChangeStanding.Open;
+        if (EngineEventWriter.WasReplaced(row, app))
+            return RunRecorder.IntegrityOf(row, app) == RunIntegrity.Intact ? HeldChangeStanding.Replaced : HeldChangeStanding.ClosedUnclear;
+
+        if (FieldProvenance.Read(targetProvenance) is { } fields && fields.TryGetValue(column, out var entry)
+            && string.Equals(entry.HeldChange, row.Id.ToString("D"), StringComparison.OrdinalIgnoreCase) && IsPerson(entry.AcceptedBy, app))
+            return HeldChangeStanding.Accepted;
+
+        var outcome = row.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value;
+        var closedByPerson = outcome is not null
+                             && FieldProvenance.Read(row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance)) is { } own
+                             && own.TryGetValue(EngineEventColumns.CompletionOutcome, out var closed) && IsPerson(closed.ClosedBy, app);
+        var writtenByPerson = row.GetAttributeValue<EntityReference>(RunRecorder.ModifiedByColumn) is { } writer && writer.Id != Guid.Empty
+                              && (writer.Id != app || row.GetAttributeValue<EntityReference>(RunRecorder.ModifiedOnBehalfByColumn) is not null);
+        if (status is null || !closedByPerson && !writtenByPerson)
+            return HeldChangeStanding.ClosedUnclear;
+
+        return status == EventStatusCode.Cancelled || outcome == EngineEventWriter.ReplacedOutcome
+               || outcome == CompletionOutcomeChoice.Of(ContentCompletionOutcome.Abandoned)
+            ? HeldChangeStanding.Declined
+            : HeldChangeStanding.ClosedByPerson;
+    }
+
+    private static bool IsPerson(string? id, Guid app) => Guid.TryParse(id, out var person) && person != Guid.Empty && person != app;
 
     /// <summary>The held change Task's ordinary columns: name, type code, and the description a person reads.</summary>
     internal static IReadOnlyDictionary<string, object?> Columns(HeldFieldChangeRequest request)

@@ -131,6 +131,10 @@ public class DocumentAccessPermissionWriterGuardTests
             "the value only for the row version judged; the write is conditional only if the writer also sends that version with it, " +
             "which the bulk writer's own tests hold. InheritedAccessPermissionTests " +
             "holds it equal to DecideDocument's own raise."),
+        new Writer("src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs", "BuildUpdateTarget",
+            "data-onboarding task 015 slice 4d-3 (uac-r2 ruling R1): sends the raise SettleStored decided and decides nothing itself. " +
+            "RaisedAccessPermission.For is asked with the row version of the very target it goes on, and the one send of that target " +
+            "is conditional on it (IfRowVersionMatches). BulkRecordWriterTests holds both, and that a conflict writes nothing."),
     };
 
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]

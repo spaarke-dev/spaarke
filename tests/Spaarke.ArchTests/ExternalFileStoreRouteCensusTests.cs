@@ -132,6 +132,10 @@ public sealed class ExternalFileStoreRouteCensusTests
             "A job: reads a Procedure Version's source file to draft rules (internal; task 116)."),
         ["Sprk.Bff.Api.Services.Finance.RateCardImportService"] = new(Reach.NotOnAnExternalRoute,
             "Workforce rate-card import: reads a Procedure Version's workbook (task 116) behind POST /api/finance/...; internal."),
+        ["Sprk.Bff.Api.Services.Onboarding.OnboardingApprovalService"] = new(Reach.NotOnAnExternalRoute,
+            "spaarke-data-onboarding-r1 task 036c: copies a batch's verified validation report as an Import report file (purpose ImportReport, "
+            + "parent the batch) behind the workforce POST /api/admin/onboarding/batches/{batchId}/approve (approver team only); never reads or "
+            + "lists any other Stored File."),
         ["Sprk.Bff.Api.Services.Finance.ApExportService"] = new(Reach.NotOnAnExternalRoute,
             "Workforce AP export: writes and lists the batch's Export files (internal)."),
         ["Sprk.Bff.Api.Services.Finance.ApExportDeliveryService"] = new(Reach.NotOnAnExternalRoute,

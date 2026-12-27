@@ -60,7 +60,13 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
                 {
                     ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter),
                 }));
-        return new RecordOwnershipResolverDouble { TeamId = null, RefusalCode = refusalCode };
+        // The create, which names no record, gets its owner; the join, which would file the message under the matter, is refused.
+        return new RecordOwnershipResolverDouble
+        {
+            TeamId = null,
+            RefusalCode = refusalCode,
+            AnswerFor = question => question.HasParent ? null : RecordOwnerResolution.Owned(RecordOwnershipResolverDouble.DefaultTeamId),
+        };
     }
 
     /// <summary>#4318: a refusal every retry would get again has its own answer, one sentence for each, naming nothing; the undo is the 503's.</summary>
@@ -93,10 +99,12 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
         _arrivedReads.Should().BeEmpty("a failed send notifies nobody");
     }
 
-    /// <summary>#4318: these two say something could not be READ this time, so a retry may work and the 503 stays.</summary>
+    /// <summary>#4318: these say, or may say, that something could not be READ this time, so a retry may work and the 503 stays.</summary>
     [Theory]
     [InlineData(RecordOwnerRefusal.DirectTeamUnavailable)]
     [InlineData(RecordOwnerRefusal.ParentUndetermined)]
+    [InlineData(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved)]
+    [InlineData(RecordOwnerRefusal.CommunicationFilingUnresolved)]
     public async Task SendMessage_UnfiledSendWhoseThreadStampCouldNotBeDecided_KeepsThe503(string refusalCode)
     {
         var ownership = TheThreadsRecordRefusesTheMessage(refusalCode);

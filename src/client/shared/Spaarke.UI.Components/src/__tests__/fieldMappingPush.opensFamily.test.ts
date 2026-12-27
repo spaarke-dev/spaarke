@@ -384,6 +384,18 @@ describe('sprk_fieldmapping_push.js — the enable rule hasSourceProfile is unch
     expect(h.webApiCalls[1].query).toContain('statecode eq 0');
   });
 
+  it('reads the record type rows in the order the server uses, so a table listed twice gives the same row (#4682)', async () => {
+    const h = harness({
+      recordTypeRefs: [{ sprk_recordtype_refid: SOURCE_RT_ID }, { sprk_recordtype_refid: RECORD_ID }],
+      profiles: [],
+    });
+
+    await h.push.hasSourceProfile(form('sprk_matter').primaryControl);
+
+    expect(h.webApiCalls[0].query).toContain('$orderby=statecode asc,sprk_recordtype_refid asc');
+    expect(h.webApiCalls[1].query).toContain(`_sprk_sourcerecordtype_value eq ${SOURCE_RT_ID}`);
+  });
+
   it('cache miss with no profile: resolves false and caches the false', async () => {
     const h = harness({ recordTypeRefs: [{ sprk_recordtype_refid: SOURCE_RT_ID }], profiles: [] });
     const result = h.push.hasSourceProfile(form('sprk_project').primaryControl);

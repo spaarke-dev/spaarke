@@ -54,8 +54,10 @@ internal sealed record CandidateCorrectionRequest(string? ActionTypeCode, DateOn
 /// later, finds the candidate already marked or finished and creates nothing: it answers <see cref="DispositionOutcome.AlreadyDone"/> with the same
 /// Action id. A crash after (1) or (2), or a recorder that is unavailable, leaves the candidate marked without an Action id ("finishing"); the next
 /// confirm resumes at (2), the claim gives it the one Action, and completes (3). A recorder that refuses for good hands the candidate back to Pending.</para>
-/// <para><b>Correct.</b> The corrected candidate is stored first (the original, without its plan, and the correction beside it; the state is still
-/// Pending), then confirmed as above with state Corrected. The Action recorded is the corrected one. A correction that would give the candidate
+/// <para><b>The checked version.</b> Confirm and correct name the version the caller's checks were made on. A Pending candidate with another version
+/// is <see cref="DispositionOutcome.Conflict"/> and nothing is written; one already confirmed or corrected answers as above.</para>
+/// <para><b>Correct.</b> The corrected candidate is stored first (without a plan, since the plan was computed from the facts before; the original
+/// and the correction beside it; the state is still Pending; a named fact without a span takes the span of the one fact of its name), then confirmed as above with state Corrected. The Action recorded is the corrected one. A correction that would give the candidate
 /// the key of another candidate is refused (<see cref="GateCodes.KeyHeld"/>). A retry of a correct (the candidate is Corrected) resumes or answers
 /// the first attempt's Action; its own values are not applied again (known limit: a retry with different values keeps the first attempt's).</para>
 /// <para><b>Reassign</b> moves a Pending candidate to another reviewer, who must be able to read the right. <b>Dismiss</b> ends a Pending candidate
@@ -97,14 +99,17 @@ internal sealed class CandidateDispositions
     }
 
     /// <summary>Confirms the candidate: records its Action once and enqueues the evaluation of its plan.</summary>
-    internal Task<DispositionResult> ConfirmAsync(Guid candidateId, ClaimsPrincipal caller, Guid callerUserId, string correlationId, CancellationToken ct) =>
+    internal Task<DispositionResult> ConfirmAsync(
+        Guid candidateId, int checkedVersion, ClaimsPrincipal caller, Guid callerUserId, string correlationId, CancellationToken ct) =>
         callerUserId == Guid.Empty
             ? NoPerson()
-            : RunAsync(candidateId, caller, ct, async candidate => await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Confirmed, ct).ConfigureAwait(false));
+            : RunAsync(candidateId, caller, ct, async candidate => ChangedSinceChecked(candidate, checkedVersion)
+                ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Confirmed, ct).ConfigureAwait(false));
 
     /// <summary>Corrects the candidate (the original stays beside the correction) and confirms the corrected Action.</summary>
     internal Task<DispositionResult> CorrectAsync(
-        Guid candidateId, CandidateCorrectionRequest correction, ClaimsPrincipal caller, Guid callerUserId, string correlationId, CancellationToken ct)
+        Guid candidateId, int checkedVersion, CandidateCorrectionRequest correction, ClaimsPrincipal caller, Guid callerUserId, string correlationId,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(correction);
         if (callerUserId == Guid.Empty)
@@ -121,6 +126,8 @@ internal sealed class CandidateDispositions
             }
             if (candidate.IsTerminal)
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.AlreadyConfirmed);
+            if (ChangedSinceChecked(candidate, checkedVersion) is { } changed)
+                return changed;
             if (!CorrectionIsValid(correction))
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.CorrectionInvalid);
 
@@ -246,6 +253,12 @@ internal sealed class CandidateDispositions
             : new DispositionResult(DispositionOutcome.Conflict, marked, GateCodes.Conflict);
     }
 
+    // The caller's checks were made on one version of a Pending candidate: another version was not checked.
+    private static DispositionResult? ChangedSinceChecked(DocketCandidate candidate, int checkedVersion) =>
+        candidate.State == CandidateState.Pending && candidate.Version != checkedVersion
+            ? new DispositionResult(DispositionOutcome.Conflict, candidate, GateCodes.Conflict)
+            : null;
+
     // A disposition names the person who made it (the audit trail and the labelled example): an empty id is a caller bug, refused before any read.
     private static Task<DispositionResult> NoPerson() =>
         Task.FromResult(new DispositionResult(DispositionOutcome.Refused, null, GateCodes.CandidateInvalid));
@@ -288,14 +301,29 @@ internal sealed class CandidateDispositions
     {
         // The original is the candidate as the channels produced it: the first correction's input. A retry keeps it.
         var original = candidate.Original ?? (candidate with { Plan = null, Original = null, Correction = null });
+        var facts = correction.Facts?.Select(named => Grounded(named, candidate.Facts)).ToList();
+
+        // The facts a correction set stay recorded when the same person corrects again without naming facts.
+        var earlier = candidate.Correction is { } before && before.CorrectedBy == correctedBy ? before.Facts : null;
         return candidate with
         {
             Resolution = correction.ActionTypeCode is { } code ? candidate.Resolution with { ActionTypeCode = code } : candidate.Resolution,
             OfficeDate = correction.OfficeDate ?? candidate.OfficeDate,
-            Facts = correction.Facts ?? candidate.Facts,
+            Facts = facts ?? candidate.Facts,
+            Plan = null, // computed from the facts before the correction
             Original = original,
-            Correction = new CandidateCorrection(correctedBy, _time.GetUtcNow(), correction.ActionTypeCode, correction.OfficeDate, correction.Facts),
+            Correction = new CandidateCorrection(correctedBy, _time.GetUtcNow(), correction.ActionTypeCode, correction.OfficeDate, facts ?? earlier),
         };
+    }
+
+    // A value a person types has no span of its own: it takes the span of the one fact of its name, when there is exactly one.
+    private static ExtractedFact Grounded(ExtractedFact named, IReadOnlyList<ExtractedFact> current)
+    {
+        if (named.Span is not null)
+            return named;
+
+        var same = current.Where(f => string.Equals(f.Name, named.Name, StringComparison.Ordinal)).Take(2).ToList();
+        return same.Count == 1 ? named with { Span = same[0].Span } : named;
     }
 
     private DispositionResult Log(DispositionResult result, string what)

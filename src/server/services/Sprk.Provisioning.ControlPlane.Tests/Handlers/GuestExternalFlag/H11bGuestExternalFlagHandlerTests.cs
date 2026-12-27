@@ -1882,7 +1882,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
                 return Task.FromResult<AppServiceSettingsReadResult>(new AppServiceSettingsReadResult.Failure(failure));
             }
             var slots = Slots.ToDictionary(s => s.Key,
-                s => (IReadOnlyDictionary<string, string>)s.Value.Where(kv => request.Names.Contains(kv.Key))
+                s => (IReadOnlyDictionary<string, string>)s.Value.Where(kv => request.Names!.Contains(kv.Key))
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
                 StringComparer.Ordinal);
             return Task.FromResult<AppServiceSettingsReadResult>(new AppServiceSettingsReadResult.Read(slots));

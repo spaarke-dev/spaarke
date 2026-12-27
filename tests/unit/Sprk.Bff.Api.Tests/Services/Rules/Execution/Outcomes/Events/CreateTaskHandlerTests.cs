@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
 using Xunit;
 
@@ -205,7 +206,7 @@ public sealed class CreateTaskHandlerTests
     }
 
     private PlanExecutor Executor() =>
-        new(new OutcomeHandlerRegistry([new CreateTaskHandler()]), _store, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), _store);
 
     private static PlanExecutionRequest Request(OutcomePlan plan) =>
         new(Run, Action, Guid.Parse("40300000-0000-4000-8000-000000000002"), null, "2027.Q1-full-draft", "settings-1", "corr-403", plan);
@@ -271,7 +272,7 @@ public sealed class CreateTaskHandlerTests
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) : null);
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = true, Resumable = true } : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
             Task.FromResult(Rows.TryRemove(intentKey, out _) && Bodies.TryRemove(intentKey, out _));

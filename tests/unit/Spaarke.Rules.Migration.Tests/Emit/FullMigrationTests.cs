@@ -6,6 +6,7 @@ using Spaarke.Rules.Migration.Emit;
 using Spaarke.Rules.Migration.Input;
 using Spaarke.Rules.Migration.Taxonomy;
 using Spaarke.Rules.Migration.Tests.Support;
+using Spaarke.Rules.Model;
 using Xunit;
 
 namespace Spaarke.Rules.Migration.Tests.Emit;
@@ -155,14 +156,14 @@ public class FullMigrationTests
         return Run(fixture);
     }
 
-    private static AssemblyOutput SpikeWithActivation(string outcome)
+    private static AssemblyOutput SpikeWithActivation(string outcome, JsonNode? trigger = null)
     {
         var draft = new JsonObject
         {
             ["ruleKey"] = "EP-PAT-SPIKE-EXT",
             ["scope"] = new JsonObject { ["offices"] = new JsonArray("EP"), ["ipTypes"] = new JsonArray("PATENT") },
             ["migratedFrom"] = new JsonArray(9001L, 9002L),
-            ["match"] = new JsonObject { ["trigger"] = "PAT.SPIKE.TRIGGER" },
+            ["match"] = new JsonObject { ["trigger"] = trigger ?? "PAT.SPIKE.TRIGGER" },
             ["members"] = new JsonArray(
                 new JsonObject { ["key"] = "first", ["taskType"] = "PAT.SPIKE.RESP", ["activation"] = new JsonObject { ["on"] = "trigger" } },
                 new JsonObject
@@ -205,6 +206,22 @@ public class FullMigrationTests
         var output = FullMigration.Run(data, rules, RuleClassifier.ClassifyAll(rules, data.Lookups), SpikeWithActivation("Completed"));
 
         OutcomesOf(output, "PAT.SPIKE.RESP").Should().NotContain("Extended");
+    }
+
+    [Fact]
+    public void ASpikeRuleWithAListOfTriggers_RegistersEachOfThem()
+    {
+        using var fixture = new LegacyFixture();
+        var (data, rules) = fixture.Load();
+        IEnumerable<string> ActionsOf(JsonNode? trigger) =>
+            FullMigration.Run(data, rules, RuleClassifier.ClassifyAll(rules, data.Lookups), SpikeWithActivation("Completed", trigger)).Drafts
+                .Where(d => d.Key.StartsWith("catalog/", StringComparison.Ordinal))
+                .SelectMany(d => JsonNode.Parse(d.Value)!["actionTypes"]!.AsArray())
+                .Select(a => a!["code"]!.GetValue<string>())
+                .Where(code => code.StartsWith("PAT.SPIKE.", StringComparison.Ordinal));
+
+        ActionsOf(new JsonArray("PAT.SPIKE.PAID", "PAT.SPIKE.DECLINED")).Should().BeEquivalentTo(["PAT.SPIKE.PAID", "PAT.SPIKE.DECLINED"]);
+        ActionsOf(null).Should().Equal("PAT.SPIKE.TRIGGER");
     }
 
     private static JsonNode Draft(FullMigrationOutput output, string path) =>
@@ -388,6 +405,9 @@ public class FullMigrationTests
         return Draft(output, output.Drafts.Keys.Single(k => k.StartsWith("rules/", StringComparison.Ordinal)));
     }
 
+    /// <summary>Every Action type code the rule answers: its trigger is one code, or a list of them (task 405ad).</summary>
+    private static IReadOnlyList<string> Triggers(JsonNode rule) => ((ActionTypeTrigger)RuleJson.Parse(rule.ToJsonString()).Match.Trigger).Codes;
+
     [Fact]
     public void ALocalFilingDateOnADivisional_IsTheRightsOwnFilingDate()
     {
@@ -397,7 +417,7 @@ public class FullMigrationTests
         var rule = OnlyRule(output, 1000);
         Strings(TestOn(rule, "asset.filingType.code")["values"]).Should().Equal("XX-PAT-DIV");
         rule["governingDate"]!["fact"]!.GetValue<string>().Should().Be("asset.dates.filing");
-        rule["match"]!["trigger"]!.GetValue<string>().Should().Be("ASSET.FILING.RECORDED");
+        Triggers(rule).Should().Equal("ASSET.FILING.RECORDED");
         rule["members"]![0]!["formula"]![0]!["fact"]!.GetValue<string>().Should().Be("asset.dates.filing");
         rule.ToJsonString().Should().NotContain("nationalPhaseEntry");
     }

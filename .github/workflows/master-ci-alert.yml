@@ -1,27 +1,29 @@
 name: Master CI Alert
 
 # Raises or clears a quality alert when the CI Router (ci-router.yml, workflow name "CI")
-# finishes on a push to master. Owner requirement 2026-10-14 (task CICD-077): CI failures
+# finishes on a push to master, or a full unit-test run (ci-master-full-tests.yml) on master.
+# Owner requirement 2026-10-14 (task CICD-077): CI failures
 # must never be silently lost. On 2026-10-08 master did not compile for ~3 h 40 min
 # (CS0411, issue #1418) and nothing told anyone; this alert fires on the first red run.
 #
 #   router-master                   the Router (required check) or any Tier 1 job is red,
 #                                   cancelled or timed out on master
-#   tier2-master/full-unit-tests    Tier 2 unit tests did not pass
-#                                   on master: read from the per-shard verdict artifacts the
-#                                   run already uploaded, never by re-running tests.
-#                                   (Since 2026-12-09 a master push runs ONLY the unit tests
-#                                   of Tier 2, on ubuntu-latest; this alert is unaffected.)
+#   tier2-master/full-unit-tests    the unit tests did not pass on the newest master commit with a
+#                                   finished full run (hourly or manual, ci-master-full-tests.yml):
+#                                   read from the commit status it wrote, never by re-running
+#                                   tests. Lists the merges since the last green full run.
+#   tier2-master/hourly-run         a server change has waited more than 4 hours for a full run:
+#                                   the hourly run stopped, or skips when it must not
 #   master-ci-alert/evaluation      this workflow itself could not reach a verdict (e.g. the
-#                                   GitHub API kept failing), so the two alerts above are
+#                                   GitHub API kept failing), so the alerts above are
 #                                   stale; raised instead of failing silently
 #
 # Each check is judged from master's current state, not from the triggering run alone: the
 # newest 100 completed master push runs, each job from the most recent run that executed it;
 # a job the open alert lists as failing that no run in the window executed stays failing (a
 # path-gated job that is not re-run must not close its own alert).
-# A docs-only push skips Tier 1 and must not close a compile-break alert; path-gated jobs and
-# Tier 2 shards run only when their paths change; runs finish out of order.
+# A docs-only push skips Tier 1 and must not close a compile-break alert; path-gated jobs
+# run only when their paths change; runs finish out of order.
 #
 # Each alert is ONE issue, assigned to the owner (GitHub emails them), edited in place while
 # the check keeps failing and closed by the next green master run. The logic lives in
@@ -36,13 +38,13 @@ name: Master CI Alert
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["CI", "Master Full Tests"]
     types: [completed]
     branches: [master]
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'Any CI (Router) run id on master. Master''s CURRENT state is evaluated (newest 100 completed master push runs); the id only names the workflow. Replay a past state locally with -AsOf.'
+        description: 'Any run id of CI (Router) or Master Full Tests on master. Master''s CURRENT state is evaluated (newest 100 completed master push runs); the id is only the trigger. Replay a past state locally with -AsOf.'
         required: true
         type: string
       dry_run:
@@ -54,21 +56,22 @@ on:
 permissions:
   contents: read
   actions: read     # read the CI run, its jobs and its Tier 2 verdict artifacts
+  statuses: read    # the results of the full unit-test runs
   issues: write     # the quality-alert action opens/edits/closes the alert issues
 
 concurrency:
   # Serialize: two master runs finishing close together must not race on the same issue.
   # GitHub keeps only the newest PENDING run per group, so a run can be dropped; that is safe
   # because every evaluation reads master's current state from the window of completed runs,
-  # whichever CI run triggered it, so the run that does execute covers the dropped one.
+  # whichever run triggered it, so the run that does execute covers the dropped one.
   group: master-ci-alert
   cancel-in-progress: false
 
 jobs:
   alert:
     name: Router + Tier 2 alerts
-    # Push-to-master runs only (pull_request runs are the author's to fix, and visible on the PR).
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
+    # Runs on master only (pull_request runs are the author's to fix, and visible on the PR).
+    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event.workflow_run.event)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -77,6 +80,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/actions
+            .github/workflows
             scripts/ci
 
       - name: Read the CI run
@@ -93,6 +97,7 @@ jobs:
         env:
           ROUTER: ${{ steps.read.outputs.router_status }}
           TIER2: ${{ steps.read.outputs.tier2_status }}
+          HOURLY: ${{ steps.read.outputs.hourly_status }}
           NOTE: ${{ steps.read.outputs.note }}
           RUN_URL: ${{ steps.read.outputs.run_url }}
           OUTCOME: ${{ steps.read.outcome }}
@@ -110,6 +115,7 @@ jobs:
             echo "|---|---|"
             echo "| \`router-master\` | ${ROUTER} |"
             echo "| \`tier2-master/full-unit-tests\` | ${TIER2} |"
+            echo "| \`tier2-master/hourly-run\` | ${HOURLY} |"
             [ -z "$NOTE" ] || { echo; echo "$NOTE"; }
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -132,11 +138,21 @@ jobs:
           check: tier2-master/full-unit-tests
           status: ${{ steps.read.outputs.tier2_status }}
           summary: ${{ steps.read.outputs.tier2_summary }}
+          run-url: ${{ steps.read.outputs.tier2_run_url }}
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run || github.ref_name != github.event.repository.default_branch) && 'true' || 'false' }}
+
+      - name: Raise or clear tier2-master/hourly-run
+        if: steps.read.outputs.hourly_status == 'ok' || steps.read.outputs.hourly_status == 'failing'
+        uses: ./.github/actions/quality-alert
+        with:
+          check: tier2-master/hourly-run
+          status: ${{ steps.read.outputs.hourly_status }}
+          summary: ${{ steps.read.outputs.hourly_summary }}
           run-url: ${{ steps.read.outputs.run_url }}
           dry-run: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run || github.ref_name != github.event.repository.default_branch) && 'true' || 'false' }}
 
       # The verdict step failing (GitHub API errors after retries, a script bug) would otherwise
-      # leave both alerts silently stale. Raise a separate alert for that, clear it on success.
+      # leave the alerts silently stale. Raise a separate alert for that, clear it on success.
       - name: Raise or clear master-ci-alert/evaluation
         # Any outcome but skipped: failure, or cancelled (job timeout / runner loss), is failing.
         if: always() && steps.read.outcome != 'skipped'
@@ -145,6 +161,6 @@ jobs:
           check: master-ci-alert/evaluation
           status: ${{ steps.read.outcome == 'success' && 'ok' || 'failing' }}
           summary: >-
-            ${{ steps.read.outcome == 'success' && 'The master CI alert evaluation completed.' || 'The Master CI Alert workflow could not evaluate master CI (the verdict script failed; usually GitHub API errors after retries). router-master and tier2-master/full-unit-tests were NOT updated for this run, so they may be stale. Open the run linked above and read the "Read the CI run" step log.' }}
+            ${{ steps.read.outcome == 'success' && 'The master CI alert evaluation completed.' || 'The Master CI Alert workflow could not evaluate master CI (the verdict script failed; usually GitHub API errors after retries). router-master and the tier2-master alerts were NOT updated for this run, so they may be stale. Open the run linked above and read the "Read the CI run" step log.' }}
           run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           dry-run: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run || github.ref_name != github.event.repository.default_branch) && 'true' || 'false' }}

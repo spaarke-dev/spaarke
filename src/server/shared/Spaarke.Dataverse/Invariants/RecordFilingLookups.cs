@@ -29,13 +29,15 @@ public static class RecordFilingLookups
         {
             ["sprk_event"] = Regarding(
                 "sprk_agreement", "sprk_analysis", "sprk_budget", "sprk_communication", "sprk_event", "sprk_invoice",
-                "sprk_matter", "sprk_project", "sprk_reportcard", "sprk_workassignment"),
+                "sprk_matter", "sprk_project", "sprk_reportcard", "sprk_workassignment",
+                // spaarke-ip-module-r1 tasks 015 and 030: the IP family and the IP right. Last, so no earlier primary order changes.
+                "sprk_ipfamily", "sprk_ipright"),
             ["sprk_communication"] =
             [
                 ("sprk_communicationthread", ThreadTable),
                 .. Regarding(
                     "sprk_analysis", "sprk_budget", "sprk_event", "sprk_invoice", "sprk_matter", "sprk_project",
-                    "sprk_reportcard", "sprk_workassignment"),
+                    "sprk_reportcard", "sprk_workassignment", "sprk_ipfamily", "sprk_ipright"),
             ],
             // The document's record links come from the one declaration of that vocabulary (DocumentLinkFields).
             [RecordColumnSets.DocumentTable] =

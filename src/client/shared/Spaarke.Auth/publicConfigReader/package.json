@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Narrow import path '@spaarke/auth/publicConfigReader': the public-config reader without the auth barrel (no MSAL). Bundlers take 'module' (built ESM); Jest takes 'main' (the source, which its ts transform can read).",
+  "main": "../src/publicConfigReader.ts",
+  "module": "../dist/publicConfigReader.js",
+  "types": "../dist/publicConfigReader.d.ts"
+}

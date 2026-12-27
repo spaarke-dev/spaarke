@@ -144,14 +144,33 @@ public sealed record CatalogCompletionOutcome(ContentCompletionOutcome Outcome, 
 /// <param name="Label">Display label.</param>
 /// <param name="Category">Category; drives static checks.</param>
 /// <param name="CompletionOutcomes">Outcomes the Task can be closed with, in file order. Completed is always present; each outcome appears once.</param>
+/// <param name="NotPayableActionCode">
+/// The Action that says the fee of a period is not payable (task 405ad, rule 19); null when the Task type has none. It is the statement of a
+/// settlement, never of an outcome: a Task closed as Not applicable records no Action.
+/// </param>
 /// <param name="MigratedFrom">Legacy rule ids (empty when none).</param>
 public sealed record CatalogTaskType(
     string Code,
     string Label,
     CatalogTaskCategory Category,
     IReadOnlyList<CatalogCompletionOutcome> CompletionOutcomes,
+    string? NotPayableActionCode,
     IReadOnlyList<int> MigratedFrom)
 {
+    /// <summary>
+    /// Every Action the Task type can record, each once: the ones its outcomes record, in file order, then <see cref="NotPayableActionCode"/>.
+    /// For "can this Action ever be recorded"; which Action an outcome records is <see cref="FindOutcome"/>'s answer.
+    /// </summary>
+    public IReadOnlyList<string> RecordedActionCodes =>
+        CompletionOutcomes.Select(o => o.CompletionActionCode).Append(NotPayableActionCode).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>
+    /// The Actions that settle a fee of the Task type, the ones a next-fee rule answers (task 405ad, rules 18 and 20): the paid or filed Action,
+    /// which Completed records, then <see cref="NotPayableActionCode"/>. The one place that says so.
+    /// </summary>
+    public IReadOnlyList<string> SettlingActionCodes =>
+        new[] { FindOutcome(ContentCompletionOutcome.Completed)?.CompletionActionCode, NotPayableActionCode }.OfType<string>().ToList();
+
     /// <summary>The entry for <paramref name="outcome"/>, or null when the Task type cannot be closed that way.</summary>
     public CatalogCompletionOutcome? FindOutcome(ContentCompletionOutcome outcome) => CompletionOutcomes.FirstOrDefault(o => o.Outcome == outcome);
 }

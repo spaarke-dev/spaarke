@@ -1,5 +1,6 @@
 using NodaTime;
 using Spaarke.Rules.Dates;
+using Spaarke.Rules.Tests.Evaluation.Fixtures;
 using Spaarke.Rules.Tests.Metamorphic;
 using Xunit;
 
@@ -16,6 +17,16 @@ public sealed class PropertyControlTests
 
     /// <summary>Years then months as two steps: NodaTime's own Period behaviour, which <see cref="DatePeriod"/> rejects (29 Feb + 1Y6M).</summary>
     private static LocalDate ChainedPlus(LocalDate date, int years, int months) => date.PlusYears(years).PlusMonths(months);
+
+    [Fact(DisplayName = "Control: the samples take every Action type of a rule whose trigger is a list, and the one of a single trigger")]
+    public void Triggers_ReadsBothForms()
+    {
+        var rule = RenewalFixtures.ContentRule("US-TM-RENEWAL-NEXT");
+        Assert.Equal(["US.TM.RENEWAL.FILED", "US.TM.RENEWAL.NOT_PAYABLE"], SuiteInputs.Triggers(rule));
+
+        rule["match"]!["trigger"] = "US.TM.RENEWAL.FILED";
+        Assert.Equal(["US.TM.RENEWAL.FILED"], SuiteInputs.Triggers(rule));
+    }
 
     [Fact(DisplayName = "Control (must fire): the one-step month property, with its own seed and generator, falsifies years-then-months arithmetic, and the message names seed and sample")]
     public void OneStepProperty_FalsifiesChainedArithmetic()

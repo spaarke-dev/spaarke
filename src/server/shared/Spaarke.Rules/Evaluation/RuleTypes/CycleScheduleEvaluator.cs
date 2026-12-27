@@ -15,15 +15,29 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// <para><b>Intents</b>, in this order, member keys <c>period:{N}</c> and <c>period:{N}/{task}</c> (N = the period's first term):</para>
 /// <list type="number">
 /// <item><c>RaiseRenewal</c>: period number, period kind, basis date and kind, rolled due date, grace end and instruction deadline,
-/// and the right's next renewal date (this period's rolled due date).</item>
+/// the right's next renewal date (this period's rolled due date) and the client's standing instruction for the period
+/// (<see cref="RaiseRenewalIntent.StandingDecision"/>, task 405f).</item>
 /// <item>The instruction Task (when the rule declares one and no standing instruction decides the period).</item>
 /// <item>The due-date Task, its final due date the rolled grace end.</item>
 /// <item>The grace Task, when grace is a second tier (parameter 6). The schema names no grace Task type, so it is the due Task type.</item>
 /// </list>
-/// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task.
+/// <para>A period the client's standing instruction says not to renew (task 405c, owner 2026-12-19; uac-r2 2026-12-22) has the renewal and two
+/// marked alternatives (<see cref="CreateTaskIntent.Alternative"/>), of which an execution creates one. The first is ONE Task,
+/// <c>period:{N}/do-not-pay</c>: the record of the instruction, of the due Task type at the period's due date, created already closed as
+/// Abandoned (<see cref="CreateTaskIntent.ClosedOutcome"/>), with no reminders and no assignee roles: nobody acts on it. The second is the
+/// period's ordinary due and grace Tasks. The instruction alone does not settle the period: IP may refuse to record the abandonment, or not have
+/// been asked, and then somebody must have the open Tasks.</para>
+/// <para>A period due before the renewal service start date (parameter 14b), unless the client said not to renew it, is raised as paid by another
+/// channel, with no Task. A rule that sets
+/// that parameter is refused until the conditions in the 405i brief are met (RV069): it plans no intent and says so as a content defect.
 /// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
 /// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
-/// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7).</para>
+/// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7). A right whose renewal scope is off plans no intent and says so with an
+/// informational <see cref="PlanDiagnosticKind.ScopeOff"/> (task 405c). An abandoned period, a complete series and a cycle date outside the
+/// rule's range each plan no intent and say so with their own informational kind (task 405k): an empty plan always has its reason.
+/// A reinstated right whose reinstatement is not trusted, or that has renewal rows of a design item, plans no intent and says so for review (task 405d); the
+/// periods a reinstated right's plan passes over are beside the plan (<see cref="OutcomePlan.PassedOver"/>). A rule that decides its first period by a date also says
+/// for review each period of the right that has no record and is not planned (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>, task 405al).</para>
 /// </remarks>
 internal static class CycleScheduleEvaluator
 {
@@ -42,6 +56,19 @@ internal static class CycleScheduleEvaluator
 
         var facts = run.Facts.Fork();
         var result = CyclePlanner.Plan(run.Context, cycle, facts);
+        var passedOver = PassedOver(rule, result);
+        plan.AddAll(passedOver);
+        foreach (var diagnostic in PassedOverDiagnostics(rule, passedOver, run.Context.AsOf))
+        {
+            plan.Add(diagnostic);
+        }
+
+        if (ByState(rule, run.Context.Action.TypeCode, result) is { } byState)
+        {
+            plan.Add(byState);
+            return;
+        }
+
         switch (result.Kind)
         {
             case CyclePlanKind.Missing:
@@ -61,13 +88,21 @@ internal static class CycleScheduleEvaluator
                     result.Period is { } p ? PeriodKey(p) : null));
                 return;
 
-            case CyclePlanKind.NotStarted:
-                // Decided, and said (R4c-7): the start Action came while the right is outside the start stages. Information only.
-                plan.Add(Diagnostics.NotStarted(rule.RuleKey, run.Context.Action.TypeCode, result.Stage!, cycle.StartStageCodes));
+            case CyclePlanKind.ReinstatementNotTrusted:
+                plan.Add(Diagnostics.ReinstatementNotTrusted(rule.RuleKey));
                 return;
 
-            case CyclePlanKind.Nothing:
-                return; // decided: abandoned, complete, or another regime's cycle date
+            case CyclePlanKind.ReinstatementDesignItems:
+                plan.Add(Diagnostics.ReinstatementDesignItems(rule.RuleKey));
+                return;
+
+            case CyclePlanKind.SeriesComplete:
+                plan.Add(Diagnostics.SeriesComplete(rule.RuleKey));
+                return;
+
+            case CyclePlanKind.OutsideRuleRange:
+                plan.Add(Diagnostics.OutsideRuleRange(rule.RuleKey));
+                return;
         }
 
         var period = result.Period!;
@@ -106,12 +141,30 @@ internal static class CycleScheduleEvaluator
             InstructionDeadline = result.Instruction?.Rolled,
             NextRenewalDate = due.Rolled,
             PaidOtherChannel = result.PaidOtherChannel ? true : null,
+            StandingDecision = result.StandingDecision,
         });
         plan.UsedCalendar(result.Calendar);
+        if (result.Standing is { IsUnknownCode: true, Level: { } level } standing)
+        {
+            // The period is planned as for ASK, and somebody is told why (uac-r2 on task 405f): never a plan that looks like an ordinary ASK.
+            plan.Add(Diagnostics.UnknownInstructionCode(level.Code, standing.Code, rule.RuleKey, key));
+        }
 
         if (result.PaidOtherChannel)
         {
             return; // nothing to do: the period is paid elsewhere (parameter 14b)
+        }
+
+        if (result.DoNotRenew)
+        {
+            // The first alternative: one closed record of the instruction, for a period IP confirms abandoned (owner 2026-12-19).
+            plan.Add(Task(run, cycle, key + CycleMemberKeys.DoNotPaySuffix, cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with
+            {
+                ClosedOutcome = ContentCompletionOutcome.Abandoned,
+                Reminders = null,
+                Assignees = null,
+                Alternative = PlanAlternative.DoNotPayRecord,
+            });
         }
 
         if (result.InstructionTask && result.Instruction is { } instruction)
@@ -119,15 +172,46 @@ internal static class CycleScheduleEvaluator
             plan.Add(Task(run, cycle, key + "/instruction", cycle.InstructionTaskType!, cycle.InstructionCloseMode ?? cycle.CloseMode, instruction, null, facts));
         }
 
-        plan.Add(Task(run, cycle, key + "/due", cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts));
+        // The ordinary open Tasks: under do not renew, the second alternative (uac-r2 2026-12-22); in every other plan, no alternative.
+        PlanAlternative? side = result.DoNotRenew ? PlanAlternative.OpenTasks : null;
+        plan.Add(Task(run, cycle, key + "/due", cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with { Alternative = side });
         if (graceEnd is not null && cycle.Grace is { AsTier: true })
         {
-            plan.Add(Task(run, cycle, key + "/grace", cycle.DueTaskType, cycle.CloseMode, graceEnd, graceEnd.Rolled, facts));
+            plan.Add(Task(run, cycle, key + "/grace", cycle.DueTaskType, cycle.CloseMode, graceEnd, graceEnd.Rolled, facts) with { Alternative = side });
         }
     }
 
+    /// <summary>
+    /// What is said, for information only, when the state of the right decides that the cycle plans nothing: the start Action came while the right is outside the start
+    /// stages (R4c-7), its scope switches renewal planning off (task 405c), or its latest period was abandoned (task 405k). Null for every other plan.
+    /// </summary>
+    internal static PlanDiagnostic? ByState(RuleDocument rule, string actionTypeCode, CyclePlan plan) => plan.Kind switch
+    {
+        CyclePlanKind.NotStarted => Diagnostics.NotStarted(rule.RuleKey, actionTypeCode, plan.Stage!, rule.Cycle!.StartStageCodes),
+        CyclePlanKind.ScopeOff => Diagnostics.ScopeOff(rule.RuleKey, plan.Scope!),
+        CyclePlanKind.Abandoned => Diagnostics.Abandoned(rule.RuleKey),
+        _ => null,
+    };
+
+    /// <summary>The periods the cycle's plan passes over, as the evaluation answers them.</summary>
+    internal static IReadOnlyList<RenewalPeriodPassedOver> PassedOver(RuleDocument rule, CyclePlan plan) => plan.PassedOver.Select(passed => new RenewalPeriodPassedOver
+    {
+        RuleKey = rule.RuleKey,
+        Period = passed.Period.FirstTerm,
+        ThroughPeriod = passed.Period.LastTerm,
+        LastPayableDay = passed.LastPayableDay,
+        NotRolled = passed.NotRolled,
+    }).ToList();
+
+    /// <summary>
+    /// What a person is told of them: one diagnostic for each, of a rule that decides its first period by a date (task 405al). Those of every other rule are for
+    /// the caller to tell (task 405d).
+    /// </summary>
+    internal static IReadOnlyList<PlanDiagnostic> PassedOverDiagnostics(RuleDocument rule, IReadOnlyList<RenewalPeriodPassedOver> passedOver, LocalDate asOf) =>
+        rule.Cycle?.FirstTermOnOrAfter is null ? [] : passedOver.Select(passed => Diagnostics.RenewalPeriodPassedOver(passed, asOf)).ToList();
+
     /// <summary>The member key of a period: <c>period:{first term}</c>.</summary>
-    internal static string PeriodKey(CyclePeriod period) => "period:" + Diagnostics.Number(period.FirstTerm);
+    internal static string PeriodKey(CyclePeriod period) => CycleMemberKeys.PeriodPrefix + Diagnostics.Number(period.FirstTerm);
 
     /// <summary>
     /// The W3 <c>basisDateKind</c> of the base fact (contract 3.3: FILING, GRANT, REGISTRATION, IR_DATE, EXPIRY); null when the base

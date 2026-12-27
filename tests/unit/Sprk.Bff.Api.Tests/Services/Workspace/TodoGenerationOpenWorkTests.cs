@@ -14,8 +14,10 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Tests.Services.Communication;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Workspace;
@@ -208,6 +210,145 @@ public class TodoGenerationOpenWorkTests
         _cookieViolations.Should().BeEmpty();
     }
 
+    // ── Data onboarding task 016: rows MigrationGuard suppresses do not use up a rule's scan ──────────────────────
+
+    /// <summary>One row more than a rule reads per run.</summary>
+    private const int MoreThanTheScan = (TodoGenerationService.ScanPageSize * TodoGenerationService.MaxScanPages) + 1;
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Loaded, 0)]     // an unreleased import
+    [InlineData(ImportBatchStatus.Released, 4)]   // migrated history: suppressed after release too
+    public async Task Rule5_MoreSuppressedEventsThanTheScan_DoNotKeepAnOrdinaryEventOut(ImportBatchStatus status, int source)
+    {
+        var batch = Batch(status);
+        var imported = Enumerable.Range(1, MoreThanTheScan).Select(i =>
+        {
+            var row = Event(Guid.NewGuid(), $"Imported {i}", EventStatusCode.Open, AssigneeContact);
+            row["sprk_importbatch"] = new EntityReference("sprk_importbatch", batch);
+            row["sprk_source"] = new OptionSetValue(source);
+            return row;
+        });
+        StoreEvents([.. imported, Event(EventId, "Review NDA", EventStatusCode.Open, AssigneeContact)]);
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Select(t => (string)t["sprk_name"]).Should().Equal("Assigned: Review NDA");
+        _assignedQueries.Should().ContainSingle("the suppressed events are not read at all");
+    }
+
+    [Fact]
+    public async Task Rule5_AnEventOfAReleasedBatchOrWithAnotherSource_StillGetsItsTodo()
+    {
+        var released = Event(Guid.NewGuid(), "Released", EventStatusCode.Open, AssigneeContact);
+        released["sprk_importbatch"] = new EntityReference("sprk_importbatch", Batch(ImportBatchStatus.Released));
+        var user = Event(Guid.NewGuid(), "By a user", EventStatusCode.Open, AssigneeContact);
+        user["sprk_source"] = new OptionSetValue(0);
+        StoreEvents(released, user, Event(EventId, "No source", EventStatusCode.Open, AssigneeContact));
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Select(t => (string)t["sprk_name"]).Should().Equal("Assigned: Released", "Assigned: By a user", "Assigned: No source");
+    }
+
+    [Fact]
+    public async Task Rule2_MoreMattersOfAnUnreleasedBatchThanTheScan_DoNotKeepAnOrdinaryMatterOut()
+    {
+        var batch = new EntityReference("sprk_importbatch", Batch(ImportBatchStatus.Loaded));
+        Entity Matter(string name, decimal used) => new("sprk_matter", Guid.NewGuid())
+        {
+            ["sprk_name"] = name,
+            ["statecode"] = new OptionSetValue(0),
+            ["sprk_utilizationpercent"] = used,
+        };
+        var imported = Enumerable.Range(1, MoreThanTheScan).Select(i =>
+        {
+            var row = Matter($"Imported {i}", 200m);
+            row["sprk_importbatch"] = batch;
+            return row;
+        });
+        StoreEvaluated("sprk_matter", _queries, [.. imported, Matter("Ordinary", 120m), Matter("Under budget", 10m)]);
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Select(t => (string)t["sprk_name"]).Should().ContainSingle().Which.Should().StartWith("Budget Alert:").And.Contain("Ordinary");
+        Queries("sprk_matter").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task MigratedEventsWithoutABatch_AreLeftOut_AndTheirNumberIsLogged()
+    {
+        StoreEvents(Flagged(batch: null), Flagged(batch: null), Flagged(Batch(ImportBatchStatus.Released)),
+            Event(EventId, "Review NDA", EventStatusCode.Open, AssigneeContact));
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Select(t => (string)t["sprk_name"]).Should().Equal("Assigned: Review NDA");
+        _logger.Entries.Should().ContainSingle(e => e.Message.Contains(MigrationGuard.ReasonFlagWithoutBatch))
+            .Which.Message.Should().Contain("2 active events");
+    }
+
+    [Fact]
+    public async Task ACountOfFlaggedEventsThatFails_DoesNotStopThePass()
+    {
+        _countFailure = new TimeoutException("count");
+        StoreEvents(Flagged(batch: null), Event(EventId, "Review NDA", EventStatusCode.Open, AssigneeContact));
+
+        var (created, _, failed) = await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        (created, failed).Should().Be((1, 0));
+        _logger.Entries.Should().NotContain(e => e.Message.Contains(MigrationGuard.ReasonFlagWithoutBatch));
+    }
+
+    /// <summary>An assigned, open event whose source is Migration.</summary>
+    private static Entity Flagged(Guid? batch)
+    {
+        var row = Event(Guid.NewGuid(), "Migrated", EventStatusCode.Open, AssigneeContact);
+        row["sprk_source"] = new OptionSetValue(4);
+        if (batch is { } id)
+            row["sprk_importbatch"] = new EntityReference("sprk_importbatch", id);
+        return row;
+    }
+
+    [Fact]
+    public async Task Rules2And5_WhenTheColumnCheckFails_StillHoldBackTheRowsOfAnUnreleasedBatch()
+    {
+        _dataverse.Setup(d => d.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("metadata"));
+        var batch = new EntityReference("sprk_importbatch", Batch(ImportBatchStatus.Loaded));
+        var matter = new Entity("sprk_matter", Guid.NewGuid())
+        {
+            ["sprk_name"] = "Imported",
+            ["statecode"] = new OptionSetValue(0),
+            ["sprk_utilizationpercent"] = 200m,
+            ["sprk_importbatch"] = batch,
+        };
+        var imported = Event(Guid.NewGuid(), "Imported", EventStatusCode.Open, AssigneeContact);
+        imported["sprk_importbatch"] = batch;
+        StoreEvaluated("sprk_matter", _queries, matter);
+        StoreEvents(imported, Event(EventId, "Review NDA", EventStatusCode.Open, AssigneeContact));
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Select(t => (string)t["sprk_name"]).Should().Equal("Assigned: Review NDA");
+    }
+
+    [Fact]
+    public async Task Rules2And5_WhereTheLandingColumnsDoNotExist_NeitherSelectNorFilterOnThem()
+    {
+        _dataverse.WithColumns("sprk_matter").WithColumns("sprk_event", "sprk_source");
+        StoreEvaluated("sprk_matter", _queries);
+        StoreEvents(Event(EventId, "Review NDA", EventStatusCode.Open, AssigneeContact));
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Should().ContainSingle(t => (string)t["sprk_name"] == "Assigned: Review NDA");
+        foreach (var query in Queries("sprk_matter").Concat(_assignedQueries))
+        {
+            query.ColumnSet.Columns.Should().NotContain("sprk_importbatch");
+            query.LinkEntities.Should().BeEmpty();
+            query.Criteria.Filters.SelectMany(f => f.Conditions).Should().NotContain(c => c.AttributeName == "sprk_importbatch");
+        }
+    }
+
     [Fact]
     public async Task APagerThatAlwaysHasMore_StopsAtTheCap_AndWarnsOnce()
     {
@@ -331,22 +472,40 @@ public class TodoGenerationOpenWorkTests
     /// sprk_event rows; the QueryExpression Rule 5 sends is evaluated on them and PAGED by its PageInfo, the way Dataverse
     /// answers (MoreRecords while rows remain).
     /// </summary>
-    private void StoreEvents(params Entity[] rows)
+    private void StoreEvents(params Entity[] rows) => StoreEvaluated("sprk_event", _assignedQueries, rows);
+
+    /// <summary>Rows of <paramref name="entityName"/>, answered as <see cref="StoreEvents"/> says; each query is added to <paramref name="asked"/>.</summary>
+    private void StoreEvaluated(string entityName, List<QueryExpression> asked, params Entity[] rows)
     {
-        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == entityName), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
-                _assignedQueries.Add(q);
-                var matching = rows.Where(r => Matches(q.Criteria, r)).ToList();
+                var matching = rows.Where(r => Matches(q, q.Criteria, r)).ToList();
+                if (q.PageInfo?.ReturnTotalRecordCount == true) // the count of flagged events, not a rule's scan
+                    return _countFailure is null ? new EntityCollection { TotalRecordCount = matching.Count } : throw _countFailure;
+
+                asked.Add(q);
                 var size = q.PageInfo?.Count > 0 ? q.PageInfo.Count : (q.TopCount ?? matching.Count);
                 var number = q.PageInfo?.PageNumber > 0 ? q.PageInfo.PageNumber : 1;
                 var pageRows = matching.Skip((number - 1) * size).Take(size).ToList();
                 return new EntityCollection(pageRows)
                 {
                     MoreRecords = q.PageInfo is not null && matching.Count > number * size,
-                    PagingCookie = NextCookie("sprk_event", q),
+                    PagingCookie = NextCookie(entityName, q),
                 };
             });
+    }
+
+    private Exception? _countFailure;
+    private readonly Dictionary<Guid, ImportBatchStatus> _batches = new();
+
+    /// <summary>Stores an import batch in <paramref name="status"/> (with its person), for the guard's read and for a query's join.</summary>
+    private Guid Batch(ImportBatchStatus status)
+    {
+        var id = Guid.NewGuid();
+        _batches[id] = status;
+        _dataverse.WithBatch(id, status);
+        return id;
     }
 
     /// <summary>
@@ -432,26 +591,44 @@ public class TodoGenerationOpenWorkTests
             });
     }
 
-    /// <summary>Equal / NotEqual on option-set columns and Null / NotNull on any column, AND-ed (the shapes the rules send).</summary>
-    private static bool Matches(FilterExpression filter, Entity row) =>
-        filter.Conditions.All(c =>
-        {
-            if (c.Operator is ConditionOperator.NotNull or ConditionOperator.Null)
-            {
-                var present = row.Contains(c.AttributeName) && row[c.AttributeName] is not null;
-                return c.Operator == ConditionOperator.NotNull ? present : !present;
-            }
+    /// <summary>
+    /// The shapes the rules send, as Dataverse evaluates them: Equal / NotEqual / In on option-set columns, GreaterThan on a number,
+    /// Null / NotNull on any column; And / Or groups; a condition on the alias of a left outer link to the import batch. A comparison
+    /// never matches an empty column here, so a query that needs the empty case has to name it.
+    /// </summary>
+    private bool Matches(QueryExpression query, FilterExpression filter, Entity row)
+    {
+        var results = filter.Conditions.Select(c => Matches(query, c, row)).Concat(filter.Filters.Select(f => Matches(query, f, row)));
+        return filter.FilterOperator == LogicalOperator.And ? results.All(r => r) : results.Any(r => r);
+    }
 
-            var actual = row.GetAttributeValue<OptionSetValue>(c.AttributeName)?.Value;
-            var value = c.Values.Count == 1 ? Convert.ToInt32(c.Values[0]) : throw new NotSupportedException();
-            return c.Operator switch
-            {
-                ConditionOperator.Equal => actual == value,
-                ConditionOperator.NotEqual => actual != value,
-                _ => throw new NotSupportedException($"{c.Operator} is not evaluated by this fake"),
-            };
-        })
-        && filter.Filters.All(f => Matches(f, row));
+    private bool Matches(QueryExpression query, ConditionExpression condition, Entity row)
+    {
+        object? actual;
+        if (string.IsNullOrEmpty(condition.EntityName))
+        {
+            actual = row.Contains(condition.AttributeName) ? row[condition.AttributeName] : null;
+        }
+        else
+        {
+            var link = query.LinkEntities.Single(l => l.EntityAlias == condition.EntityName);
+            (link.LinkToEntityName, link.JoinOperator, condition.AttributeName).Should().Be(("sprk_importbatch", JoinOperator.LeftOuter, "sprk_batchstatus"));
+            actual = row.GetAttributeValue<EntityReference>(link.LinkFromAttributeName) is { } batch ? (int)_batches[batch.Id] : null;
+        }
+
+        actual = actual is OptionSetValue option ? option.Value : actual;
+        return condition.Operator switch
+        {
+            ConditionOperator.Null => actual is null,
+            ConditionOperator.NotNull => actual is not null,
+            _ when actual is null => false,
+            ConditionOperator.Equal => Equals(actual, Convert.ToInt32(condition.Values.Single())),
+            ConditionOperator.NotEqual => !Equals(actual, Convert.ToInt32(condition.Values.Single())),
+            ConditionOperator.In => condition.Values.Contains(actual),
+            ConditionOperator.GreaterThan => (decimal)actual > Convert.ToDecimal(condition.Values.Single()),
+            _ => throw new NotSupportedException($"{condition.Operator} is not evaluated by this fake"),
+        };
+    }
 
     private TodoGenerationService CreateService(bool eventSourced = false)
     {

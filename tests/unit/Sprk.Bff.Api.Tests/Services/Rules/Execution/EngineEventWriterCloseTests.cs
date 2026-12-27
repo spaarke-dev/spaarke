@@ -32,6 +32,8 @@ public sealed class EngineEventWriterCloseTests
         CompletedDate = EngineEventWriter.ClosureStatusFor(outcome) == EventStatusCode.Completed ? date ?? new DateOnly(2027, 1, 15) : null,
         ClosedBy = ClosureTestRig.Person,
         ClosedOn = date ?? new DateOnly(2027, 1, 15),
+        ExpectedSourceActionId = ClosureTestRig.SourceAction,
+        ExpectedRightId = ClosureTestRig.Right,
     };
 
     [Theory(DisplayName = "409a D1: Completed maps to statuscode Completed; every other outcome, Closed by block included, to Closed")]
@@ -99,6 +101,10 @@ public sealed class EngineEventWriterCloseTests
         ["a Completed status without a date"] = c => c with { CompletedDate = null },
         ["a field member"] = c => c with { FinalDueDate = new DateOnly(2027, 6, 30) },
         ["an acceptance person"] = c => c with { AcceptedBy = ClosureTestRig.Person },
+        ["no expected source Action"] = c => c with { ExpectedSourceActionId = null },
+        ["an empty expected source Action"] = c => c with { ExpectedSourceActionId = Guid.Empty },
+        ["no expected right"] = c => c with { ExpectedRightId = null },
+        ["an empty expected right"] = c => c with { ExpectedRightId = Guid.Empty },
         ["no close date"] = c => c with { ClosedOn = null },
         ["a completed date that is not the close date"] = c => c with { ClosedOn = new DateOnly(2027, 1, 14) },
     };

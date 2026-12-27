@@ -38,12 +38,18 @@ public static partial class StructuralChecks
                 continue;
             }
 
-            if (rule.Rule.Match.Trigger is ActionTypeTrigger trigger && context.Catalog.FindActionType(trigger.Code) is { } action)
+            var trigger = rule.Rule.Match.Trigger as ActionTypeTrigger;
+            for (var i = 0; i < (trigger?.Codes.Count ?? 0); i++)
             {
-                CheckTriggerScope(context, rule, action);
+                if (context.Catalog.FindActionType(trigger!.Codes[i]) is not { } action)
+                {
+                    continue;
+                }
+
+                CheckTriggerScope(context, rule, action, trigger.IsList);
                 if (context.IsNeverRecorded(action))
                 {
-                    context.Add(rule, TriggerNeverRecorded, "/match/trigger", "trigger '" + action.Code + "' is a completion Action type, and no Task type of the release records it", action.Code);
+                    context.Add(rule, TriggerNeverRecorded, trigger.PointerOf(i), "trigger '" + action.Code + "' is a completion Action type, and no Task type of the release records it", action.Code);
                 }
             }
 
@@ -51,9 +57,11 @@ public static partial class StructuralChecks
         }
     }
 
-    /// <summary>SA101: the rule's offices and IP types against the trigger Action type's. ANY meets every office. SA106: when they meet, every IP type of the rule is the trigger's.</summary>
-    private static void CheckTriggerScope(RunContext context, RuleView rule, CatalogActionType action)
+    /// <summary>SA101: the rule's offices and IP types against the trigger Action type's. ANY meets every office. SA106: when they meet, every IP type of the rule is the trigger's. Asked of each trigger of a list.</summary>
+    private static void CheckTriggerScope(RunContext context, RuleView rule, CatalogActionType action, bool oneOfSeveral)
     {
+        // A rule with another trigger can still fire on that one.
+        var onIt = oneOfSeveral ? " on it" : string.Empty;
         var scope = rule.Rule.Scope;
         var officesMeet = scope.Offices.Contains("ANY", StringComparer.Ordinal)
                           || action.Scope.Offices.Contains("ANY", StringComparer.Ordinal)
@@ -65,7 +73,7 @@ public static partial class StructuralChecks
                 rule,
                 TriggerScopeDisjoint,
                 "/scope",
-                "the rule applies to " + (officesMeet ? "IP types the trigger Action type '" + action.Code + "' does not apply to" : "offices the trigger Action type '" + action.Code + "' does not apply to") + ", so it can never fire",
+                "the rule applies to " + (officesMeet ? "IP types the trigger Action type '" + action.Code + "' does not apply to" : "offices the trigger Action type '" + action.Code + "' does not apply to") + ", so it can never fire" + onIt,
                 action.Code);
             return;
         }
@@ -84,7 +92,7 @@ public static partial class StructuralChecks
                     TriggerScopeNarrowerIpTypes,
                     "/scope/ipTypes/" + i.ToString(CultureInfo.InvariantCulture),
                     "the rule covers " + name + " but its trigger Action type '" + action.Code + "' is not scoped to " + name + ", so the rule never fires for a "
-                    + name + " right; narrow the rule's ipTypes or widen the Action type's scope",
+                    + name + " right" + onIt + "; narrow the rule's ipTypes or widen the Action type's scope",
                     name);
             }
         }
