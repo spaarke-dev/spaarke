@@ -105,3 +105,7 @@
 ## 2026-12-27: the follow-up job for changed rights and the shared job table (owner)
 
 - **Decided ("Yes allow it"):** the follow-up job for changed rights (`IpFactsChangedJob`, job type 10) may update its own rows in `sprk_processingjob`: its place and its status, on the row version read. It is the named entry for `IpProcessingJobStore` in `RunnerCoreConsumerCensusTests.ClaimWriters`.
+
+## 2026-12-27: an Action that a person deleted can be recorded again (owner, given to uac-r2)
+
+- **Decided:** "If an action is deleted versus closed/inactivated , it should not be blocked from being recreated; e.g., of an action is entered with the wrong date and deleted, and then user re-enters with the correct date". It holds for a right's creating Action too. Design first, agreed with unified-access-control-r2 and the rules engine; nothing is built yet.
