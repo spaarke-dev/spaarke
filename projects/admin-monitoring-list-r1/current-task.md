@@ -1,14 +1,14 @@
 # Current Task State - admin-monitoring-list-r1
 
-> **Last Updated**: 2026-12-26 (wave 3 done)
+> **Last Updated**: 2026-12-26 (wave 4 done)
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | None in progress. Done: 001, 002, 003, 010, 011, 012, 013, 015 |
-| **Status** | Waves 1 to 3 done and tested locally |
-| **Next Action** | Start 014 (wrapper around IBackgroundJobStore), then 016 |
+| **Task** | None in progress. Done: 001, 002, 003, 010, 011, 012, 013, 014, 015 |
+| **Status** | Waves 1 to 4 done and tested locally |
+| **Next Action** | Start 016 (guides; main session, touches .claude/) |
 
 - Branch `work/admin-monitoring-list-r1`, draft PR 4688. Not merged; the merge is task 017, which waits for 005.
 - Rights in `notes/002-role-rights.md`: reviewed by uac-r2, agreed with conditions on order and texts; the conditions are in tasks 004, 005, 013 and 017.

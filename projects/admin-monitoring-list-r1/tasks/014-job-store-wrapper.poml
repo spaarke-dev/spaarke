@@ -4,7 +4,7 @@
     <title>Wrapper around IBackgroundJobStore</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>after 010, 012, 013</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; depends on three tasks</rigor-reason>
     <model-tier>opus</model-tier>
@@ -96,6 +96,8 @@
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
+  <notes>Wrapper over the in-memory store, registered without a condition. No job class and neither interface changed. Choices, limits, extra tests and sizes: notes/014-job-store-wrapper.md.
+rework: fix-round-1 task 014</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
