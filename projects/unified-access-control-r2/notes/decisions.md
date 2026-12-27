@@ -3545,3 +3545,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27 PR 4748 (mine): one record rule for every send into a conversation; one Opus access review running, CI running.
 - 2026-12-27 PR 4746 (intake email door): access review running at dcf41d27d352a03286d9ee7cc08de255be4498a4; a one-commit head follows, read it before AGREE. Two passes (none on their side).
 - 2026-12-27 IP column locks on dev: dry runs from 2b99622153 clean for access permission and secure flag on both IP tables, owner asked here. The right status lock waits for its profile on dev (IP prepares).
+- 2026-12-27 PR 4748 (mine) MERGED 2445a05ac59e6d04e48aaa7acd5108c4d90bde0c, tree equals a fresh merge; ArchTests 4,923 passed, unit verdicts pass. Live with the next dev build.
+- 2026-12-27 PR 4746 (intake email door): no AGREE at dcf41d27d3; eight points sent by message, new head and a second pass follow.
+- 2026-12-27 PR 4749 (IP profile script) AGREE 962ce914a0, merged 09c6bbb0d4. Application-store rows (405an, 500b, IP): one owner rule and one form of census entry, every new line comes to uac-r2.
