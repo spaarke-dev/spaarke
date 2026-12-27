@@ -669,12 +669,19 @@ internal sealed class CapturingLog<T> : Microsoft.Extensions.Logging.ILogger<T>
 
     public IEnumerable<string> Messages => Entries.Select(e => e.Message);
 
+    /// <summary>All a host writes: every message, and the text of the exception logged with it. A test of what a log must not hold reads
+    /// these.</summary>
+    public List<string> Written { get; } = [];
+
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
     public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
 
     public void Log<TState>(
         Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
-        Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Exception? exception, Func<TState, Exception?, string> formatter)
+    {
         Entries.Add((logLevel, formatter(state, exception)));
+        Written.Add($"{formatter(state, exception)} {exception}");
+    }
 }

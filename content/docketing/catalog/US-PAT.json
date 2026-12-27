@@ -20,6 +20,20 @@
       "migratedFrom": [71, 72, 73, 92, 93, 95, 108, 123, 499, 545, 741, 820, 870, 1133]
     },
     {
+      "code": "US.PAT.OA.ADVISORY.MAILED",
+      "label": "Advisory action mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [28, 91, 540]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+      "label": "Notice of improper request for continued examination mailed",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "migratedFrom": [309, 793]
+    },
+    {
       "code": "US.PAT.OA.RESTRICTION.MAILED",
       "label": "Restriction or election requirement mailed",
       "kind": "office",
@@ -179,6 +193,18 @@
     }
   ],
   "taskTypes": [
+    {
+      "code": "PAT.CHECK.REPLY_DATE.ADVISORY",
+      "label": "Advisory action: check when the reply period of the final rejection ends",
+      "category": "response",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    },
+    {
+      "code": "PAT.CHECK.REPLY_DATE.RCE_IMPROPER",
+      "label": "Improper RCE: check when the reply period of the earlier action ends",
+      "category": "response",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    },
     {
       "code": "PAT.RESP.OA",
       "label": "Respond to non-final Office action",
