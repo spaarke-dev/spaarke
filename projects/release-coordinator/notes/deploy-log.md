@@ -7,7 +7,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Asked by:** messaging. **Contents:** on a record that is not a Message, the control shows nothing instead of a "Message actions are unavailable" box. No server change.
 - **Checks before:** clean worktree build equal to the committed bundle (without CR); dev had 1.0.15.
 - **Import (scoped publish):** job 21:48:08Z to 21:48:22Z, 100%, no failure; solution 1.0.16; live bundle 21:48:39Z identical to the build (762,720 bytes, `4b9cb191dd58df97`).
-- **Browser, look only:** an email (Timesheet 12312026): the box is gone, timeline and reply box show. Message record: see the line below.
+- **Browser, look only:** an email (Timesheet 12312026): the box is gone, timeline and reply box show. A Message record: reply box "Respond" with v1.0.16 and the timeline show. **PASS**; messaging told.
 - **Rollback:** solution 1.0.15 from `3ab7fba67a^1`; live files in `C:\code_files\spaarke-restore-points\dev\pcf\CommunicationMessageActions-20261227T214035Z`.
 
 ## 2026-12-27 — System alerts table, views, form and menu entry on dev (admin-monitoring task 004, part A): LIVE
