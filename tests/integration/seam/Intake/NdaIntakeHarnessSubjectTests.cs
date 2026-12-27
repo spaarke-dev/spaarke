@@ -256,7 +256,7 @@ public sealed class NdaIntakeHarnessSubjectTests
 
     /// <summary>
     /// What every write of the worst case must fit: the legacy column less a 400-character margin. Measured 2026-12-03 at the full
-    /// structural worst case (three subjects and three listed documents): the heaviest write, the record with the hold kept, is about 9 460 (9 480 before the state was written without HTML-safe escaping).
+    /// structural worst case (three subjects and three listed documents): the heaviest write, the record with the hold kept, is about 9 520 (9 480 before the state was written without HTML-safe escaping).
     /// </summary>
     private const int LegacyColumnBudget = LegacyColumnLength - 400;
 
@@ -336,10 +336,13 @@ public sealed class NdaIntakeHarnessSubjectTests
             };
         });
 
-        // 1. The approval (every output's version), then the approval's continuation marker.
+        // 1. The approval (every output's version and the approver), then the approval's continuation marker.
         var mark = bed.Run.Dataverse.Writes.Count;
         var run = bed.Run.Run(runId);
-        var request = (await store.ReadApprovalRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!;
+        var request = (await store.ReadApprovalRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))! with
+        {
+            ClaimedByContactId = Guid.Parse("01500000-0000-4000-8000-0000000000c1"),
+        };
         var versions = run.State.Outputs!.DocumentIdsByRole.Values.ToDictionary(id => id, _ => "123.0");
         (await store.RecordApprovalAsync(run, request, versions, CancellationToken.None)).Should().Be(IntakeApprovalWriteResult.Written);
         await store.MarkContinuationEnqueuedAsync(runId, IntakeApprovalService.ApprovalContinuedMarker, IntakeApprovalService.ReturnKey(runId), CancellationToken.None);

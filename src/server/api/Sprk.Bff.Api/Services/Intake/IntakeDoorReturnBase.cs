@@ -71,7 +71,8 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
     /// <param name="context">The run's return context.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="beforeRelease">Optional (task 043), a door's own last check before anything is written: it is given the selected
-    /// output ids and how many of them the release leaves restricted (narrowed by hand). A held outcome from it stops the release.</param>
+    /// output ids and how many of them do not have the ordinary level (Standard) after the release, whether a person or a parent narrowed
+    /// them. A held outcome from it stops the release.</param>
     protected async Task<IntakeDoorReturnOutcome?> ReleaseOutputsAsync(
         IntakeReturnContext context, CancellationToken cancellationToken,
         Func<IReadOnlyList<Guid>, int, Task<IntakeDoorReturnOutcome?>>? beforeRelease = null)
@@ -89,8 +90,7 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
         }
 
         if (beforeRelease is not null
-            && await beforeRelease(selected.DocumentIds, plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand))
-                .ConfigureAwait(false) is { } stopped)
+            && await beforeRelease(selected.DocumentIds, plan.Rows.Count(IsNarrowedAfterRelease)).ConfigureAwait(false) is { } stopped)
         {
             return stopped;
         }
@@ -114,6 +114,10 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
             plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand));
         return null;
     }
+
+    /// <summary>A person's narrowing counts whatever its level is.</summary>
+    private static bool IsNarrowedAfterRelease(CoreAncestorResolver.ReturnReleaseRow row) =>
+        row.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand || row.LevelAfter != InheritedAccessPermission.Standard;
 
     private sealed record Selection(IReadOnlyList<Guid> DocumentIds, string? Refusal);
 

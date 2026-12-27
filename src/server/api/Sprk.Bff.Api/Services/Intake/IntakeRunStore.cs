@@ -84,7 +84,7 @@ public class IntakeRunStore
     /// <summary>
     /// <c>sprk_stagestatus</c> is Memo(20 000) (task 021 review F1, owner 2026-12-03: three-subject intake runs). An environment whose column
     /// is still Memo(10 000) keeps working: the stored form is compact enough that the worst case of a three-subject run stays under
-    /// 9 500 characters (measured 9 460; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
+    /// 9 600 characters (measured 9 521; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
     /// under 9 600, the legacy column less a 400 margin).
     /// </summary>
     internal const int MaxStateLength = 20_000;
@@ -1381,7 +1381,8 @@ public class IntakeRunStore
     internal const string TriageCompletedMarker = "triage-completed";
 
     /// <summary>
-    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/> and the approved versions on the run, in ONE transaction
+    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/>, the approved versions and the approver (the request's
+    /// claimer, the only one who can approve; task 043) on the run, in ONE transaction
     /// conditional on BOTH rows as they were read (ontology-r1 (b)): the run at <paramref name="run"/>'s row version, and the request at
     /// <paramref name="request"/>'s, so a request whose stage or claimer changed since the checks read it refuses the approval. The
     /// request's part writes its stage unchanged (Awaiting approval): it is the condition, not a change. Only while the run still waits
@@ -1398,6 +1399,7 @@ public class IntakeRunStore
         var state = run.State;
         state.ApprovedOn = _time.GetUtcNow();
         state.ApprovedVersions = new Dictionary<Guid, string>(versions);
+        state.ApprovedByContactId = request.ClaimedByContactId;
         return await WriteDecisionAsync(
             run, new Dictionary<string, object> { [RunState] = Serialize(state, run.RunId) },
             request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.AwaitingApproval) },

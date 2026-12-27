@@ -662,6 +662,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 CorrelationId = d.Job.CorrelationId,
                 // Task 021b: the approved versions and the markers, and the door's own marker write through this delivery's fenced write.
                 ApprovedVersions = state.ApprovedVersions ?? new Dictionary<Guid, string>(),
+                ApprovedByContactId = state.ApprovedByContactId,
                 Markers = new Dictionary<string, string>(state.Markers, StringComparer.Ordinal),
                 WriteMarkerAsync = (name, key, t) => WriteAsync(d, IntakeRunStage.Return, s =>
                 {
@@ -1085,10 +1086,13 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
     private JobOutcome Done(Delivery d) => JobOutcome.Success(d.Job.JobId, JobType, d.Stopwatch.Elapsed);
 
-    /// <summary>Admin-attention text: ids, the stage, closed codes and a harness key; never content.</summary>
+    /// <summary>Admin-attention text: ids, the stage, closed codes and a harness key; never content. A re-drive does not send an email whose
+    /// outcome is unknown, so that hold says what to check first.</summary>
     internal static string AttentionText(Guid runId, IntakeRunStage stage, string code, string? detail) =>
         $"Intake run {runId:D} stopped at {stage} ({code}{(detail is null ? string.Empty : $": {detail}")}). "
-        + "Fix the cause, then re-drive the run; it resumes from its stored state.";
+        + (detail == EmailReturn.Holds.OutcomeUnknown
+            ? "The email may have been sent: check the mailbox's Sent Items first. A re-drive closes the run without sending an email."
+            : "Fix the cause, then re-drive the run; it resumes from its stored state.");
 
     internal static string MarkerKey(string marker, Guid runId) => $"intake-{marker}:{runId:N}";
 

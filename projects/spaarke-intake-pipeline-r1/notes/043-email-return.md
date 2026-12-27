@@ -3,7 +3,7 @@
 Worktree `C:\code_files\wt-intake-043`, branch `work/intake-043-email-return`, from master 91e4733d8b.
 
 1. New `EmailReturn : IntakeDoorReturnBase`, channel Email, one `AddScoped<IIntakeDoorReturn, EmailReturn>` line in `JobProcessingModule`. Copy the marker rules of `FrontDoorReturn.PostMessageOnceAsync`: marker before the send, taken back only when the email provably did not go out, kept and held when the outcome is unknown.
-2. Order: marker present -> Returned. Door switch off -> held, nothing released or sent. Resolve requester, attorney, parent message, mailbox and total size (35 MB) BEFORE the release, so a hold releases nothing. Then `ReleaseOutputsAsync`. Then marker, send.
+2. Order: marker present -> its state decides (below). Door switch off -> held, nothing released or sent. Resolve requester, attorney, parent message, mailbox, total size (35 MB), the outputs' levels and the filing BEFORE the release, so a hold releases nothing. Then `ReleaseOutputsAsync`. Then marker, send.
 3. The switch is `IntakePipeline:Doors:Email` (as built in 040), not the POML's `Intake:Doors:Email:Enabled`.
 4. Attachments are the approved versions. `SendAsync` attaches the newest version today; the pinned read exists for the post-send job (`DownloadAndBuildAttachmentsAsync(pinned:)`, version id and drive item id per document). Add one server-only, `JsonIgnore` option on `SendCommunicationRequest` that passes pins; the 35 MB cap must still apply to it.
 5. Reply: `InReplyToMessageId` with `ReplyParentSetByServer = true`, `SendMode.SharedMailbox`, `httpContext: null`. Take recipient, mailbox and thread parent as `IntakeStatusNotifier` does; share, do not copy.
@@ -12,11 +12,36 @@ Worktree `C:\code_files\wt-intake-043`, branch `work/intake-043-email-return`, f
 
 ## What was built
 
-- `EmailReturn` (channel Email): marker, door switch, addressing, release, then one app-only threaded reply to the requester, Cc the approving attorney (the request's claimer), with the approved versions.
+- `EmailReturn` (channel Email): marker, door switch, addressing, release, then one app-only threaded reply to the requester, Cc the attorney who approved, with the approved versions.
 - `SendCommunicationRequest.PinnedAttachments` (server-only): the send reads exactly those versions and holds the 35 MB total on the bytes read.
 - `IntakeRequesterThread`: the recipient, mailbox and thread-parent rules, shared with the status emails.
 - The marker's value is the state of the send: `intake-return-email:{runId}` (started), `...:sent`, `...:unknown:{re-drive count}`. Started on entry: the run is marked unknown and held. Sent on entry: Returned. Unknown on entry: Returned only when the run's re-drive count is higher than the one recorded (an administrator re-drove it since); a retry or a redelivery holds it again. Nothing is sent in any of these.
+- The hold for an unknown outcome tells the administrator to check the mailbox's Sent Items first, and that a re-drive closes the run without sending.
 - On the Email channel the Returned stage change sends no status email; the return email says it.
+
+## The filing is checked again before the return
+
+The records the request is filed under are checked again before the return: on every attempt that can send, a re-drive after `message_not_sent` included, and last before the first write. An attempt that finds the marker never sends, so it does not ask. Any hold here releases nothing, sends nothing and writes no marker. All of them hold with `intake.return_message_failed` and one closed sub-code:
+
+| Question | No | Cannot be told |
+|---|---|---|
+| Are the run's email, the email that started the request and the request under no secure record, and not restricted themselves or through a record above them? | `filing_not_ordinary` | `filing_unknown` |
+| Does every output have the ordinary level (Standard) after the release, whether the release is planned or was done earlier? | `output_kept_restricted` | (the release plan holds) |
+| Does no No Access entry keep the requester, or an organization the requester belongs to, from the request or a record above it? | `requester_no_access` | `requester_access_unknown` |
+
+- Emails: the door's own question (`IntakeMailboxStep.AreOrdinaryAsync`), over the same emails as the waiting run's question. An email filed on exactly this request is ordinary by that link, because the request is asked itself. The run's email comes from the run's correlation id; a run whose email cannot be told is `filing_unknown`.
+- Request: the container rules (`RecordContainerResolver`), then the lineage walk (`ParentLineageWalk`) over the links those rules follow for a request, the filing lookups of a work assignment and a project's regarding pair. Every record on the way is ranked (`InheritedAccessPermission.RanksAsRestricted`).
+- Whether the request has ended is not asked: at Return the request waits in Awaiting approval, and Returned is written only after the return.
+- No Access: `IAccessibleRecordSetService.CheckGranteeNoAccessAsync`, once for the request and once for each record above it. An entry that names a record is answered for every table. An entry that names an organization as its object is answered for matters, projects and work assignments, the tables whose organization links the check reads.
+
+## The approver
+
+The approval write stores the approving contact on the run (`ApprovedByContactId`), and the return names and copies that contact, whoever the request is assigned to later. A run approved before the contact was stored holds with `attorney_unavailable`; a re-drive does not change that.
+
+## Component justification
+
+- `IntakeMailboxStep.ReadOrdinaryFilingAsync`. Existing: `MayStillRunAsync` asks about the emails. Extension: it also stops for an ended request, folds "cannot be told" into "no" and does not ask about the request row, so the shared parts are called and the request is added beside them. Without it, the return cannot check the filing again.
+- `IntakeRunState.ApprovedByContactId`. Existing: the request's claimer. Extension: the claimer can change after the approval. Without it, the email can name an attorney who did not approve.
 
 ## Refusals raised before the send
 
@@ -56,10 +81,10 @@ The post-send steps of this send catch their own failures, so none of these code
 
 - The door switch is `IntakePipeline:Doors:Email`.
 - `InReplyToMessageId` is the Internet-Message-Id chosen by the status emails' parent rules, not a Graph message id.
-- To is the `sprk_requestedby` contact; Cc is the request's claimer contact.
+- To is the `sprk_requestedby` contact; Cc is the contact who approved.
 - The marker is the run's own state (fenced write), with the send's state as its value.
 - Added a server-only send option, so the attachments are the approved versions.
-- Extra holds before the release: an output over 3 MB, and an output a person kept restricted.
+- Extra holds before the release: an output over 3 MB, an output that is not at the ordinary level, the filing, and the requester's No Access entries.
 - An administrator's re-drive after an unknown outcome returns the run without sending.
 - No Returned status email on the Email channel.
 

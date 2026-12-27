@@ -6,6 +6,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Channels;
@@ -22,8 +23,13 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> Everything that can be known to fail is read BEFORE the release (requester, attorney, mailbox, message to reply
-/// to, attachment sizes, an output a person kept restricted), so such a hold releases and sends nothing. Then the release, the marker
+/// to, attachment sizes, the outputs' levels, the filing), so such a hold releases and sends nothing. Then the release, the marker
 /// (<c>intake-return-email:{runId}</c>), and the send.</para>
+/// <para><b>The filing is checked again</b> on every attempt that can send, last before the release. The run's emails and the request must
+/// be filed under ordinary records only (<see cref="IntakeMailboxStep.ReadOrdinaryFilingAsync"/>), every output must have the ordinary
+/// level after the release, and no No Access entry may keep the requester from the request or a record above it
+/// (<see cref="IAccessibleRecordSetService.CheckGranteeNoAccessAsync"/>). A no and a "cannot be told" each hold the run.</para>
+/// <para><b>The attorney</b> is the contact who approved the run, stored with the approval, whoever the request is assigned to now.</para>
 /// <para><b>At most one email per run.</b> The marker is written before the send and taken back only when the email provably did not go
 /// out (<see cref="SendProvablyDidNotGoOut"/>), so a re-drive then sends it. Otherwise the marker stays, and its value is the send's
 /// state: <see cref="EmailKey"/> (started), <see cref="SentKey"/>, or <see cref="UnknownKey"/>. A delivery that finds it started holds
@@ -52,7 +58,17 @@ public class EmailReturn : IntakeDoorReturnBase
         public const string NoAttorney = "attorney_unavailable";
         public const string NoMailbox = "mailbox_unavailable";
         public const string NoThreadParent = "thread_parent_unavailable";
+
+        /// <summary>An output does not have the ordinary level after the release: a person or a parent narrowed it.</summary>
         public const string OutputKeptRestricted = "output_kept_restricted";
+
+        /// <summary>An email of the run or the request is under a secure record, or restricted itself or through a record above it.</summary>
+        public const string FilingNotOrdinary = "filing_not_ordinary";
+        public const string FilingUnknown = "filing_unknown";
+
+        /// <summary>A No Access entry keeps the requester from the request or from a record it is filed under.</summary>
+        public const string RequesterNoAccess = "requester_no_access";
+        public const string RequesterAccessUnknown = "requester_access_unknown";
         public const string SizeUnreadable = "output_size_unreadable";
         public const string TooLarge = "outputs exceed the 35 MB email limit";
         public const string FileTooLargeForReply = "an output exceeds the 3 MB limit of a threaded reply attachment";
@@ -89,6 +105,8 @@ public class EmailReturn : IntakeDoorReturnBase
     private readonly CommunicationService _communication;
     private readonly ApprovedSenderValidator _senders;
     private readonly IGenericEntityService _entities;
+    private readonly IntakeMailboxStep _mail;
+    private readonly IAccessibleRecordSetService _access;
     private readonly IOptionsMonitor<IntakePipelineOptions> _options;
     private readonly ILogger<EmailReturn> _logger;
 
@@ -100,6 +118,8 @@ public class EmailReturn : IntakeDoorReturnBase
         CommunicationService communication,
         ApprovedSenderValidator senders,
         IGenericEntityService entities,
+        IntakeMailboxStep mail,
+        IAccessibleRecordSetService access,
         IOptionsMonitor<IntakePipelineOptions> options,
         ILogger<EmailReturn> logger)
         : base("Email", store, files, release, containers, entities, logger)
@@ -109,6 +129,8 @@ public class EmailReturn : IntakeDoorReturnBase
         _communication = communication;
         _senders = senders;
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _mail = mail ?? throw new ArgumentNullException(nameof(mail));
+        _access = access ?? throw new ArgumentNullException(nameof(access));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -137,7 +159,7 @@ public class EmailReturn : IntakeDoorReturnBase
 
     /// <summary>Who the email goes to, who is Cc'd and named, where it goes from and what it replies to.</summary>
     private sealed record Addressing(
-        string Requester, string AttorneyAddress, string AttorneyName, string Mailbox, string Parent, string Reference);
+        Guid RequesterContactId, string Requester, string AttorneyAddress, string AttorneyName, string Mailbox, string Parent, string Reference);
 
     /// <inheritdoc />
     public override async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
@@ -172,7 +194,7 @@ public class EmailReturn : IntakeDoorReturnBase
         string missing;
         try
         {
-            (addressing, missing) = await ResolveAddressingAsync(context.RequestId, cancellationToken).ConfigureAwait(false);
+            (addressing, missing) = await ResolveAddressingAsync(context, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -187,16 +209,17 @@ public class EmailReturn : IntakeDoorReturnBase
         }
 
         IReadOnlyList<CommunicationPostSendAttachment> attachments = [];
-        var held = await ReleaseOutputsAsync(context, cancellationToken, async (outputs, keptByHand) =>
+        var held = await ReleaseOutputsAsync(context, cancellationToken, async (outputs, narrowed) =>
         {
-            // An output a person kept restricted is not emailed, and the email is never a part of the outputs.
-            if (keptByHand > 0)
+            // A narrowed output is not emailed, and the email is never a part of the outputs.
+            if (narrowed > 0)
             {
                 return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutputKeptRestricted);
             }
 
             var (pins, refusal) = await PinOutputsAsync(context, outputs, cancellationToken).ConfigureAwait(false);
             attachments = pins;
+            refusal ??= await CheckFilingAsync(context, addressing.RequesterContactId, cancellationToken).ConfigureAwait(false);
             return refusal is null ? null : Hold(context, IntakeRunCodes.ReturnMessageFailed, refusal);
         }).ConfigureAwait(false);
         if (held is not null)
@@ -207,30 +230,73 @@ public class EmailReturn : IntakeDoorReturnBase
         return await SendOnceAsync(context, addressing, attachments, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Everything the email needs besides its files; or null with the sub-code of what is missing.</summary>
-    private async Task<(Addressing? Addressing, string Missing)> ResolveAddressingAsync(Guid requestId, CancellationToken ct)
+    /// <summary>
+    /// The sub-code of why the outputs may not be returned where the request is filed now, or null when they may. The request's own No
+    /// Access entries and those of every record above it count, for the requester and the organizations the requester belongs to.
+    /// </summary>
+    private async Task<string?> CheckFilingAsync(IntakeReturnContext context, Guid requesterContactId, CancellationToken ct)
     {
+        IReadOnlyList<(string Table, Guid Id)>? above;
+        try
+        {
+            var run = await _store.ReadRunAdminAsync(context.RunId, ct).ConfigureAwait(false);
+            if (IntakeMailboxStep.EmailOfRun(context.RequestId, context.RunId, run?.CorrelationId) is not { } email)
+            {
+                return Holds.FilingUnknown;
+            }
+
+            above = await _mail.ReadOrdinaryFilingAsync(email, context.RequestId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Email return of run {RunId}: where the request is filed could not be told ({ExceptionType})",
+                context.RunId, ex.GetType().Name);
+            return Holds.FilingUnknown;
+        }
+
+        if (above is null)
+        {
+            return Holds.FilingNotOrdinary;
+        }
+
+        foreach (var (table, id) in above.Prepend((IntakeRunStore.RequestEntity, context.RequestId)))
+        {
+            // The check reads the contact's own organizations itself.
+            var answer = await _access.CheckGranteeNoAccessAsync(table, id, requesterContactId, [], ct).ConfigureAwait(false);
+            if (answer != NoAccessCheckAnswer.Allowed)
+            {
+                return answer == NoAccessCheckAnswer.Denied ? Holds.RequesterNoAccess : Holds.RequesterAccessUnknown;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Everything the email needs besides its files; or null with the sub-code of what is missing.</summary>
+    private async Task<(Addressing? Addressing, string Missing)> ResolveAddressingAsync(IntakeReturnContext context, CancellationToken ct)
+    {
+        var requestId = context.RequestId;
         var request = await _entities.RetrieveAsync(
             IntakeRunStore.RequestEntity, requestId,
             [
                 IntakeRequesterThread.RequestedByColumn, IntakeRequesterThread.RequestNumberColumn,
-                IntakeRequestSubmitService.RequestCommunication, IntakeRunStore.RequestClaimedBy,
+                IntakeRequestSubmitService.RequestCommunication,
             ],
             ct).ConfigureAwait(false);
 
         var requester = await IntakeRequesterThread.ResolveRecipientAsync(_entities, request, ct).ConfigureAwait(false);
-        if (requester is null)
+        if (requester is null || request.GetAttributeValue<EntityReference>(IntakeRequesterThread.RequestedByColumn)?.Id is not { } requesterContactId)
         {
             return (null, Holds.NoRequester);
         }
 
-        // The approving attorney: the request's claimer (task 017 approves only with a claim).
-        if (request.GetAttributeValue<EntityReference>(IntakeRunStore.RequestClaimedBy) is not { Id: var claimer } || claimer == Guid.Empty)
+        // The approving attorney, stored with the approval: a later change of the assignment does not change who approved.
+        if (context.ApprovedByContactId is not { } approver || approver == Guid.Empty)
         {
             return (null, Holds.NoAttorney);
         }
 
-        var attorney = await _entities.RetrieveAsync(ContactEntity, claimer, ["fullname", "emailaddress1"], ct).ConfigureAwait(false);
+        var attorney = await _entities.RetrieveAsync(ContactEntity, approver, ["fullname", "emailaddress1"], ct).ConfigureAwait(false);
         var attorneyAddress = IntakeRequesterThread.Usable(attorney.GetAttributeValue<string>("emailaddress1"));
         var attorneyName = attorney.GetAttributeValue<string>("fullname")?.Trim();
         if (attorneyAddress is null || string.IsNullOrEmpty(attorneyName))
@@ -254,7 +320,7 @@ public class EmailReturn : IntakeDoorReturnBase
 
         var reference = IntakeRequesterThread.Reference(
             request.GetAttributeValue<string>(IntakeRequesterThread.RequestNumberColumn), requestId);
-        return (new Addressing(requester, attorneyAddress, attorneyName, mailbox, parent, reference), string.Empty);
+        return (new Addressing(requesterContactId, requester, attorneyAddress, attorneyName, mailbox, parent, reference), string.Empty);
     }
 
     /// <summary>The approved version of each output to attach; or the sub-code of why they cannot be emailed.</summary>

@@ -336,8 +336,8 @@ public sealed class IntakeRunState
 
     /// <summary>
     /// The most characters one stored note takes in the state's JSON, escapes included (<see cref="StoredReasonLength"/>): three at the
-    /// subject cap add under 700 characters to the state, which stays under 9 500 characters at its three-subject worst case (measured
-    /// 9 460; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
+    /// subject cap add under 700 characters to the state, which stays under 9 600 characters at its three-subject worst case (measured
+    /// 9 521; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
     /// yet enlarged to 20 000. The submit route's input limit is this same measure (<see cref="FrontDoorIntake.MaxAssertionReasonLength"/>),
     /// so an accepted note is stored whole.
     /// </summary>
@@ -430,6 +430,10 @@ public sealed class IntakeRunState
     /// <summary>Task 017 (ADR-007): the current SPE version id of each output document when it was approved (document id → version
     /// id), written in the same write as <see cref="ApprovedOn"/>. Ids only.</summary>
     public Dictionary<Guid, string>? ApprovedVersions { get; set; }
+
+    /// <summary>Task 043: the contact who approved, written in the same write as <see cref="ApprovedOn"/>. Null on a run approved before it
+    /// was stored.</summary>
+    public Guid? ApprovedByContactId { get; set; }
 
     /// <summary>Task 017: set when the attorney rejected the run (the run then ends Cancelled, never Failed, and the request goes back
     /// to In review).</summary>
@@ -959,6 +963,9 @@ public sealed record IntakeReturnContext
     /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
     /// document id → version id). A document with no entry was not approved.</summary>
     public IReadOnlyDictionary<Guid, string> ApprovedVersions { get; init; } = new Dictionary<Guid, string>();
+
+    /// <summary>Task 043: the contact who approved the run (<see cref="IntakeRunState.ApprovedByContactId"/>), or null when it is not stored.</summary>
+    public Guid? ApprovedByContactId { get; init; }
 
     /// <summary>Task 021b: the run's markers as read before the door was called (marker name → key).</summary>
     public IReadOnlyDictionary<string, string> Markers { get; init; } = new Dictionary<string, string>();

@@ -147,6 +147,7 @@ public sealed class IntakeApprovalServiceTests
         var state = bed.Run.Run(bed.RunId).State;
         state.ApprovedOn.Should().Be(bed.Run.Time.GetUtcNow());
         state.ApprovedVersions.Should().Equal(new Dictionary<Guid, string> { [IntakeRunTestBed.OutputDocumentId] = ApprovedVersion });
+        state.ApprovedByContactId.Should().Be(Alice.ContactId, "stored with the approval, so a later change of the claim does not change it");
         state.Markers.Should().ContainKey(IntakeApprovalService.ApprovalContinuedMarker);
         var job = bed.Run.Enqueued.Should().ContainSingle().Subject;
         job.JobType.Should().Be(IntakeRunJobHandler.JobTypeName);
