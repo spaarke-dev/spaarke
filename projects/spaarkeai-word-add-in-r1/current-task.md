@@ -1,17 +1,24 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-26 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-27 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27) |
-| **Step** | uac-r2 agreed the design with conditions A-E (note section 7). Slice 0 committed locally in `C:\wt172` (ada36aa5be, not pushed); 2,249 related tests pass; independent review running |
-| **Status** | in progress; branch `work/word-add-in-172-filed-email-container` from 8a1fcac69b |
-| **Next Action** | Slice 0: fix review findings, add a test for an .eml linked only through its communication whose record becomes secure, publish size, ArchTests, PR, uac-r2's read at the exact head. Then slices 1 and 2, one PR each. |
+| **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design and uac-r2's conditions: `notes/172-filed-email-container-design.md` sections 6 and 7 |
+| **Step** | Slice 0 (every attachments-only add checks its container again right before the write), fixing the independent review's findings |
+| **Status** | in progress; `C:\wt172`, branch `work/word-add-in-172-filed-email-container` from 8a1fcac69b; commit ada36aa5be, NOT pushed; 2,249 related tests passed on it |
+| **Next Action** | Finish the fix below in `RecordContainerResolver.DocumentPointer.cs` (`MayStillStoreBesideEmlAsync`, `DeriveCoreAsync`), add its tests, rerun the suites, then publish size against fresh master, full ArchTests, PR, uac-r2's read at the exact head, merge (standing rule). Then slices 1 and 2, one PR each, two independent reviews each |
 
-171 is live on dev in build 104 (2026-12-27 06:00Z); the owner's Outlook try is pending.
+### Slice 0 review findings (one Opus pass, done; re-check only the fix)
+1. REAL: the save asks about one record (the pick, or C's governing record); the worker's check derives over all the .eml's links and refuses what the save never sees. Email Resolved only to a service request: C's walk throws `container_ancestor_unverifiable`, so the add is accepted and then always fails. Same for a secure pick when C is under a different secure record (ambiguous).
+   Fix chosen, for adds NOT beside an archived .eml: when the full derivation is refused with Unverifiable or Stale, decide from the .eml row's own record links without its communication (each resolved live with its secure walk; none = refuse, never "unfiled"). When it is ambiguous (two secure containers), store only if those own links give exactly one secure container and it is the drive. A fault, a secure record without a container, or any other refusal still stores nothing. Tell uac-r2: it departs from "undecided is refused".
+2. Tests missing: no archive configured (unchanged / secure / fault), service-request filing (ordinary; becomes secure), .eml linked only through its communication whose record becomes secure, two secure records refused, secure pick with C under another secure record stored. Rename `T172_AnOrdinaryAdd_InTheRecordsOwnBusinessUnitContainer...`: that matter has no unit container, the file goes to the default one.
+3. Known limits for the PR: one check per job; a brief Dataverse fault ends the add as failed (saving again works); contact/organization links are not consulted; a C with contradictory filing is refused by the worker after the save accepted.
+
+### Waiting on others
+- Owner: Outlook try of task 171 (live on dev in build 104 since 2026-12-27 06:00Z). Tell the Release coordinator the result.
 
 ### Task 171
 Found on dev 2026-12-26 04:14Z: a Word document emailed from the Word Email tab; the .eml went to `Communication:ArchiveContainerId`, the matter's container is its business unit's, so the add in Outlook was refused (OFFICE_009, nothing saved). The document the owner saw in the matter was the Word original.
