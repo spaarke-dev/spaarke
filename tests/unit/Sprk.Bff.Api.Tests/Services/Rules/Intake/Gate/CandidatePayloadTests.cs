@@ -68,6 +68,31 @@ public sealed class CandidatePayloadTests
         last.Should().Be(LastThatFits(RightMatch.Exact, SignalMapTrust.Green));
     }
 
+    [Fact(DisplayName = "500b must-fire: the largest payload that is taken in still fits after everything that is written later")]
+    public void ThePayloadThatFits_FitsToTheEnd()
+    {
+        static DocketCandidate Of(int pad) => Cand.Candidate() with { Plan = new ProposedPlan(new string('p', pad), "h", "r") };
+        var last = Of(Enumerable.Range(CandidatePayload.MaxLength - 3_000, 3_000).Last(pad => CandidatePayload.Fits(Of(pad))));
+
+        foreach (var state in Enum.GetValues<CandidateState>())
+        {
+            var decided = last with
+            {
+                State = state,
+                OwnerId = Cand.Reviewer,
+                DispositionedBy = Cand.Person,
+                DispositionedAt = new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero).AddTicks(1_234_567),
+                ActionEventId = Guid.NewGuid(),
+                FinishTries = 99,
+                StopReason = new string('x', DocketCandidate.StopReasonMaxLength),
+                Version = int.MaxValue,
+            };
+
+            CandidatePayload.Fits(decided).Should().BeTrue(state.ToString());
+            CandidatePayload.SerializeStored(decided).Length.Should().BeLessThanOrEqualTo(CandidatePayload.MaxLength);
+        }
+    }
+
     [Fact(DisplayName = "500: a payload that is not a candidate reads as null (fail closed), never throws")]
     public void NotACandidate_ReadsAsNull()
     {

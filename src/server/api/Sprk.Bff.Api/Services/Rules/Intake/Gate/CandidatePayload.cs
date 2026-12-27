@@ -71,10 +71,23 @@ internal static class CandidatePayload
 
     /// <summary>
     /// Whether the candidate's stored form fits <see cref="MaxLength"/>, whatever its version becomes. It is measured at its longest: the answer is the same for
-    /// either right match and for either of the two reasons the review card shows as one, and for a candidate from an office feed also for either band. The tries
-    /// and the stop of a confirmation are counted in, so they can always be stored.
+    /// either right match and for either of the two reasons the review card shows as one, and for a candidate from an office feed also for either band. What
+    /// is written later is counted in as well, whether it is there yet or not: the reviewer, the decision with its person and time, the Action's id, the tries and the
+    /// stop. So a candidate that was taken in can always be decided and finished.
     /// </summary>
-    internal static bool Fits(DocketCandidate candidate) => SerializeStored(Longest(candidate) with { Version = int.MaxValue, FinishTries = 99, StopReason = new string('x', DocketCandidate.StopReasonMaxLength) }).Length <= MaxLength;
+    internal static bool Fits(DocketCandidate candidate) => SerializeStored(Longest(candidate) with
+    {
+        Version = int.MaxValue,
+        State = LongestState,
+        OwnerId = Guid.Empty,
+        DispositionedBy = Guid.Empty,
+        DispositionedAt = DateTimeOffset.MaxValue,
+        ActionEventId = Guid.Empty,
+        FinishTries = 99,
+        StopReason = new string('x', DocketCandidate.StopReasonMaxLength),
+    }).Length <= MaxLength;
+
+    private static readonly CandidateState LongestState = Enum.GetValues<CandidateState>().MaxBy(s => s.ToString().Length);
 
     private static DocketCandidate Longest(DocketCandidate candidate) => candidate with
     {

@@ -52,6 +52,14 @@ internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnl
     /// <summary>The key as one string (<c>cand:{right:N}:{code}:{yyyyMMdd}</c>), at most 200 characters: the width of the claim column.</summary>
     public string ToClaimKey() => string.Create(CultureInfo.InvariantCulture,
         $"{ClaimPrefixOf(RightId)}{ActionTypeCode}:{OfficeDate.Year:D4}{OfficeDate.Month:D2}{OfficeDate.Day:D2}");
+
+    /// <summary>Keys compare without the case of the code, as the claim column's key does.</summary>
+    public bool Equals(CandidateKey? other) =>
+        other is not null && RightId == other.RightId && OfficeDate == other.OfficeDate
+        && string.Equals(ActionTypeCode, other.ActionTypeCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => HashCode.Combine(RightId, OfficeDate, StringComparer.OrdinalIgnoreCase.GetHashCode(ActionTypeCode));
 }
 
 /// <summary>A person's correction, stored beside the original (the labelled example task 501 exports and task 509 learns from).</summary>
