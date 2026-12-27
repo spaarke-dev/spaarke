@@ -374,7 +374,8 @@ public class IntakeRequestSubmitService
         }
 
         // Read ahead of the work; the starter decides again on the conditional write, because another reply can arrive in between.
-        var holdCode = mail.ReplyToRequestId is null ? null : IntakeRunCodes.ReplyWaitsForOpenReview;
+        // For a new email too: a reply can become the current run while the email's own run, stopped after its create, still waits for its retry.
+        const string holdCode = IntakeRunCodes.ReplyWaitsForOpenReview;
         var openReview = mail.ReplyToRequestId is not null && request.CurrentRunId is { } current && current != runId
             && await _store.ReadRunAsync(current, ct).ConfigureAwait(false) is { } currentRun && !IntakeRunStore.IsTerminalStatus(currentRun.Status);
 

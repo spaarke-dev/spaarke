@@ -608,6 +608,34 @@ public sealed class IntakeMailboxStepTests
     }
 
     [Fact]
+    public async Task ANewEmailWhoseRunLostTheReviewSlotToAReply_IsHeld_NotSent()
+    {
+        var world = new DoorWorld();
+        // The run is created; making it current fails, and with it the first delivery.
+        world.Intake.Bed.Dataverse.BeforeConditionalUpdate = (table, _) =>
+        {
+            if (table == IntakeRunStore.RequestEntity && world.Runs.Count > 0)
+                throw new TimeoutException("down");
+        };
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed, "a run that is not current can never be approved, so it is not sent");
+        world.Intake.Bed.Dataverse.BeforeConditionalUpdate = null;
+        var first = world.Runs.Should().ContainSingle().Subject.Id;
+        world.Intake.RunJobsSent.Should().Be(0);
+
+        (await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true)).Status.Should().Be(JobStatus.Completed);
+        var reply = world.Runs.Single(r => r.Id != first).Id;
+
+        world.Mail.InternetMessageId = InboundMailWorld.InternetId;
+        world.Mail.Headers.Clear();
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Requests.Should().ContainSingle().Which.GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id.Should().Be(reply);
+        world.Intake.RunJobsSent.Should().Be(1, "only the reply's review runs");
+        world.Intake.Bed.Run(first).State.Held!.Code.Should().Be(IntakeRunCodes.ReplyWaitsForOpenReview, "a held run can be re-driven later");
+    }
+
+    [Fact]
     public async Task AReplyWhoseHoldBrokeOffAfterItsClaim_IsRetried_UntilTheClaimIsOld_AndThenHeld()
     {
         var world = new DoorWorld();

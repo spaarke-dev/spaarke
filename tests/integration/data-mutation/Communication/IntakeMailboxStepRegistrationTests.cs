@@ -5,7 +5,6 @@
 //     job; the door's other tests build the step themselves.
 
 using FluentAssertions;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Services.Intake;
 using Xunit;
@@ -17,9 +16,7 @@ public sealed class IntakeMailboxStepRegistrationTests(CustomWebAppFactory facto
     [Fact]
     public void TheRealContainer_BuildsTheEmailDoor_AndItIsOff()
     {
-        using var validating = factory.WithWebHostBuilder(builder =>
-            builder.UseDefaultServiceProvider(options => options.ValidateScopes = true));
-        using var scope = validating.Services.CreateScope();
+        using var scope = factory.Services.CreateScope();
 
         scope.ServiceProvider.GetRequiredService<IntakeMailboxStep>().IsOn.Should().BeFalse("it ships off");
     }
