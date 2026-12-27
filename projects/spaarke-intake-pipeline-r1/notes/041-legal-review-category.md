@@ -22,6 +22,10 @@ The pass criteria were fixed before the first run. The first wording missed one 
 
 The first wording missed requests that are asked as a question ("Am I ok to sign this?"). Without the category, almost all requests are sorted as Client instruction.
 
+Known miss: L049 (extend a contract review that is under way; label Scope / budget change) is given the new category. It was missed before as well, as Client instruction. The text is not tuned to it, because that would use up the second set.
+
+The recall figures stored on the Fee / rate change and Scope / budget change rows (88.89 and 89.29, 2026-10-10) were measured with 10 categories, before this row.
+
 Limits: synthetic emails, one run per side and set, and run-to-run noise of 1 to 2 items. Recall on real mail is not known.
 
 ## Running it again

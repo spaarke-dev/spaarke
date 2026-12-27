@@ -58,7 +58,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Ai;
 /// <b>Optional inputs</b> (none set = the standard run). <see cref="OverlayEnvVar"/>: JSON
 /// <c>{ "rows": [ { "sprk_name", "sprk_classifierguidance" } ] }</c> of PROPOSED <c>sprk_triagecategory</c> rows, added to
 /// what the live lookups return (<see cref="TaxonomyOverlayResolver"/>) so a row can be measured before anyone writes it.
-/// <see cref="FixturesEnvVar"/>: semicolon-separated extra fixtures appended to the standard set.
+/// <see cref="FixturesEnvVar"/>: semicolon-separated extra fixtures appended to the standard set and scored apart from it.
 /// <see cref="ParallelEnvVar"/>: items run at once (1 to 8, default 1). Relative paths are from the repo root.
 /// </para>
 /// </remarks>
@@ -184,7 +184,9 @@ public sealed class ClassifierRecallLiveHarness
                 Summary: triage?.Summary);
         });
 
-        var metrics = RecallScorer.Score(results, RecallFixture.GatedCategories);
+        // The standard set comes first, so its gate figures stay comparable between runs whatever extra sets are added.
+        var (standard, extra) = SplitStandard(results, RecallFixture.Load().Items.Count);
+        var metrics = RecallScorer.Score(standard, RecallFixture.GatedCategories);
         var warnings = logs.Entries.Where(e => e.Level >= LogLevel.Warning).ToList();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
         await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(new
@@ -201,7 +203,9 @@ public sealed class ClassifierRecallLiveHarness
                                                   && e.Message.StartsWith("Linear run:", StringComparison.Ordinal))
                                      .Select(e => e.Message).Distinct().Take(3),
             metrics,
-            categories = RecallScorer.ByCategory(results),
+            categories = RecallScorer.ByCategory(standard),
+            extraMetrics = extra.Count == 0 ? null : RecallScorer.Score(extra, RecallFixture.GatedCategories),
+            extraCategories = extra.Count == 0 ? null : RecallScorer.ByCategory(extra),
             items = results,
         }, new JsonSerializerOptions { WriteIndented = true }));
 
@@ -397,6 +401,11 @@ public sealed class ClassifierRecallLiveHarness
 
             combined.Items.Select(i => i.Id).Should().Equal(standard.Items.Select(i => i.Id).Append("X001"));
             combined.Sources.Should().Equal(RecallFixture.RelativePath, extra);
+            var (first, rest) = SplitStandard(
+                [.. combined.Items.Select(i => new RecallItemResult(i.Id, i.Label, i.LabelSource, null, null, true, i.Label, null, null, null))],
+                standard.Items.Count);
+            first.Select(r => r.Id).Should().Equal(standard.Items.Select(i => i.Id), "the gate figures come from the standard set alone");
+            rest.Select(r => r.Id).Should().Equal("X001");
             standard.Sources.Should().Equal(RecallFixture.RelativePath);
             FluentActions.Invoking(() => RecallFixture.Load($"{extra};{extra}"))
                 .Should().Throw<InvalidOperationException>().WithMessage("*X001*");
@@ -494,6 +503,11 @@ public sealed class ClassifierRecallLiveHarness
         Environment.GetEnvironmentVariable(name) is { Length: > 0 } v
             ? v
             : throw new InvalidOperationException($"{RunEnvVar}=1 requires {name}.");
+
+    /// <summary>The first <paramref name="standardCount"/> results are the standard set's, the rest the extra sets'.</summary>
+    private static (IReadOnlyList<RecallItemResult> Standard, IReadOnlyList<RecallItemResult> Extra) SplitStandard(
+        IReadOnlyList<RecallItemResult> results, int standardCount) =>
+        (results.Take(standardCount).ToList(), results.Skip(standardCount).ToList());
 
     private static int ParseParallel(string? value)
     {

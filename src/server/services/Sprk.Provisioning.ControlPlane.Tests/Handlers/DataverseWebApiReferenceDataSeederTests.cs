@@ -907,8 +907,8 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         var result = await BuildSeeder(fake, [], ReferenceDataSet.Pack).SeedAsync(PackInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        fake.Posts.Should().HaveCount(88 + 8 + 161 + 1 - 4,
-            "the 88 taxonomy rows, the 169 D5 billing rows and the eBilling settings row, less the four dev rows that are present");
+        fake.Posts.Should().HaveCount(87 + 8 + 161 + 1 - 4,
+            "the 87 taxonomy rows, the 169 D5 billing rows and the eBilling settings row, less the four dev rows that are present");
         var created = fake.Posts.Select(p => p.Body).ToList();
         created.Should().NotContain(b => b.Contains("\"LITG\"") || b.Contains("\"PAT\""));
         created.Should().Contain(b => b.Contains("\"CORPMA\""));
