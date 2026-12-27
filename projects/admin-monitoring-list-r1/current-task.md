@@ -6,9 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None in progress. Every task that needs no live step is done |
-| **Status** | 10 of 27 done and pushed to draft PR 4688 |
-| **Next Action** | 004 (create the parts on dev): owner's yes for one exact script version, moment agreed with the Release coordinator. 005 and 017 follow; all other open tasks wait for 017 |
+| **Task** | 004 - Create the parts on dev |
+| **Step** | Prepared (`notes/004-dev-schema.md`): role script written, three dry runs clean at `c0c97731af`, sent to uac-r2 |
+| **Status** | Waiting: the answer of uac-r2 on the role script; the owner's yes for A (table, views, form, menu entry) and B (role and rights) |
+| **Next Action** | With both: send the release coordinator the request with the exact commands and commit. 005 and 017 follow; all other open tasks wait for 017 |
 
 ## State
 
