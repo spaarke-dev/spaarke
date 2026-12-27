@@ -6,10 +6,17 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None active. 170 done (PR #4680, merge 86ba777edd). 169 waits for an Acme update |
-| **Step** | 170 closed out; live on dev since 2026-12-26 (build 102); not tried in Outlook |
-| **Status** | waiting (Acme update; owner answers) |
-| **Next Action** | 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A. |
+| **Task** | 171 - attachments can be added to an email Spaarke stored itself (owner "Yes, build it", 2026-12-26) |
+| **Step** | Server code written and builds; tests not written yet |
+| **Status** | in progress |
+| **Next Action** | In `C:\wt171` (branch `work/word-add-in-171-archived-email-attachments`, from master 2b996221531): write the tests below, run the affected suites, review, then PR; uac-r2 must agree at the exact head before the merge (container rule). |
+
+### Task 171
+Found on dev 2026-12-26 04:14Z: a Word document emailed from the Word Email tab; the .eml went to `Communication:ArchiveContainerId`, the matter's container is its business unit's, so the add in Outlook was refused (OFFICE_009, nothing saved). The document the owner saw in the matter was the Word original.
+Code: `OfficeService.IsEmlInItsCommunicationsArchiveAsync` (used by `AttachmentAddExpectedContainerAsync`: children go beside the .eml when its own communication derives now to that non-secure container and the children cannot be secure-owned); `DocumentUrlIdentityResolution.FindAttachedDocumentsAsync` + `DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync(communicationId)` (an attachment whose source document is already in Spaarke with the same size is listed as saved; Read-checked). No client change.
+Tests to write: (a) named add to an archived .eml: accepted, ContainerId = archive; refused for a secure pick, a secure communication, a possibly secure owner, a communication that cannot be read, a drive that is not the archive (copy `OfficeSavePickPathSecureOwnerContainerTests`; the host needs `CommunicationOptions.ArchiveContainerId` set); (b) identity answer: attached document listed under the attachment name with size; hidden when not readable; left out without a size; not_saved unchanged (copy `DocumentEmailIdentitySavedAttachmentSizesContractTests`; strict mocks need the new `sprk_communicationattachment` query).
+Follow-up (owner 2026-12-26: "Yes we need to make this change"): emails filed to a record are stored in that record's container, the archive only for emails with no record. Design question sent to uac-r2; NOT part of 171.
+169 (Acme): when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A.
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master e25dd1a715 (contains #4680) since 2026-12-26 02:51Z (run 51886207716; Release coordinator: all 66 public files match the build). Sign-in after the shared sign-in change (#4118): the owner confirmed on 2026-12-26 that the pane signs in, in both Outlook and Word. Saves and the Email tab not checked there; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
