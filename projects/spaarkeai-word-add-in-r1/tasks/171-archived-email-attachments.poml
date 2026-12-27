@@ -3,7 +3,7 @@
   <metadata>
     <title>Attachments can be added to an email Spaarke stored itself</title>
     <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-26)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <model-tier>opus</model-tier>
     <effort>high</effort>
@@ -38,5 +38,8 @@
     <criterion testable="true">resolve-email-identity lists a document the email was sent with, under the attachment's name and the document's size, only when the caller may read it; one with no recorded size is left out; a failed read omits both lists.</criterion>
   </acceptance-criteria>
   <escalation><trigger>The change would store any secure-owned document in a shared container.</trigger></escalation>
-  <notes>Not in scope: storing filed emails in the record's container (owner 2026-12-26: "Yes we need to make this change"); design question sent to uac-r2.</notes>
+  <notes>Not in scope: storing filed emails in the record's container (owner 2026-12-26: "Yes we need to make this change"); design question sent to uac-r2; draft in notes/172-filed-email-container-design.md.
+Completed 2026-12-26: PR #4747, merge 2671a192d2; uac-r2 agreed at head 5f41af89b0. Two independent reviews and one re-check; all defects fixed with tests. Full CI unit, integration and ArchTests green. Publish size +0.004 MB. Not checked live yet: the owner's Outlook check after the dev deploy.
+Known limits: the second check runs once per job; two same-name attachments, one sent from a document edited since, can both show as saved when Outlook reports no sizes.
+rework: fix-round-3 task 171</notes>
 </task>
