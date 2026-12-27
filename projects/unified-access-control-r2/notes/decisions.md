@@ -3584,3 +3584,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: Intake PR 4761 (email Return, door off): read at 4502d02ae26c549f69f08194d2e5898b4697262a, not yet agreed. Required: an unknown send outcome is settled only by an administrator; the records the request is filed under are checked again before the return. Details by message.
 - 2026-12-27: Rules 405an: the condition on the way by hand moves to the switch-on list (row 129), with a test; one point on repeated raises answered. Private note.
 - 2026-12-27: Rules 500b merged (8a1fcac69b); follow-up PR 4762 AGREE at 6934175d4f0971dbc725ec9f556faa66510c07a9, setting off. Conditions: Router with unit-test verdict pass, complete ArchTests on that head, publish size.
+- 2026-12-27: PR 4762: AGREE moves to 256667b1dd7a23b2e995677d956d3a91376ba962 (two texts only).
