@@ -36,9 +36,10 @@ internal enum DispositionOutcome
 /// <param name="ActionEventId">For a confirm or a correct: the recorded Action's <c>sprk_event</c> id.</param>
 /// <param name="ActionEventIds">With <see cref="GateCodes.ActionExists"/>: the Actions already there that the caller can read, oldest first. Empty when the call named some and none was found.</param>
 /// <param name="RightDateColumn">With <see cref="GateCodes.DateOnRight"/>: the right's column the date is entered in (<see cref="IpCreatingActionBaseDate.RightDateColumnOf"/>).</param>
+/// <param name="EarlierCorrectionStands">For a correct: another correction was stored before, and it is the one this result is about. The values of this call were not applied.</param>
 internal sealed record DispositionResult(
     DispositionOutcome Outcome, DocketCandidate? Candidate = null, string? Code = null, Guid? ActionEventId = null, IReadOnlyList<Guid>? ActionEventIds = null,
-    string? RightDateColumn = null);
+    string? RightDateColumn = null, bool EarlierCorrectionStands = false);
 
 /// <summary>What a person says with a confirm. The body is optional.</summary>
 /// <param name="KnownActionEventIds">
@@ -173,8 +174,9 @@ internal sealed class CandidateDispositions
             if (candidate.State == CandidateState.Corrected)
             {
                 // A retry of a correct whose recording did not finish (or that already finished): resume it, or answer the one Action. The
-                // stored correction stands; this call's values are not applied again.
-                return await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, ct).ConfigureAwait(false);
+                // stored correction stands: values of this call that differ from it are not applied, and the answer says so.
+                var resumed = await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, ct).ConfigureAwait(false);
+                return resumed with { EarlierCorrectionStands = !Holds(candidate, correction) };
             }
             if (candidate.IsTerminal)
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.AlreadyConfirmed);
@@ -410,6 +412,25 @@ internal sealed class CandidateDispositions
         && (correction.Facts is null || correction.Facts.All(f =>
             !string.IsNullOrWhiteSpace(f.Name) && f.Value is not null
             && (f.Span is null || (DocketCandidate.IsWellFormedRef(f.Span.SourceRef) && f.Span.Start >= 0 && f.Span.Length >= 0))));
+
+    /// <summary>Whether <paramref name="candidate"/> already has every value that <paramref name="correction"/> names.</summary>
+    private static bool Holds(DocketCandidate candidate, CandidateCorrectionRequest correction) =>
+        (correction.ActionTypeCode is not { } code || string.Equals(code, candidate.Resolution.ActionTypeCode, StringComparison.OrdinalIgnoreCase))
+        && (correction.OfficeDate is not { } date || date == candidate.OfficeDate)
+        && (correction.Facts is not { } facts || HoldsFacts(candidate.Facts, facts));
+
+    // Each named fact takes one stored fact, so a fact named twice needs two. Those with a span choose first; one without a span takes any of its name and value.
+    private static bool HoldsFacts(IReadOnlyList<ExtractedFact> stored, IReadOnlyList<ExtractedFact> named)
+    {
+        var left = stored.ToList();
+        return named.Count == left.Count && named.OrderBy(f => f.Span is null).All(f =>
+        {
+            var at = left.FindIndex(s => f.Span is null ? s.Name == f.Name && s.Value == f.Value : s == f);
+            if (at >= 0)
+                left.RemoveAt(at);
+            return at >= 0;
+        });
+    }
 
     private DocketCandidate Apply(DocketCandidate candidate, CandidateCorrectionRequest correction, Guid correctedBy)
     {
