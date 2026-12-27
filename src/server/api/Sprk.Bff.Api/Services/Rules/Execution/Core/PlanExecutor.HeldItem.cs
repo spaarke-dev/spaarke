@@ -376,8 +376,8 @@ internal sealed partial class PlanExecutor
     /// <summary>
     /// After a check pass that owes nothing: shows every held item whose Task the pass did not plan. The period has an outcome: the item is not needed. The plan does
     /// not hold the period, which has none: it is not planned now. Nothing is written. An item whose Task alone is gone from the period, whose rules did not finish
-    /// planning (a diagnostic a person must look at), or whose period's row does not say what became of it, is shown as not updated, because then nobody can say
-    /// either. An item whose own Action is about another right now, or about none, is shown for that (<see cref="ShowActionElsewhere"/>), whatever became of the period.
+    /// planning (a diagnostic a person must look at; an earlier period that is passed over says nothing about that), or whose period's row does not say what became of it,
+    /// is shown as not updated, because then nobody can say either. An item whose own Action is about another right now, or about none, is shown for that (<see cref="ShowActionElsewhere"/>), whatever became of the period.
     /// Returns the code when the items or that row could not be read: the run is retried. While the renewal switch is off a row that cannot be read says nothing
     /// about the period. In both positions (task 405d) a period the right's reinstatements leave behind has an outcome without its row, and reinstatements that
     /// cannot be read are a retry.
@@ -399,7 +399,7 @@ internal sealed partial class PlanExecutor
         }
 
         var covered = request.Plan.Intents.Select((intent, index) => (Intent: intent, outcomes[index].Code)).Where(i => only.Covers(i.Intent)).ToList();
-        var unfinished = request.Plan.Diagnostics.Any(d => (d.RuleKey is null || only.CoversRule(d.RuleKey)) && RunDiagnostics.SeverityOf(d.Kind) == RunDiagnosticSeverity.Review);
+        var unfinished = request.Plan.Diagnostics.Any(d => d.IsAboutTheOutcome() && (d.RuleKey is null || only.CoversRule(d.RuleKey)) && RunDiagnostics.SeverityOf(d.Kind) == RunDiagnosticSeverity.Review);
         IpRenewalPeriodRowState? row = null;
         foreach (var item in items.Where(i => i.IsOpen))
         {

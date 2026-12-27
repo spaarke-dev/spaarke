@@ -445,6 +445,89 @@ public sealed class RenewalComparisonTests
         Assert.Equal([(RenewalCheckCodes.CompletedNatively, (int?)1), (RenewalCheckCodes.NeedsConfirming, 1)], results.Select(r => (r.Code, r.Period)));
     }
 
+    // ── a period with no record that is not planned (task 405al) ────────────────────────────────────────────────────
+
+    /// <summary>The answer with the periods the plan passes over, each named for review as the engine does; <paramref name="named"/> false for a reinstated right.</summary>
+    private static ExpectedRenewalResult PassingOver(ExpectedRenewalStatus status, bool named, params (int Period, LocalDate? Day, bool NotRolled)[] passed) => new()
+    {
+        Slot = SlotKey,
+        Status = status,
+        Code = status == ExpectedRenewalStatus.Planned ? ExpectedRenewalCodes.Planned : ExpectedRenewalCodes.SeriesComplete,
+        Period = status == ExpectedRenewalStatus.Planned ? 7 : null,
+        DueDate = status == ExpectedRenewalStatus.Planned ? Due : null,
+        Tasks = status == ExpectedRenewalStatus.Planned ? [new ExpectedRenewalTask { MemberKey = "period:7/due", TypeCode = "T", DueDate = Due }] : [],
+        PassedOver = passed.Select(p => new RenewalPeriodPassedOver { RuleKey = SlotKey, Period = p.Period, ThroughPeriod = p.Period, LastPayableDay = p.Day, NotRolled = p.NotRolled }).ToList(),
+        Review = !named ? [] : passed.Select(p => new PlanDiagnostic
+        {
+            Kind = PlanDiagnosticKind.RenewalPeriodPassedOver,
+            Message = "Why.",
+            RuleKey = SlotKey,
+            MemberKey = "period:" + p.Period,
+            MissingFacts = [],
+        }).ToList(),
+    };
+
+    [Fact(DisplayName = "405al: a period with no record that is not planned is shown on every pass, beside the planned period, beside an open one and when none is left; it never reads as equal or as nothing due")]
+    public void PeriodPassedOver()
+    {
+        var (six, day) = (6, new LocalDate(2023, 9, 30));
+        var row7 = Row with { Period = 7 };
+        var planned = Whole with
+        {
+            Expected = PassingOver(ExpectedRenewalStatus.Planned, true, (six, day, false)),
+            Tasks = [Task("due", Due, 1, period: 7)],
+            Rows = [row7],
+            LastRecordedPeriod = null,
+            Remembered = RenewalMemory.None,
+        };
+
+        var result = Only(RenewalCheckCodes.PeriodPassedOver, planned);
+        Assert.Equal((six, RenewalCheckNext.Show, day), (result.Period, result.Next, result.LastPayableDay));
+
+        // Nothing stored yet: the planned period starts, and the earlier one is shown.
+        Assert.Equal([RenewalCheckCodes.PeriodPassedOver, RenewalCheckCodes.Start], Codes(planned with { Rows = [], Tasks = [] }));
+        Assert.Equal([RenewalCheckCodes.PeriodPassedOver], Codes(planned with { Remembered = Compare(planned).Remember }));
+
+        // No year is left. A day no calendar covers is not given as the last one.
+        var none = planned with { Expected = PassingOver(ExpectedRenewalStatus.NothingDue, true, (19, day, true), (20, day, false), (21, null, false)), Rows = [], Tasks = [] };
+        Assert.Equal([(19, (LocalDate?)null), (20, day), (21, null)], Compare(none).Results.Select(r => (r.Period!.Value, r.LastPayableDay)));
+        Assert.All(Compare(none).Results, r => Assert.Equal(RenewalCheckCodes.PeriodPassedOver, r.Code));
+
+        // A row that this application did not create records nothing.
+        Assert.Contains(RenewalCheckCodes.PeriodPassedOver, Codes(planned with { Rows = [row7, Row with { Id = Id(101), Period = six, Trusted = false }] }));
+    }
+
+    [Fact(DisplayName = "405al (must not fire): a period IP records, a right that is closed, and a reinstated right whose plan does not name the period for review")]
+    public void PeriodPassedOver_MustNotFire()
+    {
+        var input = Whole with
+        {
+            Expected = PassingOver(ExpectedRenewalStatus.Planned, true, (6, new LocalDate(2023, 9, 30), false)),
+            Tasks = [Task("due", Due, 1, period: 7)],
+            Rows = [Row with { Period = 7 }],
+            LastRecordedPeriod = null,
+            Remembered = RenewalMemory.None,
+        };
+        var row6 = Row with { Id = Id(101), Period = 6 };
+
+        Only(RenewalCheckCodes.Equal, input with { LastRecordedPeriod = 6 });
+        Only(RenewalCheckCodes.Equal, input with { Rows = [Row with { Period = 7 }, row6 with { Outcome = RenewalPeriodOutcome.Paid }] });
+        Only(RenewalCheckCodes.TwoOpenPeriods, input with { Rows = [Row with { Period = 7 }, row6] });
+        Only(RenewalCheckCodes.Equal, input with { SkippedThroughPeriod = 6 });
+        Only(RenewalCheckCodes.Equal, input with { Expected = PassingOver(ExpectedRenewalStatus.Planned, false, (6, new LocalDate(2023, 9, 30), false)) });
+        Assert.DoesNotContain(RenewalCheckCodes.PeriodPassedOver, Codes(input with { RightClosed = true }));
+
+        // An engine Task of the period with no seal: the code of the seal is the only result the period gets.
+        Only(RenewalCheckCodes.TaskHasNoSeal, input with { Tasks = [.. input.Tasks, Task("due", new LocalDate(2023, 3, 31), 7, period: 6) with { Seal = RenewalTaskSeal.HasNoSeal }] });
+    }
+
+    [Fact(DisplayName = "405al: a first application the rule does not count from is could not plan with its own reason, for a person")]
+    public void FirstApplicationNotCounted_IsShown()
+    {
+        var result = Only(RenewalCheckCodes.CouldNotPlan, Nothing with { Expected = None(ExpectedRenewalCodes.FirstApplicationTypeNotCounted, ExpectedRenewalStatus.CouldNotPlan) });
+        Assert.Equal(("first_application_type_not_counted", RenewalCheckNext.Show), (result.Reason, result.Next));
+    }
+
     // ── the period moved ────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "Another period than last time is shown when IP does not record the earlier one, and equal when its history does")]
@@ -657,7 +740,7 @@ public sealed class RenewalComparisonTests
     {
         var codes = typeof(RenewalCheckCodes).GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
             .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
-        Assert.Equal(24, codes.Count);
+        Assert.Equal(25, codes.Count);
         Assert.Equal(codes.Order(StringComparer.Ordinal), RenewalCheckCodes.NextOf.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(["None", "Show", "Start", "LookAgain", "ByRefusalCode", "CountAsFault"], Enum.GetNames<RenewalCheckNext>().AsEnumerable());
     }

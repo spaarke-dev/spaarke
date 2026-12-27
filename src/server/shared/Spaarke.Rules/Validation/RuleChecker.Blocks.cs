@@ -281,6 +281,25 @@ internal sealed partial class RuleChecker
             Error(DiagnosticCodes.CycleServiceStartRefused, RuleValidator.ServiceStartPointer, refusal);
         }
 
+        if (cycle.FirstTermOnOrAfter is not null && cycle.InheritPaidTermsFromParent)
+        {
+            Error(
+                DiagnosticCodes.CycleFirstTermWithParentPaid,
+                "/cycle/inheritPaidTermsFromParent",
+                "the cycle decides its first term by " + cycle.FirstTermOnOrAfter + " and counts the parent's paid terms too; only one of the two can say where the series starts");
+        }
+
+        if (cycle.FirstTermOnOrAfter is not null && cycle.AccumulatedAtGrant is not null)
+        {
+            Error(
+                DiagnosticCodes.CycleFirstTermWithParentPaid,
+                "/cycle/accumulatedAtGrant",
+                "the cycle starts with the first term on or after " + cycle.FirstTermOnOrAfter + " and gathers the terms before the grant too; only one of the two can say which terms the right owes");
+        }
+
+        CheckCycleBound(cycle.FirstTermOnOrAfter, "/cycle/firstTermOnOrAfter", "starts");
+        CheckCycleBound(cycle.Until.Fact, "/cycle/until/fact", "stops");
+
         TaskCode(cycle.DueTaskType, "/cycle/dueTaskType", "dueTaskType");
         if (cycle.InstructionTaskType is not null)
         {
@@ -295,6 +314,22 @@ internal sealed partial class RuleChecker
         if (cycle.Reminders is not null)
         {
             ReminderSet(cycle.Reminders, "/cycle/reminders");
+        }
+    }
+
+    /// <summary>
+    /// RV081 (task 405al): the dates that bound a series are recorded ones. The dates a derivation writes are the allow-list of the context, when the caller has one,
+    /// and always the two the engine is known to write, so a rule is refused at save too.
+    /// </summary>
+    private void CheckCycleBound(string? fact, string pointer, string what)
+    {
+        if (fact is not null && (fact is "asset.dates.expiry" or "asset.dates.nextRenewal" || _ctx.UpdatableFields?.Contains(fact, StringComparer.Ordinal) == true))
+        {
+            Error(
+                DiagnosticCodes.CycleBoundIsDerived,
+                pointer,
+                "the series " + what + " by " + fact + ", a date the engine itself writes; name the recorded date it is counted from (an assetDate stop takes a 'period' after its fact)",
+                fact);
         }
     }
 

@@ -132,8 +132,9 @@ public sealed class RenewalFingerprintInput
 
     /// <summary>
     /// The planner whose fingerprint this one is compared with; this build's when none is said. The value of a planner before
-    /// <see cref="RenewalInputsFingerprint.NotPayablePlanner"/> has no line for the not payable periods, so the comparison with one has none either: such a run
-    /// is told apart by its planner number, not as a right that changed.
+    /// <see cref="RenewalInputsFingerprint.NotPayablePlanner"/> has no line for the not payable periods, and one before
+    /// <see cref="RenewalInputsFingerprint.FirstFilingPlanner"/> none for the facts that count since (<see cref="RenewalFactDecision.CountsFrom"/>), so the
+    /// comparison with one has none either: such a run is told apart by its planner number, not as a right that changed.
     /// </summary>
     public int PlannerNumber { get; init; } = RenewalInputsFingerprint.PlannerNumber;
 }
@@ -176,11 +177,12 @@ public sealed class RenewalFingerprint
 /// <summary>Whether a fact counts in the fingerprint, and why not when it does not.</summary>
 public sealed class RenewalFactDecision
 {
-    private RenewalFactDecision(FactKind? kind, string? notAnInputBecause, bool plannerMayRead)
+    private RenewalFactDecision(FactKind? kind, string? notAnInputBecause, bool plannerMayRead, int? countsFrom = null)
     {
         Kind = kind;
         NotAnInputBecause = notAnInputBecause;
         PlannerMayRead = plannerMayRead;
+        CountsFrom = countsFrom;
     }
 
     /// <summary>True when the fact counts.</summary>
@@ -195,7 +197,13 @@ public sealed class RenewalFactDecision
     /// <summary>True for the few facts the planner itself reads although they do not count. No rule may read one.</summary>
     public bool PlannerMayRead { get; }
 
-    internal static RenewalFactDecision Input(FactKind kind) => new(kind, null, false);
+    /// <summary>
+    /// The first planner whose fingerprints count the fact; null when every planner's do. Such a fact has a line only when it is not null, so the value of a
+    /// right without one is the one it always was. A document that leaves it out is still a missing input.
+    /// </summary>
+    public int? CountsFrom { get; }
+
+    internal static RenewalFactDecision Input(FactKind kind, int? countsFrom = null) => new(kind, null, false, countsFrom);
 
     internal static RenewalFactDecision NotAnInput(string because, bool plannerMayRead = false) => new(null, because, plannerMayRead);
 }
@@ -224,7 +232,8 @@ public sealed class RenewalFactNotCounted(string ruleKey, string fact)
 /// period (the planner plans an open period before any later one), and their last not payable period (it plans the one after it; task 405ad).</para>
 /// <para><b>What counts only when it is there.</b> <see cref="WhenPresent"/>: the facts of the right's reinstatement that decide its plan (contract 1.9.0; task
 /// 405d). The contract leaves them out for a right that was never reinstated; its text then has no line for them, so its value is the one it always was. The
-/// lowest open and the last not payable period of the other rows have a line only when there is one.</para>
+/// lowest open and the last not payable period of the other rows have a line only when there is one, and so have the facts that count since a later planner
+/// (<see cref="RenewalFactDecision.CountsFrom"/>): the parent's filing date, the entry date and the first application (task 405ak).</para>
 /// <para><b>What never counts.</b> Today's date, and a run's own effects. Raising a period opens its row, so "no row" equals "an open row with no
 /// outcome", and <c>asset.renewal.openPeriodNumber</c>, which would name that row, is replaced by the lowest open period of the other rows. The writer may record that period as paid by another channel, or as abandoned
 /// under the standing instruction, so both equal "no outcome", and the two history facts, which would include that row, are replaced by the
@@ -258,10 +267,16 @@ public static class RenewalInputsFingerprint
     /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
     /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
     /// </remarks>
-    public const int PlannerNumber = 4;
+    public const int PlannerNumber = 5;
 
     /// <summary>The first planner that plans after a not payable period, and the first whose fingerprints have a line for it (task 405ad).</summary>
     internal const int NotPayablePlanner = 4;
+
+    /// <summary>
+    /// The first planner that can count a period from the parent's filing date or the first application's, and the first whose fingerprints count these facts
+    /// and the date of the national phase entry (task 405ak). No plan of an earlier one that can be compared was made from any of them.
+    /// </summary>
+    internal const int FirstFilingPlanner = 5;
 
     /// <summary>
     /// The number of the canonical text a fingerprint is made from; it heads the text. Raised when the text changes, which changes every fingerprint: two
@@ -332,7 +347,8 @@ public static class RenewalInputsFingerprint
             return RenewalFingerprint.NotComputed("history");
         }
 
-        if (input.RecordedDate is { } recorded && !(Facts.TryGetValue(recorded.Fact, out var decided) && decided.Kind == FactKind.Date))
+        if (input.RecordedDate is { } recorded
+            && !(Facts.TryGetValue(recorded.Fact, out var decided) && decided.Kind == FactKind.Date && !(decided.CountsFrom > input.PlannerNumber)))
         {
             // It records a date nobody decided on: the plan may have changed in a way this text would not show.
             return RenewalFingerprint.NotComputed(recorded.Fact);
@@ -365,7 +381,7 @@ public static class RenewalInputsFingerprint
 
         foreach (var (name, decision) in Facts)
         {
-            if (decision.Kind is not { } kind)
+            if (decision.Kind is not { } kind || decision.CountsFrom > input.PlannerNumber)
             {
                 continue;
             }
@@ -384,7 +400,10 @@ public static class RenewalInputsFingerprint
                 return RenewalFingerprint.NotComputed(name);
             }
 
-            Line(text, name, value);
+            if (decision.CountsFrom is null || value.Kind != FactKind.Null)
+            {
+                Line(text, name, value);
+            }
         }
 
         if (WhenPresent.Keys.Any(name => input.Facts.TryGet(name, out _)))
@@ -550,10 +569,18 @@ public static class RenewalInputsFingerprint
             ["asset.dates.filing"] = RenewalFactDecision.Input(FactKind.Date),
             ["asset.dates.earliestPriority"] = RenewalFactDecision.Input(FactKind.Date),
 
-            // The parent, where a rule reads it (reissues count from the original patent and its paid fees).
+            // The Action that records it starts the series of a right that came through the PCT; no period is counted from it.
+            ["asset.dates.nationalPhaseEntry"] = RenewalFactDecision.Input(FactKind.Date, FirstFilingPlanner),
+
+            // The parent, where a rule reads it (reissues count from the original patent and its paid fees; a PCT entry or a validation from the parent's filing).
             ["asset.parent.dates.grant"] = RenewalFactDecision.Input(FactKind.Date),
+            ["asset.parent.dates.filing"] = RenewalFactDecision.Input(FactKind.Date, FirstFilingPlanner),
             ["asset.parent.filingTypeCode"] = RenewalFactDecision.Input(FactKind.Text),
             [ParentPaidFact] = RenewalFactDecision.Input(FactKind.Integer),
+
+            // The first application, above the parent: a national part of a European patent that came through the PCT counts from it (task 405ak).
+            [IpFactDocument.FirstApplicationFilingTypeFact] = RenewalFactDecision.Input(FactKind.Text, FirstFilingPlanner),
+            [IpFactDocument.FirstApplicationFilingDateFact] = RenewalFactDecision.Input(FactKind.Date, FirstFilingPlanner),
 
             // The client's scope and standing instruction.
             ["asset.renewalScope.code"] = RenewalFactDecision.Input(FactKind.Text),
@@ -611,7 +638,6 @@ public static class RenewalInputsFingerprint
             "asset.dates.allowance",
             "asset.dates.designation",
             "asset.dates.expiry",
-            "asset.dates.nationalPhaseEntry",
             "asset.dates.publication",
             "asset.designItems",
             "asset.designations",
@@ -640,7 +666,6 @@ public static class RenewalInputsFingerprint
             "asset.office.oneDesignPerApplication",
             "asset.office.treaties",
             "asset.parent.dates.earliestPriority",
-            "asset.parent.dates.filing",
             "asset.parent.dates.publication",
             "asset.parent.dates.registration",
             "asset.parent.lastPaidOn",

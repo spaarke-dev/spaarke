@@ -139,6 +139,19 @@ public class IntentSnapshotTests
             Assert.DoesNotContain("not for review", text, StringComparison.Ordinal);
         }
 
+        // Task 405al: so do these two.
+        foreach (var (kind, heading) in new[]
+        {
+            (PlanDiagnosticKind.FirstApplicationTypeNotCounted, "First application of a type the rule does not count from"),
+            (PlanDiagnosticKind.RenewalPeriodPassedOver, "Renewal period without a record"),
+        })
+        {
+            var text = RuleExplainer.ExplainPlan(PlanSamples.Plan([], [new PlanDiagnostic { Kind = kind, Message = "Why.", RuleKey = "DE-PAT-ANNUITY-VALIDATION", MemberKey = "period:6", MissingFacts = [] }]), _ => null);
+            Assert.Contains(heading, text, StringComparison.Ordinal);
+            Assert.Contains("Why.", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("not for review", text, StringComparison.Ordinal);
+        }
+
         var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null };
         const string Line = "Created already closed as Abandoned, to record the decision: nobody has to act on it";
         var tier = Spaarke.Rules.Model.ContentAssurance.AuthoredDraft;
