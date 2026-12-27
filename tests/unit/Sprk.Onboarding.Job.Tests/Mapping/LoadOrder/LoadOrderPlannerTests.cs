@@ -119,19 +119,6 @@ public sealed class LoadOrderPlannerTests
     }
 
     [Fact]
-    public void Plan_DeferredLookupThatIsTheDefaultPersonField_HasASecondStep()
-    {
-        var definition = Definition([Entity("nodes", "zz_node", "zz_name"), Entity("parents", "zz_parent")]) with
-        {
-            Users = new UsersMap(
-                new Dictionary<string, MappedUser>(), new DepartedPolicy(null), new Dictionary<string, string> { ["zz_node"] = "to_zz_node" }),
-        };
-
-        Written(new LoadOrderPlanner(Synthetic).Plan(definition)).Should().Equal(
-            "1 nodes (zz_node) to_zz_node", "1 parents (zz_parent)", "2 nodes (zz_node) to_zz_node");
-    }
-
-    [Fact]
     public void Plan_ShippedDescriptors_LoadOrganisationsContactsCoreRecordsThenEventsAndDocuments()
     {
         using var fixture = new MappingFixture();

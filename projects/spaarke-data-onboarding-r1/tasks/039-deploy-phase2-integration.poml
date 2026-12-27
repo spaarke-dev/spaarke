@@ -42,6 +42,7 @@
   </context>
 
   <constraints>
+    <constraint source="ip-module-r1 2026-12-26 (read-only comparison, not checked here)">Scope: descriptors against DEV. `sprk_organization.sprk_organization_number` is in the source schema and in the descriptor, but not on DEV; DEV has `sprk_organizationcode`, which the source lacks. uac-r2 was asked who decides. Before the first run on DEV, compare every column of the shipped descriptors with DEV's metadata (read only). Do not add a column or change the descriptor until the decision is there.</constraint>
     <constraint source="uac-r2, 2026-12-22">Scope: test cleanup. Delete the loaded rows first, children before parents and IP rows included, then the batch: once task 049 is applied, a batch that still has rows refuses delete.</constraint>
     <constraint source="project">Scope: every live change in this task (job image or Bicep deploy, BFF deploy request, each batch run, each approval, each correction, each cleanup delete). Ask the owner in chat, naming the change and environment, and wait for a clear yes before each one; record the OK in the notes file.</constraint>
     <constraint source="project">Scope: the BFF deploy. Send the deploy request (commit, change summary, the Placement Justification and publish-size delta from task 036) to the unified-access-control-r2 gate session; never run `bff-deploy` or `az webapp deploy` from this task.</constraint>

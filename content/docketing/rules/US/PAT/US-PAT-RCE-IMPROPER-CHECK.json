@@ -1,0 +1,107 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-RCE-IMPROPER-CHECK",
+  "version": 1,
+  "title": "US notice of improper RCE: check the reply date of the earlier action",
+  "description": "Draft - not counsel-verified. Corrects the task 203 draft US-PAT-L793, which set a mandatory date two months after the notice. A notice of improper request for continued examination starts no reply period: the period of the final rejection or notice of allowance keeps running from that letter's mailing date. If prosecution was not closed, the period of the last Office action keeps running too, unless a reply to it came with the RCE: that reply is entered and considered. After a final rejection of a patent application, the RCE that led to this notice closes the reply, RCE and appeal dates, so without this check nothing would be left on the calendar. A design application cannot have an RCE at all, so filing it again does not help. An issue fee date cannot be extended. In an application under appeal, the RCE can end the appeal and, without an allowed claim, the application (MPEP 706.07(h), X): look at it the same day. Example: a final rejection mailed 2 March 2027 is to be answered by 2 June 2027, or with paid extensions by 2 September 2027 at the latest; a letter mailed 14 May changes neither date. The task date is an office working date, not a legal one: seven days after the letter, moved back to an open day. It asks a person to look up the earlier action, check when its reply period ends, and reopen the reply dates if they were closed. That period, or the current month of a paid extension, can end before the task date: look at the earlier action on the day the letter arrives.",
+  "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
+  "assurance": "migrated-draft",
+  "migratedFrom": [793],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
+  },
+  "match": {
+    "trigger": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-UTIL",
+          "US-PAT-CON",
+          "US-PAT-CIP",
+          "US-PAT-DIV",
+          "US-PAT-BYP",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-PLANT",
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "XX-DES-HD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-RCE-IMPROPER-CHECK",
+  "members": [
+    {
+      "key": "check",
+      "taskType": "PAT.CHECK.REPLY_DATE.RCE_IMPROPER",
+      "class": "Recommended",
+      "closureGroup": "CHECK",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P7D"
+        },
+        {
+          "op": "roll",
+          "mode": "backward",
+          "calendar": "USPTO"
+        }
+      ]
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "CHECK",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "MPEP-706.07H",
+      "part": "general",
+      "locator": "MPEP 706.07(h)"
+    },
+    {
+      "authorityCode": "PTO-2051",
+      "part": "general",
+      "locator": "Form PTO-2051, boxes 3, 6 and 7"
+    },
+    {
+      "authorityCode": "37CFR1.114",
+      "part": "general",
+      "locator": "37 CFR 1.114"
+    },
+    {
+      "authorityCode": "35USC133",
+      "part": "general",
+      "locator": "35 U.S.C. 133"
+    }
+  ]
+}

@@ -2,6 +2,7 @@ using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Api.Onboarding;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
@@ -20,8 +21,8 @@ namespace Spaarke.ArchTests;
 /// typed routes parse an allow-list of their own columns, none of which is a landing column: the scan below finds no type of theirs naming
 /// one.</para>
 /// <para><b>(c) The user path never reads them.</b> The BFF types that name a landing column (an IL string load, so an inlined constant
-/// is found, in any form a writer sends it) or reference <see cref="IpLanding"/> are exactly <see cref="RecordTableRules"/>, which only
-/// declares them writer-only. In <c>Spaarke.Dataverse</c> they are exactly <see cref="IpLanding"/> and <see cref="IpStatusDerivation"/>,
+/// is found, in any form a writer sends it) or reference <see cref="IpLanding"/> are <see cref="RecordTableRules"/>, which only
+/// declares them writer-only, and the onboarding types the fact names, which are on no user path and touch no IP record. In <c>Spaarke.Dataverse</c> they are exactly <see cref="IpLanding"/> and <see cref="IpStatusDerivation"/>,
 /// whose closed-on-landing rule keys on the Migration principal first (the person must-fire is <c>IpStatusCoreTests</c>).</para>
 /// <para><b>Not covered</b>: a column name built at run time. (The renewal table, unregistered until task 063b, is registered now.) Enforced by: this guard (CI and the Stop hook), with
 /// must-fire and must-not-fire controls.</para>
@@ -70,7 +71,11 @@ public sealed class IpLandingColumnGuardTests
     public void NothingOnTheUserPath_ReadsALandingColumn()
     {
         // The import batch has a source system of its own (sprk_importbatch.sprk_sourcesystem), which its create sets: no landed row is read.
-        Assert.Equal([typeof(OnboardingBatchCreateService), typeof(RecordTableRules)], Namers(typeof(Program).Assembly.GetTypes()));
+        // The person-answers route (data-onboarding task 035) is no user path: only the load's application user may call it. It reads the batch's
+        // own source system, and finds CONTACTS by their source key; it reads no IP record.
+        Assert.Equal(
+            [typeof(PersonAnswersEndpoints), typeof(OnboardingBatchCreateService), typeof(PersonAnswersService), typeof(RecordTableRules)],
+            Namers(typeof(Program).Assembly.GetTypes()));
         Assert.Equal(
             // The load itself (spaarke-data-onboarding-r1): its column names, the writer that sets them, and the guard that reads a row's batch.
             // RecordInvariants reads the list of tables only, to close them to a load.

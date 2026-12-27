@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -385,15 +386,164 @@ public class IntakeMailboxStep
     /// </summary>
     public virtual async Task<bool> MayStillRunAsync(Guid communicationId, Guid requestId, CancellationToken ct)
     {
+        var emails = await EmailsOfRunAsync(communicationId, requestId, ct).ConfigureAwait(false);
+        Guid? replyTo = requestId == IntakeRequestSubmitService.MailRequestIdFor(communicationId) ? null : requestId;
+        return await MayStillCopyAsync(emails, replyTo, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The email that started a run, then, for a reply's run, the email that started the request.</summary>
+    private async Task<IReadOnlyList<Guid>> EmailsOfRunAsync(Guid communicationId, Guid requestId, CancellationToken ct)
+    {
         if (requestId == IntakeRequestSubmitService.MailRequestIdFor(communicationId))
         {
-            return await MayStillCopyAsync([communicationId], null, ct).ConfigureAwait(false);
+            return [communicationId];
         }
 
         var request = await _entities.RetrieveAsync(
             IntakeRunStore.RequestEntity, requestId, [IntakeRequestSubmitService.RequestCommunication], ct).ConfigureAwait(false);
         var first = request.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication)?.Id;
-        return await MayStillCopyAsync(first is { } id ? [communicationId, id] : [communicationId], requestId, ct).ConfigureAwait(false);
+        return first is { } id ? [communicationId, id] : [communicationId];
+    }
+
+    /// <summary>
+    /// The filing asked again before a run's documents are returned (task 043): what the door asks before it copies, over the emails of the
+    /// run, and the same question over the request as it is filed now. Null when one of them is under a secure record, or is restricted
+    /// itself or through a record above it; otherwise the records the request is filed under, at any depth.
+    /// </summary>
+    /// <remarks>Whether the request has ended is not asked here: it is not about the filing, and the door asks it itself. An
+    /// email filed on exactly this request is ordinary by that link, because the request is asked itself.</remarks>
+    /// <exception cref="IntakeMailUnfinishedException">It cannot be told now. Any other fault means the same.</exception>
+    public virtual async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadOrdinaryFilingAsync(Guid communicationId, Guid requestId, CancellationToken ct)
+    {
+        var emails = await EmailsOfRunAsync(communicationId, requestId, ct).ConfigureAwait(false);
+        if (!await AreOrdinaryAsync(emails, requestId, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        try
+        {
+            if ((await _records.ResolveForRecordWithFixedFallbackAsync(IntakeRunStore.RequestEntity, requestId, Ordinary, ct).ConfigureAwait(false)).Outcome
+                != ContainerDecisionOutcome.ResolvedFallback)
+            {
+                return null;
+            }
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        {
+            _logger.LogWarning("Email door: request {RequestId}: its container was refused ({Code})", requestId, problem.Code);
+            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
+        }
+
+        return await ReadUnrestrictedFilingAsync(communicationId, requestId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Which lookups file a record under another for <see cref="ReadUnrestrictedFilingAsync"/>: the one lineage map, and the two kinds of
+    /// record it leaves out, a request (the links the container rules follow) and a project or work assignment (their own filing lookups).
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> RequestFiling =
+        new Dictionary<string, IReadOnlyDictionary<string, string>>(ParentLineage.ChildFiling, StringComparer.OrdinalIgnoreCase)
+        {
+            [IntakeRunStore.RequestEntity] = RecordContainerResolver.ChildAncestorLinks.For(IntakeRunStore.RequestEntity)!.FollowedLinks
+                .ToDictionary(l => l.LinkColumn, l => l.Target, StringComparer.OrdinalIgnoreCase),
+            [SecureRootInheritance.WorkAssignment] = SecureRootInheritance.TypedLookupsOf(SecureRootInheritance.WorkAssignment)
+                .ToDictionary(l => l.Column, l => l.Table, StringComparer.OrdinalIgnoreCase),
+        };
+
+    /// <summary>
+    /// The records the request is filed under, at any depth; null when the request or one of them is Restricted. The walk of
+    /// <see cref="IsRestrictedAsync"/>, but every record on the way is ranked, not only the last one, and is named to the caller.
+    /// </summary>
+    private async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadUnrestrictedFilingAsync(Guid communicationId, Guid requestId, CancellationToken ct)
+    {
+        var walk = new ParentLineageWalk(_entities, _columns,
+            [InheritedAccessPermission.Column, CoreAncestorResolver.RegardingRecordIdColumn, CoreAncestorResolver.RegardingRecordTypeColumn], RequestFiling);
+        (string Table, Guid Id) self = (IntakeRunStore.RequestEntity, requestId);
+        var seen = new HashSet<(string Table, Guid Id)> { self };
+        IReadOnlyList<(string Table, Guid Id)> level = [self];
+        for (var depth = 0; level.Count > 0; depth++)
+        {
+            if (depth > ParentLineageWalk.MaxDepth)
+            {
+                throw Unfinished("too_deep");
+            }
+
+            var next = new List<(string Table, Guid Id)>();
+            foreach (var (table, id) in level)
+            {
+                if ((await walk.RowsAsync(table, [id], ct).ConfigureAwait(false)).FirstOrDefault() is not { } row)
+                {
+                    throw Unfinished("record_missing");
+                }
+
+                if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
+                {
+                    return null;
+                }
+
+                var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
+                next.AddRange(parents.Where(seen.Add));
+                var (paired, isUnknown) = await PairParentOfAsync(row, parents, ct).ConfigureAwait(false);
+                if (isUnknown)
+                {
+                    throw Unfinished("pair_unknown");
+                }
+
+                if (paired is { } parent && seen.Add(parent))
+                {
+                    next.Add(parent);
+                }
+            }
+
+            level = next;
+        }
+
+        seen.Remove(self);
+        return [.. seen];
+
+        IntakeMailUnfinishedException Unfinished(string reason)
+        {
+            _logger.LogWarning("Email door: request {RequestId}: whether it is under a restricted record is not known ({Reason})", requestId, reason);
+            return new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
+        }
+    }
+
+    /// <summary>
+    /// The record a request's or a project's regarding pair names when no lookup repeats it, the two tables whose pair files a record on its
+    /// own. The container rules have accepted the request's pair, so one without a type repeats a contact or an organization.
+    /// </summary>
+    private async Task<((string Table, Guid Id)? Parent, bool IsUnknown)> PairParentOfAsync(
+        Entity row, IReadOnlyList<(string Table, Guid Id)> typed, CancellationToken ct)
+    {
+        var text = row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn);
+        var type = row.GetAttributeValue<EntityReference>(CoreAncestorResolver.RegardingRecordTypeColumn)?.Id;
+        if (row.LogicalName != IntakeRunStore.RequestEntity)
+        {
+            var (parent, undetermined) = await SecureRootInheritance.PairParentAsync(_entities, row.LogicalName, text, type, ct).ConfigureAwait(false);
+            return (parent is null ? null : (parent.EntityLogicalName, parent.RecordId), undetermined is not null);
+        }
+
+        if (string.IsNullOrWhiteSpace(text) || type is not { } typeId)
+        {
+            return (null, false);
+        }
+
+        if (!Guid.TryParse(text.Trim(), out var id))
+        {
+            return (null, true);
+        }
+
+        if (typed.Any(p => p.Id == id))
+        {
+            return (null, false);
+        }
+
+        var named = (await _entities.RetrieveAsync(SecureRootInheritance.RecordTypeRefEntity, typeId, ["sprk_recordlogicalname"], ct).ConfigureAwait(false))
+            .GetAttributeValue<string>("sprk_recordlogicalname")?.Trim().ToLowerInvariant();
+        return string.IsNullOrEmpty(named) || RecordContainerResolver.ChildAncestorLinks.KindOf(named) is not { } kind
+            ? (null, true)
+            : (kind == RecordContainerResolver.ChildAncestorLinks.RecordKind.Party ? null : (named, id), false);
     }
 
     /// <summary>
