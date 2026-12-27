@@ -95,3 +95,6 @@ Reading CI logs for "Failed!", `grep -P` refused the locale in Git Bash, no log 
 
 #4566 said "BFF before any rebuilt Create Matter or Create Project bundle". Its merge published the Console (which bundles both dialogs) before any BFF with the new route could go out, and I found it only by listing the runs on the commit.
 **Next time:** before telling a session to merge, check whether the PR touches `src/solutions/SpaarkeAi`, `src/client/shared` or the workflow, and whether that code needs a server route dev lacks. If so, hold the merge until the BFF build is ready, or plan the restore. After every such merge, read back `sprk_spaarkeai`.
+
+- 2026-12-27: a ribbon-only solution file still carries every table's settings (`EntityInfo`), even with no columns in it. IP's file would have set change tracking of `sprk_iprenewal` from 1 to 0. Before a ribbon import, compare `EntityInfo` with a fresh export too, and compare ribbons as sets (the export order changes).
+- 2026-12-27: a full environment copy (`pac admin copy`) drops the target's security group. Read it back; keep administration mode on or set the group again.
