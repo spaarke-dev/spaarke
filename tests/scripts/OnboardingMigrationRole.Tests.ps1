@@ -42,7 +42,7 @@ foreach ($t in 'sprk_mattertype_ref', 'sprk_practicearea_ref', 'sprk_eventtype_r
 }
 # uac-r2 2026-12-24: the tables the field mappings are read from, Read at Global and nothing else.
 foreach ($t in 'sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule') { $script:Expected += New-Entry $t 'Read' 'Global' }
-$script:Expected += New-Entry 'systemuser' 'Read' 'Deep'
+$script:Expected += New-Entry 'systemuser' 'Read' 'Basic'
 $script:Expected += New-Entry 'team' 'Read' 'Global'
 $script:Expected += New-Entry 'businessunit' 'Read' 'Global'
 
@@ -54,8 +54,8 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
     }
 
     It 'matches the privilege table in notes/migration-role-privileges.md row for row' {
-        $rows = @(Get-Content -LiteralPath $script:NotesPath | Where-Object { $_ -match '^\| `([a-z_]+)` \| ([A-Za-z, ]+) \| (Deep|Global) \|' } | ForEach-Object {
-                $null = $_ -match '^\| `([a-z_]+)` \| ([A-Za-z, ]+) \| (Deep|Global) \|'
+        $rows = @(Get-Content -LiteralPath $script:NotesPath | Where-Object { $_ -match '^\| `([a-z_]+)` \| ([A-Za-z, ]+) \| (Basic|Deep|Global) \|' } | ForEach-Object {
+                $null = $_ -match '^\| `([a-z_]+)` \| ([A-Za-z, ]+) \| (Basic|Deep|Global) \|'
                 $t = $Matches[1]; $d = $Matches[3]
                 foreach ($v in ($Matches[2] -split ',\s*')) { New-Entry $t $v.Trim() $d }
             })
@@ -147,12 +147,13 @@ Describe 'Assert-OnboardingMigrationRolePlan: refusals (fail closed, named codes
         @{ Case = 'Assign on the batch table'; Entry = (New-Entry 'sprk_importbatch' 'Assign' 'Deep'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'Assign on sprk_processingjob at Global'; Entry = (New-Entry 'sprk_processingjob' 'Assign' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
         @{ Case = 'Create on a _ref table (Q-021-3 narrow default)'; Entry = (New-Entry 'sprk_mattertype_ref' 'Create' 'Global'); Code = 'onboarding.role.privilege_out_of_list' }
-        @{ Case = 'AppendTo on systemuser'; Entry = (New-Entry 'systemuser' 'AppendTo' 'Deep'); Code = 'onboarding.role.privilege_out_of_list' }
-        @{ Case = 'Write on systemuser'; Entry = (New-Entry 'systemuser' 'Write' 'Deep'); Code = 'onboarding.role.privilege_out_of_list' }
+        @{ Case = 'AppendTo on systemuser'; Entry = (New-Entry 'systemuser' 'AppendTo' 'Basic'); Code = 'onboarding.role.privilege_out_of_list' }
+        @{ Case = 'Write on systemuser'; Entry = (New-Entry 'systemuser' 'Write' 'Basic'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'a non-table privilege other than the override'; Entry = (New-Entry $null $null 'Global' 'prvPublishCustomization'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'a name that does not match its verb'; Entry = (New-Entry 'sprk_matter' 'Append' 'Deep' 'prvAppendTosprk_Matter'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'Assign at Global'; Entry = (New-Entry 'sprk_matter' 'Assign' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
         @{ Case = 'Read on an R1 table at Global'; Entry = (New-Entry 'contact' 'Read' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
+        @{ Case = 'systemuser Read at Deep'; Entry = (New-Entry 'systemuser' 'Read' 'Deep'); Code = 'onboarding.role.depth_out_of_list' }
         @{ Case = 'systemuser Read at Global'; Entry = (New-Entry 'systemuser' 'Read' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
     )
     It 'refuses <Case>' -TestCases $cases {
