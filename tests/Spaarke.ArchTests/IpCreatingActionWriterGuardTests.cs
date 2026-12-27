@@ -140,7 +140,8 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The typed base-date change (<c>PATCH /api/ip/rights/{id}/base-date</c>), which sends the Action's update in the right's transaction.</summary>
     internal static readonly MemberSig BaseDateChangeApply = Sig(BaseDateChange, "ApplyAsync",
-        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, Configuration, BaseDateChange + "/WriteAccess", Logger, "System.String", Ct);
+        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, Configuration, BaseDateChange + "/WriteAccess", Logger, "System.String", Ct,
+        "System.TimeProvider");
 
     /// <summary>The base-date change's lookup of the right's creating Action at 062's ids.</summary>
     internal static readonly MemberSig BaseDateChangeFindActions = Sig(BaseDateChange, "ActionsToSyncAsync",

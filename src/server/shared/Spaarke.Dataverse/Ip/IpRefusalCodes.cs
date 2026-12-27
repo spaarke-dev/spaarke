@@ -284,6 +284,9 @@ public static class IpRefusalCodes
     /// no owner team here, or more than one. Nothing was written. 503.</summary>
     public const string ChangeNotAvailable = "ip_change_not_available";
 
+    /// <summary>The filing date of a PCT application can't be changed in this environment now. Nothing was written. 503.</summary>
+    public const string PctFilingDateNotAvailable = "ip_pct_filing_date_not_available";
+
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
     public const string KeyChangeInvalid = "ip_key_change_invalid";
 

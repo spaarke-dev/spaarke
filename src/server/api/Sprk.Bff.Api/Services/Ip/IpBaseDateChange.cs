@@ -30,6 +30,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// no filing date: any body naming it is 400 <see cref="IpErrorCodes.FilingDateFromPct"/>, whatever the date. Otherwise the date is the one
 /// recorded on the PCT application, or with none recorded a day before the entry date. A change of the entry date alone is checked against the
 /// stored filing date, unless that is the recorded one. A read that faults is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
+/// <para><b>Another filing date of a PCT application</b> (<see cref="IpPctFilingDateCorrection"/>). Its filing type's code is read as the caller. While the
+/// setting is off it is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> for every PCT application. On: after the write, the phase rights below it
+/// that the caller can read get the date, and the answer is 200 with those rights and two sentences.</para>
 /// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) needs nothing more. Clearing a date
 /// of a right that is active (stored lifecycle neither Planned nor Closed; a stage with no readable lifecycle is refused at the read) reads its filing type's
 /// creating-Action code AS THE CALLER and decides with <see cref="IpBaseDateRule.Decide"/> on the right as it will be: clearing the date the code
@@ -136,11 +139,12 @@ internal static class IpBaseDateChange
 
     /// <summary>
     /// Changes right <paramref name="id"/>'s base dates: shape, the caller's read, the caller's Write, the comparison of the stored status
-    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right on a phase route, the rule on a clear, then one version-conditional application write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
+    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right on a phase route, the rule on a clear, then one version-conditional application write. The HTTP result (204, 200 with
+    /// <see cref="IpPctFilingDateCorrection.CorrectionAnswer"/> for another filing date of a PCT application, or ProblemDetails with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, WriteAccess? access,
-        ILogger logger, string traceId, CancellationToken ct)
+        ILogger logger, string traceId, CancellationToken ct, TimeProvider? clock = null)
     {
         var (change, shapeRefusal) = ParseChange(body);
         if (shapeRefusal is not null)
@@ -162,6 +166,11 @@ internal static class IpBaseDateChange
         // ── The stored status the rule decides on, compared with the application's read of it (DEF-40 (c)) ─────────────────────
         if (await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false) is { } unconfirmed)
             return unconfirmed;
+
+        // ── Another filing date of a PCT application: behind its setting, the same answer for every one of them ─────────────────
+        var (pctCorrection, pctRefusal) = await PctCorrectionAsync(id, stored!, change!, user, configuration, logger, traceId, ct).ConfigureAwait(false);
+        if (pctRefusal is not null)
+            return pctRefusal;
 
         // ── The filing date of a right on a phase route comes from its PCT application ──────────────────────────────────
         if (await PhaseFilingDateRefusalAsync(id, stored!, change!, user, logger, traceId, ct).ConfigureAwait(false) is { } filingDateRefusal)
@@ -200,6 +209,23 @@ internal static class IpBaseDateChange
         // ── Who made the change, in the same write (IpKeyChangePerson); a date sent as it is stored changes nothing and leaves the name ──────
         if (IpKeyChangePerson.Changes(stored!.Row, fields))
             IpKeyChangePerson.Set(fields, actingUser);
+
+        // ── The phase rights below a PCT application that the caller can read, listed before its date is written ──────────────────────
+        IReadOnlyList<Guid> phaseRights = [];
+        if (pctCorrection is not null)
+        {
+            try
+            {
+                phaseRights = await IpPctFilingDateCorrection.ReadablePhaseRightsAsync(user, id, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogWarning("{Tag} {Id}: the rights below could not be read ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                    Tag, id, ex.GetType().Name, traceId);
+                return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "A check could not be completed, so nothing was changed.", traceId);
+            }
+        }
 
         // ── The change request row of another filing date, for the same transaction (none when the date stays) ──────────────────────
         var changeId = Guid.NewGuid(); // once per request, before anything is written
@@ -241,7 +267,52 @@ internal static class IpBaseDateChange
 
         logger.LogInformation("{Tag} {Id}: base date(s) changed: {Columns} | ChangeId: {ChangeId} (traceId={TraceId})",
             Tag, id, string.Join(",", change.Dates.Keys), changeRow?.Target.Id, traceId);
-        return Results.NoContent();
+        if (pctCorrection is null)
+            return Results.NoContent();
+
+        // ── The date is saved: the phase rights the caller can read follow it now, the others and the rest with the follow-up ─────────
+        var outcomes = await IpPctFilingDateCorrection.CopyForCallerAsync(user, entities, phaseRights,
+            pctCorrection with { PersonId = actingUser }, clock ?? TimeProvider.System, logger, ct).ConfigureAwait(false);
+        return Results.Ok(new IpPctFilingDateCorrection.CorrectionAnswer(outcomes, IpPctFilingDateCorrection.Notices));
+    }
+
+    /// <summary>
+    /// The date to copy when the change gives a PCT application another filing date (its person is set by the caller), or the refusal: the setting is off,
+    /// or the filing type or the stored date could not be read. Neither for any other change. The filing type is read as the caller.
+    /// </summary>
+    private static async Task<(IpDateToCopy? Copy, IResult? Refusal)> PctCorrectionAsync(
+        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, IConfiguration configuration, ILogger logger, string traceId,
+        CancellationToken ct)
+    {
+        if (!change.Dates.TryGetValue(IpBaseDateMap.FilingDateColumn, out var date))
+            return (null, null);
+        var readable = IpInternationalFilingDateRule.TryReadStoredDate(stored.Row, IpBaseDateMap.FilingDateColumn, out var replaced);
+        if (readable && replaced == date)
+            return (null, null);
+
+        bool? isPct = null;
+        try
+        {
+            isPct = await IpPctFilingDateCorrection.IsPctApplicationAsync(IpInternationalFilingDateRule.CallerReads(user),
+                stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("{Tag} {Id}: the filing type could not be read ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                Tag, id, ex.GetType().Name, traceId);
+        }
+
+        if (isPct == false)
+            return (null, null);
+        if (isPct is null || !readable)
+        {
+            return (null, IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId));
+        }
+
+        return IpPctFilingDateCorrection.IsOn(configuration)
+            ? (new IpDateToCopy(id, date, replaced, Guid.Empty), null)
+            : (null, IpPctFilingDateCorrection.NotAvailable(Tag, id, logger, traceId));
     }
 
     /// <summary>The create of the change request row, when the change gives the right another filing date than <paramref name="storedRow"/> holds; or why

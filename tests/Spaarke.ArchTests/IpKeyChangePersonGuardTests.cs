@@ -56,7 +56,8 @@ public class IpKeyChangePersonGuardTests
         });
 
     /// <summary>The types the scan must find and prove: the writers that name the person themselves.</summary>
-    private static readonly string[] Writers = [StageChange, "Sprk.Bff.Api.Services.Ip.IpBaseDateChange"];
+    private static readonly string[] Writers =
+        [StageChange, "Sprk.Bff.Api.Services.Ip.IpBaseDateChange", "Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection"];
 
     /// <summary>Application writers that name the right and a watched column and change none on a stored right: exactly the columns each may name, and the
     /// reviewed reason. Another column in the same type fires.</summary>
@@ -131,7 +132,7 @@ public class IpKeyChangePersonGuardTests
 
         Assert.Equal(
             SharedServiceCalls.Select(c => $"{c.Method} -> {c.Call}")
-                .Concat(["CheckedWrite::CheckLookupsAsync -> Set", "IpBaseDateChange::ApplyAsync -> Set"]).Order(StringComparer.Ordinal),
+                .Concat(["CheckedWrite::CheckLookupsAsync -> Set", "IpBaseDateChange::ApplyAsync -> Set", "IpPctFilingDateCorrection::CopyAsync -> Set"]).Order(StringComparer.Ordinal),
             calls);
     }
 

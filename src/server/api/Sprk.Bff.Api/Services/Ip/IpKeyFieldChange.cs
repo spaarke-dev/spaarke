@@ -57,6 +57,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// recorded date to set, names <c>sprk_filingdate</c> beside the type (a date or <c>null</c>): else 400
 /// <see cref="IpErrorCodes.FilingDateRequiredWithType"/>. The body takes that column only with a filing type or parent change. The write is the
 /// caller's own, so its audit row names them (<see cref="IpKeyChangePerson"/>).</para>
+/// <para><b>A PCT application</b> (<see cref="IpPctFilingDateCorrection"/>). A change that gives another filing date to a right that is one before or
+/// after it is behind that setting: off, 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/>; on, a right that is one after it answers 200 with
+/// the two sentences of a corrected date.</para>
 /// <para><b>The creating Action's date.</b> An Action that runs from the filing date is written by the application, not in the caller's write, so a
 /// change that would give the right another filing date beside one is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, unless the change leaves
 /// that Action behind (the right's creating code after it is another one). The filing date is changed first on its own route, which writes both in
@@ -433,6 +436,15 @@ internal static class IpKeyFieldChange
                 return filingDateRefusal;
         }
 
+        // ── Another filing date of a right that is a PCT application before or after the change: behind its setting ────────────────
+        IReadOnlyList<KeyChangeNotice> dateNotices = [];
+        if (filingDate.Changes)
+        {
+            (dateNotices, var pctRefusal) = await PctFilingDateAsync(id, stored.Values, values, user, configuration, logger, traceId, ct).ConfigureAwait(false);
+            if (pctRefusal is not null)
+                return pctRefusal;
+        }
+
         // ── B4 (owner rule 2026-12-17): a new filing type on an ACTIVE right needs the base date the NEW type's code names ──────────
         // The dates as they will be: the filing date as decided above, the stored entry date (set first through PATCH /api/ip/rights/{id}/base-date).
         // A filing date this change clears is asked too, whatever else it changes.
@@ -548,7 +560,7 @@ internal static class IpKeyFieldChange
                 await move.Restamper.RefreshInheritedAccessPermissionAsync(entity, id, CancellationToken.None).ConfigureAwait(false);
                 logger.LogInformation("[IP-KEY-CHANGE] {Table} {Id}: moved to family {Family}, {Count} key field(s) changed (traceId={TraceId})",
                     entity, id, newFamily, change.Count, traceId);
-                return Results.NoContent();
+                return dateNotices.Count == 0 ? Results.NoContent() : Results.Ok(new KeyChangeNotices(dateNotices));
             }
 
             written = moved.Failure;
@@ -590,7 +602,8 @@ internal static class IpKeyFieldChange
                     creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
             }
 
-            return action.Notices.Count == 0 ? Results.NoContent() : Results.Ok(new KeyChangeNotices(action.Notices));
+            IReadOnlyList<KeyChangeNotice> notices = [.. action.Notices, .. dateNotices];
+            return notices.Count == 0 ? Results.NoContent() : Results.Ok(new KeyChangeNotices(notices));
         }
 
         if (written.StatusCode == StatusCodes.Status412PreconditionFailed)
@@ -1018,6 +1031,38 @@ internal static class IpKeyFieldChange
         }
 
         return (new PhaseChange(before, filed, entered, named, namedDate), null);
+    }
+
+    /// <summary>
+    /// Another filing date of a right whose filing type is the PCT application's before or after the change (<see cref="IpPctFilingDateCorrection"/>), the
+    /// types read as the caller. The setting off: refused. On: the two sentences for the answer when the right is a PCT application after the change;
+    /// the phase rights below it follow with the follow-up. Any other right: neither.
+    /// </summary>
+    private static async Task<(IReadOnlyList<KeyChangeNotice> Notices, IResult? Refusal)> PctFilingDateAsync(
+        Guid id, IReadOnlyDictionary<string, object?> stored, IReadOnlyDictionary<string, object?> values, IDataverseUserClient user,
+        IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
+    {
+        bool? before, after;
+        try
+        {
+            var read = IpInternationalFilingDateRule.CallerReads(user);
+            before = await IpPctFilingDateCorrection.IsPctApplicationAsync(
+                read, stored.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
+            after = await IpPctFilingDateCorrection.IsPctApplicationAsync(
+                read, values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return ([], FilingDateUndecided(id, ex.GetType().Name, logger, traceId));
+        }
+
+        if (before is null || after is null)
+            return ([], FilingDateUndecided(id, "not_read", logger, traceId));
+        if (before == false && after == false)
+            return ([], null);
+        if (!IpPctFilingDateCorrection.IsOn(configuration))
+            return ([], IpPctFilingDateCorrection.NotAvailable("[IP-KEY-CHANGE]", id, logger, traceId));
+        return (after.Value ? IpPctFilingDateCorrection.Notices : [], null);
     }
 
     /// <summary>
