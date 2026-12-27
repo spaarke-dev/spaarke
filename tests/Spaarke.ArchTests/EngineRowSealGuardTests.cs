@@ -133,6 +133,8 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Intake.CandidateEventCreator.BodyOf"] = "writes: the body of a new candidate row",
         [Rules + "Execution.Intake.CandidateEventCreator.CreateAsync"] = "writes: seals the new candidate row in its one create",
         [Rules + "Execution.Intake.DataverseCandidateStore.ReadRightAsync"] = "a query's filter; CandidateRow.Check checks every row it answers",
+        [Rules + "Execution.Intake.CandidateRow.HasOnlyTheType"] = "leaves out only: a row with a candidate's type and no seal, key or payload is an ordinary event and is skipped; CandidateRow.Check checks every other row",
+        [Rules + "Execution.Intake.DataverseCandidateStore.RefuseForeignHolderAsync"] = "refuses only: any row at a new candidate's key stops the create and is logged by its id",
         [Rules + "Execution.Intake.DataverseCandidateStore.ScanQuery"] = "a query's filter; CandidateRow.Check checks every row it answers",
         [Rules + "Execution.EngineEventCreator.OwnedByTheCreator"] = "refuses only: a create that names a column the creator sets",
         [Rules + "Execution.EngineEventCreator.ResolveEventTypeAsync"] = "another table: the event type of a new row, by its code",
@@ -258,6 +260,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.EngineRowSeal.MissingSealKind",
             Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync", Rules + "Evaluation.EvaluateActionJobHandler.ClaimsEngine",
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", CandidateCheck,
+            Rules + "Execution.Intake.CandidateRow.HasOnlyTheType", // task 500b: one of three signs that a row with a candidate's type is an ordinary event
         ],
 
         // The column's own name.

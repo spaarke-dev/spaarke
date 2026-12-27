@@ -7,6 +7,7 @@ using Spaarke.Dataverse.Ip;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Catalog;
@@ -161,11 +162,11 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
             [EngineEventRegardingLock.TypeCodeColumn] = candidate.Resolution.ActionTypeCode,
             [EngineEventColumns.BaseDate] = CreateTaskHandler.DateText(LocalDate.FromDateOnly(candidate.OfficeDate)),
             [EngineEventColumns.Source] = EngineEventRegardingLock.SystemSourceValue,
-            [CandidateEventCreator.RegardingRightBind] = $"/{EngineEventCreator.EngineRightEntitySet}({candidate.RightId:D})",
+            [CandidateEventCreator.RegardingRightBind] = $"/{IpCreatingActionRaiser.RightEntitySet}({candidate.RightId:D})",
             [EngineEventColumns.IntentKey] = ClaimOf(candidate.Id),
         };
         List<DataverseWriteItemMapper.MappedLookup> lookups =
-            [new(EngineEventRegardingLock.RightColumn, IpNumbering.RightTable, EngineEventCreator.EngineRightEntitySet, candidate.RightId)];
+            [new(EngineEventRegardingLock.RightColumn, IpNumbering.RightTable, IpCreatingActionRaiser.RightEntitySet, candidate.RightId)];
         if (eventTypeId is { } typeId)
         {
             body[EngineEventCreator.EventTypeBind] = $"/{EventTypeRef.EntitySet}({typeId:D})";
