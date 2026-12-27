@@ -32,7 +32,7 @@ namespace Spaarke.ArchTests;
 /// shapes that are not creates.</para>
 /// <para><b>No DI resolution anywhere in this file</b> (ADR-038 ban B3).</para>
 /// </remarks>
-public class RecordOwnerAssignmentCensusTests
+public partial class RecordOwnerAssignmentCensusTests
 {
     /// <summary>
     /// The child and content tables, from LIVE metadata (spaarkedev1, 2026-10-01: the OneToMany relationships of
@@ -754,6 +754,18 @@ public class RecordOwnerAssignmentCensusTests
         /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those three tables, and a PATCH carries an owner only through an owner-only member.
         /// </summary>
         CustomerConfiguration,
+
+        /// <summary>
+        /// spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): a <c>sprk_processingjob</c> row of a listed job type, created owned by the Secure
+        /// Record owner team, outside RecordCreationService, by one of two routes (<see cref="RunRowRoute"/>): in the transaction of the change it is
+        /// about, or alone before it, by the one method of a store for all its callers. Required: the row is of the application's own store, and maintenance rule 3
+        /// above holds for it as for every waived row; no other table and no unlisted job type; the team is the answer of
+        /// <c>SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync</c>, asked in the same method, with no other source; with no team, or several,
+        /// nothing is written; the owner is in the create, the id is fixed, and a row that is found under it is used only when it is intact and of the same
+        /// job type. Each line (<see cref="RunRowLines"/>) names file, method, route, job types, callers and its own reason, and has its own review by
+        /// uac-r2. Asserted (<see cref="EverySecureTeamRunRowKeepsItsShape"/>).
+        /// </summary>
+        SecureTeamRunRow,
 
         /// <summary>
         /// Task 182: a write the contract forbids, listed only until the named ontology task removes it. Used only by
