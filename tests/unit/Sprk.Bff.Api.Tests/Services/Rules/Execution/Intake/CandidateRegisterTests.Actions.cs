@@ -246,6 +246,34 @@ public sealed partial class CandidateRegisterTests
         _world.EntryOf(candidate.Id)!.ActionRestored.Should().Be(1);
     }
 
+    [Fact(DisplayName = "500b must-fire: the Action of a refused row has its turn a day after it was compared, although every run writes the entry; must-not-fire: before that day")]
+    public async Task ARefusedRow_KeepsItsTurn()
+    {
+        var candidate = await AConfirmedOneAsync();
+        await CheckAsync();
+        _world.EntryOf(candidate.Id)!.ActionCheckedAt.Should().NotBeNull();
+        _world.Change(candidate.Id, row =>
+        {
+            row["sprk_engineseal"] = "v1:sha256:" + new string('0', 64);
+            row["modifiedon"] = DateTime.UtcNow;
+        });
+        _world.Change(ActionOf(candidate), MoveIt);
+
+        for (var run = 0; run < 3; run++)
+        {
+            _world.Clock.Advance(TimeSpan.FromHours(7));
+            await CheckAsync();
+            _world.EntryOf(candidate.Id)!.RefusedReason.Should().NotBeNull();
+            _world.EntryOf(candidate.Id)!.ActionMismatch.Should().BeNull("a day has not passed since it was compared");
+        }
+
+        _world.Clock.Advance(TimeSpan.FromHours(7));
+        await CheckAsync();
+
+        (await _world.Store().CasesAsync(default)).Cases.Select(c => c.Kind).Should().BeEquivalentTo("rowRefused", "actionNotAsConfirmed");
+        _world.EntryOf(candidate.Id)!.ActionMismatch.Should().Be(NotAsConfirmed, "a refused row does not say which right was confirmed");
+    }
+
     [Fact(DisplayName = "500b must-fire: a notice that faults makes the run not successful, and a later run sends it")]
     public async Task AFaultedNotice_IsTriedAgain()
     {
