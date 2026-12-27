@@ -559,6 +559,131 @@ public sealed partial class IpFactsChangedJobTests
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
+    // ── A row that can't finish ──────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A phase right below the application whose date can't be written: every pass leaves it over.</summary>
+    private void ARightThatCanNotBeWritten()
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Changed();
+        _beforeRightWrite = id => _rights[id]["versionnumber"] = (long)_rights[id]["versionnumber"] + 1;
+    }
+
+    private async Task<int> PassesIn(TimeSpan time)
+    {
+        _engine.FactsPassStarts.Clear();
+        var end = _time.GetUtcNow() + time;
+        while (_time.GetUtcNow() < end)
+        {
+            await Run();
+            _time.Advance(TimeSpan.FromMinutes(5));
+        }
+
+        return _engine.FactsPassStarts.Distinct().Count();
+    }
+
+    [Fact]
+    public async Task ARowThatCanNotFinish_StartsAPassWithEveryRunForADay_AndThenOneADay_AndStaysOpen()
+    {
+        ARightThatCanNotBeWritten();
+
+        (await PassesIn(IpFactsChangedJob.RareAfter)).Should().Be(24 * 12, "until then every run starts one");
+        (await PassesIn(IpFactsChangedJob.RareInterval)).Should().Be(1);
+        (await PassesIn(2 * IpFactsChangedJob.RareInterval)).Should().Be(2);
+
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        Content().ReplacedDate.Should().Be(Old);
+        Count(await Run(), "open").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ARowThatCouldNotFinishForDays_IsClosedByTheLaterPassThatLeavesNothingOver()
+    {
+        ARightThatCanNotBeWritten();
+        _time.Advance(IpFactsChangedJob.RareAfter);
+        await Run();
+        Content().LastPassOn.Should().Be(Start + IpFactsChangedJob.RareAfter);
+
+        _beforeRightWrite = null;
+        _time.Advance(IpFactsChangedJob.RareInterval - TimeSpan.FromSeconds(1));
+        await Run();
+        DateOf(N(1)).Should().Be(Old, "the next pass is not due yet");
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Count(await Run(), "closed").Should().Be(1);
+        DateOf(N(1)).Should().Be(New);
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+        Content().Should().BeEquivalentTo(new IpFactsChange(Pct, [IpFactsChangeKind.FilingDate], Person));
+    }
+
+    [Theory]
+    [InlineData("fault")]
+    [InlineData("time limit")]
+    public async Task ADuePassThatFails_IsNotCountedAsAPass_AndTheRowStaysOpen(string how)
+    {
+        ARightThatCanNotBeWritten();
+        _time.Advance(IpFactsChangedJob.RareAfter);
+        await Run();
+        _time.Advance(IpFactsChangedJob.RareInterval);
+        var due = _time.GetUtcNow();
+        if (how == "fault")
+            _listFault = new TimeoutException("down");
+        else
+            _beforeRightWrite += _ => _time.Advance(IpFactsChangedJob.RunTimeLimit);
+
+        Count(await Run(), "closed").Should().Be(0);
+
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        Content().ReplacedDate.Should().Be(Old);
+        Content().LastPassOn.Should().NotBe(due, "that pass did not end");
+        DateOf(N(1)).Should().Be(Old);
+
+        _engine.FactsCalls.Clear();
+        _listFault = null;
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Run();
+        Told().Should().Equal([Pct, N(1)], "the next run starts it again, or goes on with it");
+    }
+
+    /// <summary>The engine answers for no right: the pass stays under way, so its copy is not repeated with every run, and a new one starts a day later.</summary>
+    [Fact]
+    public async Task AnOldRowTheEngineHasNoAnswerFor_KeepsItsPass_AndGoesOnWithItWhenTheEngineAnswers()
+    {
+        ARightThatCanNotBeWritten();
+        _time.Advance(IpFactsChangedJob.RareAfter);
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Unavailable;
+
+        (await PassesIn(IpFactsChangedJob.RareInterval)).Should().Be(1);
+        (await PassesIn(TimeSpan.FromHours(1))).Should().Be(1);
+        Content().Place!.StartedOn.Should().Be(Start + (2 * IpFactsChangedJob.RareInterval), "a day later the date is copied again");
+
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        _engine.FactsCalls.Clear();
+        await Run();
+        Told().Should().Equal(Pct, N(1));
+        Content().Place.Should().BeNull();
+    }
+
+    /// <summary>A pass that has told the engine about a right goes on with every run, whatever the row's age.</summary>
+    [Fact]
+    public async Task AnOldRowInTheMiddleOfItsPass_GoesOnAsBefore()
+    {
+        foreach (var n in Enumerable.Range(1, 3))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        _time.Advance(3 * IpFactsChangedJob.RareAfter);
+        _engine.FactsAnswer = right => right == N(2) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        await Run();
+        _time.Advance(2 * IpFactsChangedJob.RareInterval);
+        await Run();
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await Run();
+
+        Told().Should().Equal(Pct, N(1), N(2), N(2), N(2), N(3));
+        _engine.FactsPassStarts.Distinct().Should().ContainSingle();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
     [Fact]
     public async Task ManyPhaseRights_AreCopiedOverSeveralRuns_BeforeTheEngineIsTold()
     {

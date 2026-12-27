@@ -54,6 +54,8 @@ public sealed record IpFactsPlace([property: JsonRequired] DateTimeOffset Starte
 /// <param name="Place">Where the follow-up is; null when its next run starts a new pass, and once the row is closed.</param>
 /// <param name="Refused">The rights refused in the last pass, at most <see cref="MaxRefused"/>; null when there are none.</param>
 /// <param name="MoreRefused">True when more rights were refused than <paramref name="Refused"/> holds; null otherwise.</param>
+/// <param name="LastPassOn">When the last complete pass that could not close an old row started (<see cref="IpFactsChangedJob.RareAfter"/>); null for any other
+/// row, while a pass is under way, and once the row is closed.</param>
 public sealed record IpFactsChange(
     [property: JsonRequired] Guid RightId,
     [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,
@@ -61,7 +63,8 @@ public sealed record IpFactsChange(
     DateOnly? ReplacedDate = null,
     IpFactsPlace? Place = null,
     IReadOnlyList<IpRefusedRight>? Refused = null,
-    bool? MoreRefused = null)
+    bool? MoreRefused = null,
+    DateTimeOffset? LastPassOn = null)
 {
     /// <summary>The most refused rights a row holds. Past it <see cref="MoreRefused"/> says that there are more.</summary>
     public const int MaxRefused = 100;

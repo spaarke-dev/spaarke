@@ -30,6 +30,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Closing.</b> A row is closed only by a complete pass that started at least <see cref="LateAfter"/> after the row was created and whose copy left
 /// nothing over. Any other complete pass is followed by a new one. The replaced date and the place are removed on closing. A closed row with a refused right
 /// has the status Failed, any other Completed. A row whose change did not happen, or whose outcome is not known, is closed by the same rule.</para>
+/// <para><b>A row that can't finish.</b> From <see cref="RareAfter"/> after the row's creation a new pass starts at most once in <see cref="RareInterval"/>:
+/// the start of a complete pass that could not close the row is kept in it (<see cref="IpFactsChange.LastPassOn"/>), and a pass the engine has not answered
+/// yet keeps its place. A pass that has told the engine about a right goes on with every run, and one that faulted or met a limit of the run before that is not
+/// counted as a pass: the next run starts it. The row stays open and on the administrators' list (<see cref="IpUnfinishedList"/>), which also names the phase
+/// rights that hold another date. A person opens such a right, removes what keeps it from being changed or gives it the PCT application's filing date
+/// ("Set dates"); the next pass then finds nothing left over and closes the row.</para>
 /// <para><b>Rows that can't be used</b> (not created and last modified by this application, or with another content) are counted and left as they are.</para>
 /// <para><b>Limits of a run.</b> <see cref="MaxCopiesPerRun"/> copied dates, <see cref="MaxSignalsPerRun"/> rights the engine answered for and
 /// <see cref="RunTimeLimit"/>. The tree has no depth limit; a right is visited once, so a circle ends.</para>
@@ -67,6 +73,12 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
     /// <summary>How long after its row's creation the pass that closes the row starts at the earliest.</summary>
     internal static readonly TimeSpan LateAfter = LongestCreate > LeastLateAfter ? LongestCreate : LeastLateAfter;
+
+    /// <summary>From this age on a new pass over an open row starts at most once in <see cref="RareInterval"/>.</summary>
+    internal static readonly TimeSpan RareAfter = TimeSpan.FromHours(24);
+
+    /// <summary>The least time between the starts of two passes over a row older than <see cref="RareAfter"/>.</summary>
+    internal static readonly TimeSpan RareInterval = TimeSpan.FromHours(24);
 
     /// <summary>From this age on an open row is counted as old.</summary>
     internal static readonly TimeSpan OldAfter = TimeSpan.FromHours(1);
@@ -182,9 +194,14 @@ public sealed class IpFactsChangedJob : IScheduledJob
         }
 
         var change = stored!;
-        if (change.Place is null)
+        var now = _time.GetUtcNow();
+        var rare = now.UtcDateTime >= open.CreatedOn + RareAfter;
+        if (change.Place is null || (rare && change.Place.After is null && now - change.Place.StartedOn >= RareInterval))
         {
-            change = change with { Place = IpFactsPlace.StartingAt(_time.GetUtcNow()), Refused = null, MoreRefused = null };
+            if (rare && now - change.LastPassOn < RareInterval)
+                return;
+
+            change = change with { Place = IpFactsPlace.StartingAt(now), Refused = null, MoreRefused = null, LastPassOn = null };
             switch (await CopyAsync(change, run, ct).ConfigureAwait(false))
             {
                 case CopyStep.LimitReached:
@@ -213,7 +230,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
         if (!walked)
         {
-            if (pass.SinceKept > 0)
+            if (pass.SinceKept > 0 || rare)
                 await KeepAsync(pass, pass.Change, ProcessingJobStatus.Pending, run, ct).ConfigureAwait(false);
             return;
         }
@@ -221,7 +238,8 @@ public sealed class IpFactsChangedJob : IScheduledJob
         var place = pass.Change.Place!;
         if (place.StartedOn.UtcDateTime < open.CreatedOn + LateAfter || place.NotAllCopied == true)
         {
-            await KeepAsync(pass, pass.Change with { Place = null }, ProcessingJobStatus.Pending, run, ct).ConfigureAwait(false);
+            await KeepAsync(pass, pass.Change with { Place = null, LastPassOn = rare ? place.StartedOn : null }, ProcessingJobStatus.Pending, run, ct)
+                .ConfigureAwait(false);
             return;
         }
 
