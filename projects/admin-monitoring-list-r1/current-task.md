@@ -6,12 +6,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 014 - Wrapper around IBackgroundJobStore |
-| **Step** | Closing checks. Code, review, fixes, notes and status are done and committed (`5dcca7aadf`); master is merged (`718afaa7e0`) |
-| **Status** | in-progress: not pushed yet |
-| **Next Action** | On the merged head: full `Sprk.Bff.Api.Tests` and `Spaarke.Scheduling.Tests`, then publish size against fresh master (`.claude/rules/bff-hygiene.md` item 4) and the vulnerable-package check, then full `Spaarke.ArchTests` (wait for the turn; edit no source file during it). Add the sizes to `notes/014-job-store-wrapper.md`, commit, push, update the text of PR 4688 and set the board's Tasks Completed to 9 |
-
-After that: ask the owner before starting 016 (guides; main session, touches .claude/).
+| **Task** | None in progress. Next: 016 - Update the guides |
+| **Status** | Waves 1 to 4 done, tested, pushed to draft PR 4688 |
+| **Next Action** | Ask the owner, then start 016 (main session, touches .claude/) |
 
 ## State
 

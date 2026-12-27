@@ -26,3 +26,7 @@ Placement: in the BFF, for the reasons in `design.md` §9. No endpoint, no backg
 - The memory limit, and that a completed run is forgotten: a constraint of the task.
 - Two runs close together, in both orders: found in the review.
 - Proved by breaking the code: without the rule for skipped and cancelled runs three tests fail; without the order one fails.
+
+## Publish size
+
+Fresh worktrees, `Compress-Archive` (Optimal), 2026-12-27: master `aee6f64718` 45.757 MB, this branch 45.775 MB, 185 files on both sides, change +0.018 MB (all of step 1 so far). No new package; no vulnerable package.
