@@ -3556,3 +3556,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27 dev build 104: AGREE 2671a192d2ef4a643d416d14eeb6566e126cf8fc on a passed full run; rollback target 103 (2b99622153), nothing older. PR 4747 merged. IP locks: none between the coordinator's BEFORE and END notices.
 - 2026-12-27 email storage in the record's container: the owner decides in the word-add-in session whether to build it; no access objection to leaving it.
 - 2026-12-27: rules 405ad slice 5c (675459311715614e4fa77a0df671b55f10f0a2ca): four design questions answered by message; one point goes into slice 5d. The AGREE comes with the joint head and its complete run.
+- 2026-12-27: onboarding 035: AGREE holds at 4164c52e51b8edd9225cfca6c893cecdf675cb04, once its full ArchTests run is clean.
+- 2026-12-27: PR 4746 (intake, email door, off): second pass done at 84006ea1e4075dbc97b0d160a7a872ca14956c08; answered by message, a new head follows.
