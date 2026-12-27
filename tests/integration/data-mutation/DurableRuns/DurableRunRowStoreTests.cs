@@ -25,7 +25,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.DurableRuns;
 /// values, the state JSON character for character) and the row each leaves are compared with each other and with
 /// <c>tests/fixtures/durable-runs/intake-store-transcript.txt</c>. That file was RECORDED from intake's store before task 063c made it
 /// delegate to the core (master b2f4973fe0), so it holds both to the earlier behaviour (design §5 rule). Do not re-record it to make a
-/// change pass: a difference is a change to how stored intake runs are read or written, and needs intake's agreement.</item>
+/// change pass: a difference is a change to how stored intake runs are read or written, and needs intake's agreement.
+/// One line was edited by hand: the request read has <c>statecode</c> (intake task 040); intake's unmoved store passes with it.</item>
 /// <item><b>Behaviour.</b> Claim race, takeover ages, fenced retry three times, release no-op, an external result bound to its
 /// execution id, the stop fence and the terminal write after it, the continuation marker, and the re-drive's <c>requireHeld</c>.</item>
 /// </list>
