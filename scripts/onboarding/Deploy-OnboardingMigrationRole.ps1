@@ -19,7 +19,7 @@
       6 _ref tables R1 rows bind   Read, AppendTo                                 Global
       3 mapping tables             Read                                           Global (sprk_recordtype_ref, sprk_fieldmappingprofile,
                                                                                   sprk_fieldmappingrule: a narrower depth leaves rows out)
-      systemuser                   Read                                           Deep (no AppendTo until task 035)
+      systemuser                   Read                                           Basic (own row only; the BFF resolves source users; no AppendTo)
       team, businessunit           Read                                           Global
       prvOverrideCreatedOnCreatedBy                                               Global, ONLY with -IncludeCreatedOnOverride -Reason
 

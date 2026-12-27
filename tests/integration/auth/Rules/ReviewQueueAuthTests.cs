@@ -15,6 +15,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -356,6 +357,90 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         (await DispositionAsync(candidate.Id, "dismiss")).StatusCode.Should().Be(HttpStatusCode.OK, "dismiss follows the write check only");
     }
 
+    [Theory(DisplayName = "500b: the dispositions' own refusals reach the caller: 403 when they may not record, 409 with the Actions that are already there; nothing is written")]
+    [InlineData("confirm")]
+    [InlineData("correct")]
+    public async Task TheDispositionsOwnRefusals_ReachTheCaller(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Guid[] existing = [Guid.NewGuid(), Guid.NewGuid()];
+        Access.Actions[RecordedKey(verb, candidate)] = existing;
+
+        var there = await DispositionAsync(candidate.Id, verb);
+        Access.NotRecordable.Add(candidate.RightId);
+        var notPermitted = await DispositionAsync(candidate.Id, verb);
+
+        there.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var body = await JsonOf(there);
+        body.GetProperty("errorCode").GetString().Should().Be("rules.candidate.action_exists");
+        IdsOf(body).Should().Equal(existing);
+        notPermitted.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCodeOf(notPermitted)).Should().Be("rules.candidate.not_permitted");
+        NothingWritten();
+    }
+
+    /// <summary>The key of the Action <see cref="DispositionAsync"/> records.</summary>
+    private static CandidateKey RecordedKey(string verb, DocketCandidate candidate) =>
+        verb == "confirm" ? candidate.Key : candidate.Key with { OfficeDate = new DateOnly(2026, 12, 3) };
+
+    private static IEnumerable<Guid> IdsOf(JsonElement body) => body.GetProperty("actionEventIds").EnumerateArray().Select(id => id.GetGuid());
+
+    private Task<HttpResponseMessage> RecordFurtherAsync(Guid id, string verb, params Guid[] known) => SendAsync("POST", $"{Queue}/{id:D}/{verb}",
+        verb == "confirm" ? new { knownActionEventIds = known } : new { officeDate = "2026-12-03", knownActionEventIds = known });
+
+    [Theory(DisplayName = "500b must-fire: the ids of the 409, sent back, record a further Action; a repeat is alreadyDone")]
+    [InlineData("confirm")]
+    [InlineData("correct")]
+    public async Task TheIdsOfTheAnswer_RecordAFurtherAction(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Access.Actions[RecordedKey(verb, candidate)] = [Guid.NewGuid(), Guid.NewGuid()];
+        var named = IdsOf(await JsonOf(await DispositionAsync(candidate.Id, verb))).Reverse().ToArray();
+
+        var further = await RecordFurtherAsync(candidate.Id, verb, named);
+        var repeat = await RecordFurtherAsync(candidate.Id, verb, named);
+
+        further.StatusCode.Should().Be(HttpStatusCode.OK);
+        var answer = await JsonOf(further);
+        answer.GetProperty("outcome").GetString().Should().Be("applied");
+        named.Should().NotContain(answer.GetProperty("actionEventId").GetGuid());
+        (await JsonOf(repeat)).GetProperty("outcome").GetString().Should().Be("alreadyDone");
+        Recorder.Recorded.Should().ContainSingle();
+        Store.All.Single().KnownActionEventIds.Should().BeEquivalentTo(named);
+    }
+
+    [Theory(DisplayName = "500b must-fire: an id of an Action of another right, or of one the caller cannot read, is answered as an id that does not exist, with the Actions they can read; nothing is written")]
+    [InlineData("confirm", 0)]
+    [InlineData("confirm", 1)]
+    [InlineData("correct", 0)]
+    [InlineData("correct", 1)]
+    public async Task AnIdThatIsNotOneOfThem_IsAnsweredAlike(string verb, int readable)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        var key = RecordedKey(verb, candidate);
+        var there = Enumerable.Range(0, readable).Select(_ => Guid.NewGuid()).ToArray();
+        var ofAnotherRight = Guid.NewGuid();
+        Access.Actions[key] = there;
+        Access.Actions[key with { RightId = Cand.OtherRight }] = [ofAnotherRight];
+
+        var bodies = new List<string>();
+        foreach (var id in new[] { ofAnotherRight, Guid.NewGuid() })
+        {
+            var response = await RecordFurtherAsync(candidate.Id, verb, [.. there, id]);
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            var body = await JsonOf(response);
+            body.GetProperty("errorCode").GetString().Should().Be("rules.candidate.action_exists");
+            IdsOf(body).Should().Equal(there);
+            bodies.Add(await Normalised(response));
+        }
+
+        bodies.Distinct().Should().ContainSingle();
+        NothingWritten();
+    }
+
     [Fact(DisplayName = "501 uac-r2: a source that is gone withholds its values and refuses confirm and correct")]
     public async Task AGoneSource_WithholdsItsValues()
     {
@@ -519,9 +604,234 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
         refused.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         (await ErrorCodeOf(refused)).Should().Be(GateCodes.AssigneeInvalid);
+        (await JsonOf(refused)).GetProperty("detail").GetString().Should().Be("That person cannot be made the reviewer of this candidate. Choose another person.");
         moved.StatusCode.Should().Be(HttpStatusCode.OK);
         (await JsonOf(moved)).GetProperty("ownerId").GetGuid().Should().Be(Cand.Reviewer);
         Store.All.Single().OwnerId.Should().Be(Cand.Reviewer);
+    }
+
+    [Fact(DisplayName = "500b must-fire: a reassign whose check of the person does not answer is 503 and changes nothing; one to the current reviewer who may no longer review is 422")]
+    public async Task Reassign_AsksAboutThePersonEveryTime()
+    {
+        var candidate = Seed(owner: Cand.Reviewer);
+        Grant(candidate.RightId);
+
+        var current = await DispositionAsync(candidate.Id, "reassign");
+        Access.UserCheckFaults = true;
+        var untold = await DispositionAsync(candidate.Id, "reassign");
+
+        current.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        untold.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeOf(untold)).Should().Be(GateCodes.Unavailable);
+        (await untold.Content.ReadAsStringAsync()).Should().Contain("not known whether this was applied");
+        Store.Replaces.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "500b must-fire: the card names the stored reviewer only when they may review it now; otherwise it needs one, or says that it is unknown; the stored value stays")]
+    [InlineData(true, true, false, "assigned", false)]
+    [InlineData(true, false, false, "none", true)]
+    [InlineData(false, false, false, "none", true)]
+    [InlineData(true, true, true, "unknown", false)]
+    public async Task TheCard_ChecksTheStoredReviewer(bool stored, bool mayReview, bool faults, string state, bool needsOwner)
+    {
+        var candidate = Seed(owner: stored ? Cand.Reviewer : null);
+        if (mayReview)
+            Access.ReadableUsers.Add(Cand.Reviewer);
+        Access.UserCheckFaults = faults;
+
+        var card = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+
+        card.GetProperty("reviewerState").GetString().Should().Be(state);
+        card.GetProperty("candidate").GetProperty("needsOwner").GetBoolean().Should().Be(needsOwner);
+        var named = card.GetProperty("candidate").GetProperty("ownerId");
+        (named.ValueKind == JsonValueKind.Null ? null : named.GetString()).Should().Be(state == "assigned" ? Cand.Reviewer.ToString("D") : null);
+        if (state != "assigned")
+            card.GetRawText().Should().NotContain(Cand.Reviewer.ToString("D"));
+        Store.All.Single().OwnerId.Should().Be(stored ? Cand.Reviewer : null);
+        Store.Replaces.Should().Be(0);
+        Access.UserChecks.Should().HaveCount(stored ? 1 : 0);
+    }
+
+    private const string FeedRef = "feed-connector:7654321:event-code-1";
+
+    /// <summary>What the store holds of a feed candidate: red for either cause, and yellow for none.</summary>
+    private enum FeedCause
+    {
+        /// <summary>More than one right has the number.</summary>
+        SharedNumber,
+
+        /// <summary>The code's map entry is not trusted.</summary>
+        UntrustedCode,
+
+        None,
+    }
+
+    private static readonly FeedCause[] FeedCauses = Enum.GetValues<FeedCause>();
+
+    /// <summary>A feed candidate. Each cause also has a recognition method of its own, and one of them a confidence.</summary>
+    private DocketCandidate SeedFeed(FeedCause cause, int day = 2, Guid? id = null, IReadOnlyList<string>? failedChecks = null, IReadOnlyList<ExtractedFact>? facts = null,
+        Guid? right = null)
+    {
+        var signal = Cand.Signal(
+            signalRef: FeedRef,
+            trust: cause == FeedCause.UntrustedCode ? SignalMapTrust.Red : SignalMapTrust.Green,
+            match: cause == FeedCause.SharedNumber ? RightMatch.Weak : RightMatch.Exact,
+            method: cause switch { FeedCause.SharedNumber => ResolutionMethod.Code, FeedCause.UntrustedCode => ResolutionMethod.Title, _ => ResolutionMethod.Ai },
+            confidence: cause == FeedCause.None ? 0.95 : null, threshold: cause == FeedCause.None ? 0.9 : null,
+            failedChecks: failedChecks, facts: facts, right: right);
+        var candidate = Cand.Candidate(signal with { Source = signal.Source with { ReceivedOn = new DateOnly(2026, 12, day) } }, id);
+        string[] stored = cause switch { FeedCause.SharedNumber => [GateCodes.RightMatchWeak], FeedCause.UntrustedCode => [GateCodes.SignalTrustRed], _ => [] };
+        if (failedChecks is { Count: > 0 })
+            stored = [.. stored, GateCodes.PostCheckFailed];
+        candidate.BandReasons.Should().BeEquivalentTo(stored, "the stored reasons stay as they are");
+        candidate.Band.Should().Be(stored.Length == 0 ? ConfidenceBand.Yellow : ConfidenceBand.Red);
+        Store.Put(candidate);
+        return candidate;
+    }
+
+    /// <summary>The status and body of an answer, with the ids of the candidate, its right and its Action taken out; no feed reference and neither stored reason may be in it.</summary>
+    private async Task<string> AnswerAsync(DocketCandidate candidate, Task<HttpResponseMessage> sending)
+    {
+        var response = await sending;
+        var body = await Normalised(response);
+        body.Should().NotContain("feed-connector").And.NotContain("event-code-1").And.NotContain(GateCodes.RightMatchWeak).And.NotContain(GateCodes.SignalTrustRed)
+            .And.NotContainEquivalentOf("rightMatch");
+        var action = Store.All.Single(c => c.Id == candidate.Id).ActionEventId;
+        body = body.Replace(candidate.Id.ToString("D"), "{candidate}", StringComparison.OrdinalIgnoreCase)
+            .Replace(candidate.RightId.ToString("D"), "{right}", StringComparison.OrdinalIgnoreCase);
+        return $"{(int)response.StatusCode} {(action is { } made ? body.Replace(made.ToString("D"), "{action}", StringComparison.OrdinalIgnoreCase) : body)}";
+    }
+
+    [Fact(DisplayName = "500b must-fire: a candidate from an office feed is shown one way on the card and in the list: red, with the one reason code, without method or confidence")]
+    public async Task AFeedCandidate_HasOneCardAndRow()
+    {
+        Grant(Cand.Right);
+        foreach (var failed in new[] { Array.Empty<string>(), ["check_a", "zz_check"] })
+        {
+            var seeded = FeedCauses.Select(cause => SeedFeed(cause, failedChecks: failed, facts: [new ExtractedFact("assetNumber", "7654321")])).ToList();
+
+            var cards = new List<string>();
+            foreach (var candidate in seeded)
+                cards.Add(await AnswerAsync(candidate, SendAsync("GET", $"{Queue}/{candidate.Id:D}")));
+            var list = await SendAsync("GET", Queue);
+            var rows = (await JsonOf(list)).GetProperty("items").EnumerateArray()
+                .ToDictionary(i => i.GetProperty("candidateId").GetGuid(), i => i.GetRawText().Replace(i.GetProperty("candidateId").GetString()!, "{candidate}"));
+
+            var reasons = failed.Length == 0 ? "\"bandReasons\":[\"rules.review.check_right_and_type\"]" : "\"bandReasons\":[\"rules.gate.post_check_failed\",\"rules.review.check_right_and_type\"]";
+            cards.Distinct().Should().ContainSingle().Which.Should().StartWith("200 ").And.Contain("\"band\":\"red\"").And.Contain(reasons)
+                .And.Contain("\"method\":null").And.Contain("\"confidence\":null").And.Contain("\"needsOwner\":true");
+            seeded.Select(c => rows[c.Id]).Distinct().Should().ContainSingle().Which.Should().Contain("\"band\":\"red\"").And.Contain(reasons).And.Contain("\"needsOwner\":true");
+            (await list.Content.ReadAsStringAsync()).Should().NotContain("feed-connector").And.NotContain("rules.gate.right").And.NotContain("rules.gate.signal");
+        }
+    }
+
+    [Fact(DisplayName = "500b must-fire: the list's filters, order and pages treat every feed candidate alike: the red filter finds it, the yellow one never")]
+    public async Task FeedCandidates_AreFilteredAndOrderedAlike()
+    {
+        // The causes go round against both the date and the id, so an order by cause would show.
+        var seeded = Enumerable.Range(0, 8)
+            .Select(i => SeedFeed(FeedCauses[(i < 4 ? i : 8 - i) % 3], day: 1 + (i / 4), id: Guid.Parse($"50000000-0000-4000-8000-0000000001{i:D2}")))
+            .ToList();
+
+        async Task<List<Guid>> IdsAsync(string query) =>
+            (await JsonOf(await SendAsync("GET", Queue + query))).GetProperty("items").EnumerateArray().Select(i => i.GetProperty("candidateId").GetGuid()).ToList();
+
+        (await IdsAsync("")).Should().Equal(seeded.Select(c => c.Id));
+        (await IdsAsync("?band=red")).Should().Equal(seeded.Select(c => c.Id));
+        (await IdsAsync("?band=yellow")).Should().BeEmpty();
+        (await IdsAsync($"?ownerId={Cand.Reviewer:D}")).Should().BeEmpty();
+        (await IdsAsync("?minAgeDays=0")).Should().Equal(await IdsAsync(""));
+        (await IdsAsync("?pageSize=3")).Should().Equal(seeded.Take(3).Select(c => c.Id));
+    }
+
+    [Fact(DisplayName = "500b must-fire: the pages over a mix of feed and other candidates lose and repeat none, under any band filter; must-not-fire: a mail candidate keeps its band")]
+    public async Task PagesOverAMix_LoseAndRepeatNothing()
+    {
+        Grant(Cand.Right);
+        var expected = new Dictionary<string, List<Guid>> { [""] = [], ["&band=red"] = [], ["&band=yellow"] = [] };
+        for (var i = 0; i < 15; i++)
+        {
+            var id = Guid.Parse($"50000000-0000-4000-8000-0000000002{i:D2}");
+            var band = "&band=red";
+            if (i % 5 < 3)
+            {
+                SeedFeed(FeedCauses[i % 5], day: 1 + (i / 4), id: id);
+            }
+            else
+            {
+                var signal = Cand.Signal(channel: CandidateChannel.Email, trust: i % 5 == 3 ? SignalMapTrust.Yellow : SignalMapTrust.Red);
+                Store.Put(Cand.Candidate(signal with { Source = signal.Source with { ReceivedOn = new DateOnly(2026, 12, 1 + (i / 4)) } }, id));
+                band = i % 5 == 3 ? "&band=yellow" : band;
+            }
+
+            expected[""].Add(id);
+            expected[band].Add(id);
+        }
+
+        foreach (var (filter, ids) in expected)
+        {
+            foreach (var size in new[] { 1, 2, 4, 100 })
+            {
+                var seen = new List<Guid>();
+                string? next = null;
+                do
+                {
+                    var page = await JsonOf(await SendAsync("GET", $"{Queue}?pageSize={size}{filter}{(next is null ? "" : "&continuation=" + next)}"));
+                    var items = page.GetProperty("items").EnumerateArray().ToList();
+                    seen.AddRange(items.Select(item => item.GetProperty("candidateId").GetGuid()));
+                    next = page.GetProperty("continuation").GetString();
+                    if (next is not null)
+                        items.Should().HaveCount(size, "only the last page may be short");
+                }
+                while (next is not null);
+
+                seen.Should().Equal(ids, $"{filter}, {size} a page");
+            }
+        }
+    }
+
+    [Theory(DisplayName = "500b must-fire: confirm, correct, reassign and dismiss answer every feed candidate alike: done, repeated, refused and not permitted")]
+    [MemberData(nameof(Verbs))]
+    public async Task FeedCandidates_AreAnsweredAlike(string verb)
+    {
+        async Task<List<string>> AnswersAsync(FeedCause cause)
+        {
+            var answers = new List<string>();
+            async Task AskAsync(DocketCandidate candidate) => answers.Add(await AnswerAsync(candidate, DispositionAsync(candidate.Id, verb)));
+
+            // Each on a right of its own: a correction would otherwise take the key of the one before it.
+            DocketCandidate SeedOwn(AccessRights rights, IReadOnlyList<ExtractedFact>? facts = null)
+            {
+                var candidate = SeedFeed(cause, facts: facts, right: Guid.NewGuid());
+                Grant(candidate.RightId, rights);
+                return candidate;
+            }
+
+            const AccessRights all = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
+            Access.ReadableUsers.Remove(Cand.Reviewer);
+            await AskAsync(SeedOwn(AccessRights.Read));
+            await AskAsync(SeedOwn(all, [new ExtractedFact("assetNumber", "7654321")]));
+            Recorder.Force = new CandidateRecordResult(CandidateRecordState.Refused, null, GateCodes.RecordRefused);
+            await AskAsync(SeedOwn(all));
+            Recorder.Force = null;
+
+            Access.ReadableUsers.Add(Cand.Reviewer);
+            var done = SeedOwn(all);
+            await AskAsync(done);
+            await AskAsync(done);
+            answers.Add(await AnswerAsync(done, SendAsync("GET", $"{Queue}/{done.Id:D}")));
+            var stored = Store.All.Single(c => c.Id == done.Id);
+            (stored.Band, stored.Resolution.Method, stored.Resolution.Confidence).Should().Be((done.Band, done.Resolution.Method, done.Resolution.Confidence));
+            stored.BandReasons.Should().Equal(done.BandReasons, "the stored values do not change");
+            return answers;
+        }
+
+        var shared = await AnswersAsync(FeedCause.SharedNumber);
+
+        shared[0].Should().StartWith("403 ");
+        shared[3].Should().StartWith("200 ");
+        (await AnswersAsync(FeedCause.UntrustedCode)).Should().Equal(shared);
+        (await AnswersAsync(FeedCause.None)).Should().Equal(shared);
     }
 
     [Fact(DisplayName = "501: a recorder that does not answer is 503 and the candidate shows finishing (not done) on the card and the list")]
@@ -536,8 +846,28 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         var list = await JsonOf(await SendAsync("GET", Queue));
 
         confirm.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeOf(confirm)).Should().Be("rules.candidate.finishing");
+        (await confirm.Content.ReadAsStringAsync()).Should().Contain("Do not enter it again").And.NotContain("Nothing was changed", "the confirmation is stored");
         card.GetProperty("candidate").GetProperty("status").GetString().Should().Be("finishing");
         list.GetProperty("items").EnumerateArray().Single().GetProperty("status").GetString().Should().Be("finishing");
+    }
+
+    [Theory(DisplayName = "500b: a candidate whose date is one of the right's own is 422 with its code and names the field; nothing is written")]
+    [InlineData("ASSET.FILING.RECORDED", "filing date")]
+    [InlineData("ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "national phase entry date")]
+    public async Task ADateOfTheRight_Is422(string code, string field)
+    {
+        var candidate = Seed();
+        Store.Put(candidate with { Resolution = candidate.Resolution with { ActionTypeCode = code } });
+        Grant(candidate.RightId);
+
+        var confirm = await DispositionAsync(candidate.Id, "confirm");
+
+        confirm.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCodeOf(confirm)).Should().Be(GateCodes.DateOnRight);
+        (await JsonOf(confirm)).GetProperty("detail").GetString().Should().Be($"This date is entered on the right itself, in its {field}, not confirmed here.");
+        Store.All.Single().State.Should().Be(CandidateState.Pending);
+        Recorder.Calls.Should().Be(0);
     }
 
     [Fact(DisplayName = "501: a recorder that refuses for good is 422 with its code and the candidate is open again")]
@@ -682,6 +1012,27 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         card.GetProperty("plan").GetProperty("planHash").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    [Fact(DisplayName = "500b: a second correction with other values is told that the earlier one stands, while it is being finished and after")]
+    public async Task ASecondCorrection_IsToldThatTheEarlierOneStands()
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Task<HttpResponseMessage> Correct(string date) => SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { officeDate = date });
+        Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+        await Correct("2026-11-30");
+
+        var finishing = await Correct("2026-12-01");
+        Recorder.Force = null;
+        var recorded = await Correct("2026-12-01");
+        var same = await Correct("2026-11-30");
+
+        finishing.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await finishing.Content.ReadAsStringAsync()).Should().Contain("rules.candidate.finishing").And.Contain("The values you just sent were not applied.");
+        recorded.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await recorded.Content.ReadAsStringAsync()).Should().Contain("rules.candidate.earlier_correction").And.Contain("The values you just sent were not applied.");
+        same.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     [Fact(DisplayName = "501: a correction may type a value with no span; only the person who typed it sees it and may finish the candidate")]
     public async Task ATypedValue_IsTheTypistsOwn()
     {
@@ -699,6 +1050,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         var finished = await DispositionAsync(candidate.Id, "confirm");
 
         corrected.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "the correction is stored; the recording is what did not answer");
+        (await ErrorCodeOf(corrected)).Should().Be("rules.candidate.finishing");
         typist.GetProperty("value").GetString().Should().Be("2026-11-30");
         colleague.GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null);
         colleague.GetProperty("valueState").GetString().Should().Be("withheld");
@@ -732,7 +1084,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var query = Store.Queries.Should().ContainSingle().Subject;
         query.Should().Match<CandidateQuery>(q => q.Scope == CandidateQueryScope.Open && q.OwnerId == Cand.Reviewer && q.Band == ConfidenceBand.Red
-            && q.OfficeCode == "US" && q.PageSize == 100 && q.ReceivedOnOrBefore == DateOnly.FromDateTime(DateTime.UtcNow));
+            && q.OfficeCode == "US" && q.PageSize == ReviewQueueService.ScanBudget && q.ReceivedOnOrBefore == DateOnly.FromDateTime(DateTime.UtcNow));
     }
 
     [Theory(DisplayName = "501: a list filter or page out of bounds is 400 with a stable code and the store is not asked")]
@@ -908,5 +1260,84 @@ public sealed class ReviewQueueExportAuthTests : IClassFixture<RulesHostFixture>
             OfficeDate = candidate.OfficeDate.AddDays(1),
         });
         return store;
+    }
+}
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 500b: <c>GET /api/rules/review-queue/attention</c> behind the real host: gated like the labelled examples, and each case by the
+/// caller's access to its right.
+/// </summary>
+public sealed class ReviewQueueAttentionAuthTests : IClassFixture<RulesHostFixture>
+{
+    private const string Url = "/api/rules/review-queue/attention";
+
+    private readonly RulesHostFixture _fixture;
+
+    public ReviewQueueAttentionAuthTests(RulesHostFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetRules();
+    }
+
+    [Theory(DisplayName = "500b must-fire: only a platform administrator with the docketing privilege opens the attention list")]
+    [InlineData("anonymous", HttpStatusCode.Unauthorized)]
+    [InlineData("user", HttpStatusCode.Forbidden)]
+    [InlineData("administrator without the privilege", HttpStatusCode.Forbidden)]
+    public async Task OnlyADocketingAdministrator_OpensIt(string who, HttpStatusCode expected)
+    {
+        var store = new InMemoryCandidateStore();
+        var candidate = Guid.NewGuid();
+        store.RegisterCases.Add(new CandidateCase(candidate, CandidateCaseKind.Deleted, null, Cand.Right));
+        _fixture.Candidates = store;
+        if (who == "administrator without the privilege")
+            _fixture.Probe.Answer = CallerPrivilegeAnswer.NotHeld;
+        using var client = who switch
+        {
+            "anonymous" => _fixture.CreateAnonymous(),
+            "user" => _fixture.CreateCaller(["User"]),
+            _ => _fixture.CreateCaller(["SystemAdmin"]),
+        };
+
+        var response = await client.GetAsync(Url);
+
+        response.StatusCode.Should().Be(expected);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(candidate.ToString("D"));
+    }
+
+    [Fact(DisplayName = "500b: a docketing administrator with no candidate store registered gets 503, never an empty list")]
+    public async Task WithTheStandInStore_Is503()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.GetAsync(Url);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(GateCodes.Unavailable).And.NotContain("\"cases\"");
+    }
+
+    [Theory(DisplayName = "500b must-fire: a page size or continuation the route does not take is 400")]
+    [InlineData("?pageSize=0")]
+    [InlineData("?pageSize=101")]
+    [InlineData("?continuation=not-one-of-ours")]
+    public async Task ABadPage_Is400(string query)
+    {
+        _fixture.Candidates = new InMemoryCandidateStore();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        (await client.GetAsync(Url + query)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact(DisplayName = "500b: a docketing administrator with nothing to look at gets an empty list")]
+    public async Task ADocketingAdministrator_GetsTheList()
+    {
+        _fixture.Candidates = new InMemoryCandidateStore();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.GetAsync(Url);
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        JsonDocument.Parse(body).RootElement.GetProperty("cases").EnumerateArray().Should().BeEmpty();
+        JsonDocument.Parse(body).RootElement.GetProperty("notAllShown").GetBoolean().Should().BeFalse();
     }
 }

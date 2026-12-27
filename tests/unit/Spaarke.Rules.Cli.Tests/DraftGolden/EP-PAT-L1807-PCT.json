@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EP-PAT-L1807-PCT",
+  "description": "Draft - not counsel-verified. Filing and search fees of a Euro-PCT application. Synthetic facts; dates computed by hand (15 October 2025 is a working day).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "EP",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "EP-PAT-EPCT",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "with-the-entry",
+      "title": "31 months from the priority date, the time limit for the entry; there was no draft for it before",
+      "source": "WIPO PCT Applicant's Guide, national chapter EP (valid from 1 December 2026), EP.05",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.CONFIRM_PAYMENT_OF_APPLICATION_FILING_AND_SEARCH_FEES",
+            "class": "Mandatory",
+            "computed": "2025-10-15",
+            "due": "2025-10-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "direct-filing-not-here",
+      "title": "Must not fire: a direct filing belongs to the other draft",
+      "source": "records the draft, not the law: rule EP-PAT-L1807-PCT",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "facts": {
+        "asset.filingType.code": "EP-PAT-APP",
+        "asset.parent.officeSt3Code": null
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

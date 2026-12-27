@@ -34,20 +34,18 @@ internal sealed record WatchedRights(IReadOnlyList<WatchedAsset> Assets, int Lef
 /// </remarks>
 internal sealed class WatchedRightReader
 {
-    private const string RightTable = "sprk_ipright";
+    private const string RightTable = IpRightParents.RightTable;
+    private const string IdColumn = "sprk_iprightid";
     private const string NumberColumn = "sprk_applicationnumbernorm";
     private const string FilingAlias = "filing";
-    private const string SecureColumn = "sprk_issecure";
-    private const string OwningTeamColumn = "owningteam";
+    private const string SecureColumn = IpRightParents.SecureColumn;
+    private const string OwningTeamColumn = IpRightParents.OwningTeamColumn;
     private const string OwningUserColumn = "owninguser";
     internal const int PageSize = 1000;
     private const int MaxPages = 500;
 
-    /// <summary>Parent rights followed above a right. Chains of continuations are long; a longer one than this cannot be told.</summary>
-    internal const int MaxParentRights = 20;
-
-    /// <summary>Ids in one read of parents.</summary>
-    internal const int ParentsPerQuery = 200;
+    /// <summary>Parent rights followed above a right (<see cref="IpRightParents"/>).</summary>
+    internal const int MaxParentRights = IpRightParents.MaxParentRights;
 
     private readonly IGenericEntityService _entities;
     private readonly SecureChildShareSynchronizer _shares;
@@ -64,7 +62,30 @@ internal sealed class WatchedRightReader
     internal async Task<WatchedRights> ReadAsync(
         string officeSt3Code, IReadOnlyDictionary<int, ContentIpType> ipTypes, CancellationToken ct)
     {
+        var watched = await ReadAsync(BuildQuery(officeSt3Code, ipTypes.Keys), ipTypes, ct).ConfigureAwait(false);
+        // Healthy when the data says so of every right, but a column that cannot be read looks the same: say it once.
+        if (watched is { Assets.Count: 0, LeftOut: > 0, CheckFailed: false })
+            _logger.LogWarning("[RULES-CONNECTOR] every watched right was left out ({Count}).", watched.LeftOut);
+        return watched;
+    }
+
+    /// <summary>
+    /// The same read and the same decision for <paramref name="rightIds"/> only: what a run asks shortly before it names them. A right that is
+    /// no longer watched does not come back. <see cref="WatchedAsset.SharedNumber"/> is told within these rights only.
+    /// </summary>
+    internal async Task<WatchedRights> ReadAsync(
+        string officeSt3Code, IReadOnlyDictionary<int, ContentIpType> ipTypes, IReadOnlyCollection<Guid> rightIds, CancellationToken ct)
+    {
+        if (rightIds.Count == 0)
+            return new WatchedRights([], 0, false);
+
         var query = BuildQuery(officeSt3Code, ipTypes.Keys);
+        query.Criteria.AddCondition(IdColumn, ConditionOperator.In, rightIds.Cast<object>().ToArray());
+        return await ReadAsync(query, ipTypes, ct).ConfigureAwait(false);
+    }
+
+    private async Task<WatchedRights> ReadAsync(QueryExpression query, IReadOnlyDictionary<int, ContentIpType> ipTypes, CancellationToken ct)
+    {
         var rows = new List<(Guid Id, string Number, ContentIpType? IpType, string? FilingType)>();
         var leftOut = new HashSet<Guid>();
         var checkFailed = false;
@@ -109,9 +130,6 @@ internal sealed class WatchedRightReader
             .DistinctBy(r => r.Id)
             .Select(r => new WatchedAsset(r.Id, r.Number, r.IpType, r.FilingType, shared.Contains(r.Number)))
             .ToList();
-        // Healthy when the data says so of every right, but a column that cannot be read looks the same: say it once.
-        if (assets.Count == 0 && leftOut.Count > 0 && !checkFailed)
-            _logger.LogWarning("[RULES-CONNECTOR] every watched right was left out ({Count}).", leftOut.Count);
 
         return new WatchedRights(assets, leftOut.Count, checkFailed);
     }
@@ -132,7 +150,7 @@ internal sealed class WatchedRightReader
         try
         {
             var lineage = SecureChildLineage.Children[RightTable];
-            var parents = await ReadParentsAsync(lineage, open, ct).ConfigureAwait(false);
+            var parents = await IpRightParents.ReadAsync(_entities, open, ct).ConfigureAwait(false);
             var ordinary = new List<Entity>();
             var parentTeams = new Dictionary<Guid, IReadOnlySet<Guid>>();
             foreach (var row in open)
@@ -179,80 +197,33 @@ internal sealed class WatchedRightReader
     }
 
     /// <summary>
-    /// What the rows are filed under and, level by level, what their parent rights are filed under; null for a parent that does not come back.
-    /// Every parent named by a row at most <see cref="MaxParentRights"/> parent rights up is in the answer, with its flag, its owner team and
-    /// what the Restricted step reads.
-    /// </summary>
-    private async Task<Dictionary<(string Table, Guid Id), Entity?>> ReadParentsAsync(
-        SecureChildLineage.Table lineage, IReadOnlyList<Entity> rows, CancellationToken ct)
-    {
-        var read = new Dictionary<(string Table, Guid Id), Entity?>();
-        var level = rows;
-        for (var depth = 0; depth <= MaxParentRights && level.Count > 0; depth++)
-        {
-            var wanted = level
-                .SelectMany(row => lineage.Lookups.Select(l => (Table: l.Value, Id: row.GetAttributeValue<EntityReference>(l.Key)?.Id ?? Guid.Empty)))
-                .Where(p => p.Id != Guid.Empty && InheritedAccessPermission.SourceCarriesColumn(p.Table) && !read.ContainsKey(p))
-                .Distinct()
-                .ToList();
-
-            var next = new List<Entity>();
-            foreach (var table in wanted.GroupBy(p => p.Table, p => p.Id, StringComparer.Ordinal))
-            {
-                foreach (var ids in table.Chunk(ParentsPerQuery))
-                {
-                    var query = new QueryExpression(table.Key)
-                    {
-                        ColumnSet = table.Key == RightTable
-                            ? new ColumnSet([SecureColumn, OwningTeamColumn, .. UpdateFieldHandler.RestrictedColumns(lineage)])
-                            : new ColumnSet(SecureColumn, OwningTeamColumn, InheritedAccessPermission.Column),
-                        NoLock = false,
-                    };
-                    query.Criteria.AddCondition(table.Key + "id", ConditionOperator.In, ids.Cast<object>().ToArray());
-                    var found = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.ToDictionary(e => e.Id);
-                    foreach (var id in ids)
-                        read[(table.Key, id)] = found.GetValueOrDefault(id);
-                    if (table.Key == RightTable)
-                        next.AddRange(found.Values);
-                }
-            }
-
-            level = next;
-        }
-
-        return read;
-    }
-
-    /// <summary>
     /// The teams that own the parents above the right, when no parent is flagged secure and neither the right nor a parent is Restricted;
     /// otherwise null. A parent that does not come back, one with an empty flag, a loop and more than <see cref="MaxParentRights"/> parent
     /// rights cannot be told, which is null too.
     /// </summary>
     private async Task<IReadOnlySet<Guid>?> OrdinaryParentsAsync(
-        SecureChildLineage.Table lineage, Entity row, Dictionary<(string Table, Guid Id), Entity?> parents, CancellationToken ct)
+        SecureChildLineage.Table lineage, Entity row, IpRightParents parents, CancellationToken ct)
     {
-        var parentRight = lineage.Lookups.Single(l => l.Value == RightTable).Key;
-        var passed = new HashSet<Guid> { row.Id };
         var teams = new HashSet<Guid>();
-        for (var current = row; ;)
+        for (var walk = parents.From(row); ;)
         {
-            if (await UpdateFieldHandler.RestrictedReasonAsync(_entities, lineage, current, ct, parents).ConfigureAwait(false) is not null)
+            var current = walk.Current;
+            if (await UpdateFieldHandler.RestrictedReasonAsync(_entities, lineage, current, ct, parents.Read).ConfigureAwait(false) is not null)
                 return null;
             foreach (var (column, table) in lineage.Lookups)
             {
                 if (current.GetAttributeValue<EntityReference>(column) is not { } named || named.Id == Guid.Empty)
                     continue;
-                if (parents.GetValueOrDefault((table, named.Id)) is not { } parentRow || !FlaggedOrdinary(parentRow))
+                if (parents.Find(table, named.Id) is not { } parentRow || !FlaggedOrdinary(parentRow))
                     return null;
                 if (TeamOf(parentRow) is { } team)
                     teams.Add(team);
             }
 
-            if (current.GetAttributeValue<EntityReference>(parentRight) is not { } above || above.Id == Guid.Empty)
-                return teams;
-            if (!passed.Add(above.Id) || passed.Count > MaxParentRights + 1 || parents.GetValueOrDefault((RightTable, above.Id)) is not { } parent)
+            if (walk.Up() is not { } moved)
                 return null;
-            current = parent;
+            if (!moved)
+                return teams;
         }
     }
 
@@ -291,7 +262,7 @@ internal sealed class WatchedRightReader
         filing.Columns = new ColumnSet("sprk_code");
         filing.EntityAlias = FilingAlias;
 
-        query.AddOrder("sprk_iprightid", OrderType.Ascending);
+        query.AddOrder(IdColumn, OrderType.Ascending);
         return query;
     }
 }

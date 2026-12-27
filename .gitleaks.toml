@@ -183,6 +183,13 @@ paths = ['''\.(?:md|poml)$''']
 regexes = ['''^[a-z]+(?:-[a-z]+)*(?:/[a-z]+(?:-[a-z]+)*)+$''']
 
 [[allowlists]]
+description = "Dataverse column name in the onboarding mapping tests: 'parent_key' beside it trips the key keyword"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(?:b/)?tests/unit/Sprk\.Onboarding\.Job\.Tests/Mapping/''']
+regexes = ['''^sprk_assignedlawfirm1$''']
+
+[[allowlists]]
 description = "Exact code identifiers, error codes, storage keys, paging cursors and one logged idempotency key"
 targetRules = ["generic-api-key", "linkedin-client-id"]
 regexes = [

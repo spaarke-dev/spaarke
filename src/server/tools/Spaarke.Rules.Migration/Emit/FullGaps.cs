@@ -1,7 +1,7 @@
 namespace Spaarke.Rules.Migration.Emit;
 
 /// <summary>
-/// The gaps of the full migration (task 203, MG-01 to MG-17), on top of the spike's MS gaps and the review's G gaps. Every draft lists
+/// The gaps of the full migration (task 203, MG-01 to MG-20), on top of the spike's MS gaps and the review's G gaps. Every draft lists
 /// the ids that affect it; <c>coverage-full.json</c> carries this table and <c>notes/task-203-migration-full.md</c> explains each.
 /// </summary>
 public static class FullGaps
@@ -23,6 +23,12 @@ public static class FullGaps
     public const string SignalConflictRemoved = "MG-15";
     public const string RouteKindProposed = "MG-16";
     public const string DeemedFilingDate = "MG-17";
+    public const string CountsFromPhaseEntry = "MG-18";
+    public const string EarlierReading = "MG-19";
+    public const string EntryFeeAdded = "MG-20";
+
+    /// <summary>A period the Action carries has no operator in schema v1 (review G7, SV-23: statedPeriod is reserved).</summary>
+    public const string PeriodOnAction = "G7";
 
     /// <summary>The 005 decision on "not equal" over a nullable fact (proposed, keep schema v1): matchesNull true, listed for review.</summary>
     public const string NullTolerantNotIn = "G11";
@@ -57,6 +63,9 @@ public static class FullGaps
         [FinalBeforeDue] = "The legacy final due date falls before the due date and was not drafted.",
         [SignalConflictRemoved] = "One signal value maps to several Action types in one office; the conflicting entries were removed for review.",
         [RouteKindProposed] = "A legacy procedure or relationship with no IP filing-type code is tested on the filing route or kind code (review Q6.2; contract 1.2 illustrative values NATIONAL, PCT_NATIONAL_PHASE, REGIONAL_PCT_PHASE, HAGUE_DESIGNATION, MADRID_DESIGNATION, MADRID_IR, DIVISIONAL, CONTINUATION, CIP); procedure 'National or Divisional' is read as the national route, which a divisional takes.",
-        [DeemedFilingDate] = "Legacy 'Filing Date' (or the filing-date fallback of 'Priority Else Filing Date') may be a deemed date on a right with a parent; the draft anchors on the right's own filing date (asset.dates.filing) - review whether the deadline counts from parent.dates.filing, a right ancestor in parentChain, or earliestPriority.",
+        [DeemedFilingDate] = "Legacy 'Filing Date' (or the filing-date fallback of 'Priority Else Filing Date') may be a deemed date on a right with a parent; the draft anchors on the right's own filing date (asset.dates.filing) - review whether the deadline counts from parent.dates.filing, a right ancestor in parentChain, or earliestPriority. On a right in the national or regional phase of a PCT application this is settled: asset.dates.filing is the international filing date, as the legacy 'Filing Date' was.",
+        [CountsFromPhaseEntry] = "The legacy rule is dated from 'Filing Date', but on a right in the national or regional phase of a PCT application the law of the office counts this period from the day of entry: this draft covers those rights only and is dated from asset.dates.nationalPhaseEntry.",
+        [EarlierReading] = "The period has two readings, mostly on a right in the national or regional phase of a PCT application. Until a patent attorney has answered, the draft gives the earlier date: no later than the time limit for the entry (earliestOf), or the legacy date but no day before the entry (latestOf).",
+        [EntryFeeAdded] = "The legacy rule dates this fee for a direct filing and leaves a right with a PCT application as its parent out. This draft is new and covers those rights: due within the time limit for the entry, by the office's national chapter of the PCT Applicant's Guide.",
     };
 }

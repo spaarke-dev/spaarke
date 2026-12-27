@@ -978,9 +978,8 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         AssertNothingSent();
     }
 
-    // Task 065 fix round 3 (F3): a send into a thread with no association of its own is filed against the thread's
-    // regarding record (CommunicationService.ApplyTargetThreadAsync), so the route asks AppendTo on THAT record, read as
-    // the caller, in the priority order the send uses.
+    // Task 065 fix round 3 (F3): a send into a thread is checked against the thread's regarding record, so the route asks
+    // AppendTo on THAT record, read as the caller, in the priority order the send uses (CommunicationService.ApplyTargetThreadAsync).
 
     private static IEnumerable<string> ThreadRegardingColumns() => RegardingFieldMap.All
         .Where(x => x.RegardingField != "sprk_regardingreportcard")
@@ -1314,8 +1313,8 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             .And.NotContain($"rights sprk_invoices({invoice})");
     }
 
-    // Fix round 4 (K3): step 3b keys on "no association" as `associations is not { Length: > 0 }`, so an EMPTY array (not
-    // just null) must still check the thread's record - the send files under it either way.
+    // Fix round 4 (K3): an EMPTY associations array (not just null) is "no association": the send files under the thread's record,
+    // so that record is checked.
     [Fact]
     public async Task Send_IntoARecordThreadWithAnEmptyAssociationsArray_StillChecksTheThreadsRecord_Is403WithoutAppendTo()
     {
@@ -1349,21 +1348,79 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.MessageSender.Sent.Should().ContainSingle();
     }
 
-    [Fact]
-    public async Task Send_IntoARecordThreadWithAnAssociationOfItsOwn_ChecksTheAssociation_NotTheThreadsRecord()
+    // A send into a conversation is checked against the record the conversation is filed under, whether or not it names a record of
+    // its own. An email needs AppendTo on both records, and Read on neither.
+
+    [Theory]
+    [InlineData(AccessRights.AppendTo, HttpStatusCode.OK)]
+    [InlineData(AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.None, HttpStatusCode.Forbidden)]
+    public async Task Send_AnEmailIntoARecordThreadWithAnAssociationOfItsOwn_NeedsAppendToOnTheThreadsRecordToo(
+        AccessRights onTheThreadsRecord, HttpStatusCode expected)
     {
         var thread = Guid.NewGuid();
         var threadMatter = Guid.NewGuid();
         var ownMatter = Guid.NewGuid();
         VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", threadMatter));
-        _host.Probe.Grant(MatterSet, ownMatter, AccessRights.Read | AccessRights.AppendTo);
-        // No rights at all on the thread's matter: the send does not file under it (the request's association wins).
+        _host.Probe.Grant(MatterSet, ownMatter, AccessRights.AppendTo);
+        _host.Probe.Grant(MatterSet, threadMatter, onTheThreadsRecord);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Email", threadId: thread, association: ("sprk_matter", ownMatter))));
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().Contain($"rights {MatterSet}({ownMatter})").And.Contain($"rights {MatterSet}({threadMatter})");
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+            AssertNothingSent();
+        }
+    }
+
+    [Fact]
+    public async Task Send_AnEmailIntoARecordThreadThatNamesTheThreadsOwnRecord_AsksThatRecordOnce_AndIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Email", threadId: thread, association: ("sprk_matter", matter))));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().ContainSingle(c => c == $"rights {MatterSet}({matter})");
+    }
+
+    [Fact]
+    public async Task Send_AnEmailWithAnAssociation_IntoAThreadWithNoRegarding_AsksOnlyTheAssociation_AndIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var ownMatter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread); // filed under nothing
+        _host.Probe.Grant(MatterSet, ownMatter, AccessRights.AppendTo);
 
         var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
             SendBody(type: "Email", threadId: thread, association: ("sprk_matter", ownMatter))));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        _host.Probe.Calls.Should().NotContain($"rights {MatterSet}({threadMatter})");
+        _host.Probe.Calls.Should().Equal($"rights {MatterSet}({ownMatter})");
+    }
+
+    [Fact]
+    public async Task Send_AnEmailWithoutAnAssociation_IntoARecordThreadWithoutAppendToOnItsRecord_Is403_AndNothingIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.Read);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Email", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
     }
 
     /// <summary>

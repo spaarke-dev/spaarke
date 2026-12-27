@@ -48,10 +48,11 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
 {
     private const string Drive = "drive-bu-north";
 
-    private sealed record SourceDoc(Guid Id, string DriveId, string ItemId, string Name, byte[] Content, long? ReportedSize = null);
+    /// <summary>The send arrangement below is also used by the pinned-attachment tests (intake task 043).</summary>
+    internal sealed record SourceDoc(Guid Id, string DriveId, string ItemId, string Name, byte[] Content, long? ReportedSize = null);
 
     /// <summary>The sender seam double: records what the email channel was asked to send.</summary>
-    private sealed class RecordingEmailSender : ICommunicationChannelSender
+    internal sealed class RecordingEmailSender : ICommunicationChannelSender
     {
         public CommunicationType SupportedType => CommunicationType.Email;
         public ChannelSendRequest? LastRequest { get; private set; }
@@ -65,7 +66,7 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
         }
     }
 
-    private sealed class Rig
+    internal sealed class Rig
     {
         public required CommunicationService Sut { get; init; }
         public required RecordingEmailSender Sender { get; init; }
@@ -74,7 +75,7 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
         public required Mock<IGenericEntityService> Entities { get; init; }
     }
 
-    private static SourceDoc Doc(string name, byte[]? content = null, string drive = Drive, long? reportedSize = null)
+    internal static SourceDoc Doc(string name, byte[]? content = null, string drive = Drive, long? reportedSize = null)
         => new(Guid.NewGuid(), drive, $"item-{Guid.NewGuid():N}", name, content ?? Encoding.UTF8.GetBytes($"bytes-of-{name}"), reportedSize);
 
     private static SendCommunicationRequest Request(SendMode mode, params string[] documentIds) => new()
@@ -104,16 +105,17 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
     /// Builds the service over the doubles. <paramref name="metadataCacheSeed"/> are the documents whose file metadata the
     /// (real) cache-aside read finds; a document not seeded there takes the Graph path, which <paramref name="graph"/> answers.
     /// </summary>
-    private static async Task<Rig> BuildAsync(
+    internal static async Task<Rig> BuildAsync(
         SourceDoc[] metadataCacheSeed,
         Action<Mock<IDocumentDataverseService>>? arrangeDocuments = null,
         Action<Mock<SpeFileStore>>? arrangeSpe = null,
-        IRequestAdapter? graph = null)
+        IRequestAdapter? graph = null,
+        string mailbox = "noreply@contoso.com")
     {
         var options = new CommunicationOptions
         {
-            ApprovedSenders = new[] { new ApprovedSenderConfig { Email = "noreply@contoso.com", DisplayName = "Contoso", IsDefault = true } },
-            DefaultMailbox = "noreply@contoso.com",
+            ApprovedSenders = new[] { new ApprovedSenderConfig { Email = mailbox, DisplayName = "Contoso", IsDefault = true } },
+            DefaultMailbox = mailbox,
         };
 
         var documents = new Mock<IDocumentDataverseService>();
@@ -176,7 +178,7 @@ public class CommunicationServiceEmailAttachmentReadCharacterizationTests
     }
 
     /// <summary>Answers each document's row (Dataverse read) and the bytes of each file (the SPE download).</summary>
-    private static void Serve(Mock<IDocumentDataverseService> documents, Mock<SpeFileStore> spe, params SourceDoc[] docs)
+    internal static void Serve(Mock<IDocumentDataverseService> documents, Mock<SpeFileStore> spe, params SourceDoc[] docs)
     {
         foreach (var doc in docs)
         {

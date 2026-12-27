@@ -120,10 +120,10 @@ public class AssociationDirectionSymmetryTests
         var matterId = Guid.NewGuid();
         await AssertSymmetric(dv =>
         {
-            dv.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-            dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-            dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-            dv.Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>()))
+            dv.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
                 .ReturnsAsync(new DataverseEntity("sprk_matter") { Id = matterId });
         }, subject: "Update on MAT-12345", from: "unknown@external.com", inReplyTo: null);
     }
@@ -134,10 +134,10 @@ public class AssociationDirectionSymmetryTests
         var contactId = Guid.NewGuid();
         await AssertSymmetric(dv =>
         {
-            dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>()))
+            dv.Setup(d => d.QueryContactByEmailAsync("jane@acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
                 .ReturnsAsync(new DataverseEntity("contact") { Id = contactId });
-            dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-            dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
         }, subject: "Question", from: "jane@acme.com", inReplyTo: null);
     }
 
@@ -146,9 +146,9 @@ public class AssociationDirectionSymmetryTests
     {
         await AssertSymmetric(dv =>
         {
-            dv.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-            dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-            dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+            dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
         }, subject: "Random noise", from: "nobody@gmail.com", inReplyTo: null);
     }
 }

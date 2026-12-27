@@ -80,7 +80,7 @@ internal sealed class CandidateIntake
                     if (created.Outcome == CandidateStoreOutcome.Created)
                     {
                         _logger.LogInformation("[RULES-INTAKE] candidate {CandidateId} created: band {Band}, channel {Channel}.",
-                            created.Candidate?.Id ?? incoming.Id, incoming.Band, incoming.Sources[0].Channel);
+                            created.Candidate?.Id ?? incoming.Id, incoming.ShownBand, incoming.Sources[0].Channel);
                         return new IntakeResult(IntakeState.Created, created.Candidate ?? incoming);
                     }
 
@@ -97,7 +97,7 @@ internal sealed class CandidateIntake
                 if (replaced.Outcome == CandidateStoreOutcome.Replaced)
                 {
                     _logger.LogInformation("[RULES-INTAKE] candidate {CandidateId} merged: band {Band}, {Sources} sources.",
-                        existing.Id, merge.Candidate.Band, merge.Candidate.Sources.Count);
+                        existing.Id, merge.Candidate.ShownBand, merge.Candidate.Sources.Count);
                     return new IntakeResult(IntakeState.Merged, replaced.Candidate ?? merge.Candidate);
                 }
             }

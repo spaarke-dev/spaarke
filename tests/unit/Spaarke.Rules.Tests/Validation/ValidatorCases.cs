@@ -259,6 +259,22 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.FactTypeMismatch, "a code test on a date fact", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.mailDate", "test": "in", "values": ["X"] }""")), "/match/tests/2/attr", CaseRefs.Load, MailDateFact()));
         cases.Add(Fire(DiagnosticCodes.FactTypeMismatch, "a fact whose type under the second trigger of a list does not fit the test", Cycle, All2(Triggers(FeeNotPayable, FeePaid), Set("/match/tests/0", Step("""{ "attr": "action.period", "test": "in", "values": [3] }"""))), "/match/tests/0/attr", CaseRefs.Load, [(FeeNotPayable, "period", "integer"), (FeePaid, "period", "code")], null, FeeOutcomes()));
         cases.Add(Fire(DiagnosticCodes.FactTypeMismatch, "an integer range on a date fact", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.mailDate", "test": "range", "min": 5, "minInclusive": true }""")), "/match/tests/2/attr", CaseRefs.Load, MailDateFact()));
+        const string firstType = "asset.parentChain.firstApplication.filingTypeCode";
+        const string firstDate = "asset.parentChain.firstApplication.filingDate";
+        Action<JsonObject> fromFirst = Set("/cycle/base/fact", firstDate);
+        Action<JsonObject> Tested(string test) => r => JsonEdit.Append(r, "/match/tests", Step("{ \"attr\": \"" + firstType + "\", " + test + " }"));
+        cases.Add(Fire(DiagnosticCodes.FirstApplicationTypeNotTested, "a cycle counted from the first application's filing date, its type not tested, load stage", Cycle, fromFirst, "/match/tests", CaseRefs.Load));
+        cases.Add(Fire(DiagnosticCodes.FirstApplicationTypeNotTested, "a cycle counted from the first application's filing date, its type not tested, publish stage", Cycle, fromFirst, "/match/tests", CaseRefs.Publish));
+        cases.Add(Fire(DiagnosticCodes.FirstApplicationTypeNotTested, "a range test on that date alone", Cycle, r => JsonEdit.Append(r, "/match/tests", Step("{ \"attr\": \"" + firstDate + "\", \"test\": \"range\", \"min\": \"1989-10-01\", \"minInclusive\": true }")), "/match/tests", CaseRefs.Load));
+        cases.Add(Fire(DiagnosticCodes.FirstApplicationTypeNotTested, "a type tested with notIn, which lets a type through that nobody listed", Cycle, All2(fromFirst, Tested("\"test\": \"notIn\", \"values\": [\"EP-PAT-APP\"], \"matchesNull\": false")), "/match/tests", CaseRefs.Load));
+        foreach (var type in new[] { "EP-PAT-EPCT", "EP-PAT-DIV", "XX-PAT-NP", "US-PAT-PROV", "NEW-TYPE" })
+        {
+            cases.Add(Fire(DiagnosticCodes.FirstApplicationTypeNotTested, "a first application of the type " + type + ", which is no first filing", Cycle, All2(fromFirst, Tested("\"test\": \"in\", \"values\": [\"WO-PAT-PCT\", \"" + type + "\"]")), "/match/tests/1/values/1", CaseRefs.Load));
+        }
+
+        cases.Add(Quiet(DiagnosticCodes.FirstApplicationTypeNotTested, "that type tested by a rule that does not read the date", Cycle, Tested("\"test\": \"in\", \"values\": [\"EP-PAT-EPCT\"]"), CaseRefs.Load));
+        cases.Add(Quiet(DiagnosticCodes.FirstApplicationTypeNotTested, "a cycle counted from that date for a first application of one type", Cycle, All2(fromFirst, Tested("\"test\": \"in\", \"values\": [\"WO-PAT-PCT\"]")), CaseRefs.Load));
+        cases.Add(Quiet(DiagnosticCodes.FirstApplicationTypeNotTested, "a rule that does not read the date", Cycle, refs: CaseRefs.Publish));
         cases.Add(Quiet(DiagnosticCodes.FactTypeMismatch, "a date range on a date fact", DeadlineFamily, r => JsonEdit.Append(r, "/match/tests", Step("""{ "attr": "action.mailDate", "test": "range", "min": "2020-01-01", "minInclusive": true }""")), CaseRefs.Load, MailDateFact()));
 
         // ── RV05x: references ────────────────────────────────────────────────────────────────────────────────────────────
@@ -338,6 +354,20 @@ internal static class ValidatorCases
         cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "the Helios example, which shows every parameter", HeliosCycle, null, RuleValidator.ServiceStartPointer));
         cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "a cycle without the service-start flag", Cycle, refs: CaseRefs.Publish));
         cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "the Helios example without the flag: the other half of parameter 14 stays allowed", HeliosCycle, Remove("/cycle/paidOtherChannelBeforeServiceStart")));
+
+        // ── RV08x: cycles ────────────────────────────────────────────────────────────────────────────────────────────────
+        cases.Add(Fire(DiagnosticCodes.CycleFirstTermWithParentPaid, "a first term by the grant date beside the parent's paid terms", Cycle, All2(Set("/cycle/firstTermOnOrAfter", "asset.dates.grant"), Set("/cycle/inheritPaidTermsFromParent", true)), "/cycle/inheritPaidTermsFromParent"));
+        Action<JsonObject> atGrant = Set("/cycle/accumulatedAtGrant", Step("""{ "mode": "toGrantDate", "dueOffset": "P3M" }"""));
+        cases.Add(Fire(DiagnosticCodes.CycleFirstTermWithParentPaid, "a first term by the grant date beside a block of the terms before it", Cycle, All2(Set("/cycle/firstTermOnOrAfter", "asset.dates.grant"), atGrant), "/cycle/accumulatedAtGrant"));
+        cases.Add(Quiet(DiagnosticCodes.CycleFirstTermWithParentPaid, "a block of the terms before the grant alone", Cycle, atGrant));
+        cases.Add(Quiet(DiagnosticCodes.CycleFirstTermWithParentPaid, "a first term by the grant date alone", Cycle, Set("/cycle/firstTermOnOrAfter", "asset.dates.grant"), CaseRefs.Publish));
+        cases.Add(Quiet(DiagnosticCodes.CycleFirstTermWithParentPaid, "the parent's paid terms alone (the Helios example)", HeliosCycle));
+        cases.Add(Fire(DiagnosticCodes.CycleBoundIsDerived, "a stop at the expiry date, no reference data", Cycle, Set("/cycle/until", Step("""{ "kind": "assetDate", "fact": "asset.dates.expiry" }""")), "/cycle/until/fact"));
+        cases.Add(Fire(DiagnosticCodes.CycleBoundIsDerived, "a stop a period after the expiry date, publish stage", Cycle, Set("/cycle/until", Step("""{ "kind": "assetDate", "fact": "asset.dates.expiry", "period": "P1Y" }""")), "/cycle/until/fact", CaseRefs.Publish));
+        cases.Add(Fire(DiagnosticCodes.CycleBoundIsDerived, "a stop at the next renewal date", Cycle, Set("/cycle/until", Step("""{ "kind": "assetDate", "fact": "asset.dates.nextRenewal" }""")), "/cycle/until/fact"));
+        cases.Add(Fire(DiagnosticCodes.CycleBoundIsDerived, "a first term by the expiry date", Cycle, Set("/cycle/firstTermOnOrAfter", "asset.dates.expiry"), "/cycle/firstTermOnOrAfter"));
+        cases.Add(Quiet(DiagnosticCodes.CycleBoundIsDerived, "a stop 20 years after the filing date (the Helios example)", HeliosCycle, refs: CaseRefs.Publish));
+        cases.Add(Quiet(DiagnosticCodes.CycleBoundIsDerived, "a stop at a recorded date, with no period", Cycle, Set("/cycle/until", Step("""{ "kind": "assetDate", "fact": "asset.dates.filing" }""")), CaseRefs.Publish));
 
         // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.OutcomeGateInvalid, "an external Email that is not a draft", "rule.invalid.external-email-auto.json", null, "/outcomes/1/gate"));

@@ -57,7 +57,7 @@ public enum ParametersCycleUntilKind
     [ContentSchemaName("count")]
     Count = 0,
 
-    /// <summary>At the last cycle date on or before an asset date (maximum term, expiry).</summary>
+    /// <summary>At the last cycle date on or before an asset date, or on or before the day a period after it (maximum term).</summary>
     [ContentSchemaName("assetDate")]
     AssetDate = 1,
 }
@@ -160,7 +160,14 @@ public sealed record ParametersCycleInstalment(int Term, ParametersPeriod Offset
 /// <param name="Kind">Count or asset date.</param>
 /// <param name="Count">The number of terms (count), 1-100; null otherwise.</param>
 /// <param name="Fact">The asset date fact (assetDate); null otherwise.</param>
-public sealed record ParametersCycleUntil(ParametersCycleUntilKind Kind, int? Count, string? Fact);
+public sealed record ParametersCycleUntil(ParametersCycleUntilKind Kind, int? Count, string? Fact)
+{
+    /// <summary>
+    /// The time after <see cref="Fact"/> the series ends (assetDate only; task 405al): a patent's term is 20 years from its filing date. Null when the
+    /// fact itself is the last day. Not positional, so existing constructions need no change.
+    /// </summary>
+    public ParametersPeriod? Period { get; init; }
+}
 
 /// <summary>Parameter 6: grace after the due offset, counted as <see cref="ParametersCycleSchedule.GraceAndWindowFrom"/> says.</summary>
 /// <param name="Period">Grace length.</param>
@@ -274,6 +281,15 @@ public sealed record ParametersCycleSchedule(
     /// parameters 6 and 7.
     /// </summary>
     public ParametersCycleDateOrigin? GraceAndWindowFrom { get; init; }
+
+    /// <summary>
+    /// The asset date fact the first term is decided by (task 405al): the series starts with the first term whose anniversary, the base plus its offset before any
+    /// month-end move or roll, is on or after that date, and never below <see cref="FirstTermNumber"/>. The terms before it are no part of the series; the
+    /// stop (parameter 5) is that of the whole one, so the last term stays the same. Null: the series starts with <see cref="FirstTermNumber"/>. A national part of
+    /// a European patent owes its first fee this way (the grant decides the year), and what was paid at the EPO is not asked: it never stands beside
+    /// <see cref="InheritPaidTermsFromParent"/>, nor beside <see cref="AccumulatedAtGrant"/> (RV080). Not positional, so existing constructions need no change. Not one of the 14 Helios parameters.
+    /// </summary>
+    public string? FirstTermOnOrAfter { get; init; }
 
     /// <summary>
     /// Task 421: which role fills each assignee slot of the cycle's Tasks (the due-date Task and the instruction Task alike), or null when

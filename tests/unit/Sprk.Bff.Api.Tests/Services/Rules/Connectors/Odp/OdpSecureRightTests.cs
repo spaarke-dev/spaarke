@@ -82,11 +82,18 @@ public sealed class OdpSecureRightTests
     {
         using var world = TwoRights(second => second["owningteam"] = new EntityReference("team", SecureTeam));
         world.AfterSecureTeamRead = world.SecureTeams.Clear;
+        world.AfterFirstRead = () =>
+        {
+            world.AfterSecureTeamRead = null;
+            world.SecureTeams.Add(new Entity("team", SecureTeam));
+        };
 
         var result = await world.RunAsync();
 
         world.Office.Numbers.Should().Equal(WatchedNumber);
         LeftOut(result).Should().Be(1);
+        world.RecheckQueries.Should().ContainSingle("the first read left the other right out already")
+            .Which.Criteria.Conditions.Single(c => c.AttributeName == "sprk_iprightid").Values.Should().Equal(Right);
     }
 
     [Theory]
@@ -282,8 +289,9 @@ public sealed class OdpSecureRightTests
         Count(result, "watched").Should().Be(WatchedRightReader.PageSize);
         var reads = world.Rows.Mock.Invocations.Select(i => i.Arguments[0]).OfType<QueryExpression>()
             .Where(q => q.EntityName is "sprk_ipfamily" or "sprk_ipright" && q.LinkEntities.Count == 0).ToList();
-        reads.Count(q => q.ColumnSet.Columns.Contains(InheritedAccessPermission.Column)).Should().Be(15, "three sets of 1000 parents, 200 a read");
-        reads.Should().HaveCountLessThan(60, "the secure walk reads in batches too");
+        reads.Count(q => q.ColumnSet.Columns.Contains(InheritedAccessPermission.Column)).Should().Be(
+            15 + 12, "three sets of 1000 parents, 200 a read; then, for the 200 requests of the run, three sets for each group of 50");
+        reads.Should().HaveCountLessThan(90, "the secure walk reads in batches too");
 
         static Guid Id(char kind, int i) => Guid.Parse($"5020000{kind}-0000-4000-8000-{i:D12}");
     }
@@ -524,13 +532,13 @@ public sealed class OdpSecureRightTests
         var first = await world.RunAsync();
 
         LeftOut(first).Should().Be(0);
-        RestrictedReadsOfTheFamily(world).Should().Be(1, "the two rights of one pass share the read");
+        RestrictedReadsOfTheFamily(world).Should().Be(2, "the two rights share the read in the first pass and in the one before their requests");
 
         family[InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted);
         var second = await world.RunAsync();
 
         LeftOut(second).Should().Be(2);
-        RestrictedReadsOfTheFamily(world).Should().Be(2);
+        RestrictedReadsOfTheFamily(world).Should().Be(3);
     }
 
     private static OdpWorld TwoRightsBelowOneFamily()

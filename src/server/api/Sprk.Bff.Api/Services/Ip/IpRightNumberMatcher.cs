@@ -119,9 +119,11 @@ public sealed class IpRightNumberMatcher
     /// The ST.3 codes of every office row that has one (upper case). Cached for <see cref="OfficeCacheLifetime"/>. Empty when the list cannot
     /// be read (a Warning is logged, and the read is not repeated for <see cref="OfficeFailureLifetime"/>): no office, so no number is found.
     /// </summary>
-    public async Task<IReadOnlySet<string>> KnownOfficeCodesAsync(CancellationToken ct)
+    /// <param name="ct">Cancellation.</param>
+    /// <param name="reportFailedLookup">Told when the list could not be read, a remembered failure included.</param>
+    public async Task<IReadOnlySet<string>> KnownOfficeCodesAsync(CancellationToken ct, Action? reportFailedLookup = null)
     {
-        var offices = await OfficesAsync(ct).ConfigureAwait(false);
+        var offices = await OfficesAsync(ct, reportFailedLookup).ConfigureAwait(false);
         return new HashSet<string>(offices.ByCode.Keys, StringComparer.Ordinal);
     }
 
@@ -132,8 +134,10 @@ public sealed class IpRightNumberMatcher
     /// <param name="printedNumber">The number as printed (<c>17/123,456</c>, <c>EP23123456.7</c>).</param>
     /// <param name="numberKind">Which number it is; null looks at the identity, registration and international numbers.</param>
     /// <param name="ct">Cancellation.</param>
+    /// <param name="reportFailedLookup">Told when the office list could not be read, or more than <see cref="MaxCandidates"/> rights hold the
+    /// number.</param>
     public async Task<IpRightMatch> MatchAsync(
-        string? officeSt3Code, string? printedNumber, IpNumberKind? numberKind, CancellationToken ct)
+        string? officeSt3Code, string? printedNumber, IpNumberKind? numberKind, CancellationToken ct, Action? reportFailedLookup = null)
     {
         var forms = IpNumberNormalizer.NormaliseForOffice(officeSt3Code, printedNumber);
         if (forms.Count == 0)
@@ -144,7 +148,7 @@ public sealed class IpRightNumberMatcher
         Guid? officeId = null;
         if (!string.IsNullOrWhiteSpace(officeSt3Code))
         {
-            var offices = await OfficesAsync(ct).ConfigureAwait(false);
+            var offices = await OfficesAsync(ct, reportFailedLookup).ConfigureAwait(false);
             if (offices.Unreadable)
             {
                 return Outcome(IpRightMatchOutcome.None, [], OfficesUnreadableCode);
@@ -165,7 +169,13 @@ public sealed class IpRightNumberMatcher
 
         var result = await _entities.RetrieveMultipleAsync(BuildQuery(officeId, forms, registrationForms, numberKind), ct)
             .ConfigureAwait(false);
-        var ids = result.Entities.Select(e => e.Id).Distinct().Take(MaxCandidates).ToList();
+        var found = result.Entities.Select(e => e.Id).Distinct().ToList();
+        if (found.Count > MaxCandidates)
+        {
+            reportFailedLookup?.Invoke();
+        }
+
+        var ids = found.Take(MaxCandidates).ToList();
 
         return ids.Count switch
         {
@@ -187,7 +197,7 @@ public sealed class IpRightNumberMatcher
         var query = new QueryExpression(RightTable)
         {
             ColumnSet = new ColumnSet(false),
-            TopCount = MaxCandidates,
+            TopCount = MaxCandidates + 1, // one more than is returned, to see that rights were left out
         };
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         if (officeId is { } office)
@@ -221,7 +231,18 @@ public sealed class IpRightNumberMatcher
         return query;
     }
 
-    private async Task<OfficeList> OfficesAsync(CancellationToken ct)
+    private async Task<OfficeList> OfficesAsync(CancellationToken ct, Action? reportFailedLookup)
+    {
+        var offices = await ReadOfficesAsync(ct).ConfigureAwait(false);
+        if (offices.Unreadable)
+        {
+            reportFailedLookup?.Invoke();
+        }
+
+        return offices;
+    }
+
+    private async Task<OfficeList> ReadOfficesAsync(CancellationToken ct)
     {
         var now = _time.GetTimestamp();
         if (_offices is { } cached && now < cached.ExpiresAtTicks)

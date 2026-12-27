@@ -1126,9 +1126,14 @@ public sealed class CoreAncestorResolver
     }
 
     /// <summary>Task 021b: one document of a <see cref="ReturnReleasePlan"/>. <see cref="Target"/>, <see cref="Record"/> and
-    /// <see cref="RowVersion"/> are set only for <see cref="ReturnReleaseKind.Release"/>.</summary>
+    /// <see cref="RowVersion"/> are set only for <see cref="ReturnReleaseKind.Release"/>; <see cref="Stored"/>, the level the row keeps
+    /// (null: Standard), only for the other two.</summary>
     internal sealed record ReturnReleaseRow(
-        Guid DocumentId, ReturnReleaseKind Kind, string? RowVersion = null, int Target = 0, AccessInheritance? Record = null);
+        Guid DocumentId, ReturnReleaseKind Kind, string? RowVersion = null, int Target = 0, AccessInheritance? Record = null, int? Stored = null)
+    {
+        /// <summary>The document's level once the plan is executed.</summary>
+        public int LevelAfter => Kind == ReturnReleaseKind.Release ? Target : Stored ?? InheritedAccessPermission.Standard;
+    }
 
     /// <summary>
     /// Task 021b: the typed plan the Return release writer (<see cref="ExecuteReturnReleaseAsync"/>) executes. <see cref="Held"/>
@@ -1217,7 +1222,8 @@ public sealed class CoreAncestorResolver
                     rows.Add(new ReturnReleaseRow(documentId,
                         record is { OwnPermission: null } || (record is null && storedRank == 0)
                             ? ReturnReleaseKind.AlreadyReleased
-                            : ReturnReleaseKind.KeptByHand));
+                            : ReturnReleaseKind.KeptByHand,
+                        Stored: stored));
                     continue;
                 }
 
@@ -1225,7 +1231,7 @@ public sealed class CoreAncestorResolver
                     SecureRootInheritance.RankOf(record.OwnPermission), SecureRootInheritance.RankOf(record.FloorPermission));
                 if (!untouched)
                 {
-                    rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand));
+                    rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand, Stored: stored));
                     continue;
                 }
 

@@ -99,7 +99,7 @@ public sealed class ContactNameMatchRung : IAssociationRung
         {
             if (phraseLocation.Count >= opts.MaxCandidates)
                 return;
-            foreach (var phrase in ExtractCandidatePhrases(text, opts))
+            foreach (var phrase in ExtractCandidatePhrases(text, opts, context.ReportFailedLookup))
             {
                 if (!phraseLocation.ContainsKey(phrase))
                     phraseLocation[phrase] = location;
@@ -161,10 +161,10 @@ public sealed class ContactNameMatchRung : IAssociationRung
             }
         }
 
-        var matches = best.Values
-            .OrderByDescending(m => m.Confidence)
-            .Take(opts.MaxCandidates)
-            .ToArray();
+        var ranked = best.Values.OrderByDescending(m => m.Confidence).ToArray();
+        if (ranked.Skip(opts.MaxCandidates).Any(m => m.Confidence >= AssociationStatusMapper.SuggestFloor))
+            context.ReportFailedLookup?.Invoke();
+        var matches = ranked.Take(opts.MaxCandidates).ToArray();
 
         var elapsed = Stopwatch.GetElapsedTime(startTs);
         _logger.LogInformation(
@@ -183,7 +183,8 @@ public sealed class ContactNameMatchRung : IAssociationRung
     /// <see cref="ContactNameMatchOptions.MaxCandidates"/>. Best-effort (NFR-06): a regex timeout yields no
     /// phrases for this section.
     /// </summary>
-    private static IReadOnlyList<string> ExtractCandidatePhrases(string? text, ContactNameMatchOptions opts)
+    private static IReadOnlyList<string> ExtractCandidatePhrases(
+        string? text, ContactNameMatchOptions opts, Action? reportFailedLookup)
     {
         if (string.IsNullOrWhiteSpace(text))
             return Array.Empty<string>();
@@ -218,6 +219,7 @@ public sealed class ContactNameMatchRung : IAssociationRung
         catch (RegexMatchTimeoutException)
         {
             // Defensive: treat a pathological input as yielding no phrases for this section (NFR-06).
+            reportFailedLookup?.Invoke();
         }
 
         return phrases;

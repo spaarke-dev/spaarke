@@ -36,6 +36,9 @@ internal static class GateCodes
     /// <summary>The candidate was already confirmed or corrected: it cannot be dismissed, corrected again or reassigned.</summary>
     internal const string AlreadyConfirmed = "rules.candidate.already_confirmed";
 
+    /// <summary>Another correction was stored before this one: it stands, and the values of this call were not applied.</summary>
+    internal const string EarlierCorrection = "rules.candidate.earlier_correction";
+
     /// <summary>The candidate changed while the disposition ran; nothing was applied twice. Retry.</summary>
     internal const string Conflict = "rules.candidate.conflict";
 
@@ -54,11 +57,29 @@ internal static class GateCodes
     /// <summary>The candidate's own fields are invalid (no source, a blank reference, an empty right, a malformed code).</summary>
     internal const string CandidateInvalid = "rules.candidate.invalid";
 
-    /// <summary>The store, the recorder or the access check is not available (no adapter registered, or it faulted). Nothing was applied; retry.</summary>
+    /// <summary>The decision is stored, and its Action could not be recorded yet: the resumer finishes it. Nobody has to enter it again.</summary>
+    internal const string Finishing = "rules.candidate.finishing";
+
+    /// <summary>
+    /// The store, the recorder or the access check is not available (no adapter registered, or it faulted). Retry. From a read, nothing was applied; from a
+    /// disposition that faulted, that is not known.
+    /// </summary>
     internal const string Unavailable = "rules.candidate.unavailable";
 
     /// <summary>The recorder refused to record the Action for good.</summary>
     internal const string RecordRefused = "rules.candidate.record_refused";
+
+    /// <summary>The caller may not create an event under the candidate's right. Nothing was written.</summary>
+    internal const string NotPermitted = "rules.candidate.not_permitted";
+
+    /// <summary>The Actions of the same type and date on the right that the caller can read are not the ones the call names. Nothing was written.</summary>
+    internal const string ActionExists = "rules.candidate.action_exists";
+
+    /// <summary>A row that is not the candidate's Action holds that Action's id or claim. Nothing was written.</summary>
+    internal const string ActionIdHeld = "rules.candidate.action_id_held";
+
+    /// <summary>The Action's date is one of the right's own (its filing or national phase entry date) and is entered there. Nothing was written.</summary>
+    internal const string DateOnRight = "rules.candidate.date_on_right";
 
     /// <summary>Reasons that survive a merge: a source cannot lift them by agreeing (post-checks and fact conflicts).</summary>
     internal static readonly IReadOnlySet<string> HardRed = new HashSet<string>(StringComparer.Ordinal) { PostCheckFailed, FactsConflict };
@@ -67,7 +88,8 @@ internal static class GateCodes
     internal static readonly IReadOnlyList<string> All =
     [
         RightMatchWeak, SignalTrustRed, AiBelowThreshold, AiConfidenceUnusable, PostCheckFailed, FactsConflict,
-        NotFound, Dismissed, AlreadyConfirmed, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Unavailable, RecordRefused,
+        NotFound, Dismissed, AlreadyConfirmed, EarlierCorrection, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Finishing, Unavailable, RecordRefused,
+        NotPermitted, ActionExists, ActionIdHeld, DateOnRight,
     ];
 }
 

@@ -52,6 +52,22 @@ public class RuleSnapshotTests
         Assert.DoesNotContain("counted from the base date", due, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "405al: the text of a rule says by which date the series starts, and how long after a date it ends")]
+    public void RuleText_FirstTermAndEndOfTerm()
+    {
+        var rule = Load("rule.valid.cycle-schedule");
+        string Explain(ParametersCycleSchedule cycle) => RuleExplainer.ExplainRule(rule with { Cycle = cycle }, Release);
+        var text = Explain(rule.Cycle! with
+        {
+            FirstTermOnOrAfter = "asset.dates.grant",
+            Until = new ParametersCycleUntil(ParametersCycleUntilKind.AssetDate, null, "asset.dates.filing") { Period = ParametersPeriod.Parse("P20Y") },
+        });
+
+        Assert.Contains("The series starts with the first term whose anniversary of the base date is on or after the asset date asset.dates.grant (before any month-end move or roll); terms before it are not payable for this right", text, StringComparison.Ordinal);
+        Assert.Contains("The series stops: at the last cycle date on or before the day 20 years after the asset date asset.dates.filing", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("The series starts with", Explain(rule.Cycle!), StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "405ad: the text of a rule with a list of triggers names each of them")]
     public void RuleText_NamesEveryTrigger()
     {

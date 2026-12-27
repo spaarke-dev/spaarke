@@ -38,7 +38,10 @@ internal static partial class LabelledExampleExporter
 
     internal static bool IsFactName(string? name) => name is not null && FactName().IsMatch(name);
 
-    /// <summary>The example, or null when the candidate keeps no original to compare with.</summary>
+    /// <summary>
+    /// The example, or null when the candidate keeps no original to compare with. One that an office feed reported, also after the correction, is exported as the card
+    /// shows it: red, without method and confidence.
+    /// </summary>
     internal static LabelledExample? From(DocketCandidate corrected, LabelledExampleWords words)
     {
         if (corrected.Original is not { } original)
@@ -57,9 +60,9 @@ internal static partial class LabelledExampleExporter
             Known(original.Resolution.ActionTypeCode, words.ActionTypeCodes),
             Known(corrected.Resolution.ActionTypeCode, words.ActionTypeCodes),
             original.Sources.Select(s => s.Channel.ToString()).Distinct(StringComparer.Ordinal).ToList(),
-            original.Resolution.Method.ToString(),
-            original.Band.ToString().ToLowerInvariant(),
-            original.Resolution.Confidence,
+            corrected.IsFromOfficeFeed ? null : original.Resolution.Method.ToString(),
+            (corrected.IsFromOfficeFeed ? corrected.ShownBand : original.ShownBand).ToString().ToLowerInvariant(),
+            corrected.IsFromOfficeFeed ? null : original.Resolution.Confidence,
             Names(original.Facts.Select(f => f.Name), words),
             Names(corrected.Facts.Select(f => f.Name), words),
             changed,

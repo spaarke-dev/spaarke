@@ -44,6 +44,9 @@ public static class OnboardingAdminModule
         // Task 015 slice 4e-2: the owner answers. Scoped: one instance answers one call and keeps its lookups for it only.
         services.AddScoped<OwnerAnswersService>();
 
+        // Task 035: the person answers. Scoped for the same reason.
+        services.AddScoped<PersonAnswersService>();
+
         // Task 063: the batch signal sender (Released; task 062 calls it). A concrete (ADR-010); the queue name is the one setting, validated at
         // start. It sends through the existing JobSubmissionService, so there is no new package and no new background work.
         services.AddOptions<OnboardingSignalOptions>()

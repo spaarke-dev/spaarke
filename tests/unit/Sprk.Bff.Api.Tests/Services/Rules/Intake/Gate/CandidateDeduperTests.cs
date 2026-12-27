@@ -131,6 +131,23 @@ public sealed class CandidateDeduperTests
         merge.Candidate.Sources.Should().HaveCount(2);
     }
 
+    [Theory(DisplayName = "500b must-fire: a signal whose code differs only in case merges, as the store finds it, and the code stays as it was first written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACodeInAnotherCase_Merges(bool terminal)
+    {
+        var existing = Cand.Candidate(Cand.Signal(CandidateChannel.Email, "comm-1", method: ResolutionMethod.Title));
+        if (terminal)
+            existing = existing with { State = CandidateState.Confirmed, ActionEventId = Guid.NewGuid() };
+
+        var merge = CandidateDeduper.Merge(existing, Cand.Candidate(Cand.Signal(code: Cand.Code.ToLowerInvariant())));
+
+        merge.Candidate.Sources.Should().HaveCount(2);
+        merge.Candidate.Resolution.ActionTypeCode.Should().Be(Cand.Code);
+        merge.Candidate.Resolution.Method.Should().Be(terminal ? ResolutionMethod.Title : ResolutionMethod.Code);
+        merge.Candidate.Key.ToClaimKey().Should().Be(existing.Key.ToClaimKey());
+    }
+
     [Fact(DisplayName = "500: a late copy under the ORIGINAL key of a corrected candidate merges into it (sources only)")]
     public void LateCopyOfTheOriginalKey_MergesIntoTheCorrectedCandidate()
     {

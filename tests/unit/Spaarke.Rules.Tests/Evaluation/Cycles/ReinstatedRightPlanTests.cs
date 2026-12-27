@@ -570,7 +570,8 @@ public sealed class ReinstatedRightPlanTests
     public void EveryKind_HasItsCode()
     {
         var codeOf = typeof(ExpectedRenewal).GetMethod("CodeOf", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var codes = Enum.GetValues<PlanDiagnosticKind>().Select(kind => (Kind: kind, (((ExpectedRenewalStatus Status, string Code))codeOf.Invoke(null, [kind])!).Code)).ToList();
+        // A period passed over is said beside an answer and is never the reason for one (RenewalGapTests), so it has no code.
+        var codes = Enum.GetValues<PlanDiagnosticKind>().Where(kind => kind != PlanDiagnosticKind.RenewalPeriodPassedOver).Select(kind => (Kind: kind, (((ExpectedRenewalStatus Status, string Code))codeOf.Invoke(null, [kind])!).Code)).ToList();
         Assert.Equal([PlanDiagnosticKind.ContentDefect], codes.Where(c => c.Code == ExpectedRenewalCodes.ContentDefect).Select(c => c.Kind));
         Assert.Equal(codes.Count, codes.Select(c => c.Code).Distinct(StringComparer.Ordinal).Count());
     }

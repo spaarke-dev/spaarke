@@ -326,7 +326,9 @@ public sealed class IncomingAssociationResolver
     /// deferred them. The row's stored labels (and a reviewer's override reason) are kept. A trail that cannot be read never stops
     /// the filing: the new one is written alone.
     /// </summary>
-    private async Task<string> WithStoredLabelsAsync(Guid communicationId, string newTrail, CancellationToken ct)
+    /// <returns>The stored trail, <c>null</c> when there is none to keep anything of; and whether it was, or may have been, incomplete, which
+    /// the new one then says too.</returns>
+    private async Task<(System.Text.Json.Nodes.JsonObject? Trail, bool Incomplete)> ReadStoredTrailAsync(Guid communicationId, CancellationToken ct)
     {
         try
         {
@@ -334,10 +336,10 @@ public sealed class IncomingAssociationResolver
                 .RetrieveAsync(CommunicationEntity, communicationId, [ProvenanceColumn], ct).ConfigureAwait(false);
             var stored = row?.GetAttributeValue<string>(ProvenanceColumn);
             if (string.IsNullOrWhiteSpace(stored))
-                return newTrail;
+                return (null, false);
 
             if (AssociationProvenanceJson.TryParse(stored) is { } trail)
-                return AssociationProvenanceJson.CarryOver(newTrail, trail, ProvenanceJsonOptions, ProvenanceMaxLength);
+                return (trail, AssociationProvenanceJson.Read(stored) is not { Incomplete: false });
 
             _logger.LogWarning(
                 "Filing communication {CommunicationId}: its stored association trail is not readable JSON and is replaced.", communicationId);
@@ -349,7 +351,7 @@ public sealed class IncomingAssociationResolver
                 ex, "Filing communication {CommunicationId}: its stored association trail could not be read and is replaced.", communicationId);
         }
 
-        return newTrail;
+        return (null, true);
     }
 
     /// <summary>
@@ -514,6 +516,10 @@ public sealed class IncomingAssociationResolver
         Func<IReadOnlyList<EntityReference>, CancellationToken, Task<IReadOnlyCollection<EntityReference>>>? admitTargets,
         CancellationToken ct)
     {
+        // Task 040 (intake): whether part of the message is missing, or a rung that proposes records failed or left something out.
+        var incomplete = message.MatchSurfaceIncomplete;
+        context = context with { ReportFailedLookup = () => incomplete = true };
+
         // Deterministic pass: run every deterministic rung and collect all matches (writable + signals).
         var matches = new List<RungMatch>();
         await EvaluateRungsAsync(_deterministicRungs, message, context, communicationId, matches, ct);
@@ -556,6 +562,9 @@ public sealed class IncomingAssociationResolver
 
             decision = _statusMapper.Decide(kept, message.Direction, context.TenantKey);
         }
+
+        if (incomplete)
+            decision = decision with { Provenance = decision.Provenance with { Incomplete = true } };
 
         // Per-envelope "resolving rung" telemetry (DEC-8 / NFR-05): a single dashboard-able signal showing
         // which rung(s) produced the winning tier, emitted for EVERY envelope regardless of outcome.
@@ -600,6 +609,8 @@ public sealed class IncomingAssociationResolver
                 _logger.LogWarning(ex,
                     "Association rung {Rung} (order {Order}) failed for communication {CommunicationId}; skipping",
                     rung.Kind, rung.Order, communicationId);
+                if (rung.Kind != RungKind.AiClassification) // names no record
+                    context.ReportFailedLookup?.Invoke();
             }
         }
     }
@@ -703,9 +714,16 @@ public sealed class IncomingAssociationResolver
         bool keepStoredLabels = false,
         string? onlyIfRowVersion = null)
     {
+        var stored = keepStoredLabels ? await ReadStoredTrailAsync(communicationId, ct).ConfigureAwait(false) : default;
+        if (stored.Incomplete)
+            decision = decision with { Provenance = decision.Provenance with { Incomplete = true } };
+
         var fields = await BuildDecisionFieldsAsync(communicationId, decision, ct);
-        if (keepStoredLabels)
-            fields[ProvenanceColumn] = await WithStoredLabelsAsync(communicationId, (string)fields[ProvenanceColumn], ct).ConfigureAwait(false);
+        if (stored.Trail is { } storedTrail)
+        {
+            fields[ProvenanceColumn] = AssociationProvenanceJson.CarryOver(
+                (string)fields[ProvenanceColumn], storedTrail, ProvenanceJsonOptions, ProvenanceMaxLength);
+        }
 
         var refiled = false;
         var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesIn(fields);
@@ -1115,6 +1133,7 @@ public sealed class IncomingAssociationResolver
         {
             Candidates = Array.Empty<CandidateTrace>(),
             Signals = Array.Empty<SignalTrace>(),
+            Incomplete = true, // its room is kept; taken back below when every candidate fits
         };
 
         // Task 140 review: the trace alone can run past the column (a very long reason, a long list of rungs). Cutting the
@@ -1150,7 +1169,11 @@ public sealed class IncomingAssociationResolver
                 .ThenBy(c => c.index)
                 .Select(c => c.index),
             kept => compact with { Candidates = kept });
-        var withCandidates = compact with { Candidates = keptCandidates };
+        var withCandidates = compact with
+        {
+            Candidates = keptCandidates,
+            Incomplete = provenance.Incomplete || keptCandidates.Count < provenance.Candidates.Count,
+        };
         var keptSignals = KeepWhatFits(
             provenance.Signals,
             Enumerable.Range(0, provenance.Signals.Count),

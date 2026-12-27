@@ -2270,6 +2270,23 @@ public sealed class RenewalHeldItemTests
         Shown(result).Should().Equal(switchedOn ? [] : [(RenewalItemCodes.NotPlanned, item.Id)]);
     }
 
+    [Theory(DisplayName = "405al: an earlier period with no record beside a plan that no longer holds the item's period: the rules did finish, so the item is not planned now; with another diagnostic for review it is shown as not updated")]
+    [InlineData(PlanDiagnosticKind.RenewalPeriodPassedOver, RenewalItemCodes.NotPlanned)]
+    [InlineData(PlanDiagnosticKind.SeriesComplete, RenewalItemCodes.NotPlanned)] // control: information only
+    [InlineData(PlanDiagnosticKind.FirstApplicationTypeNotCounted, ExecutorCodes.HeldItemNotUpdated)]
+    [InlineData(PlanDiagnosticKind.MissingFact, ExecutorCodes.HeldItemNotUpdated)]
+    public async Task AnItemOutsideThePlan_BesideADiagnostic(PlanDiagnosticKind kind, string code)
+    {
+        var item = await HoldAsync();
+        var plan = _world.Make().Only();
+        plan = plan with
+        {
+            Plan = plan.Plan with { Diagnostics = [new PlanDiagnostic { Kind = kind, RuleKey = RenewalWorld.RuleKey, MemberKey = "period:2", Message = "m", MissingFacts = kind == PlanDiagnosticKind.MissingFact ? ["asset.dates.grant"] : [] }] },
+        };
+
+        Shown((await PassAsync(plan)).Result).Should().Equal((code, item.Id));
+    }
+
     [Theory(DisplayName = "405d: the right's reinstatements cannot be read after the plan: nothing is said about the item, in both positions of the switch, and the pass is retried, or still owed")]
     [InlineData(true, false)]
     [InlineData(false, false)]

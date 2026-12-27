@@ -83,9 +83,10 @@ internal sealed record ConnectorFetch(
 /// <param name="InitialLookbackDays">How far back the first poll of a right reads.</param>
 /// <param name="MaxConsecutiveFailures">Rights in a row that cannot be read, mapped or stored that end the run.</param>
 /// <param name="MaxRunTime">No further right is started after this; kept well under the scheduler's own run limit.</param>
+/// <param name="MinRequestInterval">The least time between the start of two requests, which the connector's client waits before it sends.</param>
 internal sealed record ConnectorLimits(
     int MaxRequestsPerRun, TimeSpan MinRetryDelay, TimeSpan MaxInlineRetryWait, int InitialLookbackDays, int MaxConsecutiveFailures,
-    TimeSpan MaxRunTime);
+    TimeSpan MaxRunTime, TimeSpan MinRequestInterval);
 
 /// <summary>The counts of one run. Ids, counts and codes only (ADR-015).</summary>
 internal sealed class ConnectorPollSummary
@@ -95,7 +96,8 @@ internal sealed class ConnectorPollSummary
 
     public int Watched { get; set; }
 
-    /// <summary>Watched rights not asked about: secure, Restricted or not determined. Not in <see cref="Watched"/>.</summary>
+    /// <summary>Watched rights not asked about: secure, Restricted or not determined, or no longer as first read when their turn came. Not in
+    /// <see cref="Watched"/>.</summary>
     public int LeftOut { get; set; }
 
     public int Requests { get; set; }
@@ -122,8 +124,11 @@ internal sealed class ConnectorPollSummary
     public int BeforeWindow { get; set; }
 
     /// <summary>Events of a right's corrected number that joined a candidate a person had already dismissed, or changed to another key, on the
-    /// earlier number's account. Nobody is asked about them again, so the run says so.</summary>
+    /// earlier number's account. Counted in the run in which they joined, and in each later one in which nobody could be told of them yet.</summary>
     public int DecidedForEarlierNumber { get; set; }
+
+    /// <summary>Those of <see cref="DecidedForEarlierNumber"/> of which nobody was told, and which no docketing administrator sees either. The next run offers them again.</summary>
+    public int NobodyTold { get; set; }
 
     public int Refused { get; set; }
 

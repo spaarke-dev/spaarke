@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "OA-PAT-L1826",
+  "description": "Draft - not counsel-verified. Publication fee in the regional phase: the earlier of two readings. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "OA",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-REGPCT",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "entry-near-the-limit",
+      "title": "The time limit for the entry, 30 months from the priority date, not 36 (15 March 2026)",
+      "source": "WIPO PCT Applicant's Guide, national chapter OA (valid from 3 July 2026)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-08-15"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2025-08-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.CONFIRM_PAYMENT_OF_PUBLICATION_AND_ACCEPTANCE_FEES",
+            "class": "Mandatory",
+            "computed": "2025-09-15",
+            "due": "2025-09-15"
+          }
+        ]
+      }
+    }
+  ]
+}

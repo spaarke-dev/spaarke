@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Azure;
 using Azure.Security.KeyVault.Secrets;
@@ -18,6 +19,9 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
 using Sprk.Bff.Api.Services.Rules.Connectors.Tsdr;
@@ -79,8 +83,16 @@ internal abstract class FeedWorld : IDisposable
                 // The watched-rights query joins the office; without a join it is the secure walk reading a parent right.
                 if (q.LinkEntities.Count == 0)
                     return Task.FromResult(ParentRows(q));
-                RightQueries.Enqueue(q);
-                return Task.FromResult(new EntityCollection(Rights.Select(r => Asked(r, q)).ToList()));
+                // The same query for named rights is the one asked shortly before a request.
+                if (q.Criteria.Conditions.SingleOrDefault(c => c.AttributeName == "sprk_iprightid") is not { } named)
+                {
+                    RightQueries.Enqueue(q);
+                    return Task.FromResult(new EntityCollection(Rights.Select(r => Asked(r, q)).ToList()));
+                }
+
+                RecheckQueries.Enqueue(q);
+                BeforeRecheck?.Invoke();
+                return Task.FromResult(new EntityCollection(Rights.Where(r => named.Values.Contains(r.Id)).Select(r => Asked(r, q)).ToList()));
             });
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken _) => Task.FromResult(ParentRows(q)));
@@ -98,7 +110,11 @@ internal abstract class FeedWorld : IDisposable
         Rights.Add(RightRow(Right, WatchedNumber, feed.IpType));
 
         Secrets.Setup(s => s.GetSecretAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => Response.FromValue(new KeyVaultSecret(SecretName, KeyValue), Mock.Of<Response>()));
+            .ReturnsAsync(() =>
+            {
+                AfterFirstRead?.Invoke();
+                return Response.FromValue(new KeyVaultSecret(SecretName, KeyValue), Mock.Of<Response>());
+            });
 
         var values = new Dictionary<string, string?>
         {
@@ -117,6 +133,11 @@ internal abstract class FeedWorld : IDisposable
         services.AddSingleton(Secrets.Object);
         services.AddSingleton(Candidates);
         services.AddRulesModule();
+        // What the notice of a joined event needs from other modules of the host. No feed test has a decided candidate, so nothing is asked of them.
+        services.AddSingleton(Mock.Of<IRecordOwnershipResolver>(MockBehavior.Strict));
+        services.AddSingleton(Mock.Of<ISystemUserIdentityResolver>(MockBehavior.Strict));
+        services.AddSingleton((OutboxService)RuntimeHelpers.GetUninitializedObject(typeof(OutboxService)));
+        services.AddSingleton((SignalRDeliveryService)RuntimeHelpers.GetUninitializedObject(typeof(SignalRDeliveryService)));
         // ExternalAccessModule's registration in the host; the secure check reads through it and writes no share.
         services.AddScoped(sp => new SecureChildShareSynchronizer(
             sp.GetRequiredService<IGenericEntityService>(), Mock.Of<IDataverseRecordShareService>(MockBehavior.Strict), null!,
@@ -145,6 +166,15 @@ internal abstract class FeedWorld : IDisposable
     internal List<Entity> Rights { get; } = [];
 
     internal ConcurrentQueue<QueryExpression> RightQueries { get; } = new();
+
+    /// <summary>The queries for the next rights, asked shortly before a request names them.</summary>
+    internal ConcurrentQueue<QueryExpression> RecheckQueries { get; } = new();
+
+    /// <summary>Runs as each of <see cref="RecheckQueries"/> is answered; a throw is a read that faults.</summary>
+    internal Action? BeforeRecheck { get; set; }
+
+    /// <summary>Runs when the key is read, which is after the watched rights are read and before the first request.</summary>
+    internal Action? AfterFirstRead { get; set; }
 
     /// <summary>The families and parent rights the secure walk can read.</summary>
     internal List<Entity> Parents { get; } = [];

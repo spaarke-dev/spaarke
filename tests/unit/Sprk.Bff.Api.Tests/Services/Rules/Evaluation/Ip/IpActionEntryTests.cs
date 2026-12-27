@@ -3,6 +3,7 @@ using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -13,6 +14,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -686,6 +688,25 @@ public class IpActionEntryTests
 
         rig.Action["createdby"] = new EntityReference("systemuser", RunRowsFake.Person);
         (await CheckAsync(rig, Filing)).Check.Should().Be(IpBaseDateCheck.NotIpAction);
+    }
+
+    [Theory(DisplayName = "500b: an Action that is not a docket candidate's costs the check what it did: no query and no metadata, and for IP's the right and its filing type")]
+    [InlineData("IP's", 2)]
+    [InlineData("a person's", 0)]
+    [InlineData("the engine's", 0)]
+    public async Task TheCheck_CostsNoMoreForAnyOtherAction(string whose, int reads)
+    {
+        var rig = await Rig.CreateAsync(Filing);
+        if (whose == "a person's")
+            rig.Action["createdby"] = new EntityReference("systemuser", RunRowsFake.Person);
+        if (whose == "the engine's")
+            rig.Action[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
+        rig.Eval.Rows.Mock.Invocations.Clear();
+
+        await IpActionEntry.CheckBaseDateAsync(rig.Eval.Rows.Service, ActionId, rig.Action, Filing, Right, new NodaTime.LocalDate(BaseDate.Year, BaseDate.Month, BaseDate.Day),
+            CancellationToken.None, EvaluateActionJobHandler.ClaimsEngineReadColumns, CandidateActionCheck.ReaderOver(rig.Eval.Rows.Service, NullLogger.Instance));
+
+        rig.Eval.Rows.Mock.Invocations.Select(i => i.Method.Name).Where(name => name != "GetCurrentIdentityIdAsync").Should().Equal(Enumerable.Repeat("RetrieveAsync", reads));
     }
 
     private static Task<IpBaseDateResult> CheckAsync(Rig rig, string code) =>
