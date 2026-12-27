@@ -37,6 +37,7 @@ public sealed class AssociationFailedLookupReportTests
     private static readonly Dictionary<string, Func<Task<Case>>> LeftOut = new()
     {
         ["affinity: the store cannot be read"] = () => Done(Affinity(fails: true)),
+        ["affinity: a record without a regarding field"] = () => Done(Affinity(fails: false, remembers: "sprk_agreement")),
         ["attachment documents: the query fails"] = () => Done(AttachmentDocuments(files: 1, documents: null)),
         ["attachment documents: an 11th file name"] = () => Done(AttachmentDocuments(files: 11, documents: [])),
         ["attachment documents: a 26th document"] = () => Done(AttachmentDocuments(files: 1, documents: MatterDocuments(26))),
@@ -73,6 +74,7 @@ public sealed class AssociationFailedLookupReportTests
     private static readonly Dictionary<string, Func<Task<Case>>> NothingLeftOut = new()
     {
         ["affinity"] = () => Done(Affinity(fails: false)),
+        ["affinity: a matter"] = () => Done(Affinity(fails: false, remembers: "sprk_matter")),
         ["attachment documents: 10 names, one of them twice, and a short one"] = () => Done(AttachmentDocuments(files: 10, documents: [], repeat: true)),
         ["attachment documents: 25 documents"] = () => Done(AttachmentDocuments(files: 1, documents: MatterDocuments(25))),
         ["contact names: 25 contacts"] = () => Done(ContactNames(10, 10, 5)),
@@ -274,12 +276,17 @@ public sealed class AssociationFailedLookupReportTests
         From = from,
     };
 
-    private static Case Affinity(bool fails)
+    private static Case Affinity(bool fails, string? remembers = null)
     {
         var dataverse = new Mock<IGenericEntityService>();
         var query = dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()));
         if (fails) query.ThrowsAsync(new TimeoutException());
-        else query.ReturnsAsync(new EntityCollection());
+        else query.ReturnsAsync(remembers is null ? new EntityCollection() : new EntityCollection([new DataverseEntity("sprk_affinity", Guid.NewGuid())
+        {
+            ["sprk_targetentity"] = remembers,
+            ["sprk_targetid"] = Guid.NewGuid().ToString("D"),
+            ["sprk_confirmationcount"] = 5,
+        }]));
         var options = new AffinityOptions { Enabled = true };
         return new Case(
             new AffinityRung(new AffinityStore(dataverse.Object, NullLogger<AffinityStore>.Instance),

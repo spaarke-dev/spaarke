@@ -282,7 +282,7 @@ filed as usual first; the request comes last and never stops the filing.
 **An email needs a person when:**
 
 - it, or a stored email it answers, is filed under a secure or restricted record, or may belong to one, or its filing could not be decided
-  completely;
+  completely (an email filed before this version counts as such);
 - it has more than 20 files, or an attachment that is not a file (an attached email, a link to a file);
 - it is a reply whose sender was not From, To or Cc of the email it answers;
 - it is a reply on a request that is closed, returned or inactive. An email never reopens a request.

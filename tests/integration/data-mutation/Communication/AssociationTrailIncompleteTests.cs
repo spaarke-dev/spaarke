@@ -54,6 +54,9 @@ public sealed class AssociationTrailIncompleteTests
     [InlineData("one file throws", true)]
     [InlineData("one file fails", true)]
     [InlineData("the files cannot be fetched", true)]
+    [InlineData("a file came without its content", true)]
+    [InlineData("a file is empty", false)]
+    [InlineData("the list goes on", true)]
     public async Task AttachmentTextThatFailed_IsSaidOnTheMessage_AndTheOtherTextIsKept(string what, bool incomplete)
     {
         var extractor = new Mock<ITextExtractor>();
@@ -76,6 +79,10 @@ public sealed class AssociationTrailIncompleteTests
                 new FileAttachment { Name = what == "a file is of a type without text" ? "second.zip" : "second.pdf", ContentBytes = fetched ? [2] : null },
             ],
         };
+        if (what is "a file came without its content" or "a file is empty")
+            message.Attachments[1] = new FileAttachment { Name = "second.pdf", Size = what == "a file is empty" ? 0 : 7 };
+        if (what == "the list goes on")
+            message.AdditionalData["attachments@odata.nextLink"] = "https://graph.microsoft.com/v1.0/next";
         var envelope = new NormalizedMessage { Direction = CommunicationDirection.Incoming, Subject = "MAT-4711" };
 
         var read = await Processor(extractor.Object).AddAttachmentTextAsync(envelope, message, "intake@contoso.example", "graph-1", CancellationToken.None);
@@ -83,6 +90,19 @@ public sealed class AssociationTrailIncompleteTests
         read.MatchSurfaceIncomplete.Should().Be(incomplete);
         if (fetched) read.AttachmentText.Should().StartWith("text of first.pdf");
         else read.AttachmentText.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(true, false)] // the message says it has files and lists none
+    [InlineData(false, true)] // the text of attachments is switched off
+    public async Task AttachmentsThatAreNotReadAtAll_AreSaidOnTheMessage(bool enabled, bool listed)
+    {
+        var message = new MailMessage { HasAttachments = true, Attachments = listed ? [new FileAttachment { Name = "a.pdf", ContentBytes = [1] }] : [] };
+
+        var read = await Processor(Mock.Of<ITextExtractor>(), enabled).AddAttachmentTextAsync(
+            new NormalizedMessage { Direction = CommunicationDirection.Incoming }, message, "intake@contoso.example", "graph-1", CancellationToken.None);
+
+        read.MatchSurfaceIncomplete.Should().BeTrue();
     }
 
     /// <summary>The first run ended after the row was created. The next one reads the text only when it knows that this server did not send
@@ -168,13 +188,13 @@ public sealed class AssociationTrailIncompleteTests
     }
 
     /// <summary>The processor with what its attachment-text step uses; Graph answers every request with a fault.</summary>
-    private static IncomingCommunicationProcessor Processor(ITextExtractor extractor)
+    private static IncomingCommunicationProcessor Processor(ITextExtractor extractor, bool enabled = true)
     {
         var graph = new Mock<IGraphClientFactory>();
         graph.Setup(f => f.ForApp()).Returns(new GraphServiceClient(new HttpClient(new Refusing())));
         return new IncomingCommunicationProcessor(
             graph.Object, null!, null!, null!, null!, new GraphMessageNormalizer(), null!, Mock.Of<IServiceScopeFactory>(), null!, null!, null!,
-            Options.Create(new CommunicationOptions()), extractor, Options.Create(new AttachmentMatchOptions { Enabled = true }),
+            Options.Create(new CommunicationOptions()), extractor, Options.Create(new AttachmentMatchOptions { Enabled = enabled }),
             new ConfigurationBuilder().Build(), new RecordOwnershipResolverDouble(), NullLogger<IncomingCommunicationProcessor>.Instance);
     }
 }

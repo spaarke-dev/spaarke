@@ -1475,15 +1475,20 @@ public sealed class IncomingCommunicationProcessor
     internal async Task<NormalizedMessage> AddAttachmentTextAsync(
         NormalizedMessage envelope, Message message, string mailboxEmail, string graphMessageId, CancellationToken ct)
     {
-        if (!_attachmentMatchOptions.Enabled)
+        if (message.HasAttachments != true)
             return envelope;
-        if (message.HasAttachments != true || message.Attachments is not { Count: > 0 })
+        if (!_attachmentMatchOptions.Enabled || !ListsEveryAttachment(message))
+            envelope = envelope with { MatchSurfaceIncomplete = true };
+        if (!_attachmentMatchOptions.Enabled || message.Attachments is not { Count: > 0 })
             return envelope;
 
         try
         {
             var fileAttachments = await ResolveFileAttachmentsWithContentAsync(
                 message.Attachments, mailboxEmail, graphMessageId, ct);
+            // A listed file that came without its content is not read.
+            if (fileAttachments.Count(HasReadableText) < message.Attachments.OfType<FileAttachment>().Count(a => a.Size != 0 && HasReadableText(a)))
+                envelope = envelope with { MatchSurfaceIncomplete = true };
             if (fileAttachments.Count == 0)
                 return envelope;
 
@@ -1503,11 +1508,9 @@ public sealed class IncomingCommunicationProcessor
                 var bytes = attachment.ContentBytes;
                 if (bytes is null || bytes.Length == 0) continue;
                 if (bytes.Length > _attachmentMatchOptions.MaxAttachmentSizeBytes) continue;
-                if (attachment.IsInline == true) continue;
+                if (!HasReadableText(attachment)) continue;
 
                 var fileName = attachment.Name ?? string.Empty;
-                var ext = Path.GetExtension(fileName);
-                if (string.IsNullOrEmpty(ext) || !_textExtractor.IsSupported(ext)) continue;
 
                 try
                 {
@@ -1558,6 +1561,9 @@ public sealed class IncomingCommunicationProcessor
                 "proceeding with subject/body match only", graphMessageId);
             return envelope with { MatchSurfaceIncomplete = true };
         }
+
+        bool HasReadableText(FileAttachment attachment) =>
+            attachment.IsInline != true && Path.GetExtension(attachment.Name) is { Length: > 0 } ext && _textExtractor.IsSupported(ext);
     }
 
     /// <summary>

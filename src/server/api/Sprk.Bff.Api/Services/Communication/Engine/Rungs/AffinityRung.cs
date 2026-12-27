@@ -74,13 +74,14 @@ public sealed class AffinityRung : IAssociationRung
             return Array.Empty<RungMatch>();
 
         // Map the stored target entity → its ADR-024 regarding lookup field. An unmapped entity (dirty row)
-        // is a non-match, not a throw (NFR-04).
+        // is a non-match, not a throw (NFR-04); it is reported.
         var regardingField = RegardingFieldMap.FieldFor(hit.TargetEntity);
         if (regardingField is null || !Guid.TryParse(hit.TargetId, out var targetGuid) || targetGuid == Guid.Empty)
         {
             _logger.LogDebug(
                 "Affinity hit skipped — target {Entity}:{Id} is unmapped or not a valid id.",
                 hit.TargetEntity, hit.TargetId);
+            context.ReportFailedLookup?.Invoke();
             return Array.Empty<RungMatch>();
         }
 

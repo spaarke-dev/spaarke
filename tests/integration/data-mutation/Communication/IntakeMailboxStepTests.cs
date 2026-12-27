@@ -940,6 +940,7 @@ public sealed class IntakeMailboxStepTests
         FiledUnderASecureProject,
         ItselfRestricted,
         WithAnIncompleteFiling,
+        FiledBeforeTrailsSaidSo,
         OnlyNamedInReferences,
     }
 
@@ -950,6 +951,7 @@ public sealed class IntakeMailboxStepTests
     [InlineData(Earlier.FiledUnderASecureProject, false)]
     [InlineData(Earlier.ItselfRestricted, false)]
     [InlineData(Earlier.WithAnIncompleteFiling, false)]
+    [InlineData(Earlier.FiledBeforeTrailsSaidSo, false)]
     [InlineData(Earlier.OnlyNamedInReferences, false)]
     public async Task MailThatAnswersAStoredEmail_IsTaken_OnlyWhenThatEmailCouldBeTakenToo(Earlier earlier, bool taken)
     {
@@ -976,6 +978,9 @@ public sealed class IntakeMailboxStepTests
                 break;
             case Earlier.WithAnIncompleteFiling:
                 email["sprk_associationprovenance"] = Trail(incomplete: true);
+                break;
+            case Earlier.FiledBeforeTrailsSaidSo:
+                email["sprk_associationprovenance"] = Trail().Replace("\"Version\":3", "\"Version\":2", StringComparison.Ordinal);
                 break;
         }
 
