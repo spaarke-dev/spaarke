@@ -271,6 +271,8 @@ internal static class StructuralCases
         // ── SA131 AssetDateAnchorWithoutMilestone ────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.AssetDateAnchorWithoutMilestone, "a formula anchors on a date no milestone Action records", InDerivation("/outcomes/1/formula/0/fact"), Set(Dv, "/outcomes/1/formula/0/fact", "\"asset.dates.publication\"")),
         Fire(StructuralChecks.AssetDateAnchorWithoutMilestone, "a cycle bases on a date no milestone Action records", InCycle("/cycle/base/fact"), Set(Cy, "/cycle/base/fact", "\"asset.dates.registration\"")),
+        Fire(StructuralChecks.AssetDateAnchorWithoutMilestone, "a cycle decides its first term by a date no milestone Action records", InCycle("/cycle/firstTermOnOrAfter"), Set(Cy, "/cycle/firstTermOnOrAfter", "\"asset.dates.registration\"")),
+        Quiet(StructuralChecks.AssetDateAnchorWithoutMilestone, "a cycle decides its first term by a date a milestone Action records", Set(Cy, "/cycle/firstTermOnOrAfter", "\"asset.dates.grant\"")),
         Quiet(StructuralChecks.AssetDateAnchorWithoutMilestone, "a date a milestone Action records", Set(Dv, "/outcomes/1/formula/0/fact", "\"asset.dates.grant\"")),
         Quiet(StructuralChecks.AssetDateAnchorWithoutMilestone, "a date the settings say exists at creation", Many(Set(Dv, "/outcomes/1/formula/0/fact", "\"asset.dates.publication\""), WithSettings(["asset.dates.filing", "asset.dates.publication"]))),
 

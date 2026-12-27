@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "JP-PAT-ANNUITY",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-four-first-fee",
+      "title": "Registered 2023-06-10: year 4 due 2026-06-10, late period to 2026-12-10",
+      "source": "Patent Act, Articles 107, 108(2), 112(1)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "JP",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2026-06-10",
+            "due": "2026-06-10",
+            "finalDue": "2026-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2026-06-10",
+            "graceEnd": "2026-12-10",
+            "nextRenewal": "2026-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-term-ends-before-year-four",
+      "title": "The 20 years end 2026-06-09, the day before year 4 falls due: nothing",
+      "source": "Patent Act, Articles 107, 108(2), 112(1)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "JP",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2006-06-09",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    },
+    {
+      "key": "missing-filing-date",
+      "title": "No filing date is recorded: said, nothing planned until it is",
+      "source": "Patent Act, Articles 107, 108(2), 112(1)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "JP",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": null,
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.dates.filing"] }
+    }
+  ]
+}

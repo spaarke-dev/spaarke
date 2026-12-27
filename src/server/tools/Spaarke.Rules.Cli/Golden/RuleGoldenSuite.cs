@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using NodaTime;
 using NodaTime.Text;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -26,11 +27,14 @@ namespace Spaarke.Rules.Cli.Golden;
 /// optional <c>closes</c>, <c>renewals</c> and <c>missingFacts</c>; an absent list expects none; optional booleans <c>notStarted</c>
 /// and <c>scopeOff</c>, absent meaning false; a task that is created already closed names its outcome in <c>closed</c>, and one of two alternatives its side in <c>alternative</c>). A RaiseRenewal (CycleSchedule rules) passes only when <c>renewals</c> lists it with the same fields (task 206,
 /// D-206-2). An informational NotStarted diagnostic (a cycle start refused by its stage gate, review R4c-7) passes only when the case
-/// sets <c>notStarted: true</c>, and such a case fails when the plan has none; an informational ScopeOff (task 405c) likewise with <c>scopeOff: true</c>. A fact value that is an ISO date is a date; other
+/// sets <c>notStarted: true</c>, and such a case fails when the plan has none; an informational ScopeOff (task 405c) likewise with <c>scopeOff: true</c>. The
+/// optional <c>reason</c> names any other kind of diagnostic that says why the rule plans nothing (task 405al): the plan must have it, and without it a kind that is
+/// for review fails the case. The optional list <c>passedOver</c> holds the periods with no record that the rule names (<c>period</c>, and <c>lastPayable</c>, absent when that
+/// day is not known). A fact value that is an ISO date is a date; other
 /// strings are text; a list of strings is a code list; null is a read null fact.</para>
 /// <para>Fails closed: a rule of the release with no case, a case file for a rule the release does not have or in another folder,
 /// a case without a source, an unexpected or missing intent, a diagnostic of the rule other than the expected missing facts (and the
-/// expected NotStarted or ScopeOff), an expected NotStarted or ScopeOff the plan does not have, an
+/// expected NotStarted, ScopeOff, reason or passed-over periods), an expected one the plan does not have, an
 /// invalid or non-deterministic plan, and an explanation (of the rule, or of a plan with this rule's intents) that does not carry
 /// <see cref="AssuranceText.NotVerified"/>.</para>
 /// </remarks>
@@ -282,10 +286,35 @@ internal static class RuleGoldenSuite
             problems.Add("scopeOff expected, but the plan has no ScopeOff diagnostic of the rule");
         }
 
+        // The reason a case names, whatever its kind (task 405al).
+        PlanDiagnosticKind? expectReason = expect["reason"] is null ? null
+            : Enum.TryParse<PlanDiagnosticKind>(Text(expect, "reason"), ignoreCase: false, out var named) && string.Equals(named.ToString(), Text(expect, "reason"), StringComparison.Ordinal) ? named
+            : throw new InvalidDataException("'reason' is not a kind of diagnostic");
+        if (expectReason is { } reason && !diagnostics.Any(d => d.Kind == reason))
+        {
+            problems.Add("reason " + reason + " expected, but the plan has no such diagnostic of the rule"
+                + (diagnostics.Count == 0 ? string.Empty : ", only " + string.Join(", ", diagnostics.Select(d => d.Kind.ToString()).Distinct(StringComparer.Ordinal))));
+        }
+
+        // The periods with no record that the rule names (task 405al).
+        var expectedPassed = (expect["passedOver"] as JsonArray ?? [])
+            .Select(p => p as JsonObject ?? throw new InvalidDataException("an expected passed-over period is not an object"))
+            .Select(p => PassedOver(CycleMemberKeys.PeriodPrefix + Integer(p, "period"), Optional(p, "lastPayable")))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        var passedOver = plan.PassedOver.Where(p => string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal)).ToDictionary(
+            p => CycleMemberKeys.PeriodPrefix + p.Period.ToString(System.Globalization.CultureInfo.InvariantCulture), p => Format(p.LastPayableDay), StringComparer.Ordinal);
+        var actualPassed = diagnostics.Where(d => d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver)
+            .Select(d => PassedOver(d.MemberKey!, passedOver.GetValueOrDefault(d.MemberKey!, "-")))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Compare("passedOver", expectedPassed, actualPassed, problems);
+
         // The informational kinds of task 405k say why a renewal rule planned nothing. The case already states that nothing is planned (its
         // tasks and renewals are compared above), so they are not findings; any other kind the case does not expect is.
         foreach (var diagnostic in diagnostics.Where(d => d.Kind is not (PlanDiagnosticKind.MissingFact or PlanDiagnosticKind.Abandoned
-                or PlanDiagnosticKind.SeriesComplete or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
+                or PlanDiagnosticKind.SeriesComplete or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched or PlanDiagnosticKind.RenewalPeriodPassedOver)
+            && d.Kind != expectReason
             && !(expectNotStarted && d.Kind == PlanDiagnosticKind.NotStarted) && !(expectScopeOff && d.Kind == PlanDiagnosticKind.ScopeOff)))
         {
             problems.Add("unexpected " + diagnostic.Kind + " diagnostic: " + diagnostic.Message);
@@ -303,6 +332,8 @@ internal static class RuleGoldenSuite
 
         return problems.Count == 0 ? null : string.Join("; ", problems);
     }
+
+    private static string PassedOver(string member, string lastPayable) => member + " payable until " + lastPayable;
 
     private static void Compare(string what, List<string> expected, List<string> actual, List<string> problems)
     {

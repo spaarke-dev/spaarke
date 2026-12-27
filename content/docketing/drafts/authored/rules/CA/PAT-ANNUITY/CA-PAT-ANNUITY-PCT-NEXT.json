@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "CA-PAT-ANNUITY-PCT-NEXT",
+  "version": 1,
+  "title": "Canadian maintenance fees of an application or patent from the PCT, next fee after a payment",
+  "description": "Draft - not counsel-verified. Fires when a yearly fee is recorded as paid and plans the next one, with the same cycle as CA-PAT-ANNUITY-PCT. Maintenance fees on every anniversary of the filing date from the 2nd to the 19th, for a pending application and a granted patent alike; the period number is the number of the anniversary. The late period ends at the later of six months after the anniversary and two months after the date of the office's notice; the rule shows the six months, which are never later. Do not treat the right as lapsed on that day before the date of the notice is known. Counted from the international filing date, read from the parent PCT application. A fee whose anniversary passed before the entry is a condition of the entry itself. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-03", "AN-18", "AN-19", "AN-20", "AN-21", "AN-23", "AN-24", "AN-25", "AN-26", "AN-27", "MG-01"],
+  "effective": { "from": "2019-10-30" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["CA"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-NP"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] },
+      { "attr": "asset.parent.dates.filing", "test": "range", "min": "1989-10-01", "minInclusive": true }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "CA-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.parent.dates.filing" },
+    "firstTermNumber": 2,
+    "firstPeriod": "P2Y",
+    "period": "P1Y",
+    "until": { "kind": "count", "count": 18 },
+    "grace": { "period": "P6M", "asTier": false },
+    "graceAndWindowFrom": "due",
+    "endOfMonth": false,
+    "roll": { "mode": "none" },
+    "startStageCodes": [
+      "APPROVED_TO_FILE",
+      "FILED",
+      "PUBLISHED",
+      "SEARCH",
+      "EXAMINATION",
+      "ALLOWED",
+      "GRANT_FEE_DUE",
+      "GRANTED",
+      "IN_GRACE_PERIOD",
+      "UNDER_OPPOSITION_OR_REVIEW"
+    ],
+    "feeDependsOn": ["entitySize"],
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    {
+      "authorityCode": "CA-PA-27.1",
+      "part": "trigger",
+      "locator": "Patent Act, sections 27.1 and 46",
+      "url": "https://github.com/justicecanada/laws-lois-xml/blob/main/eng/acts/P-4.xml"
+    },
+    {
+      "authorityCode": "CA-PR-68",
+      "part": "offset",
+      "locator": "Patent Rules, sections 68, 69 and 112 to 114, and Schedule 2",
+      "url": "https://github.com/justicecanada/laws-lois-xml/blob/main/eng/regulations/SOR-2019-251.xml"
+    },
+    {
+      "authorityCode": "CA-PA-46",
+      "part": "extension",
+      "locator": "Patent Act, sections 27.1(2) and 46(2)",
+      "url": "https://github.com/justicecanada/laws-lois-xml/blob/main/eng/acts/P-4.xml"
+    },
+    {
+      "authorityCode": "CA-MOPOP-8.01",
+      "part": "general",
+      "locator": "Manual of Patent Office Practice, 8.01 and chapter 27",
+      "url": "https://manuels-manuals.opic-cipo.gc.ca/w/ic/MOPOP-en.pdf"
+    }
+  ]
+}

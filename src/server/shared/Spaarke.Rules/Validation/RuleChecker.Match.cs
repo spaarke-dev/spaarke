@@ -1,4 +1,6 @@
 using System.Globalization;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 
 namespace Spaarke.Rules.Validation;
@@ -26,6 +28,52 @@ internal sealed partial class RuleChecker
         for (var i = 0; i < tests.Count; i++)
         {
             CheckTest(tests[i], Item("/match/tests", i));
+        }
+
+        CheckFirstApplicationDate(tests);
+    }
+
+    /// <summary>
+    /// RV044 (tasks 405ak and 405al): a rule that reads the first application's filing date, anywhere in it, says with an <c>in</c> test which filing types that
+    /// application may have, and each of them is a first filing. A <c>notIn</c> test does not do: it also lets a type through that nobody listed.
+    /// </summary>
+    private void CheckFirstApplicationDate(IReadOnlyList<RuleTest> tests)
+    {
+        if (!RenewalInputsFingerprint.FactsOf(_doc).Contains(IpFactDocument.FirstApplicationFilingDateFact))
+        {
+            return;
+        }
+
+        var tested = false;
+        for (var i = 0; i < tests.Count; i++)
+        {
+            if (tests[i] is not InTest test || !string.Equals(test.Attr, IpFactDocument.FirstApplicationFilingTypeFact, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            tested = true;
+            for (var v = 0; v < test.Values.Count; v++)
+            {
+                if (test.Values[v].Text is not { } type || !IpFactDocument.FirstFilingTypes.Contains(type))
+                {
+                    Error(
+                        DiagnosticCodes.FirstApplicationTypeNotTested,
+                        Item(Item("/match/tests", i) + "/values", v),
+                        "the filing type " + (test.Values[v].Text ?? "at this place") + " is no first filing: an application of that type has another one above it, whose filing date counts",
+                        IpFactDocument.FirstApplicationFilingTypeFact);
+                }
+            }
+        }
+
+        if (!tested)
+        {
+            Error(
+                DiagnosticCodes.FirstApplicationTypeNotTested,
+                "/match/tests",
+                "the rule reads " + IpFactDocument.FirstApplicationFilingDateFact + " and has no 'in' test on " + IpFactDocument.FirstApplicationFilingTypeFact
+                + "; without it the date of another application is used when the first one is not recorded",
+                IpFactDocument.FirstApplicationFilingDateFact);
         }
     }
 

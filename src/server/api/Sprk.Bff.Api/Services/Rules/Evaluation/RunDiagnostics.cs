@@ -88,6 +88,10 @@ internal static class RunDiagnostics
             [PlanDiagnosticKind.ReinstatementNotTrusted] = RunDiagnosticSeverity.Review,
             [PlanDiagnosticKind.ReinstatementDesignItems] = RunDiagnosticSeverity.Review,
 
+            // A renewal that may be owed (task 405al): an earlier application may not be recorded, or a period has no record and is not planned.
+            [PlanDiagnosticKind.FirstApplicationTypeNotCounted] = RunDiagnosticSeverity.Review,
+            [PlanDiagnosticKind.RenewalPeriodPassedOver] = RunDiagnosticSeverity.Review,
+
             // Informational: a cycle did not start because the right was at a stage outside its start stages. Never a review item, never blocking.
             [PlanDiagnosticKind.NotStarted] = RunDiagnosticSeverity.Info,
 

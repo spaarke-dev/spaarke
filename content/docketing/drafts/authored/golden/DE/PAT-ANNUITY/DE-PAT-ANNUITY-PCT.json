@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "DE-PAT-ANNUITY-PCT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-three-from-the-international-date",
+      "title": "Entry 2021-10-12: year 3 counts from the international filing date 2020-03-15",
+      "source": "PatKostG sections 3(2), 5(2), 7(1)",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-10-12" },
+      "asOf": "2021-10-12",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2021-10-12",
+        "asset.dates.earliestPriority": "2019-03-20",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2022-03-31",
+            "due": "2022-03-31",
+            "finalDue": "2022-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2022-03-31",
+            "graceEnd": "2022-09-30",
+            "windowOpen": "2021-03-31",
+            "nextRenewal": "2022-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-no-priority",
+      "title": "No priority claim: not planned, because year 3 could be passed over",
+      "source": "PatKostG sections 3(2), 5(2), 7(1)",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2022-10-12" },
+      "asOf": "2022-10-12",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2021-10-12",
+        "asset.dates.earliestPriority": null,
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.dates.earliestPriority"] }
+    }
+  ]
+}

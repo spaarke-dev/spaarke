@@ -19,8 +19,9 @@ public sealed record PlanSource
 /// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
 /// <remarks>
 /// <see cref="MissingFact"/>, <see cref="HitPolicyConflict"/>, <see cref="OutsideCalendarCoverage"/>, <see cref="ContentDefect"/>,
-/// <see cref="ReinstatementNotTrusted"/> and <see cref="ReinstatementDesignItems"/> mean "could
-/// not plan, review this": a host shows them for review. One <see cref="ContentDefect"/> stands beside a planned period: see there. Every other kind means "decided, nothing is planned" and is informational: a host
+/// <see cref="ReinstatementNotTrusted"/>, <see cref="ReinstatementDesignItems"/> and <see cref="FirstApplicationTypeNotCounted"/> mean "could
+/// not plan, review this": a host shows them for review. One <see cref="ContentDefect"/> stands beside a planned period: see there.
+/// <see cref="RenewalPeriodPassedOver"/> is for review too, whatever else the plan holds. Every other kind means "decided, nothing is planned" and is informational: a host
 /// must not treat it as a review item or as blocking (review R4c-7, tasks 405c and 405k).
 /// </remarks>
 public enum PlanDiagnosticKind
@@ -97,6 +98,19 @@ public enum PlanDiagnosticKind
     /// (task 405d). Carries the rule.
     /// </summary>
     ReinstatementDesignItems,
+
+    /// <summary>
+    /// For review: the right's first application (<c>asset.parentChain.firstApplication</c>) is known and is of a type a CycleSchedule rule does not count from. An
+    /// earlier application may not be recorded, so the rule plans nothing (task 405al). Carries the rule. Not said while another rule of the slot applies.
+    /// </summary>
+    FirstApplicationTypeNotCounted,
+
+    /// <summary>
+    /// For review: a renewal period of the right has no record, and the plan does not raise it, because it can no longer be paid or a later period is open (task
+    /// 405al). One for each period, with its member key (<c>period:{N}</c>), of a rule that decides the first period of a right by a date
+    /// (<c>firstTermOnOrAfter</c>). It stands beside a planned period, a complete series or a period outside the rule's range, and is never the reason nothing is planned.
+    /// </summary>
+    RenewalPeriodPassedOver,
 }
 
 /// <summary>
@@ -131,15 +145,27 @@ public sealed record PlanDiagnostic
     /// absent otherwise.
     /// </summary>
     public IReadOnlyList<string>? StartStageCodes { get; init; }
+
+    /// <summary>
+    /// False for a kind that only stands beside the plan (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>): never read it as the reason a rule planned nothing, or
+    /// as a rule that did not finish planning. A method, so that it is no part of the stored plan.
+    /// </summary>
+    public bool IsAboutTheOutcome() => Kind != PlanDiagnosticKind.RenewalPeriodPassedOver;
 }
 
 /// <summary>
-/// A renewal period of a reinstated right that a rule passed over, because its last payable day was before the day the plan judges by, or that lies before
-/// the open period and nobody can say so (<see cref="LastPayableDay"/> is null) (task 405d). A class: no culture-sensitive PrintMembers.
+/// A renewal period that a rule passed over, because its last payable day was before the day the plan judges by, or that lies before
+/// the open period and nobody can say so (<see cref="LastPayableDay"/> is null): of a reinstated right (task 405d), and of any right when the rule decides its
+/// first period by a date (<c>firstTermOnOrAfter</c>, task 405al). A class: no culture-sensitive PrintMembers.
 /// </summary>
-/// <remarks><b>The day the plan judges by</b> is the day of the reinstatement; with no open period and nothing of the right recorded above the limit it is the
+/// <remarks>
+/// <para><b>A rule with <c>firstTermOnOrAfter</c></b> lists every period from the right's first one to the planned one that has no record; without a reinstatement the
+/// day the plan judges by is its as-of date. Beside an open period it also lists one that can still be paid: its <see cref="LastPayableDay"/> is on or after that
+/// day. Each has a <see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/> diagnostic in the plan.</para>
+/// <para><b>The day the plan judges by</b>, for a reinstated right, is the day of the reinstatement; with no open period and nothing of the right recorded above the limit it is the
 /// plan's as-of date when that is later. So a period passed over could not be paid any more on that day, which need not mean that it had passed when the right was
-/// reinstated. Two rules of one slot can each name the same period: the caller counts a period of a slot once.</remarks>
+/// reinstated. Two rules of one slot can each name the same period: the caller counts a period of a slot once.</para>
+/// </remarks>
 public sealed class RenewalPeriodPassedOver
 {
     /// <summary>The rule that passed it over.</summary>
@@ -152,8 +178,8 @@ public sealed class RenewalPeriodPassedOver
     public required int ThroughPeriod { get; init; }
 
     /// <summary>
-    /// The last day it could be paid: its grace end, or its due date without grace, rolled unless <see cref="NotRolled"/>. Before the day the plan judges by.
-    /// Null when it cannot be worked out, only beside an open period that is planned again: a reader must then not say that the period had passed, nor that it
+    /// The last day it could be paid: its grace end, or its due date without grace, rolled unless <see cref="NotRolled"/>. Before the day the plan judges by, but
+    /// for the open period of the remarks. Null when it cannot be worked out: a reader must then not say that the period had passed, nor that it
     /// could still be paid; a person has to look.
     /// </summary>
     public required LocalDate? LastPayableDay { get; init; }
@@ -208,7 +234,8 @@ public sealed record OutcomePlan
     public required IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; }
 
     /// <summary>
-    /// The renewal periods of a reinstated right that its rules passed over, in evaluation order (task 405d); empty in every other plan. An answer of the
+    /// The renewal periods the rules passed over, in evaluation order: of a reinstated right (task 405d), and of a rule that decides the first period by a date
+    /// (task 405al); empty in every other plan. An answer of the
     /// evaluation beside the plan, for its caller only: it is not in the plan's JSON, so a plan that was stored and read again has none.
     /// </summary>
     [JsonIgnore]
@@ -264,9 +291,15 @@ public sealed record OutcomePlan
             ValidateNotStarted(diagnostic, pointer);
             if (diagnostic.Kind is PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned or PlanDiagnosticKind.SeriesComplete
                 or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched
-                or PlanDiagnosticKind.ReinstatementNotTrusted or PlanDiagnosticKind.ReinstatementDesignItems)
+                or PlanDiagnosticKind.ReinstatementNotTrusted or PlanDiagnosticKind.ReinstatementDesignItems
+                or PlanDiagnosticKind.FirstApplicationTypeNotCounted or PlanDiagnosticKind.RenewalPeriodPassedOver)
             {
                 RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
+                if (diagnostic.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver)
+                {
+                    RequireText(diagnostic.MemberKey, pointer + "/memberKey");
+                }
+
                 if (diagnostic.MissingFacts.Count > 0)
                 {
                     throw new PlanModelException(pointer + "/missingFacts", "A " + diagnostic.Kind.ToString() + " diagnostic names no missing fact.");

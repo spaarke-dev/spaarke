@@ -1,3 +1,4 @@
+using System.Globalization;
 using NodaTime;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
@@ -140,6 +141,13 @@ internal static class RenewalCheckCodes
     /// </summary>
     internal const string TwoOpenPeriods = "two_open_periods";
 
+    /// <summary>
+    /// A period of the right has no record in IP and is not the expected one: it can no longer be paid, or a later period is open (task 405al). Its fee may be owed or
+    /// may have been paid, so a person looks. Said of a rule that decides the right's first period by a date, one result for each period, beside the results of the
+    /// expected period or alone, until IP records it or a later period. <see cref="RenewalCheckResult.LastPayableDay"/> tells until when it could be paid.
+    /// </summary>
+    internal const string PeriodPassedOver = "period_passed_over";
+
     /// <summary>What the caller does with each code. Every code is here.</summary>
     internal static IReadOnlyDictionary<string, RenewalCheckNext> NextOf { get; } = new Dictionary<string, RenewalCheckNext>(StringComparer.Ordinal)
     {
@@ -167,6 +175,7 @@ internal static class RenewalCheckCodes
         [HistoryUnreadable] = RenewalCheckNext.Show,
         [RightNotPlanned] = RenewalCheckNext.Show,
         [TwoOpenPeriods] = RenewalCheckNext.Show,
+        [PeriodPassedOver] = RenewalCheckNext.Show,
     };
 }
 
@@ -409,6 +418,12 @@ internal sealed record RenewalCheckResult(string Code)
     public LocalDate? StoredDate { get; init; }
 
     public LocalDate? ExpectedDate { get; init; }
+
+    /// <summary>
+    /// For <see cref="RenewalCheckCodes.PeriodPassedOver"/>: the last day the period could be paid, or still can be. Null when that day is not known exactly (no
+    /// calendar covers it): a reader must then not say that it has passed.
+    /// </summary>
+    public LocalDate? LastPayableDay { get; init; }
 }
 
 /// <summary>The results for one right and slot, never empty, and what to remember once they are recorded.</summary>
@@ -507,6 +522,7 @@ internal static class RenewalComparison
         slot.WithoutOutcome();
         slot.ContradictsPayment();
         slot.LeftOver();
+        slot.PassedOver();
         switch (expected.Status)
         {
             case ExpectedRenewalStatus.Planned:
@@ -746,6 +762,22 @@ internal static class RenewalComparison
                     RowIds = period.Select(t => t.Id).ToList(),
                     Reason = IsLeftBehind(period.Key.Period) ? LapsedPeriodReason : null,
                 });
+            }
+        }
+
+        /// <summary>
+        /// The periods with no record that the plan names for review. IP's own row at the period speaks for itself, open or settled. The periods passed over that a
+        /// plan does not name so are those of a reinstated right (task 405d).
+        /// </summary>
+        internal void PassedOver()
+        {
+            var named = input.Expected.Review.Where(d => d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver).Select(d => d.MemberKey).ToHashSet(StringComparer.Ordinal);
+            foreach (var passed in input.Expected.PassedOver.Where(p => named.Contains(CycleMemberKeys.PeriodPrefix + p.Period.ToString(CultureInfo.InvariantCulture))))
+            {
+                if (!Settled(passed.Period) && !OnlySeal(passed.Period) && !input.Rows.Any(r => r.Trusted && r.Period == passed.Period))
+                {
+                    Add(new RenewalCheckResult(RenewalCheckCodes.PeriodPassedOver) { Period = passed.Period, LastPayableDay = passed.NotRolled ? null : passed.LastPayableDay });
+                }
             }
         }
 

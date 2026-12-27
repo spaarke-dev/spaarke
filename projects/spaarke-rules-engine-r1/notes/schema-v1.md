@@ -72,7 +72,7 @@ Order inside a formula is not a schema rule beyond "anchor first" (SV-04).
 | 2 | first instance offset | `firstPeriod` |
 | 3 | number of the first term | `firstTermNumber` |
 | 4 | recurrence | `period`, or `instalments[{term, offset}]` for irregular series (legacy G10) |
-| 5 | stop | `until` {`kind: count`, `count`} or {`kind: assetDate`, `fact`} — required (legacy G6) |
+| 5 | stop | `until` {`kind: count`, `count`} or {`kind: assetDate`, `fact`, optional `period`: the end is that long after the date, a patent P20Y after the filing date} — required (legacy G6). The date is a recorded one, never one a field derivation writes, such as `asset.dates.expiry` (RV081; task 405al) |
 | 6 | grace length, grace as second tier | `grace` {`period`, `asTier`} |
 | 7 | window-open offset | `windowOpenBefore` |
 | 8 | end-of-month | `endOfMonth` (required boolean) |
@@ -83,7 +83,7 @@ Order inside a formula is not a schema rule beyond "anchor first" (SV-04).
 | 13 | fee depends on | `feeDependsOn` (label only; fees out of scope) |
 | 14 | parent inheritance; paid by another channel before service start | `inheritPaidTermsFromParent`, `paidOtherChannelBeforeServiceStart` |
 
-Also: `appliesWhenCycleDate` (legacy G8), `periodKind` and `granularity` (IP contract W3), `dueTaskType`, the optional instruction Task (`instructionTaskType` + `instructionLead` + `instructionCloseMode`, all three together), `decisionFlow` (required iff a close mode is `decision`, e.g. `RENEWAL_PAY_OR_ABANDON`, U-18), class, gate, close mode, reminders. `rule.valid.cycle-schedule-helios.json` sets every parameter; `rule.valid.cycle-schedule.json` is the US maintenance-fee series (3.5 / 7.5 / 11.5 years) using 2, 4 and 5 only `[Counsel]`.
+Also: `firstTermOnOrAfter` (task 405al: an asset date fact; the series starts with the first term whose anniversary, before the month-end move and any roll, is on or after it, never below `firstTermNumber`; never beside `inheritPaidTermsFromParent` or `accumulatedAtGrant`, RV080), `appliesWhenCycleDate` (legacy G8), `periodKind` and `granularity` (IP contract W3), `dueTaskType`, the optional instruction Task (`instructionTaskType` + `instructionLead` + `instructionCloseMode`, all three together), `decisionFlow` (required iff a close mode is `decision`, e.g. `RENEWAL_PAY_OR_ABANDON`, U-18), class, gate, close mode, reminders. `rule.valid.cycle-schedule-helios.json` sets every parameter; `rule.valid.cycle-schedule.json` is the US maintenance-fee series (3.5 / 7.5 / 11.5 years) using 2, 4 and 5 only `[Counsel]`.
 
 ## 5. Examples (`content/docketing/schema/examples/`)
 
