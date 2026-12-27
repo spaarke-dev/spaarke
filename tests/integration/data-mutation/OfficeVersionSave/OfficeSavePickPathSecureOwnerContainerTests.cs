@@ -584,9 +584,25 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         if (change == "fault")
             host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
 
-        var (created, uploads) = await CreatedByWorkerAsync(host, AddPayload(host));
-        created.Should().BeEmpty();
-        uploads.Should().BeEmpty("no file reaches the shared archive");
+        var worker = await RanWorkerAsync(host, AddPayload(host));
+        worker.Created.Should().BeEmpty();
+        worker.Uploads.Should().BeEmpty("no file reaches the shared archive");
+        worker.JobUpdates.Last().Should().Contain("\"Status\":3", "the add is reported as failed").And.Contain(B, "naming what was not added");
+    }
+
+    [Fact]
+    public async Task T171_AnOrdinaryAdd_WhereTheRecordsContainerIsAlsoTheArchive_IsStoredAsBefore_WithNoSecondCheck()
+    {
+        // The dev environment's shape. The second check would refuse this add (its record cannot be read); it is not asked.
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        using var archive = new ConfiguredArchive(Fixture, EmailFilingSaveHost.DefaultContainer);
+        var emlId = await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, "add-171-ordinary"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        host.World.SecureRecords[("sprk_matter", SecurePick)] = SecurePickContainer; // sprk_matter is securable: its row is read
+        host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
+
+        (await RunWorkerAsync(host, AddPayload(host))).ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
     }
 
     [Theory]
@@ -747,11 +763,11 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         private readonly CommunicationOptions _options;
         private readonly string? _before;
 
-        internal ConfiguredArchive(OfficeVersionSaveEmailFilingHost host)
+        internal ConfiguredArchive(OfficeVersionSaveEmailFilingHost host, string container = Archive)
         {
             _options = host.Services.GetRequiredService<IOptions<CommunicationOptions>>().Value;
             _before = _options.ArchiveContainerId;
-            _options.ArchiveContainerId = Archive;
+            _options.ArchiveContainerId = container;
         }
 
         public void Dispose() => _options.ArchiveContainerId = _before;
@@ -888,11 +904,11 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     /// <summary>The add's message run by the REAL worker; the one child it creates for <see cref="B"/>.</summary>
     private static async Task<CreateDocumentRequest> RunWorkerAsync(EmailFilingSaveHost host, JsonElement payload)
     {
-        return (await CreatedByWorkerAsync(host, payload)).Created.Should().ContainSingle("the add creates the one attachment it names").Subject;
+        return (await RanWorkerAsync(host, payload)).Created.Should().ContainSingle("the add creates the one attachment it names").Subject.Request;
     }
 
-    /// <summary>What the REAL worker creates for the add's message, over the host's own container resolver.</summary>
-    private static async Task<(IReadOnlyList<CreateDocumentRequest> Created, IReadOnlyList<string> Uploads)> CreatedByWorkerAsync(EmailFilingSaveHost host, JsonElement payload)
+    /// <summary>The REAL worker after it ran the add's message, over the host's own container resolver.</summary>
+    private static async Task<CarriedFilingWorker> RanWorkerAsync(EmailFilingSaveHost host, JsonElement payload)
     {
         var node = JsonNode.Parse(payload.GetRawText())!.AsObject();
         node["TriggerAiProcessing"] = false;
@@ -903,7 +919,7 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
             id => host.World.EmailFiling.CommunicationRow(id), scope.ServiceProvider.GetRequiredService<RecordContainerResolver>());
         (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(JsonSerializer.SerializeToElement(node)), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
-        return (worker.Created.Select(c => c.Request).ToList(), worker.Uploads.ToList());
+        return worker;
     }
 
     private static JsonElement Property(JsonElement element, string name) =>

@@ -113,6 +113,23 @@ public sealed class DocumentEmailIdentitySavedAttachmentSizesContractTests
         body.GetProperty("savedAttachmentFiles").GetArrayLength().Should().Be(1, "the second report.pdf is not known to be saved");
     }
 
+    [Theory]
+    [InlineData(null, 1)] // the archived copy, which records no size: the same attachment
+    [InlineData(500, 1)] // a saved attachment of the source's size: the same file
+    [InlineData(501, 2)] // another file (the source changed since, and the sent file was then added): both are saved
+    public async Task T171_ASavedAttachment_StandsForTheDocumentItWasSentFrom_UnlessItsSizeDiffers(int? savedSize, int expected)
+    {
+        var emlId = Guid.NewGuid();
+        var saved = Child("report.pdf", savedSize);
+        var source = Guid.NewGuid();
+        var host = Host(eml: emlId, children: new[] { saved }, standalone: Array.Empty<Entity>(),
+            readable: new[] { emlId, Guid.Parse(saved.Id), source }, sentWith: new[] { SentWith(source, "report.pdf", 500) });
+
+        var body = await Resolve(host);
+
+        body.GetProperty("savedAttachmentFiles").GetArrayLength().Should().Be(expected);
+    }
+
     [Fact]
     public async Task T171_ADocumentSentWithTheEmail_ThatTheCallerMayNotRead_OrWithNoSize_IsNotListed()
     {

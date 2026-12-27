@@ -473,17 +473,28 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         }
 
         // Task 171 (review): archiving a sent email also saves a copy of each attachment, so one attachment can be found twice: its copy
-        // and the document it was sent from. Per attachment name, a sent-with document counts only beyond the entries already
-        // there; otherwise the pane would take a second, unsaved attachment of that name for saved.
+        // and the document it was sent from. Per attachment name, a sent-with document is left out when another entry of its size, else
+        // one of unknown size (the archived copy records none), stands for it; otherwise the pane would take a second, unsaved
+        // attachment of that name for saved. One of another size is another file: both count, so adding the sent file is seen as added.
         static List<DocumentEntity> OncePerAttachment(IEnumerable<DocumentEntity> readableDocuments, HashSet<DocumentEntity> sentWith) =>
             readableDocuments
                 .GroupBy(Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.AttachmentNameOf, StringComparer.OrdinalIgnoreCase)
                 .SelectMany(sameName =>
                 {
                     var others = sameName.Where(d => !sentWith.Contains(d)).ToList();
-                    return others.Concat(sameName.Where(sentWith.Contains).Skip(others.Count));
+                    var unmatched = others.ToList();
+                    var kept = sameName.Where(sentWith.Contains).ToList();
+                    kept.RemoveAll(sent => unmatched.FindIndex(o => o.FileSize == sent.FileSize) is >= 0 and var i && RemoveAt(unmatched, i));
+                    kept.RemoveAll(_ => unmatched.FindIndex(o => o.FileSize is null) is >= 0 and var i && RemoveAt(unmatched, i));
+                    return others.Concat(kept);
                 })
                 .ToList();
+
+        static bool RemoveAt(List<DocumentEntity> documents, int index)
+        {
+            documents.RemoveAt(index);
+            return true;
+        }
 
         static SavedAttachments NamesOf(IEnumerable<DocumentEntity> readableDocuments)
         {

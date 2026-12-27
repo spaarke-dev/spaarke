@@ -1347,7 +1347,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
             // Task 171: the save's container decision is asked again right before the write. A record that became secure since then
             // must not get a child in the shared email archive (SPE permissions are additive-only).
-            if (payload.AttachmentsOnly
+            if (payload is { AttachmentsOnly: true, BesideArchivedEml: true }
                 && !await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
                     .MayStillStoreBesideEmlAsync(parentDocumentId, driveId, cancellationToken))
             {

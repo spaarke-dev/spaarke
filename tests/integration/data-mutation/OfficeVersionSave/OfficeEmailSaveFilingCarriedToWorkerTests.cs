@@ -295,6 +295,11 @@ internal sealed class CarriedFilingWorker
                 }
             });
 
+        var jobs = new Mock<IProcessingJobService>();
+        jobs.Setup(j => j.UpdateProcessingJobAsync(It.IsAny<Guid>(), It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .Callback((Guid _, object request, CancellationToken _) => JobUpdates.Enqueue(JsonSerializer.Serialize(request)))
+            .Returns(Task.CompletedTask);
+
         var graphClientFactory = Mock.Of<IGraphClientFactory>();
         var spe = new Mock<SpeFileStore>(
             MockBehavior.Loose,
@@ -369,7 +374,7 @@ internal sealed class CarriedFilingWorker
             Options.Create(new ServiceBusOptions()),
             Options.Create(new GraphOptions()),
             documents.Object,
-            Mock.Of<IProcessingJobService>(),
+            jobs.Object,
             jobSubmission.Object,
             new ConfigurationBuilder().Build(),
             new RecordOwnershipResolverDouble());
@@ -379,6 +384,9 @@ internal sealed class CarriedFilingWorker
 
     /// <summary>Every document create, with the id it was given, in order.</summary>
     public List<(CreateDocumentRequest Request, Guid Id)> Created { get; } = new();
+
+    /// <summary>Every update of the job's row, as JSON, in order.</summary>
+    public ConcurrentQueue<string> JobUpdates { get; } = new();
 
     /// <summary>The drive of every file the worker stored.</summary>
     public ConcurrentQueue<string> Uploads { get; } = new();
