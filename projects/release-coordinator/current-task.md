@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `bc95e5efb4` | Nothing. `IntakePipeline:Doors:Email` stays absent until `scripts/Add-IntakeMailboxColumns.ps1` has run and the owner decides. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: data onboarding #4750 |
+| BFF | `bc95e5efb4` | intake #4757 (`1945a50521`, no filing change, not urgent; goes with the next build). `IntakePipeline:Doors:Email` stays absent until `scripts/Add-IntakeMailboxColumns.ps1` has run and the owner decides. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: data onboarding #4750 |
 | BFF, **stop condition** | `bc95e5efb4` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
