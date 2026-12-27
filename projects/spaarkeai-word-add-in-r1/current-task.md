@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 171 - attachments can be added to an email Spaarke stored itself (owner "Yes, build it", 2026-12-26) |
-| **Step** | Code, tests and the first independent review are done (commit 420157bf42 in `C:\wt171`); merging master, size check and ArchTests are running (`fin171.sh`) |
-| **Status** | in progress |
-| **Next Action** | Read the ArchTests and publish-size result; push `work/word-add-in-171-archived-email-attachments` and open the PR; second (auth) review of the fix diff; send uac-r2 the exact head; merge under the merge rule; then remove `C:\wt171` and `C:\wt171m` with Remove-WorktreeSafe.ps1. |
+| **Step** | PR #4747 at 5f41af89b0; both reviews done and fixed; uac-r2 agreed at that exact head (2026-12-26); all local suites and ArchTests passed |
+| **Status** | waiting for the last GitHub check, then merge |
+| **Next Action** | Merge #4747 when every check is clean (`gh pr merge 4747 --merge`), tell the Release coordinator, complete the POML and TASK-INDEX row 171, remove `C:\wt171` and `C:\wt171m` with Remove-WorktreeSafe.ps1. Then the owner's answer on `notes/172-filed-email-container-design.md` (options A/B/C). |
 
 ### Task 171
 Found on dev 2026-12-26 04:14Z: a Word document emailed from the Word Email tab; the .eml went to `Communication:ArchiveContainerId`, the matter's container is its business unit's, so the add in Outlook was refused (OFFICE_009, nothing saved). The document the owner saw in the matter was the Word original.
