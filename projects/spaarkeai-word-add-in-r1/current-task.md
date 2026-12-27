@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27) |
-| **Step** | Design written (`notes/172-filed-email-container-design.md` section 6), sent to uac-r2; no code yet |
-| **Status** | in progress; worktree `C:\wt172`, branch `work/word-add-in-172-filed-email-container` from 8a1fcac69b |
-| **Next Action** | Build slice 0 (check before every attachments-only write), then slice 1 with uac-r2's answer on the design, then slice 2. One PR each. |
+| **Step** | uac-r2 agreed the design with conditions A-E (note section 7). Slice 0 committed locally in `C:\wt172` (ada36aa5be, not pushed); 2,249 related tests pass; independent review running |
+| **Status** | in progress; branch `work/word-add-in-172-filed-email-container` from 8a1fcac69b |
+| **Next Action** | Slice 0: fix review findings, add a test for an .eml linked only through its communication whose record becomes secure, publish size, ArchTests, PR, uac-r2's read at the exact head. Then slices 1 and 2, one PR each. |
 
 171 is live on dev in build 104 (2026-12-27 06:00Z); the owner's Outlook try is pending.
 

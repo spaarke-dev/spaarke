@@ -51,3 +51,17 @@ An email or record with a narrowed Access Permission stays in the archive (uac-r
 **Retries.** `EnsureContainerUnchangedAsync` already stops a capture whose container changed between the upload and the document row; the next run stores it in the new place.
 
 **Component justification.** Existing: the resolver and the re-file mover. Extension: both are extended, no new service, job, table or column. Without it: a filed email stays outside its record's container.
+
+## 7. uac-r2's answer (2026-12-27, on 56bd1ce8bc): design agreed, with conditions
+Where this differs from section 6, this section wins.
+
+- **Order** (secure walk first, unchanged; a secure governing record wins; a failed read throws): agreed.
+- **Narrowed** = any level but Standard, Limited included; empty counts as Standard. Cannot be determined: the archive at the first write. Ask for the email, for EVERY record it is linked to and for the records above them, by the derived level, not only the stored column.
+- **Setting**: compared with the communication's created-on. A value that is not a UTC time counts as unset and is logged as an error once at start. Owner's go per environment.
+- **A. The way back.** An email in its record's container that becomes narrowed goes back to the archive, .eml and attachments, by the same pass, also when the setting is unset again. Until then it stays openable: allowed = both, preferred = the archive.
+- **B. Primary.** With a preferred container, that is the derivation's primary; without one, the archive is. Test: re-file from unit 1 to unit 2.
+- **C. Holds.** Every existing hold runs before the move (widening, checked out, source, size, confirmed lock). The level and the secure walk are asked again at the second check just before the re-point.
+- **D. Scope.** Only documents whose derivation comes from the communication. A document also linked by hand to a record keeps today's rule; a test names the columns. To settle in slice 2: a filed email's documents carry the communication's own record links (task 154), so "by hand" means source type not Email Archive / Email Attachment, or a link the communication's filing does not have.
+- **E. Reach.** The pass finds documents by modified date. Show by test, or state here, how a change of filing or level on the communication or on a record reaches it. If it does not, name it as a limit, except for A.
+- **Slice 0**: agreed as built. The re-read must include the .eml's communication with its secure walk; one test per refusal, and one where the record becomes secure in between.
+- **Reviews**: slice 0 one independent pass; slices 1 and 2 two each; uac-r2 reads each at a full SHA with complete ArchTests. Slice 2 is not live before slice 1. Moving existing emails stays separate.
