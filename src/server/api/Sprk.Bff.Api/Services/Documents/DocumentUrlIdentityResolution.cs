@@ -612,6 +612,48 @@ public static class DocumentUrlIdentityResolution
             .ToList();
     }
 
+    /// <summary>
+    /// Task 171: the documents the email's own attachment rows (<c>sprk_communicationattachment</c>) point at, each under the
+    /// ATTACHMENT's name (<c>sprk_name</c>) with the document's size. An email sent from Spaarke attaches a document that is
+    /// already saved: it is no child of the <c>.eml</c>, so without this the pane offers to save a second copy of it.
+    /// </summary>
+    /// <remarks>
+    /// App-only, as <see cref="FindStandaloneEmailAttachmentsAsync"/>: the caller checks <c>read</c> on each before it is named.
+    /// A document with no recorded size is left out: the document may have changed since it was sent, and the pane tells the sent
+    /// file from a changed one by its size only. Its name in the pane is the attachment's, never the document's own.
+    /// </remarks>
+    public static async Task<IReadOnlyList<DocumentEntity>> FindAttachedDocumentsAsync(
+        Guid communicationId,
+        IGenericEntityService dataverse,
+        CancellationToken ct)
+    {
+        const string alias = "doc";
+        var query = new QueryExpression("sprk_communicationattachment")
+        {
+            ColumnSet = new ColumnSet("sprk_name", "sprk_document"),
+        };
+        query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, communicationId);
+        var document = query.AddLink(DocumentLogicalName, "sprk_document", "sprk_documentid", JoinOperator.Inner);
+        document.EntityAlias = alias;
+        document.Columns = new ColumnSet(FileSizeAttribute);
+
+        var rows = await dataverse.RetrieveMultipleAsync(query, ct);
+        return ((IEnumerable<Entity>?)rows?.Entities ?? Array.Empty<Entity>())
+            .Select(row => (
+                Document: row.GetAttributeValue<EntityReference>("sprk_document"),
+                Name: row.GetAttributeValue<string>("sprk_name"),
+                Size: row.GetAttributeValue<AliasedValue>($"{alias}.{FileSizeAttribute}")?.Value as int?))
+            .Where(r => r.Document is { } linked && linked.Id != Guid.Empty && !string.IsNullOrWhiteSpace(r.Name) && r.Size is > 0)
+            .Select(r => new DocumentEntity
+            {
+                Id = r.Document!.Id.ToString("D"),
+                Name = r.Name!,
+                FileName = r.Name,
+                FileSize = r.Size,
+            })
+            .ToList();
+    }
+
     /// <summary>The one place a <c>sprk_document</c> row becomes a <see cref="Resolution"/> — shared by the URL, the
     /// id and the email paths so the routes cannot drift on names or slot order.</summary>
     private static Resolution ToResolution(Entity row)
