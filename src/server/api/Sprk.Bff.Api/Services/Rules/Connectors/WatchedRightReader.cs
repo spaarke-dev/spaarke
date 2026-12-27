@@ -35,6 +35,7 @@ internal sealed record WatchedRights(IReadOnlyList<WatchedAsset> Assets, int Lef
 internal sealed class WatchedRightReader
 {
     private const string RightTable = "sprk_ipright";
+    private const string IdColumn = "sprk_iprightid";
     private const string NumberColumn = "sprk_applicationnumbernorm";
     private const string FilingAlias = "filing";
     private const string SecureColumn = "sprk_issecure";
@@ -64,7 +65,30 @@ internal sealed class WatchedRightReader
     internal async Task<WatchedRights> ReadAsync(
         string officeSt3Code, IReadOnlyDictionary<int, ContentIpType> ipTypes, CancellationToken ct)
     {
+        var watched = await ReadAsync(BuildQuery(officeSt3Code, ipTypes.Keys), ipTypes, ct).ConfigureAwait(false);
+        // Healthy when the data says so of every right, but a column that cannot be read looks the same: say it once.
+        if (watched is { Assets.Count: 0, LeftOut: > 0, CheckFailed: false })
+            _logger.LogWarning("[RULES-CONNECTOR] every watched right was left out ({Count}).", watched.LeftOut);
+        return watched;
+    }
+
+    /// <summary>
+    /// The same read and the same decision for <paramref name="rightIds"/> only: what a run asks shortly before it names them. A right that is
+    /// no longer watched does not come back. <see cref="WatchedAsset.SharedNumber"/> is told within these rights only.
+    /// </summary>
+    internal async Task<WatchedRights> ReadAsync(
+        string officeSt3Code, IReadOnlyDictionary<int, ContentIpType> ipTypes, IReadOnlyCollection<Guid> rightIds, CancellationToken ct)
+    {
+        if (rightIds.Count == 0)
+            return new WatchedRights([], 0, false);
+
         var query = BuildQuery(officeSt3Code, ipTypes.Keys);
+        query.Criteria.AddCondition(IdColumn, ConditionOperator.In, rightIds.Cast<object>().ToArray());
+        return await ReadAsync(query, ipTypes, ct).ConfigureAwait(false);
+    }
+
+    private async Task<WatchedRights> ReadAsync(QueryExpression query, IReadOnlyDictionary<int, ContentIpType> ipTypes, CancellationToken ct)
+    {
         var rows = new List<(Guid Id, string Number, ContentIpType? IpType, string? FilingType)>();
         var leftOut = new HashSet<Guid>();
         var checkFailed = false;
@@ -109,9 +133,6 @@ internal sealed class WatchedRightReader
             .DistinctBy(r => r.Id)
             .Select(r => new WatchedAsset(r.Id, r.Number, r.IpType, r.FilingType, shared.Contains(r.Number)))
             .ToList();
-        // Healthy when the data says so of every right, but a column that cannot be read looks the same: say it once.
-        if (assets.Count == 0 && leftOut.Count > 0 && !checkFailed)
-            _logger.LogWarning("[RULES-CONNECTOR] every watched right was left out ({Count}).", leftOut.Count);
 
         return new WatchedRights(assets, leftOut.Count, checkFailed);
     }
@@ -291,7 +312,7 @@ internal sealed class WatchedRightReader
         filing.Columns = new ColumnSet("sprk_code");
         filing.EntityAlias = FilingAlias;
 
-        query.AddOrder("sprk_iprightid", OrderType.Ascending);
+        query.AddOrder(IdColumn, OrderType.Ascending);
         return query;
     }
 }

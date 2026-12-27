@@ -45,6 +45,8 @@ are not read. None of these is an office quota.
   (`ScheduledJobHostOptions.MaxRunDuration`).
 - A response is read only when a bag names the asked number. Five or more requests all answered "no record" end the run as not successful
   (`connector.all_no_record`).
+- Shortly before every request, the 429 retry included, the poller asks again whether the right is still ordinary, in groups of at most 50; an
+  answer counts for two minutes. A right that no longer is, or could not be checked, is counted in `leftOut` and keeps its cursor.
 - A 429 wait is kept for at most 24 hours; a wait asked for over one hour is logged as a warning.
 - Calls to the office's host are left out of HTTP traces, because the request path carries the application number. They therefore do not
   appear as dependencies in Azure Monitor; the job's heartbeat carries the counts.
