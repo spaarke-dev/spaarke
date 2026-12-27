@@ -95,6 +95,30 @@ internal static class CandidateActionCheck
                 : CandidateActionVerdict.NotAsConfirmed);
     }
 
+    /// <summary>The columns <see cref="CompareRowAsync"/> needs.</summary>
+    internal static readonly string[] ActionColumns = EngineRowSeal.With(
+        [.. ProofColumns, EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, EvaluateActionJobHandler.TypeCodeColumn]);
+
+    /// <summary>
+    /// The same comparison for an Action nobody is evaluating now: <paramref name="action"/>, the row at the id derived from <paramref name="candidateId"/>, read with
+    /// <see cref="ActionColumns"/>, on the type, the date and the right it has now. What the evaluation would refuse for another reason is not as confirmed either:
+    /// a row that is not proven to be this candidate's, one that has engine stamps, no type or no date, or a type whose date belongs on the right. No right is
+    /// another right.
+    /// </summary>
+    internal static async Task<CandidateActionAnswer> CompareRowAsync(CandidateReader read, Guid candidateId, Entity action, Guid app, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var typeCode = action.GetAttributeValue<string>(EvaluateActionJobHandler.TypeCodeColumn);
+        if (CandidateOf(action, ActionColumns, app) != candidateId || EvaluateActionJobHandler.ClaimsEngine(action) || string.IsNullOrWhiteSpace(typeCode)
+            || action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is not { } date || Evaluation.Ip.IpCreatingActionBaseDate.RightDateColumnOf(typeCode) is not null)
+        {
+            return new CandidateActionAnswer(CandidateActionVerdict.NotAsConfirmed);
+        }
+
+        var right = action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id ?? Guid.Empty;
+        return await CompareAsync(read, candidateId, action.Id, typeCode, new LocalDate(date.Year, date.Month, date.Day), right, app, ct).ConfigureAwait(false);
+    }
+
     /// <summary>The reader of one candidate: the column metadata, then one query.</summary>
     internal static CandidateReader ReaderOver(IGenericEntityService dataverse, ILogger logger)
     {
@@ -127,16 +151,22 @@ internal static class CandidateActionCheck
     /// </summary>
     private static CandidateReading ReadingOf(Entity row, Guid app, ILogger logger)
     {
-        var (checkedRow, reason) = CandidateRow.Check(row, app);
-        if (reason is CandidateRow.PayloadMissing or CandidateRow.VersionMissing)
-            return new CandidateReading(null, "RowIncomplete"); // it was not read whole: nothing is known of it
-
-        if (checkedRow is { Candidate.State: var state } && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value is var copy && copy != (int)state)
+        var verdict = CandidateRow.Check(row, app);
+        if (verdict.Row is { Candidate.State: var state } && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value is var copy && copy != (int)state)
         {
             logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: its state column says {Copy} and its payload {State}; the payload counts.", row.Id, copy, (int)state);
         }
 
-        return checkedRow?.Candidate is { State: CandidateState.Confirmed or CandidateState.Corrected, DispositionedBy: { } person } candidate && person != Guid.Empty
+        return ReadingOf(verdict);
+    }
+
+    /// <summary>What the store's own check of a candidate's row says: the candidate when a person confirmed or corrected it.</summary>
+    internal static CandidateReading ReadingOf(CandidateRowVerdict verdict)
+    {
+        if (verdict.Reason is CandidateRow.PayloadMissing or CandidateRow.VersionMissing)
+            return new CandidateReading(null, "RowIncomplete"); // it was not read whole: nothing is known of it
+
+        return verdict.Row?.Candidate is { State: CandidateState.Confirmed or CandidateState.Corrected, DispositionedBy: { } person } candidate && person != Guid.Empty
             ? new CandidateReading(candidate)
             : new CandidateReading(null);
     }
