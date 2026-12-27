@@ -21,6 +21,7 @@ export {
   changeIpRightKeyFields,
   changeIpRightStage,
   fetchIpClosedReasonChoices,
+  fetchIpPhaseFilingTypeIds,
   fetchIpRightStageChoices,
   readIpRightActionsLaunch,
   readIpRightForActions,

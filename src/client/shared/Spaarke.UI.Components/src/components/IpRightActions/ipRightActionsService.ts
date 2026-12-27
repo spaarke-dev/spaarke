@@ -8,7 +8,9 @@
  *                                                A non-routine close is written with its Decision Record by the route itself.
  *   - `PATCH /api/ip/rights/{id}/base-date`    — `sprk_filingdate` and/or `sprk_nationalphaseentrydate`, `yyyy-MM-dd` or `null`.
  *   - `PATCH /api/ip/sprk_ipright/{id}/key-fields` — the key fields the route's closed set accepts for a right (`ParseChange`):
- *                                                a lookup as a bare GUID or `null`, a choice as its number or `null`, text or `null`.
+ *                                                a lookup as a bare GUID or `null`, a choice as its number or `null`, text or `null`;
+ *                                                and `sprk_filingdate` beside a new filing type that asks for it. It answers 204, or
+ *                                                200 with `notices` about the saved change.
  *
  * The reinstatement of a right closed as lapsed has its own pair of routes and its own file, `ipReinstatementService.ts`.
  *
@@ -33,7 +35,8 @@ import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { bareGuidOrEmpty } from '../../utils/guid';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
-import { EARLIEST_DATAVERSE_DATE, IP_LIFECYCLE } from '../CreateIpRightWizard/ipRightService';
+import { CHECKING_INTERNATIONAL_DATE } from '../CreateIpRightWizard/ipRightRules';
+import { EARLIEST_DATAVERSE_DATE, IP_LIFECYCLE, isIpPhaseRoute } from '../CreateIpRightWizard/ipRightService';
 
 // ---------------------------------------------------------------------------
 // Names and closed sets
@@ -300,6 +303,21 @@ export async function fetchIpClosedReasonChoices(dataService: IDataService): Pro
   return reasons;
 }
 
+/**
+ * The ids of the filing types whose route is a PCT phase route: the filing date of their rights is the international filing date.
+ * A retired filing type counts too: a right may still have it.
+ */
+export async function fetchIpPhaseFilingTypeIds(dataService: IDataService): Promise<ReadonlySet<string>> {
+  const result = await dataService.retrieveMultipleRecords(
+    'sprk_ipfilingtype_ref',
+    '?$select=sprk_ipfilingtype_refid,sprk_route'
+  );
+  const ids = result.entities
+    .filter(row => isIpPhaseRoute(row['sprk_route']))
+    .map(row => bareGuidOrEmpty(text(row['sprk_ipfilingtype_refid'])));
+  return new Set(ids.filter(id => id !== ''));
+}
+
 // ---------------------------------------------------------------------------
 // The bodies (pure)
 // ---------------------------------------------------------------------------
@@ -339,13 +357,15 @@ export function currentDates(current: IIpRightCurrent): IIpDatesForm {
   return { sprk_filingdate: current.filingDate, sprk_nationalphaseentrydate: current.nationalPhaseEntryDate };
 }
 
+const TOO_EARLY = 'A date must be on or after 1 January 1753.';
+
 /** Why a date cannot be sent, in the user's words; `null` when every date is well formed. */
 export function datesProblem(form: IIpDatesForm): string | null {
   for (const column of IP_BASE_DATE_COLUMNS) {
     const value = form[column];
     if (value === '') continue;
     if (!ISO_DATE.test(value)) return 'Enter each date in full, or clear it.';
-    if (value < EARLIEST_DATAVERSE_DATE) return 'A date must be on or after 1 January 1753.';
+    if (value < EARLIEST_DATAVERSE_DATE) return TOO_EARLY;
   }
   return null;
 }
@@ -395,14 +415,69 @@ export function keyFieldsProblem(form: IIpKeyFieldsForm): string | null {
 }
 
 /**
+ * What a filing type or parent change does to the filing date, as far as the dialog can tell (the server decides):
+ *   - `pending`: whether the new parent is a PCT application with a date is still being read;
+ *   - `fromPct`: the right gets that date: shown, and not sent;
+ *   - `ask`: the filing type enters or leaves the PCT phase routes and the right has a filing date, so the route takes the filing
+ *     date for the new type with the change.
+ */
+export type IpFilingDateWithType =
+  | { kind: 'none' }
+  | { kind: 'pending' }
+  | { kind: 'fromPct'; date: string }
+  | { kind: 'ask'; international: boolean };
+
+const NO_FILING_DATE_CHANGE: IpFilingDateWithType = { kind: 'none' };
+
+/** The parent whose filing date the change can bring: named by a right on a PCT phase route after a filing type or parent change; else `''`. */
+export function pctParentAfterChange(
+  current: IIpRightCurrent,
+  form: IIpKeyFieldsForm,
+  phaseTypes: ReadonlySet<string>
+): string {
+  if (!phaseTypes.has(form.sprk_filingtypeid)) return '';
+  const changed = form.sprk_filingtypeid !== current.filingType.id || form.sprk_parentrightid !== current.parent.id;
+  return changed ? form.sprk_parentrightid : '';
+}
+
+/** {@link IpFilingDateWithType} for the form; `pct` is the read of {@link pctParentAfterChange}. */
+export function filingDateWithType(
+  current: IIpRightCurrent,
+  form: IIpKeyFieldsForm,
+  phaseTypes: ReadonlySet<string>,
+  pct: { loading: boolean; date: string | null }
+): IpFilingDateWithType {
+  if (!form.sprk_filingtypeid) return NO_FILING_DATE_CHANGE;
+  if (pctParentAfterChange(current, form, phaseTypes)) {
+    if (pct.loading) return { kind: 'pending' };
+    if (pct.date) return { kind: 'fromPct', date: pct.date };
+  }
+  const international = phaseTypes.has(form.sprk_filingtypeid);
+  return current.filingDate && phaseTypes.has(current.filingType.id) !== international
+    ? { kind: 'ask', international }
+    : NO_FILING_DATE_CHANGE;
+}
+
+/** Why the filing date for the new filing type cannot be sent, in the user's words; `null` when it can, or when none is asked for. */
+export function filingDateWithTypeProblem(need: IpFilingDateWithType, value: string): string | null {
+  if (need.kind === 'pending') return CHECKING_INTERNATIONAL_DATE;
+  if (need.kind !== 'ask') return null;
+  if (!ISO_DATE.test(value)) return 'Give the filing date for the new filing type.';
+  return value < EARLIEST_DATAVERSE_DATE ? TOO_EARLY : null;
+}
+
+/**
  * The key-fields route's body: each changed field only, in the route's shapes (a lookup as a bare GUID or `null`, a choice as its
- * number or `null`, text trimmed or `null`). `null` when nothing changed or the form cannot be sent.
+ * number or `null`, text trimmed or `null`), and the filing date when the change asks for it. `null` when nothing changed or the form
+ * cannot be sent.
  */
 export function buildKeyFieldChange(
   current: IIpRightCurrent,
-  form: IIpKeyFieldsForm
+  form: IIpKeyFieldsForm,
+  dateNeed: IpFilingDateWithType = NO_FILING_DATE_CHANGE,
+  filingDate = ''
 ): Record<string, string | number | null> | null {
-  if (keyFieldsProblem(form) !== null) return null;
+  if (keyFieldsProblem(form) !== null || filingDateWithTypeProblem(dateNeed, filingDate) !== null) return null;
   // A lookup that is neither empty nor a GUID is never sent (it would be the route's shape refusal at best).
   if (LOOKUP_KEYS.some(field => form[field] !== '' && !bareGuidOrEmpty(form[field]))) return null;
   const before = currentKeyFields(current);
@@ -416,6 +491,7 @@ export function buildKeyFieldChange(
     else if (LOOKUP_KEYS.includes(field)) body[field] = bareGuidOrEmpty(next);
     else body[field] = next;
   }
+  if (dateNeed.kind === 'ask') body['sprk_filingdate'] = filingDate;
   return Object.keys(body).length > 0 ? body : null;
 }
 
@@ -508,8 +584,20 @@ async function patch(
   bffBaseUrl: string,
   path: string,
   body: Record<string, unknown>
-): Promise<void> {
-  await sendIpRequest(authenticatedFetch, bffBaseUrl, 'PATCH', path, body);
+): Promise<Response> {
+  return sendIpRequest(authenticatedFetch, bffBaseUrl, 'PATCH', path, body);
+}
+
+/** The messages of `{"notices":[{"code","message"}]}`, verbatim. A body that can't be read has none: the change is saved either way. */
+async function noticesOf(response: Response): Promise<string[]> {
+  try {
+    const { notices } = JSON.parse(await response.text()) as { notices?: unknown };
+    return (notices as Array<{ message?: unknown } | null>)
+      .map(notice => notice?.message)
+      .filter((message): message is string => typeof message === 'string' && message.trim() !== '');
+  } catch {
+    return [];
+  }
 }
 
 /** `PATCH /api/ip/rights/{id}/stage`. Rejects with an {@link IpRightActionError}: nothing was changed. */
@@ -519,7 +607,7 @@ export async function changeIpRightStage(
   rightId: string,
   body: Record<string, string>
 ): Promise<void> {
-  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/stage`, body);
+  await patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/stage`, body);
 }
 
 /** `PATCH /api/ip/rights/{id}/base-date`. Rejects with an {@link IpRightActionError}: nothing was changed. */
@@ -529,15 +617,20 @@ export async function changeIpRightBaseDates(
   rightId: string,
   body: Record<string, string | null>
 ): Promise<void> {
-  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/base-date`, body);
+  await patch(authenticatedFetch, bffBaseUrl, `/api/ip/rights/${rightPathId(rightId)}/base-date`, body);
 }
 
-/** `PATCH /api/ip/sprk_ipright/{id}/key-fields`. Rejects with an {@link IpRightActionError}: nothing was changed. */
+/**
+ * `PATCH /api/ip/sprk_ipright/{id}/key-fields`. Resolves with the notices of the saved change (none for a 204). Rejects with an
+ * {@link IpRightActionError}: nothing was changed.
+ */
 export async function changeIpRightKeyFields(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   rightId: string,
   body: Record<string, string | number | null>
-): Promise<void> {
-  return patch(authenticatedFetch, bffBaseUrl, `/api/ip/sprk_ipright/${rightPathId(rightId)}/key-fields`, body);
+): Promise<string[]> {
+  return noticesOf(
+    await patch(authenticatedFetch, bffBaseUrl, `/api/ip/sprk_ipright/${rightPathId(rightId)}/key-fields`, body)
+  );
 }

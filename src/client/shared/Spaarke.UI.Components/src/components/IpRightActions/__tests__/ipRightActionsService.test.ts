@@ -22,7 +22,10 @@ import {
   changeIpRightKeyFields,
   changeIpRightStage,
   currentKeyFields,
+  fetchIpPhaseFilingTypeIds,
   fetchIpRightStageChoices,
+  filingDateWithType,
+  filingDateWithTypeProblem,
   IpRightActionError,
   NO_RIGHT_NAMED,
   readIpRightActionsLaunch,
@@ -149,6 +152,115 @@ describe('the bodies', () => {
   it('key fields, negative: nothing changed, or a cleared filing type (the route refuses it), sends nothing', () => {
     expect(buildKeyFieldChange(current(), currentKeyFields(current()))).toBeNull();
     expect(buildKeyFieldChange(current(), { ...currentKeyFields(current()), sprk_filingtypeid: '' })).toBeNull();
+  });
+});
+
+describe('the filing date with a filing type or parent change', () => {
+  const PHASE = new Set([G(12), G(13)]);
+  const PCT = { loading: false, date: '2024-05-06' };
+  const NOTHING = { loading: false, date: null };
+  const plain = current({ filingDate: '2026-01-15' });
+  const phase = current({
+    filingType: { id: G(12), name: 'National stage' },
+    parent: { id: G(30), name: 'P-1' },
+    filingDate: '2024-01-01',
+  });
+  const need = (
+    was: IIpRightCurrent,
+    change: Partial<ReturnType<typeof currentKeyFields>>,
+    pct: Parameters<typeof filingDateWithType>[3]
+  ) => filingDateWithType(was, { ...currentKeyFields(was), ...change }, PHASE, pct);
+
+  it('asks when the type enters or leaves the PCT phase routes on a right with a filing date', () => {
+    expect(need(plain, { sprk_filingtypeid: G(12) }, NOTHING)).toEqual({ kind: 'ask', international: true });
+    expect(need(plain, { sprk_filingtypeid: G(12), sprk_parentrightid: G(30) }, NOTHING)).toEqual({
+      kind: 'ask',
+      international: true,
+    });
+    expect(need(phase, { sprk_filingtypeid: G(10) }, PCT)).toEqual({ kind: 'ask', international: false });
+  });
+
+  it('a PCT application with a date gives it instead, for a new type or a new parent', () => {
+    const shown = { kind: 'fromPct', date: '2024-05-06' };
+    expect(need(plain, { sprk_filingtypeid: G(12), sprk_parentrightid: G(30) }, PCT)).toEqual(shown);
+    expect(need(phase, { sprk_parentrightid: G(31) }, PCT)).toEqual(shown);
+    expect(need(phase, { sprk_filingtypeid: G(13) }, { loading: true, date: null })).toEqual({ kind: 'pending' });
+  });
+
+  it('must not ask: no crossing, no stored filing date, no type chosen, or another field changed', () => {
+    const none = { kind: 'none' };
+    expect(need(plain, { sprk_filingtypeid: G(11) }, NOTHING)).toEqual(none);
+    expect(need(phase, { sprk_filingtypeid: G(13) }, NOTHING)).toEqual(none);
+    expect(need(phase, { sprk_register: 'X' }, NOTHING)).toEqual(none);
+    expect(need(current(), { sprk_filingtypeid: G(12) }, NOTHING)).toEqual(none);
+    expect(need(phase, { sprk_filingtypeid: '' }, NOTHING)).toEqual(none);
+  });
+
+  it('the asked date is sent with the change; without it, or while the parent is read, nothing is sent', () => {
+    const form = { ...currentKeyFields(plain), sprk_filingtypeid: G(12) };
+    const ask = { kind: 'ask', international: true } as const;
+    expect(buildKeyFieldChange(plain, form, ask, '2024-05-06')).toEqual({
+      sprk_filingtypeid: G(12),
+      sprk_filingdate: '2024-05-06',
+    });
+    expect(buildKeyFieldChange(plain, form, ask, '')).toBeNull();
+    expect(filingDateWithTypeProblem(ask, '')).toBe('Give the filing date for the new filing type.');
+    expect(filingDateWithTypeProblem(ask, '1752-12-31')).toBe('A date must be on or after 1 January 1753.');
+    expect(buildKeyFieldChange(plain, form, { kind: 'pending' }, '2024-05-06')).toBeNull();
+    expect(buildKeyFieldChange(plain, form, { kind: 'fromPct', date: '2024-05-06' }, '2020-01-01')).toEqual({
+      sprk_filingtypeid: G(12),
+    });
+  });
+
+  it('the filing types on the two routes are read once, whatever their state', async () => {
+    const retrieveMultipleRecords = jest.fn(async () => ({
+      entities: [
+        { sprk_ipfilingtype_refid: G(12).toUpperCase(), sprk_route: 659490002 },
+        { sprk_ipfilingtype_refid: G(13), sprk_route: 659490004 },
+        { sprk_ipfilingtype_refid: G(10), sprk_route: 659490000 },
+        { sprk_ipfilingtype_refid: G(14), sprk_route: null },
+      ],
+    }));
+    const ids = await fetchIpPhaseFilingTypeIds({ retrieveMultipleRecords } as unknown as IDataService);
+    expect([...ids]).toEqual([G(12), G(13)]);
+    expect(retrieveMultipleRecords.mock.calls).toEqual([
+      ['sprk_ipfilingtype_ref', '?$select=sprk_ipfilingtype_refid,sprk_route'],
+    ]);
+  });
+});
+
+describe('the notices of a saved key-field change', () => {
+  const change = (response: Partial<Response>) =>
+    changeIpRightKeyFields(async () => ({ ok: true, ...response }) as Response, 'https://bff.test', RIGHT, {
+      sprk_register: 'X',
+    });
+
+  it('a 200 gives every message, verbatim and in order; a 204 gives none', async () => {
+    const notices = [
+      { code: 'a', message: 'First,  as sent.' },
+      { code: 'b', message: 'Second.' },
+    ];
+    await expect(change({ status: 200, text: async () => JSON.stringify({ notices }) })).resolves.toEqual([
+      'First,  as sent.',
+      'Second.',
+    ]);
+    await expect(change({ status: 204, text: async () => '' })).resolves.toEqual([]);
+  });
+
+  it.each([
+    ['not JSON', async () => '<html>'],
+    ['no notices', async () => '{}'],
+    ['null', async () => 'null'],
+    ['notices that are no list', async () => '{"notices":"x"}'],
+    ['notices without a message', async () => '{"notices":[null,{"code":"a"},{"message":" "}]}'],
+    [
+      'a body that fails to arrive',
+      async () => {
+        throw new Error('aborted');
+      },
+    ],
+  ])('a body with %s is a saved change without notices', async (_name, text) => {
+    await expect(change({ status: 200, text })).resolves.toEqual([]);
   });
 });
 

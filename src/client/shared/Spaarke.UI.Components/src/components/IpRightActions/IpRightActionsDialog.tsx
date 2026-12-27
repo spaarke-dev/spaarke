@@ -9,6 +9,11 @@
  *   - Set dates          -> `PATCH /api/ip/rights/{id}/base-date`        (filing date, national-phase entry date: set or clear)
  *   - Change key fields  -> `PATCH /api/ip/sprk_ipright/{id}/key-fields` (office, filing type, parent, numbers, the four facts)
  *
+ * A right whose filing type is on a PCT phase route has the filing date of its PCT application: a date the person can read there is
+ * shown and not edited (Set dates), and shown as what a filing type or parent change brings (Change key fields). A filing type
+ * change into or out of those routes, on a right with a filing date, otherwise asks for the filing date for the new type. A PCT
+ * application the person can't read is not mentioned: the server's refusal is all they see.
+ *
  * A right that is closed as lapsed (by the closed reason's code) has "Reinstate" as its first section instead of "Change stage"
  * (task 064 slice R2): reinstate it -> `POST /api/ip/rights/{id}/reinstate` (`useIpReinstatement.ts`, `ReinstateSection.tsx`), or
  * correct its closed reason, which is the stage change limited to another closing reason. The reinstatement is offered only when the
@@ -16,7 +21,8 @@
  *
  * The BFF is the judge: a refusal (400/403/404/409/500) is shown verbatim (ProblemDetails title and detail) in the dialog's error
  * area and the dialog stays open; a 409 offers to reload the right. A success closes the dialog; the launcher refreshes the form
- * (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards' convention).
+ * (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards' convention). A key-field change that was saved with notices
+ * keeps the dialog open: it shows each message, verbatim, as a warning until the person closes it.
  *
  * Two render modes, as the wizards: non-embedded inside `FormModal` (the `SprkModal` light-edit preset, ADR-050; the in-app
  * form-level host), and embedded (the code page under the platform dialog chrome): the same body and footer without an envelope.
@@ -41,6 +47,7 @@ import {
   tokens,
 } from '@fluentui/react-components';
 
+import { SprkModal } from '../SprkModal/SprkModal';
 import { FormModal } from '../SprkModal/presets/FormModal';
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { IDataService } from '../../types/serviceInterfaces';
@@ -51,6 +58,7 @@ import {
   fetchIpAllowedParents,
   fetchIpFilingTypes,
   fetchIpOffices,
+  readPctFilingDate,
   type IIpFilingTypeOption,
   type IIpOffice,
   type IIpParentOption,
@@ -68,8 +76,12 @@ import {
   currentKeyFields,
   datesProblem,
   fetchIpClosedReasonChoices,
+  fetchIpPhaseFilingTypeIds,
   fetchIpRightStageChoices,
+  filingDateWithType,
+  filingDateWithTypeProblem,
   keyFieldsProblem,
+  pctParentAfterChange,
   problemOfThrown,
   readIpRightForActions,
   type IIpActionProblem,
@@ -164,6 +176,7 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
   },
   messageBar: { flexShrink: 0 },
+  closeSaved: { marginInlineStart: 'auto' },
 });
 
 // ---------------------------------------------------------------------------
@@ -171,6 +184,7 @@ const useStyles = makeStyles({
 // ---------------------------------------------------------------------------
 
 const NO_ITEMS: never[] = [];
+const NO_TYPES: ReadonlySet<string> = new Set<string>();
 
 function messageOf(err: unknown, what: string): string {
   const detail = err instanceof Error && err.message ? err.message : '';
@@ -214,13 +228,18 @@ interface ILoaded {
   stagesError: string | null;
   reasons: IIpClosedReasonChoice[];
   reasonsError: string | null;
+  /** The filing types on a PCT phase route, and why they could not be read. */
+  phaseTypes: ReadonlySet<string>;
+  phaseTypesError: string | null;
+  /** The filing date recorded on the right's PCT application, when the person can read it. */
+  pctFilingDate: string | null;
   /** The right is closed as lapsed, and the server says that it can be reinstated. */
   reinstatable: boolean;
 }
 
 /**
- * Reads the right, its stages and the closed reasons, as the caller, and for a right closed as lapsed whether it can be reinstated.
- * Rejects only when the right cannot be read.
+ * Reads the right, its stages, the closed reasons and the PCT phase filing types, as the caller; for a right on such a type the date of
+ * its PCT application, and for a right closed as lapsed whether it can be reinstated. Rejects only when the right cannot be read.
  */
 async function loadRight(
   dataService: IDataService,
@@ -228,13 +247,23 @@ async function loadRight(
   askReinstatable: (id: string) => Promise<boolean>
 ): Promise<ILoaded> {
   const current = await readIpRightForActions(dataService, id);
-  const [stages, reasons] = await Promise.allSettled([
+  const [stages, reasons, phaseTypes] = await Promise.allSettled([
     current.ipType === null ? Promise.resolve([]) : fetchIpRightStageChoices(dataService, current.ipType),
     fetchIpClosedReasonChoices(dataService),
+    fetchIpPhaseFilingTypeIds(dataService),
   ]);
+  const phaseTypeIds = phaseTypes.status === 'fulfilled' ? phaseTypes.value : NO_TYPES;
   const reasonRows = reasons.status === 'fulfilled' ? reasons.value : [];
   return {
     current,
+    phaseTypes: phaseTypeIds,
+    phaseTypesError:
+      phaseTypes.status === 'rejected'
+        ? messageOf(phaseTypes.reason, 'The routes of the filing types could not be loaded')
+        : null,
+    pctFilingDate: phaseTypeIds.has(current.filingType.id)
+      ? await readPctFilingDate(dataService, current.parent.id)
+      : null,
     reinstatable: isLapsedRight(current, reasonRows) && (await askReinstatable(current.id)),
     stages: stages.status === 'fulfilled' ? stages.value : [],
     stagesError: stages.status === 'rejected' ? messageOf(stages.reason, 'The stages could not be loaded') : null,
@@ -245,6 +274,9 @@ async function loadRight(
 }
 
 const NO_STAGES: IIpStageChoice[] = [];
+
+/** 409 refusals that are about the right as it is: reading it again changes nothing. */
+const NOT_HELPED_BY_RELOAD = ['ip_filing_date_has_action', 'ip_filing_type_has_action'];
 
 const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   open,
@@ -264,6 +296,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const [loadCount, setLoadCount] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState<IIpActionProblem | null>(null);
+  /** What the server said about the saved change; while there is any, the dialog shows only that. */
+  const [notices, setNotices] = React.useState<readonly string[]>(NO_ITEMS);
 
   const [stageForm, setStageForm] = React.useState<IIpStageForm>({ stageId: '', closedReasonId: '' });
   const [datesForm, setDatesForm] = React.useState<IIpDatesForm>({
@@ -271,6 +305,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     sprk_nationalphaseentrydate: '',
   });
   const [keysForm, setKeysForm] = React.useState<IIpKeyFieldsForm | null>(null);
+  /** The filing date entered for a new filing type. */
+  const [typeFilingDate, setTypeFilingDate] = React.useState('');
   const [lapsedChoice, setLapsedChoice] = React.useState<IpLapsedChoice>('reinstate');
   const reinstatement = useIpReinstatement({
     rightId: loaded?.current.id ?? '',
@@ -293,13 +329,18 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         stageId: right.stage.id,
         closedReasonId: isLapsedRight(right, next.reasons) ? '' : right.closedReason.id,
       });
-      setDatesForm(currentDates(right));
+      // The PCT application's date is the right's filing date: a right that holds another one is corrected by saving the dates.
+      setDatesForm({ ...currentDates(right), ...(next.pctFilingDate ? { sprk_filingdate: next.pctFilingDate } : {}) });
       setKeysForm(currentKeyFields(right));
+      setTypeFilingDate('');
       setLapsedChoice(next.reinstatable ? 'reinstate' : 'correct');
       resetReinstatement();
     },
     [resetReinstatement]
   );
+
+  // Not in the effect below: a host that rebuilds its data service must not take the notices away.
+  React.useEffect(() => setNotices(NO_ITEMS), [open, rightId]);
 
   // ── Load the right, its stages and the closed reasons (as the caller); again after a 409 "Reload" ──────────────────────
   React.useEffect(() => {
@@ -392,10 +433,25 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     'The parent rights could not be loaded'
   );
 
+  // ── The filing date a filing type or parent change brings, or asks for ─────────────────────────────────────────────
+  const phaseTypes = loaded?.phaseTypes ?? NO_TYPES;
+  const pctParentId = current && keysForm ? pctParentAfterChange(current, keysForm, phaseTypes) : '';
+  const pctRead = useKeyedList<{ parentId: string; date: string | null }>(
+    pctParentId || null,
+    async () => [{ parentId: pctParentId, date: await readPctFilingDate(dataService, pctParentId) }],
+    'The parent right could not be read'
+  );
+  // An answer for another parent is no answer for this one.
+  const pct = pctRead.items.find(answer => answer.parentId === pctParentId);
+  const filingDateNeed =
+    current && keysForm
+      ? filingDateWithType(current, keysForm, phaseTypes, { loading: pct === undefined, date: pct?.date ?? null })
+      : ({ kind: 'none' } as const);
+
   // ── The body the current section would send (null = nothing to send) ───────────────────────────────────────────────
   const stageBody = current && loaded ? buildStageChange(current, stageForm, stageChoices) : null;
   const datesBody = current ? buildBaseDateChange(current, datesForm) : null;
-  const keysBody = current && keysForm ? buildKeyFieldChange(current, keysForm) : null;
+  const keysBody = current && keysForm ? buildKeyFieldChange(current, keysForm, filingDateNeed, typeFilingDate) : null;
   const body = tab === 'stage' ? stageBody : tab === 'dates' ? datesBody : keysBody;
 
   const selectTab = React.useCallback((next: IpRightActionsTab) => {
@@ -407,12 +463,13 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     if (!current || busy) return;
     setBusy(true);
     setProblem(null);
+    let said: string[] = [];
     try {
       if (tab === 'stage' && stageBody) await changeIpRightStage(authenticatedFetch, bffBaseUrl, current.id, stageBody);
       else if (tab === 'dates' && datesBody)
         await changeIpRightBaseDates(authenticatedFetch, bffBaseUrl, current.id, datesBody);
       else if (tab === 'keys' && keysBody)
-        await changeIpRightKeyFields(authenticatedFetch, bffBaseUrl, current.id, keysBody);
+        said = await changeIpRightKeyFields(authenticatedFetch, bffBaseUrl, current.id, keysBody);
       else return;
     } catch (err) {
       setProblem(problemOfThrown(err));
@@ -421,7 +478,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
       setBusy(false);
     }
     onChanged?.();
-    onClose();
+    if (said.length > 0) setNotices(said);
+    else onClose();
   }, [current, busy, tab, stageBody, datesBody, keysBody, authenticatedFetch, bffBaseUrl, onChanged, onClose]);
 
   /** Sends a reinstatement (the form's, or the one whose answer was lost); its refusal is the reinstatement's own state. */
@@ -458,20 +516,20 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     onClose();
   }, [busy, outcomeUnknown, onChanged, onClose]);
 
+  const staleRead = problem?.status === 409 && !NOT_HELPED_BY_RELOAD.includes(problem.code ?? '');
+
   // ── Body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const errorArea = problem && (
     <MessageBar intent="error" className={styles.messageBar} role="alert">
       <MessageBarBody>
         <MessageBarTitle>{problem.title}</MessageBarTitle>
         {problem.detail}
-        {problem.status === 409 && (
-          <div>The right changed since this dialog read it. Reload to see its current values.</div>
-        )}
+        {staleRead && <div>The right changed since this dialog read it. Reload to see its current values.</div>}
       </MessageBarBody>
-      {(problem.status === 409 || lapsedNow || (problem.code === 'ip_base_date_required' && tab === 'stage')) && (
+      {(staleRead || lapsedNow || (problem.code === 'ip_base_date_required' && tab === 'stage')) && (
         <MessageBarActions>
           {lapsedNow && <Button onClick={() => showReinstatement(lapsedNow)}>Reinstate this right</Button>}
-          {problem.status === 409 && <Button onClick={reload}>Reload</Button>}
+          {staleRead && <Button onClick={reload}>Reload</Button>}
           {problem.code === 'ip_base_date_required' && tab === 'stage' && (
             <Button onClick={() => selectTab('dates')}>Set dates</Button>
           )}
@@ -480,8 +538,21 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     </MessageBar>
   );
 
+  const saved = notices.length > 0;
   let content: React.ReactNode;
-  if (loadError) {
+  if (saved) {
+    content = (
+      <>
+        <Text className={styles.heading}>{current?.name || 'IP right'}</Text>
+        <Text>The change was saved.</Text>
+        {notices.map((message, i) => (
+          <MessageBar key={i} intent="warning" layout="multiline" className={styles.messageBar} role="alert">
+            <MessageBarBody>{message}</MessageBarBody>
+          </MessageBar>
+        ))}
+      </>
+    );
+  } else if (loadError) {
     content = (
       <MessageBar intent="error" className={styles.messageBar}>
         <MessageBarBody>{loadError}</MessageBarBody>
@@ -560,6 +631,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             onChange={setDatesForm}
             problem={datesProblem(datesForm)}
             disabled={busy}
+            phase={phaseTypes.has(current.filingType.id)}
+            phaseTypesError={loaded.phaseTypesError}
+            pctFilingDate={loaded.pctFilingDate}
           />
         )}
         {tab === 'keys' && (
@@ -569,9 +643,17 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             filingTypes={filingTypes}
             parents={parents}
             form={keysForm}
-            onChange={setKeysForm}
-            problem={keyFieldsProblem(keysForm)}
+            onChange={next => {
+              // A date belongs to the filing type it was given for.
+              if (next.sprk_filingtypeid !== keysForm.sprk_filingtypeid) setTypeFilingDate('');
+              setKeysForm(next);
+            }}
+            problem={keyFieldsProblem(keysForm) ?? filingDateWithTypeProblem(filingDateNeed, typeFilingDate)}
             disabled={busy}
+            phaseTypesError={loaded.phaseTypesError}
+            filingDateNeed={filingDateNeed}
+            filingDate={typeFilingDate}
+            onFilingDateChange={setTypeFilingDate}
           />
         )}
       </>
@@ -581,25 +663,53 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const applyDisabled = reinstating ? !reinstatement.canSubmit : !current || body === null;
   const applyLabel = tab === 'stage' && lapsed ? LAPSED_APPLY_LABELS[lapsedChoice] : APPLY_LABELS[tab];
 
+  const closeSaved = (
+    <Button className={styles.closeSaved} appearance="primary" onClick={guardedClose}>
+      Close
+    </Button>
+  );
+
   if (embedded) {
     if (!open) return null;
     return (
       <div className={styles.embeddedRoot} aria-label="Right actions">
         <div className={mergeClasses(styles.embeddedBody, styles.body)}>{content}</div>
         <div className={styles.footer}>
-          <Button appearance="secondary" onClick={guardedClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            appearance="primary"
-            onClick={submit}
-            disabled={busy || applyDisabled}
-            icon={busy ? <Spinner size="tiny" /> : undefined}
-          >
-            {applyLabel}
-          </Button>
+          {saved ? (
+            closeSaved
+          ) : (
+            <>
+              <Button appearance="secondary" onClick={guardedClose} disabled={busy}>
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                onClick={submit}
+                disabled={busy || applyDisabled}
+                icon={busy ? <Spinner size="tiny" /> : undefined}
+              >
+                {applyLabel}
+              </Button>
+            </>
+          )}
         </div>
       </div>
+    );
+  }
+
+  if (saved) {
+    return (
+      <SprkModal
+        open={open}
+        onClose={guardedClose}
+        title="Right actions"
+        size="md"
+        dismiss="explicit"
+        uiScale={uiScale}
+        footer={closeSaved}
+      >
+        <div className={styles.body}>{content}</div>
+      </SprkModal>
     );
   }
 
