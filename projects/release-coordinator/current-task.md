@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~03:47Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~04:05Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -122,7 +122,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-26 ~19:50Z)
+## Open for the owner (survey of the sessions, 2026-12-27 ~04:00Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -134,6 +134,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
    NEW 21:55Z: rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0` (also asked in rules-engine): who is the default reviewer of a new suggested Action, and gets its Tasks: the responsible person on the right's matter, or its family's matter, if they may see the right (recommend yes). Task 500b, not the older 408b-2 item.
    NEW 23:52Z: system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: may it remind the sessions to run one ArchTests run at a time (recommend yes; three at once left 3.7 GB free at 23:20Z); a PC restart at a quiet moment is optional.
    NEW 01:56Z: IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d` (also in rules-engine): do the national parts of a European patent and the unitary patent take their filing date from the European patent (IP and rules-engine recommend yes; a legal choice).
+   NEW 04:00Z: uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: set the three field locks on the IP columns on dev (access permission; secure flag; stage, lifecycle and closed reason with the new permission profile): all three, the first two, or not now (IP and I recommend all three; the scripts are merged and reviewed, nothing is locked).
+   NEW 04:00Z: admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: start task 014, code only, off by default (recommend yes, and to go on through the code-only tasks without asking each time). My one message on this reason was sent 19:52Z; do not send another.
+   Still waiting on screen: ci-self-hosting, since ~01:01Z.
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
@@ -146,7 +149,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
-01:56Z: no nudge; every session works or waits for the owner. Answered since 23:52Z: word-add-in (continue), admin monitoring (continue), messaging #4734 (link them), uac-r2 (yes to both), ci-self-hosting (the owner said continue there).
+04:00Z: one message, to messaging: #4745 (CommunicationTimeline 1.0.17, replies join the conversation) has clean checks at `725e46edb5`; merging is its decision; on the merge it goes into the PCF round. No owner answers in any session since 01:56Z.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
