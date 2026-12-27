@@ -25,6 +25,15 @@ internal static class RunDiagnostics
     /// </summary>
     public const string SubjectInactiveKind = "SubjectInactive";
 
+    /// <summary>A run-level kind (task 405an): a person deleted the run's Action, so nothing more was evaluated or executed. Information only.</summary>
+    public const string ActionDeletedKind = "ActionDeletedByPerson";
+
+    /// <summary>
+    /// A run-level kind (task 405an; uac-r2 2026-12-27): a person deleted the run's Action after the run had begun to apply its plan, so what it made since may stay. A review item with
+    /// <c>EvaluateActionJobHandler.ActionDeletedByPersonCode</c> and the right's id: a person looks at the right's open Tasks and closes what nothing asks for any more.
+    /// </summary>
+    public const string ActionDeletedWhileRunningKind = "ActionDeletedWhileRunning";
+
     /// <summary>
     /// A run-level kind (task 405n): the renewal parts of the plan were not applied, because its inputs have changed since it was made. A review item, so
     /// the run is never a plain Completed; the intents carry the code (<c>rules.exec.renewal_superseded</c>) and the daily check decides about the period.
@@ -158,6 +167,13 @@ internal static class RunDiagnostics
 
     /// <summary>The run-level diagnostic of a run Skipped because its right is Closed (<see cref="SubjectInactiveKind"/>).</summary>
     public static RunDiagnostic SubjectInactive() => new(SubjectInactiveKind, RunDiagnosticSeverity.Info);
+
+    /// <summary>The run-level diagnostic of a run whose Action a person deleted (<see cref="ActionDeletedKind"/>).</summary>
+    public static RunDiagnostic ActionDeleted() => new(ActionDeletedKind, RunDiagnosticSeverity.Info);
+
+    /// <summary>The review item of a run that had begun to apply its plan when a person deleted its Action (<see cref="ActionDeletedWhileRunningKind"/>).</summary>
+    public static RunDiagnostic ActionDeletedWhileRunning(Guid rightId) =>
+        new(ActionDeletedWhileRunningKind, RunDiagnosticSeverity.Review, Code: EvaluateActionJobHandler.ActionDeletedByPersonCode, RowIds: [rightId]);
 
     /// <summary>The review item of a completion Action that stays refused (<see cref="CompletionActionUnprovenKind"/>).</summary>
     public static RunDiagnostic CompletionActionUnproven(Guid actionEventId, string reason) =>

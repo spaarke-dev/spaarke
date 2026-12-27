@@ -21,10 +21,11 @@ internal sealed record SourceDeletedAnswer(SourceDeletedAction? Action, string? 
 /// <remarks>
 /// <para><b>Two questions, one proof</b> (<see cref="ProveAsync"/>; who asks which: ArchTest <c>EngineRowSealGuardTests</c>).
 /// <see cref="AskOfPeriodActionAsync"/> is about a renewal period's completion Action only. The evaluation of that Action asks it, so that the next period is
-/// planned, and so does IP's completion intake (<c>IpRenewalCompletionIntake</c>), which only compares the Action's right with the claim's own.
+/// planned, and so does IP's completion intake (<c>IpRenewalCompletionIntake</c>), which compares the Action's right with the claim's own, and, for a period whose Action a person
+/// deleted, answers that this Action has recorded it (task 405an); it records and evaluates nothing from it.
 /// <see cref="AskToCompareRightsAsync"/> is about any completion Action the engine created, and any Action that records that a Task's date has passed
-/// (<c>CompletionActionEnqueuer.RecordMissAsync</c>; task 405af), by the same proof. The right check of a close or confirm (<c>ClosureRight</c>) alone
-/// asks it, only to compare the Action's right with the own right of a row the Action raised.</para>
+/// (<c>CompletionActionEnqueuer.RecordMissAsync</c>; task 405af), by the same proof. Its answer names and compares the Action's right, and says what the marks of its own
+/// delete hold (task 405an), and is used for nothing else; the closed list of who asks it, each with its reason, is in that ArchTest.</para>
 /// <para><b>The candidate.</b> One id (<see cref="ProveAsync"/>, where K is the Action asked about). Its entry is written with the Action, in its one create
 /// (<see cref="EngineEventCreate.KeepsSourceActionId"/>), and read strictly (<see cref="FieldProvenance.SourceActionIdOf"/>). It is a candidate and proves
 /// nothing: the seal does.</para>
@@ -32,6 +33,10 @@ internal sealed record SourceDeletedAnswer(SourceDeletedAction? Action, string? 
 /// those values are such an Action's: a right, a key, a type and a base date, no member and no block. (3) For a period's question only: the key is the renewal
 /// period's. (4) The Action of that id does not exist: Dataverse's own not-found answer for that id, read as the application. Any other answer than found or
 /// not found (refused access, a time-out, an answer with no row) is <see cref="Unreadable"/>, and the caller retries.</para>
+/// <para><b>Filed under its own right</b> (task 405an; uac-r2, 2026-12-26). The link was the Action's only filing, so a kept Action is filed under its right in
+/// <c>sprk_regardingipright</c>, a sealed value that the engine leaves empty. The proof takes that column as the empty one it was sealed as only when it names the
+/// row's own sealed engine right; any other right is <see cref="NoMatch"/>. The right is always the sealed one, never that column's, and
+/// <see cref="EngineRowSeal.Verify"/> and every other reader refuse the row as before.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineRowSeal"/> and <see cref="VerifiedEngineRow"/>. (2) Extension:
 /// a verified row holds a source Action that exists and every reader relies on it, so this answer may not be one. (3) Cost of doing nothing: a paid
 /// period whose source Action is deleted before its evaluation plans no next period (uac-r2's ruling on 405n).</para>
@@ -80,6 +85,15 @@ internal sealed class SourceDeletedAction
 
     internal DateOnly? BaseDate => _values.BaseDate;
 
+    /// <summary>The Action it was filed under, which is gone: the candidate the seal bears out.</summary>
+    internal Guid? SourceActionId => _values.SourceAction;
+
+    internal string? TypeCode => _values.TypeCode;
+
+    /// <summary>The rule stamp it was recorded with; null when it is not whole.</summary>
+    internal EngineEventStamp? Stamp =>
+        _values is { RuleKey: { } rule, RuleVersion: { } version, ReleaseId: { } release, ContentHash: { } hash } ? new EngineEventStamp(rule, version, release, hash) : null;
+
     /// <summary>
     /// Whether <see cref="AskOfPeriodActionAsync"/> is asked of <paramref name="row"/>, a row the check refused for its seal: its source link is empty, and it
     /// says it is an Action the engine recorded, by a provenance entry on the link (every completion Action has one, and every Action of a passed date since
@@ -105,8 +119,8 @@ internal sealed class SourceDeletedAction
         ProveAsync(entities, row, periodOnly: true, ct);
 
     /// <summary>
-    /// The question about any completion Action the engine created, or any Action that records that a Task's date has passed, for the right check of a close or
-    /// confirm: its answer is used to compare <see cref="RightId"/> and for nothing else.
+    /// The question about any completion Action the engine created, or any Action that records that a Task's date has passed: its answer is used to name or
+    /// compare <see cref="RightId"/>, for the marks of its own delete, and for nothing else (who asks it: ArchTest <c>EngineRowSealGuardTests</c>).
     /// </summary>
     internal static Task<SourceDeletedAnswer> AskToCompareRightsAsync(IGenericEntityService entities, Entity row, CancellationToken ct) =>
         ProveAsync(entities, row, periodOnly: false, ct);
@@ -128,7 +142,9 @@ internal sealed class SourceDeletedAction
             if (FieldProvenance.SourceActionIdOf(row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance)) is not { } candidate)
                 return new SourceDeletedAnswer(null, NoId);
 
-            var whole = values with { SourceAction = candidate };
+            // Filed under its own right since: that column was sealed empty. Any other right stays in the values, and then the seal is not theirs.
+            var filing = values.RegardingRight is { } filed && filed == values.EngineRight ? null : values.RegardingRight;
+            var whole = values with { SourceAction = candidate, RegardingRight = filing };
             if (verdict.Reason != EngineRowSeal.SealMismatch || !EngineRowSeal.IsSealOf(row, whole)
                 || whole is not { EngineRight: { } right, IntentKey: { } key, TypeCode: { } type, BaseDate: not null, MemberKey: null, BlockId: null })
                 return new SourceDeletedAnswer(null, NoMatch);

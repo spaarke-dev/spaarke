@@ -324,6 +324,67 @@ describe('docketClosingService: a code the server words per case', () => {
   });
 });
 
+describe('docketClosingService: a close whose recorded Action a person deleted', () => {
+  beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  const REFUSED = 'rules.closure.completion_refused';
+  const DELETED = 'rules.completion.deleted_by_person';
+  const SENTENCE =
+    "The Task is closed. The Action that recorded its outcome was deleted by a person, so no next steps start from it. Closing it again won't help; create the Tasks that are still needed by hand.";
+  const GENERAL =
+    "The Task was closed, but its next steps can't be started from it. Closing it again won't help; check the Action it came from.";
+  const close = (fetchFn: jest.Mock) =>
+    createDocketClosingService({ fetch: fetchFn, baseUrl: BASE }).close({
+      taskId: TASK,
+      outcome: 'Completed',
+      rightId: RIGHT,
+    });
+
+  it('a single close, returned or thrown, says that a person deleted it, that closing again does not help and what to do', async () => {
+    const body = { errorCode: REFUSED, reasonCode: DELETED, detail: 'server text' };
+    for (const answer of [
+      await close(jest.fn().mockResolvedValue(json(422, body))),
+      await close(jest.fn().mockRejectedValue(thrown('ApiError', { status: 422, problemDetails: body }))),
+    ]) {
+      expect(answer).toMatchObject({ ok: false, status: 422, errorCode: REFUSED, message: SENTENCE });
+    }
+    expect(SENTENCE).not.toMatch(/missed/i);
+  });
+
+  it('a bulk row with that reason says the same, and is closed, not finished, with no retry', async () => {
+    const answer = await createDocketClosingService({
+      fetch: jest.fn().mockResolvedValue(
+        json(200, {
+          items: [
+            { taskId: TASK, result: 'failed', status: 422, errorCode: REFUSED, reasonCode: DELETED, close: null },
+          ],
+          succeeded: 0,
+          failed: 1,
+        })
+      ),
+      baseUrl: BASE,
+    }).closeBulk([{ taskId: TASK, outcome: 'Completed', rightId: RIGHT }]);
+    if (!answer.ok) throw new Error('expected an answer per item');
+    const [item] = answer.value.items;
+    expect(messageForBulkItem(item)).toBe(SENTENCE);
+    expect(bulkItemState(item)).toEqual({ state: 'unfinished', retry: false });
+  });
+
+  it.each([null, 'rules.completion.stamp_mismatch'])('with the reason %s the sentence of the code stays', reason => {
+    expect(messageForFailure(422, REFUSED, reason)).toBe(GENERAL);
+    expect(
+      messageForBulkItem({ taskId: TASK, result: 'failed', status: 422, errorCode: REFUSED, reasonCode: reason })
+    ).toBe(GENERAL);
+  });
+
+  it('the reason alone changes no other code', () => {
+    expect(messageForFailure(422, 'rules.closure.stamp_mismatch', DELETED)).toBe(
+      messageForFailure(422, 'rules.closure.stamp_mismatch', null)
+    );
+  });
+});
+
 describe('documented codes', () => {
   const closuresDir = path.resolve(__dirname, '../../../../../../../server/api/Sprk.Bff.Api/Services/Rules/Closures');
   const serverFile = path.join(closuresDir, 'ClosureModels.cs');
@@ -385,6 +446,8 @@ describe('documented codes', () => {
     'right_link_mismatch',
     'right_unavailable',
     'source_action_unproven',
+    'closed_by_mistake',
+    'renewal_mistake_stated',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -402,6 +465,8 @@ describe('documented codes', () => {
     'unavailable',
     'held_item_not_needed',
     'held_item_not_planned',
+    'outcome_cannot_tell',
+    'source_action_deleted',
   ].map(code => `rules.renewal.${code}`);
 
   // Status 500 has no sentence of its own, so a code that is registered answers differently from the catch-all.
@@ -443,6 +508,8 @@ describe('documented codes', () => {
   it.each([
     ['item_out_of_date', 'OutOfDateText'],
     ['held_item_not_needed', 'ReinstatedText'],
+    ['outcome_cannot_tell', 'CannotTellText'],
+    ['source_action_deleted', 'SourceActionDeletedText'],
   ])("the refusal %s reads as the server's %s", (code, constant) => {
     if (!hasServerSource) return;
     const source = fs.readFileSync(path.join(closuresDir, '../Evaluation/HeldRenewalItem.cs'), 'utf8');
@@ -571,6 +638,18 @@ describe('documented codes', () => {
       expect(bulkItemState(item)).toEqual({ state: 'unconfirmed', retry: true });
     }
   );
+
+  it('a period stated as closed by mistake: 409 closed nothing, 422 was found after the close; neither is retried', () => {
+    const code = 'rules.closure.renewal_mistake_stated';
+    const row = (status: number): DocketBulkItemResult => ({ taskId: 't', result: 'failed', status, errorCode: code });
+    expect(messageForFailure(409, code, null)).toMatch(/Nothing was closed\.$/);
+    expect(bulkItemState(row(409))).toEqual({ state: 'notClosed', retry: false });
+    for (const sentence of [messageForFailure(422, code, null), messageForBulkItem(row(422))]) {
+      expect(sentence).toMatch(/^The Task was closed\..*Record the true outcome on the renewal\.$/);
+      expect(sentence).not.toMatch(/Nothing was closed/);
+    }
+    expect(bulkItemState(row(422))).toEqual({ state: 'unfinished', retry: false });
+  });
 
   it('only the four codes whose sentence offers a retry can be retried', () => {
     const retried = closureCodes.filter(

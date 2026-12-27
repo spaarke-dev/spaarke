@@ -77,6 +77,19 @@ public sealed class ClosureSourceDeletedTests
 
     // ── The source Action was deleted ──
 
+    [Theory(DisplayName = "405an must-fire: a Task of such an Action that was filed under its own right since is closed, and a held item confirmed; filed under another right it is refused as before")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ItsTask_IsClosed_WhenTheActionIsFiledUnderItsOwnRight(bool confirm)
+    {
+        _action[EngineEventRegardingLock.RightColumn] = SourceDeletedTestData.RightReference(SourceDeletedTestData.OtherRight);
+        (await SendAsync(confirm)).Should().NotBeNull();
+        NothingWritten();
+
+        _action[EngineEventRegardingLock.RightColumn] = SourceDeletedTestData.RightReference(ClosureTestRig.Right);
+        (await SendAsync(confirm)).Should().BeNull();
+    }
+
     [Theory(DisplayName = "405h must-fire: a Task a completion Action raised, or an Action of a passed date (405af), is closed, and a held item confirmed, after the source Action of that Action was deleted, whether or not it is a renewal period's; that Action is left exactly as it is")]
     [InlineData(false, APeriods)]
     [InlineData(true, APeriods)]

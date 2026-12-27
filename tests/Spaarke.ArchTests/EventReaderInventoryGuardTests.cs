@@ -99,6 +99,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs"] = (EventReading.NamesOnly, 2, "the table of an Action"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs"] = (EventReading.EngineCheck, 2, "a right's engine rows: a candidate is not a verified row and names no member"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Core/RenewalRightGuard.cs"] = (EventReading.OneById, 1, "a Task's row version"),
+        ["api/Sprk.Bff.Api/Services/Rules/Execution/Deletion/ActionDeletion.cs"] = (EventReading.EngineCheck, 2, "the Action a person deletes, by its id, and the rows made from it: a candidate names no source Action, and is no verified row when it is the one asked about"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventColumns.cs"] = (EventReading.NamesOnly, 1, "declares the table's name"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs"] = (EventReading.EngineCheck, 12, "the holder of an engine row's own key"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventRegardingLock.cs"] = (EventReading.OneById, 16, "the row an update names, and the rows made from an Action"),
@@ -119,7 +120,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs"] = (EventReading.EngineCheck, 4, "the Task a rule changes"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/EngineRenewalCloseInProgress.cs"] = (EventReading.EngineCheck, 2, "a right's engine rows: a candidate is not a verified row, and names no member and no source Action, so it is not taken for the period's Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/EngineRenewalTaskConfirmation.cs"] = (EventReading.EngineCheck, 2, "the renewal Task, by id"),
-        ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs"] = (EventReading.OwnCondition, 2, "rows of a renewal period's members; a candidate has no member"),
+        ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs"] = (EventReading.LeavesTheTypeOut, 3, "a right's completion Actions that were kept, without the type; the other two ask for the members of a renewal period, and a candidate has no member"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs"] = (EventReading.NamesOnly, 1, "a draft's link to its Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/RenewalTaskCloseGuard.cs"] = (EventReading.OneById, 7, "the Task an update completes"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/SourceDeletedAction.cs"] = (EventReading.OneById, 1, "whether an Action exists"),
@@ -239,13 +240,14 @@ public sealed class EventReaderInventoryGuardTests
         var files = ServerFiles().ToDictionary(f => f.Path, f => f.Text, StringComparer.Ordinal);
         var listed = Readers.Where(r => r.Value.Reading == EventReading.LeavesTheTypeOut).Select(r => r.Key).ToList();
 
-        Assert.Equal(6, listed.Count);
+        Assert.Equal(7, listed.Count);
         string[] ways =
         [
             $"ne '{DocketCandidate.TypeCode}'", "DataverseWebApiService.NoDocketCandidates",
             "new XAttribute(\"operator\", \"ne\"), new XAttribute(\"value\", DocketCandidate.TypeCode)",
             "Condition(\"sprk_eventtypecode\", \"ne\", Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode)",
             "AddCondition(\"sprk_eventtypecode\", ConditionOperator.NotEqual, Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode)",
+            "AddCondition(EngineEventRegardingLock.TypeCodeColumn, ConditionOperator.NotEqual, DocketCandidate.TypeCode)",
         ];
         foreach (var path in listed)
             Assert.True(ways.Any(w => files[path].Contains(w, StringComparison.Ordinal)), path + " no longer leaves the type out");

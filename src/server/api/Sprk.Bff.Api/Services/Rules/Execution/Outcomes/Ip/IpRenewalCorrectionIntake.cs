@@ -347,7 +347,8 @@ internal sealed class IpRenewalCorrectionIntake
 
     /// <summary>
     /// The origin of a correction Task: the Action the period was raised under, else the one of its latest Task, else the one of the right's latest renewal row; each
-    /// only when it is confirmed to be about the right. The people are those of the period's Tasks, open or closed, the latest first.
+    /// only when it is confirmed to be about the right. The people are those of the period's Tasks, open or closed, the latest first. Without any, and without a claim row of the
+    /// period, the mark of the period says whether a person deleted the Action it was raised under (task 405an): then there is no Task to file, and the period is corrected by hand.
     /// </summary>
     private async Task<(Origin? Origin, IpRenewalCorrectionResult? No)> OriginOfAsync(Guid rightId, int period, CancellationToken ct)
     {
@@ -376,7 +377,14 @@ internal sealed class IpRenewalCorrectionIntake
                 return (new Origin(action, people, zone), null);
         }
 
-        return (null, new(IpRenewalCorrectionState.Refused, IpRenewalCorrectionCodes.NoSourceAction));
+        if (rows.Any(r => RenewalTaskMember.ClaimPeriodOf(r.GetAttributeValue<string>(EngineEventColumns.MemberKey)) == period))
+            return (null, new(IpRenewalCorrectionState.Refused, IpRenewalCorrectionCodes.NoSourceAction));
+        return (null, (await RunRecorder.ReadDeletedPeriodAsync(_dataverse, rightId, period, ct).ConfigureAwait(false)).State switch
+        {
+            ActionDeletedState.Found => new(IpRenewalCorrectionState.Refused, IpRenewalCompletionCodes.MistakeAfterDelete),
+            ActionDeletedState.NotFound => new(IpRenewalCorrectionState.Refused, IpRenewalCorrectionCodes.NoSourceAction),
+            _ => new(IpRenewalCorrectionState.Unavailable, IpRenewalCompletionCodes.DeletedUnreadable),
+        });
     }
 
     /// <summary>Today at the office, or the UTC day when its zone is not known.</summary>
@@ -409,10 +417,14 @@ internal sealed class IpRenewalCorrectionIntake
             return new(endedTask is null ? IpRenewalCorrectionState.AlreadyTaken : IpRenewalCorrectionState.Taken, IpRenewalCompletionCodes.SwitchedOff, endedTask);
 
         // The Task's own end records nothing; the period's completion Action is recorded here, under all of the completion intake's checks. It dates it from IP's row.
+        // When the outcome was decided comes from its trusted Decision Record, as IP's reader answered above (AnswerTo gives no other), never from the raise.
         var recorded = await _completions.RaiseAsync(
             new IpRenewalCompletion(raise.ContractVersion, raise.RenewalId, raise.RightId, DesignItemId: null, raise.PeriodNumber, CompletionKindOf(settled.TrueOutcome!), settled.TrueOutcome!,
                 LocalDate.FromDateOnly(raise.DueDate), IpPeriodClosedRaise.ActorKind, raise.DecisionRecordId, Instant.FromDateTimeOffset(raise.OccurredAt))
-            { SettlesMistake = true },
+            {
+                SettlesMistake = true,
+                SettledAt = settled.SettledOn is { } on ? Instant.FromDateTimeUtc(IpRenewalDecisionKey.ToStoredSecond(on)) : null,
+            },
             correlationId, ct).ConfigureAwait(false);
         return recorded.State switch
         {
@@ -476,7 +488,8 @@ internal sealed class IpRenewalCorrectionIntake
     private IpRenewalCorrectionResult Ended(string key, Guid rightId, int period, IpRenewalCorrectionResult result)
     {
         var level = result.State is IpRenewalCorrectionState.Taken or IpRenewalCorrectionState.AlreadyTaken ? (result.IsUnassigned ? LogLevel.Warning : LogLevel.Information)
-            : result.Code is IpRenewalCorrectionCodes.StatementNotTrusted or IpRenewalCorrectionCodes.OutcomeNotKnown or IpRenewalCorrectionCodes.NoSourceAction ? LogLevel.Error
+            : result.Code is IpRenewalCorrectionCodes.StatementNotTrusted or IpRenewalCorrectionCodes.OutcomeNotKnown or IpRenewalCorrectionCodes.NoSourceAction
+                or IpRenewalCompletionCodes.MistakeAfterDelete or CompletionCodes.DeletedByPerson ? LogLevel.Error
             : LogLevel.Warning;
         _logger.Log(level, "[RULES-IP-CORRECTION] raise {RaiseKey}: {State} ({Code}): right={RightId} period={Period} task={TaskId} action={ActionEventId}, unassigned: {Unassigned}.",
             key, result.State, result.Code, rightId, period, result.TaskId, result.ActionEventId, result.IsUnassigned);

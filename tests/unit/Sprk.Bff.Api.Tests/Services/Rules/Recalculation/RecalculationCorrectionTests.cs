@@ -960,6 +960,28 @@ public class RecalculationCorrectionTests
         RowsOf(world).Should().BeEquivalentTo(before, "no row is changed, linked or made");
     }
 
+    [Theory(DisplayName = "405an must-fire: such an Action that is filed under its own sealed right since is the same case, at the calculation and at an apply; nothing is written")]
+    [InlineData("compute")]
+    [InlineData("apply")]
+    public async Task ADeletedSource_AndAFilingUnderItsOwnRight_IsTheSameCase(string when)
+    {
+        var world = await WorldAsync(corrected: false);
+        var set = await ComputeAsync(world);
+        ItsSourceIsDeletedAndNamed(world, W.Action);
+        var row = world.Rows[W.Action];
+        row[EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", row.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id);
+        world.Updates.Clear();
+        var before = RowsOf(world);
+
+        if (when == "compute")
+            (await ComputeAsync(world, _ => null, _ => ExecutorCodes.SealRefused, [W.Action])).NotCalculated.Should().Equal(new NotCalculatedActions(RecalculationCodes.SourceActionDeleted, 1));
+        else
+            (await ApplyAsync(world, set)).Items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.SourceActionDeleted);
+
+        world.Updates.Should().BeEmpty();
+        RowsOf(world).Should().BeEquivalentTo(before);
+    }
+
     public static TheoryData<string, string> DeletedSourceAtAWrite()
     {
         var data = new TheoryData<string, string>();

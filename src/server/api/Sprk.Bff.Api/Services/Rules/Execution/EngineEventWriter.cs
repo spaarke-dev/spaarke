@@ -71,6 +71,12 @@ internal enum EngineRunKind
     /// <c>Services/Rules/Execution/Intake</c> takes this route; every method of <see cref="EngineEventWriter"/> refuses it.
     /// </summary>
     Intake = 11,
+
+    /// <summary>
+    /// The mark "deleted by a person" (task 405an): the kind of a run row that no evaluation makes (<c>RunRecorder.DeletionMarkRequest</c>), written in the transaction that
+    /// deletes an Action. It writes no engine event: every method of <see cref="EngineEventWriter"/> refuses it.
+    /// </summary>
+    ActionDeleted = 12,
 }
 
 /// <summary>
@@ -614,8 +620,9 @@ internal sealed class EngineEventWriter
             return EngineEventWriteResult.Refused(InvalidEventCode);
 
         // Task 409a: a close is CloseAsync's alone (one all-or-nothing write of the target and its siblings); never a field update. Task 411a:
-        // a miss is MarkMissedAsync's alone, a close by Action CloseByActionAsync's, the end of a notice EndNoticeAsync's. Task 500b: no method takes an intake run.
-        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss or EngineRunKind.ActionClose or EngineRunKind.NoticeEnd or EngineRunKind.Intake || update.NamesClosure)
+        // a miss is MarkMissedAsync's alone, a close by Action CloseByActionAsync's, the end of a notice EndNoticeAsync's. Task 500b and 405an: no method takes an intake run or a mark.
+        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss or EngineRunKind.ActionClose or EngineRunKind.NoticeEnd or EngineRunKind.Intake
+            or EngineRunKind.ActionDeleted || update.NamesClosure)
             return EngineEventWriteResult.Refused(CloseRouteCode);
 
         // Task 409b: a confirmation is ConfirmAsync's alone.

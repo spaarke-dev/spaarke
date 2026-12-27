@@ -172,6 +172,9 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Evaluation.EngineOpenBlockReader.ReadRowsAsync"] = "a query's filter; Classify verifies every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.ReadPeriodRowsAsync"] = "a query's filter; Verified checks every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.WasNeverRaised"] = "refuses only: a row the check refused is a doubt too, and keeps a period from being answered as never raised",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.DeletedProblemAsync"] = "refuses only (task 405an): a claim row the check refused is a doubt too, and keeps an old mark from being asked",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"] =
+            "a query's filter, and which rows are asked about (task 405an); a row counts only by the proof of SourceDeletedAction, and its values are taken from that",
         [Rules + "Execution.Outcomes.Ip.EngineRenewalCloseInProgress.MayBeOf"] = "refuses only: a row the check refused may be the period's Task, and then no close by hand is allowed; it is never taken for the Task",
         [Rules + "Recalculation.RecalculationJobHandler.AffectedActionsAsync"] = "narrows only: which Actions to look at; the service verifies their Tasks",
         [Rules + "Recalculation.RecalculationService.ReadTasksAsync"] = "a query's filter; the service verifies every row it answers",
@@ -221,16 +224,24 @@ public sealed class EngineRowSealGuardTests
 
         // The answer "verified, source deleted": given by one proof, behind two questions. The one about a renewal period's completion Action is asked for the
         // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action, or an Action of a passed date, by the right check of a close
-        // or confirm. Both right checks have a call of their own, only to compare its right with the row's own.
+        // or confirm, and (task 405an) by the read of what hangs on an Action, of the chosen Action alone, when that one was kept before: only its right, period, date, key and source
+        // Action are shown or marked. Both right checks have a call of their own, only to compare its right with the row's own.
         // Task 405ad (uac-r2 2026-12-26): the secure check of an Action asks the second one too, in this one method. It compares and names: whether the Action waits, or the
         // code of a deleted source Action. Nothing is evaluated or written from it.
+        // Task 405an (uac-r2 2026-12-27): IP's completion intake asks the first one also for a period whose own Action a person deleted (KeptAsync), to answer that the period is
+        // recorded already. No Action is recorded or evaluated from it.
         [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.ProveAsync"],
         [Question] = [PeriodQuestion, WiderQuestion],
         [PeriodQuestion] =
         [
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync",
         ],
-        [WiderQuestion] = [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync"],
+        [WiderQuestion] =
+        [
+            Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync",
+            Rules + "Execution.Deletion.ActionDeletion.ChosenAsync",
+        ],
         // The two that ask about a period's Action first ask whether the row says it is one of the engine's completion Actions with an empty link.
         [Rules + "Execution.SourceDeletedAction.IsAbout"] =
         [
@@ -241,7 +252,14 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Events.CompletionRegarding.ResolveAsync",
             Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
             Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync", // task 405ad: compares and names; nothing is evaluated or written from it
+            Rules + "Execution.Deletion.ActionDeletion.ChosenAsync", // task 405an: the right of a kept Action that is deleted now
+            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync", // task 405an: compares it with the raised right
         ],
+        // Task 405an: the proven source Action, for the marks of a kept Action that is deleted now, and for the claim of the period a kept Action recorded; the stamp and type for the latter.
+        [Rules + "Execution.SourceDeletedAction.SourceActionId"] =
+            [Rules + "Execution.Deletion.ActionDeletion.ChosenAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"],
+        [Rules + "Execution.SourceDeletedAction.Stamp"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"],
+        [Rules + "Execution.SourceDeletedAction.TypeCode"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"],
         [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync"] = [Rules + "Closures.ClosureRight.CheckAsync"],
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync"],
         [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"] =
@@ -257,7 +275,8 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.SourceAction"] =
             [Rules + "Execution.Outcomes.Fields.FieldProvenance.With", Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.PrintMembers"],
         [Rules + "Execution.Outcomes.Fields.FieldProvenance.SourceActionIdOf"] =
-            [Rules + "Execution.SourceDeletedAction.ProveAsync", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
+            [Rules + "Execution.SourceDeletedAction.ProveAsync", Rules + "Execution.Outcomes.Fields.FieldProvenance.With",
+             Rules + "Execution.Deletion.ActionDeletion.WhenKeptOf"], // task 405an: of a verified row, to say what the proof will answer later; it grants nothing
 
         // Looking at whether there is one.
         [Rules + "Execution.EngineRowSeal.HasSeal"] =
@@ -331,6 +350,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EngineOpenBlockReader..cctor",
             Rules + "Evaluation.EvaluateActionJobHandler..cctor",
             Rules + "Evaluation.RunRecorder.IsCurrentAsync",
+            Rules + "Execution.Deletion.ActionDeletion..cctor", // task 405an: an Action and the rows that hang on it, each verified in the same method
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", // task 405ah: with the row's state, so that a Task under the period's other form of key counts while it is open
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindHeldAsync", // task 405n: the period's items that are still held for a person
             Rules + "Execution.EngineEventCreator.FindClaimAsync",

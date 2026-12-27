@@ -188,6 +188,27 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
         _data.DocumentListCalls.Should().Be(0, "no run has released outputs, so the document list is not asked");
     }
 
+    /// <summary>Task 405an: a mark "deleted by a person" of the rules engine, as the application writes it.</summary>
+    private static Entity DeletionMark() => Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(
+        new Sprk.Bff.Api.Services.Rules.Evaluation.ActionDeletionMark(Guid.NewGuid(), Guid.NewGuid(), 1, [], Guid.NewGuid(), NodaTime.Instant.FromUtc(2026, 12, 26, 9, 0)),
+        ofPeriod: false, Guid.NewGuid()).Target;
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-26): the requester's run status never shows a mark of the rules engine, not even one that would name the request")]
+    public async Task GetRuns_ADeletionMark_NeverAppears()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var mark = DeletionMark();
+        mark[IntakeRunStore.RunRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        mark[IntakeRunStore.RunCreatedOn] = DateTime.UtcNow;
+        bed.Run.Dataverse.Seed(mark);
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["runs"]!.AsArray().Should().ContainSingle().Which!["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+        text.Should().NotContain(mark.Id.ToString());
+    }
+
     // uac-r2 ruling item 3: the output ids are only those the requester's own GET /servicerequests/{id}/documents would list.
     [Fact]
     public async Task GetRuns_OnceApproved_GivesOnlyTheOutputIds_TheRequestersDocumentListWouldReturn()

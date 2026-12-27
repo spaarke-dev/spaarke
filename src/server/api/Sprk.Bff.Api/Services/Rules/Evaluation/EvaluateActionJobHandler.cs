@@ -435,7 +435,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var action = await ReadActionAsync(entities, payload.ActionEventId, ct).ConfigureAwait(false);
         if (action is null)
         {
-            return await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
+            return await EndDeletedByPersonAsync(job, recorder, entities, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false)
+                   ?? await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
         }
 
         // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before this delivery creates or

@@ -204,6 +204,34 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         text.Should().NotContain("@", "no address");
     }
 
+    /// <summary>Task 405an: a mark "deleted by a person" of the rules engine, as the application writes it.</summary>
+    private static Entity DeletionMark() => Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(
+        new Sprk.Bff.Api.Services.Rules.Evaluation.ActionDeletionMark(Guid.NewGuid(), Guid.NewGuid(), 1, [], Guid.NewGuid(), NodaTime.Instant.FromUtc(2026, 12, 26, 9, 0)),
+        ofPeriod: false, Guid.NewGuid()).Target;
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-26): the run list, the single run and its re-drive never show or take a mark of the rules engine")]
+    public async Task ADeletionMark_IsNeitherListedNorOpened()
+    {
+        var bed = _fixture.Arrange();
+        var run = SeedRun(bed, 8, ProcessingJobStatus.Completed, "Record", DateTime.UtcNow);
+        var mark = DeletionMark();
+        mark[IntakeRunStore.RunCreatedOn] = DateTime.UtcNow;
+        bed.Dataverse.Seed(mark);
+        using var client = _fixture.CreateAdminClient();
+
+        var list = await GetAsync(client, $"{Base}/runs");
+        var opened = await GetAsync(client, $"{Base}/runs/{mark.Id}");
+
+        RunIds(list.Body).Should().Equal(run);
+        opened.Status.Should().Be(HttpStatusCode.NotFound);
+        opened.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+
+        var redriven = await PostAsync(client, $"{Base}/runs/{mark.Id}/redrive", new { });
+        redriven.Status.Should().Be(HttpStatusCode.NotFound);
+        bed.Dataverse.Writes.Should().BeEmpty();
+        Bus.Sent.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task GetRun_ForAnOfficeJobOrAnUnknownId_Is404WithTheSameErrorCode()
     {
