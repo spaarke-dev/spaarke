@@ -14,7 +14,10 @@ internal static class ChangeSetStoreCodes
     /// <summary>413a decision 4: more than <see cref="RecalculationChangeSet.MaxItems"/> items. Nothing is stored.</summary>
     internal const string TooLarge = "rules.recalc.too_large";
 
-    /// <summary>The change set fails <see cref="RecalculationChangeSet.Problem"/>. Nothing is stored.</summary>
+    /// <summary>
+    /// The change set fails <see cref="RecalculationChangeSet.Problem"/>. Nothing is stored. A stored one that fails it is
+    /// <see cref="RecalculationCodes.CalculateAgain"/> to whoever would apply it or roll it back.
+    /// </summary>
     internal const string Invalid = "rules.recalc.invalid";
 
     /// <summary>The owner resolver refused the simulation row. Nothing is stored.</summary>
@@ -64,12 +67,19 @@ internal enum ChangeSetLoadOutcome
     /// <summary>The report is missing or Malicious.</summary>
     ReportUnavailable = 5,
 
-    /// <summary>The row or the report does not hold a well-formed change set of this run (fail closed).</summary>
+    /// <summary>The row or the report does not hold a well-formed change set of this run (fail closed): <see cref="RecalculationCodes.CalculateAgain"/>.</summary>
     Invalid = 6,
 }
 
 /// <summary>The answer of <see cref="ChangeSetStore.LoadAsync"/>: the change set only when <see cref="ChangeSetLoadOutcome.Found"/>.</summary>
-internal sealed record ChangeSetLoadResult(ChangeSetLoadOutcome Outcome, RecalculationChangeSet? ChangeSet = null);
+internal sealed record ChangeSetLoadResult(ChangeSetLoadOutcome Outcome, RecalculationChangeSet? ChangeSet = null)
+{
+    /// <summary>
+    /// The refusal of an apply or a rollback of a stored change set that is not valid (task 405n, slice 2g), the same one as
+    /// <see cref="RecalculationWriteResult.RefusedCode"/> gives; null for every other answer.
+    /// </summary>
+    internal string? RefusedCode => Outcome == ChangeSetLoadOutcome.Invalid ? RecalculationCodes.CalculateAgain : null;
+}
 
 /// <summary>
 /// Stores and reads a recalculation change set (spaarke-rules-engine-r1 task 413a-2; <c>notes/task-413-design-escalation.md</c>, 413a
@@ -288,6 +298,8 @@ internal sealed class ChangeSetStore
             HeldCount = CountOf(row, HeldCountColumn) ?? -1,
             ErrorCount = CountOf(row, ErrorCountColumn) ?? -1,
             NotSelectedCount = report.NotSelectedCount,
+            Origin = report.Origin,
+            Renewals = report.Renewals,
             SecureWaiting = null,
         };
         return changeSet.Problem() is null && !changeSet.IsTooLarge && SameChangeSet(row, changeSet)

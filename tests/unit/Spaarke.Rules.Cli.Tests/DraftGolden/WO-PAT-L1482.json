@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "WO-PAT-L1482",
+  "description": "Draft - not counsel-verified. National stage applications, \"42-month countries\". Synthetic facts; dates computed by hand (15 September 2025 is a working day).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "WO",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "WO-PAT-PCT",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": null,
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": null
+  },
+  "cases": [
+    {
+      "key": "held-to-30-months",
+      "title": "30 months from the priority date; 42 months would be 15 September 2026, and no office has them",
+      "source": "WIPO, time limits for entering the national or regional phase; the question is in phase-date-classes.json",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_NATIONAL_STAGE_APPLICATIONS_42_MO_COUNTRIES",
+            "class": "Mandatory",
+            "computed": "2025-09-15",
+            "due": "2025-09-15"
+          }
+        ]
+      }
+    }
+  ]
+}

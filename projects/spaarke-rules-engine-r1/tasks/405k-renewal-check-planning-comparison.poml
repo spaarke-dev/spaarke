@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405k" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Daily renewal check 1: plan today's renewal for a right and compare it with what is stored (pure code)</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405c merged. Lands after uac-r2 AGREE. Required before the renewal switch (Rules:IpRenewals:Enabled) goes on.</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api and the shared rules core; the comparison decides what a person is told about a deadline. FR-04, FR-17.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Period, history and reason-code semantics where a wrong answer hides a deadline.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits Spaarke.Rules evaluation files. 405n waits for its fingerprint function.</parallel-reason>
+    <deps>405c</deps>
+    <tags>bff-api</tags>
+  </metadata>
+
+  <prompt>Build the pure half of the daily renewal check. Part 1: work out, from a right's facts, which renewal period should be next, with a reason code whenever there is none. Part 2: compare that with the stored renewal rows, Tasks and run outcomes and return a closed set of results. Part 3: the inputs fingerprint. No Dataverse, no clock, no job.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10, Dataverse write paths and the rules engine. Follow the ADRs strictly.</role>
+  <goal>For any right, two pure functions answer "which period should be next, or why none" and "does what is stored agree", and a content test holds each first and -NEXT rule pair to the same dates.</goal>
+
+  <context>
+    <background>A daily job (405l) will run this for every right; 405m shows findings and 405o starts evaluations. The planner already picks the period from facts, not from the Action, so a right that never had an Action can be planned with a stand-in milestone. ProjectionRun does the same for expected milestones (R/Timeline/ProjectionRun.cs:159-198). Line numbers are those of the 405c branch at c7977310b1. Code written by 405b is cited by symbol only. Check each before editing.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/Cycles/CyclePlanner.cs (PlanCore :200; abandoned :280-285; period choice :301-315; complete :317-320; outside range :322-326)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/CycleScheduleEvaluator.cs (case Nothing :81-82)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleMatcher.cs (NotHit without a reason :138, :153, :166)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleRun.cs (Diagnostics.NotStarted :212, the model for a new reason)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Explanation/IntentText.cs (:226-228, lists every PlanDiagnosticKind)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Timeline/ProjectionRun.cs (Absorb :409-415, IsReal :441-446: the new kinds are treated like NotStarted)</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Evaluation/Cycles/ExpectedRenewal.cs (stand-in, evaluation, one result per slot)</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Evaluation/Cycles/RenewalInputsFingerprint.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalComparison.cs (pure; its input records are plain values)</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Evaluation/Cycles/ExpectedRenewalTests.cs, RenewalInputsFingerprintTests.cs; tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Sweeps/RenewalCheck/RenewalComparisonTests.cs</file>
+      <file role="modify">tests/unit/Spaarke.Rules.Cli.Tests/RuleGoldenSuiteTests.cs (or a sibling file: the content pair test)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Evaluation/Evaluator.cs (Evaluate :39; the milestone date overlays the stored one :47-51); src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodRules.cs (RowIdOf :217, PeriodsById :229); src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalHistory.cs (Trusted :58-74); content/docketing/rules/US/PAT-MAINT and US/TM</file>
+    </relevant-files>
+    <dependencies>405c (do-not-renew alternatives, scope). Used by 405l, 405m, 405n, 405o.</dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="stand-in milestone">US.PAT.GRANTED reads asset.dates.grant; ASSET.REGISTRATION.RECORDED reads asset.dates.registration. The stand-in's base date is the stored date. No other code. Call Evaluator.Evaluate unchanged and run only CycleSchedule and FieldDerivation rules, as ProjectionRun does (:124).</constraint>
+    <constraint source="reason codes">One stable code each for: abandoned, series complete, date outside the rule's range, and a rule that does not match. Not started, scope off, missing fact and defect keep theirs. The caller can always tell "nothing is due" from "could not plan". A right with no rule for its country and type gets its own code: it is counted, not a finding.</constraint>
+    <constraint source="no plan changes">The new reasons are diagnostics. No intent, date, member key or intent id changes. The timeline shows what it showed before.</constraint>
+    <constraint source="comparison key">Compare on right + slot + period number, never on rule key: a first rule and its -NEXT rule share one slot.</constraint>
+    <constraint source="comparison results (closed set)">Period N expected. (1) Row and an open Task on the same date: equal. (2) No row, no Task and no run that planned N: start. (3) The run was refused or skipped, or held while the switch was off: start again, or show, by refusal code (405o owns that table; return the code). (4) A run in progress under 90 minutes old: look again. (5) The run record says a Task or row was created and it is gone: show, deleted. (6) The Task is closed, with WHATEVER outcome, and the period has no outcome in IP: show, needs confirming. Not applicable, Extended and Waived never settle or hide a period; the result carries the Task's outcome. It holds until IP's trusted row has an outcome, also when that row was missing or untrusted at the close and is repaired later. (7) A close was refused because IP has no row: show, and start. (8) Row or Task has another due date: show both dates. (9) Two Tasks of one member for N: show, duplicate. (10) A row at N's id that this application did not create: show, id taken. (11) A look-alike Task (not trusted) for N: show, and never count it as the Task. (12) Seal mismatch, that is, present but not matching: show, changed outside the system; it never counts as the Task, and the rest is compared without it. (13) Made before the seal: show, with its own code. (14) Has no seal: show, with its own code, a fault. For (13) and (14) that code is the only result for the Task's period: the Task is not verified, no "no Task" result is added and nothing is started. (15) A trusted renewal Task Completed with no engine outcome, period without an outcome in IP: show with its own code, completed natively, together with (6) for a due or grace Task. (16) The facts name the renewal history as unavailable (fact contract 1.7.0, unavailableFacts): history unreadable, its own code, with the row ids the contract gives; it is the only result for the right, and nothing is compared or started. (17) IP's trusted row has a paid outcome (IpFactCodes.IsPaidOutcome) but the Task was closed as Not applicable, Extended or Waived: show with its own code and the Task's outcome; nothing is started or changed. A Task closed as Completed with a paid row is equal.</constraint>
+    <constraint source="comparison results, period moved">Another period than last remembered: equal when IP's trusted history records the previous one as paid or decided, else show, changed or skipped. N settled, or no period expected, with open Tasks left: show, never close. Could not plan: show the reason.</constraint>
+    <constraint source="abandonment (405c review)">Open Tasks that remain after IP confirms an ABANDONMENT of the period are shown to a person, exactly as open Tasks of a settled period are. The check never closes them.</constraint>
+    <constraint source="the newest attempt decides (uac-r2)">The caller passes, per period, the newest attempt when the period was planned again (task 405s): its own Action, its runs and its Tasks. The comparison judges the period by that attempt only. Closed Tasks, runs and closure records of earlier attempts give no result; an earlier Task that is OPEN is still returned (result 9). No attempt passed: exactly as described above. Results (9) and (11) count open Tasks only, so a person ends them by cancelling the extra Task.</constraint>
+    <constraint source="fix round 1 (rulings of 2026-12-23; they go before the text above)">A row that is open or on hold is never settled, whatever later period is recorded. (17) also holds for a Task closed as Abandoned under a paid row, and for one closed as Completed under a row that is abandoned, not payable, cancelled or lapsed; one result per period. An OPEN Task under an abandoned row is an open Task left. A due Task cancelled before its due date needs confirming, also with the grace Task open. A person may delete a Task: in an open period it is a result of its own, deleted when a run recorded that it was created, else task_missing; also beside closed Tasks. The scope is read first: OFF is nothing due whatever else is missing, and a code other than OFF, MONITOR_ONLY and ENGINE_MANAGED is could not plan (scope_not_known). With no slot the Tasks of all slots are compared. The fingerprint counts the lowest open period of the other rows. Codes and states: the notes, "Fix round 1".</constraint>
+    <constraint source="not findings">Do not renew, not yet settled: either side is accepted, the closed do-not-pay record or open Tasks, because the executor keeps an open side that exists (PlanExecutor.ChooseSideAsync :320-364). On hold: the row and Tasks are still expected. Monitor only: row and due Tasks expected, instruction Task not. Not started yet. A series that ended after its last term was recorded. Scope off. A Task due date a person moved: shown once, then accepted for that date.</constraint>
+    <constraint source="closed or turned-off right">Not planned. If a period was remembered for it, the change is returned once as a finding; if nothing was remembered, nothing.</constraint>
+    <constraint source="trust">The comparison takes rows with a state the reader computed. Renewal rows: IpRenewalHistory.Trusted. Tasks: the reader first applies the existing trust check, EngineTaskRow.IsAppCreated plus the member the intent key binds (CreatingVersionOf); a row that fails it is a look-alike. For the rest it passes ONE of four seal values: verified, mismatch, made before the seal, has no seal. Only verified counts as the Task. Until 405h is connected the reader passes no seal value and the existing check alone decides. The function never reads a seal or a start time itself. It never infers a payment from a closed Task. Active and inactive rows are passed alike: open or closed comes from the Task's own status value, never from statecode, and an inactive row is never "gone" (result 5).</constraint>
+    <constraint source="fingerprint">32 lower-case hex digits over a canonical text of EVERY input that can change the renewal plan: slot; release content hash; the right's dates the rules read, with the cycle's base date after the milestone overlay; stage; lifecycle; filing type; entity size; standing instruction and its from-period; scope; trusted recorded history of the periods OTHER than N; the outcome of the row at period N's own id; and the parent's facts where a rule reads them (its dates, filing type and last paid period). Never today's date. One list in code classes each fact as "input" or "not an input, because ...", and a test pins it: a fact added to the contract or read by a rule fails until someone decides. A run's own effects are not inputs: the right's next renewal date (asset.dates.nextRenewal) is out, which holds only while nothing plans from it, and "no row" equals "an open row with no outcome", and so do the two outcomes W3 itself can cause for N: Abandoned written by W5's standing record under the same do-not-renew instruction, and paid by another channel set when the row is created. Every other outcome (paid, a person's own Abandon, not payable, cancelled, lapsed) is a distinct value. The function takes the period as an argument, so a plan made for N is compared for N, also when today's plan is about N+1. The plan's own Action is NOT in the fingerprint: the daily check computes it for a right without an Action, and one right's Actions must give the same key. 405n compares the Action beside it. If any input is unreadable the function returns "not computed", which callers treat as a retryable fault, never as fresh or equal.</constraint>
+    <constraint source="purity">Spaarke.Rules stays free of clock and I/O (RulesPurityTests). RenewalComparison is static and takes "today" as an argument.</constraint>
+    <constraint source="public repository">This repository is public. Code comments, notes, test names and the PR say what is required and what was built. They never describe a gap in a live environment. Settle any access question in the uac-r2 review, not here.</constraint>
+    <constraint source="ADR-015">Logs carry ids, counts and stable codes only: no names, titles, dates of a client's right or free text.</constraint>
+    <constraint source="component rules (bff-extensions.md, ADR-010, project CLAUDE.md)">Placement: the BFF, because this is the rules engine's Dataverse and job code. Register only in the area's own RulesModule.{Area}.cs, concrete types, no new package. New surface beyond this brief needs its own three justification answers in the notes.</constraint>
+    <constraint source="tests (ADR-038)">Write each test first and see it fail for the reason it names. Assert outcomes, not calls. A must-fire test has a must-not-fire partner. No DI-registration or constructor-null tests.</constraint>
+    <constraint source="checks to run">Build with -warnaserror -p:NuGetAudit=false (this lineage). Then Spaarke.Rules.Tests, BFF unit tests filtered to Services.Rules and Services.Ip, the Rules seam and auth tests, and the full Spaarke.ArchTests. Run one heavy suite at a time. Then dotnet format whitespace . --folder --include with the changed files, dotnet list package --vulnerable, and the publish-size delta against a fresh base build (+5 MB needs a reason; 60 MB is a stop).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-405c-planner-scope.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-109-cycle-schedule.md</file>
+    </files>
+    <patterns>
+      <pattern>.claude/patterns/CAPABILITY-INDEX.md</pattern>
+      <pattern>src/server/shared/Spaarke.Rules/Timeline/ProjectionRun.cs (expected milestones)</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read CyclePlanner, CycleScheduleEvaluator, RuleMatcher and ProjectionRun; list the consumers of PlanDiagnosticKind.</step>
+    <step order="2">Add the reason codes with tests, then run the golden suite and compare plans.</step>
+    <step order="3">ExpectedRenewal and the content pair test.</step>
+    <step order="4">RenewalInputsFingerprint.</step>
+    <step order="5">RenewalComparison, one test per result and per "not a finding".</step>
+    <step order="6">Checks, notes.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">An earlier closed Task without a payment and a newest attempt with an open Task on the planned date: equal. The same with the newest Task closed and no outcome: result (6), for the newest one. An earlier Task that is open beside the newest: result (9). Without an attempt the results are unchanged.</criterion>
+    <criterion testable="true">Two Tasks of one member give (9); with one of them cancelled the result is (1). A look-alike gives (11) while it is open and nothing once it is cancelled.</criterion>
+    <criterion testable="true">One test each for Not applicable, Extended and Waived: the Task is closed with it and the period has no outcome: (6), never equal or settled. The same when IP's row was missing at the close, and when it was untrusted, and a trusted row without an outcome is there later: still (6). Once that row has an outcome, (6) is gone.</criterion>
+    <criterion testable="true">A paid row with a Task closed as each of the three: (17) with that outcome, and nothing to start. A paid row with a Task closed as Completed: equal. An untrusted paid row counts as no outcome: (6), not (17).</criterion>
+    <criterion testable="true">History named as unavailable gives the history-unreadable result with its row ids and no other result, whatever Tasks and rows exist; a readable empty history does not.</criterion>
+    <criterion testable="true">A right with a grant date and no Action at all gives the first fee's period and date; a registration date does the same for the trademark rules.</criterion>
+    <criterion testable="true">Abandoned, series complete, outside range, no match and no rule each give their own code; none returns an empty answer without one.</criterion>
+    <criterion testable="true">Content: each pair in US/PAT-MAINT (MAINT-FEE, -DISCOUNTED, -REISSUE, -REISSUE-DISCOUNTED with their -NEXT) and US/TM (RENEWAL, S71-TEN-YEAR with their -NEXT) has the same dates, stages and grace for every period both cover. A pair changed in a fixture fails the test.</criterion>
+    <criterion testable="true">Each of the fifteen period-N results is produced by one test. Must fire at least: no row and no Task; first fee with no Action; deleted row; deleted Task; Task closed with the row open; another due date; two Tasks for one period; id taken; a look-alike; a native completion. Seal values, one test each: verified counts as the Task and gives no seal result; mismatch, made before the seal and has no seal each give their own code, never another's, and the last two start nothing. A Task closed through the engine is not a native completion.</criterion>
+    <criterion testable="true">Expected period moved with no engine record is shown; moved after IP recorded the previous one is equal.</criterion>
+    <criterion testable="true">Open Tasks left on a settled period are shown. Open Tasks left after a confirmed abandonment are shown. In neither case does a result ask for a close.</criterion>
+    <criterion testable="true">Must not fire: scope off; monitor only; do not renew with either side; abandoned with no open Task; paid; on hold; not started; series ended; closed right with nothing remembered; run in progress under 90 minutes.</criterion>
+    <criterion testable="true">A closed right with a remembered period is returned once and not on the next call. A Task due date a person moved is returned once, then accepted for that date and returned again for another.</criterion>
+    <criterion testable="true">Fingerprint: same facts on two days are equal; each listed input changes it; writing an open row for N does not, nor does the standing abandonment or the paid-by-another-channel outcome W3 causes; a person's own Abandon of N does; correcting the row at N's id to not payable or cancelled does; facts changed and changed back give the first value again.</criterion>
+    <criterion testable="true">The pinned list fails for a fact in the contract, or read by a renewal rule, that has no decision; a parent date, the parent's last paid period, the filing type and the entity size each change the value where a rule reads them. The pinning test also fails if any rule or applicability condition reads asset.dates.nextRenewal as a fact, a parent's included; a fixture rule and a fixture condition that read it prove it fires. An unreadable input gives "not computed", never a value.</criterion>
+    <criterion testable="true">Timeline tests and intent ids are unchanged; golden plans differ at most by the added diagnostics.</criterion>
+    <criterion testable="true">Test scope: every test added protects one criterion above or one constraint; the notes list them by criterion.</criterion>
+    <criterion testable="true">Build 0/0 and every suite under "checks to run" green; vulnerable-package scan and publish-size delta recorded in the notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>Any golden plan changes in an intent, date or id, or a stored plan hash check depends on the diagnostics: stop and report.</trigger>
+    <trigger>A first and -NEXT pair differs in the real content: report it with the content owner's choice; do not adjust the test.</trigger>
+    <trigger>A result is needed that is not in the closed set.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Evaluator and CyclePlanner plan a period; ProjectionRun projects 20 years and leaves the open period out; nothing compares a plan with stored rows.</existing>
+    <extension>The planner is extended for the reason codes. ProjectionRun serves another question, so the stand-in call and the comparison are two small pure types, and the fingerprint is one function shared with 405o.</extension>
+    <cost-of-doing-nothing>A renewal whose evaluation never happened would look the same as "nothing due".</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">build, test, format</tool>
+  </tools>
+
+  <outputs>
+    <output>The reason codes, ExpectedRenewal, RenewalInputsFingerprint, RenewalComparison and their tests</output>
+    <output>projects/spaarke-rules-engine-r1/notes/task-405k-renewal-check-planning-comparison.md (results, consumer list, known limits)</output>
+  </outputs>
+
+  <notes>Review: one uac-r2 pass. The interface with later briefs is the closed result set and the codes: list both in the notes.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

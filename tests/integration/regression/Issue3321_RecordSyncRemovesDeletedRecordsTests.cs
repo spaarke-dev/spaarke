@@ -242,7 +242,7 @@ public sealed partial class Issue3321_RecordSyncRemovesDeletedRecordsTests
         IConfiguration configuration,
         IOptions<RecordSyncOptions> options,
         TimeProvider time)
-        : RecordSyncJob(cache, clients, configuration, options, new StaticTokenCredential(), time, NullLogger<RecordSyncJob>.Instance)
+        : RecordSyncJob(cache, clients, configuration, options, new StaticTokenCredential(), time, NullLogger<RecordSyncJob>.Instance, TestMigrationGuard.Native())
     {
         protected override SearchClient BuildSearchClient() => new(
             new Uri("https://test-search.search.windows.net"),

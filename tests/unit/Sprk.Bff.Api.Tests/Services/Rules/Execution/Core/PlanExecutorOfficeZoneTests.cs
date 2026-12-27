@@ -147,7 +147,7 @@ public sealed class PlanExecutorOfficeZoneTests
     {
         var logger = new CapturingLogger();
         var store = new ClaimStore();
-        var executor = new PlanExecutor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), store, GateSettings.None, logger);
+        var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), store, GateSettings.None, logger);
         var plan = Plan(["EPO 2027.1", "USPTO 2027.1"], Task("rolled", rolls: ["USPTO"]), Task("unrolled"));
 
         (await executor.ExecuteAsync(Request(plan, Zones), CancellationToken.None)).State.Should().Be(PlanExecutionState.Executed);
@@ -230,7 +230,7 @@ public sealed class PlanExecutorOfficeZoneTests
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            System.Threading.Tasks.Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, Run.ToString("D"), null) : null);
+            System.Threading.Tasks.Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, Run.ToString("D"), null) { Verified = true, Resumable = true } : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
             System.Threading.Tasks.Task.FromResult(Rows.TryRemove(intentKey, out _));

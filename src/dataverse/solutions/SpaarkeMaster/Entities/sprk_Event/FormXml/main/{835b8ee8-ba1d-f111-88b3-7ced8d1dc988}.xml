@@ -590,11 +590,13 @@
         <event name="onload" application="false" active="false">
           <Handlers>
             <Handler functionName="Spaarke.SmartTodo.RegardingPreSave.onLoad" libraryName="sprk_todo_regarding_presave" handlerUniqueId="{4c285ac3-2573-fd6d-3cf2-ec8e190ecfba}" enabled="true" parameters="" passExecutionContext="true" />
+            <Handler functionName="Spaarke.EventSidePaneForm.onLoadBaseDateLock" libraryName="sprk_event_sidepane_form.js" handlerUniqueId="{8b4fefa4-55e3-dd22-ffc9-c2e3ca4ddfd7}" enabled="true" parameters="" passExecutionContext="true" />
           </Handlers>
         </event>
       </events>
       <formLibraries>
         <Library name="sprk_todo_regarding_presave" libraryUniqueId="{72d1a635-32fc-5e80-4e92-f3bfeb802b29}" />
+        <Library name="sprk_event_sidepane_form.js" libraryUniqueId="{11066cfa-8ece-aecd-a261-12dacad6ab08}" />
       </formLibraries>
     </form>
     <IsCustomizable>1</IsCustomizable>

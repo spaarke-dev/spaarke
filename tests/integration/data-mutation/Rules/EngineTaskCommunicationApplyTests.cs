@@ -40,6 +40,7 @@ public sealed class EngineTaskCommunicationApplyTests
 
     private readonly Mock<IFieldMappingDataverseService> _writes = new();
     private readonly List<Dictionary<string, object?>> _written = [];
+    private int _origin = EngineEventColumns.EngineSourceValue;
 
     public EngineTaskCommunicationApplyTests()
     {
@@ -66,21 +67,47 @@ public sealed class EngineTaskCommunicationApplyTests
             Subject = "Call the client",
             RegardingEntity = "sprk_matter",
             RegardingRecordId = Matter,
-            BaseDate = new DateOnly(2027, 1, 4),
             FinalDueDate = new DateOnly(2027, 3, 1),
             StatusCode = 659490001,
         }, new ClaimsPrincipal(), CancellationToken.None);
 
         result.Should().NotBeNull();
         var fields = _written.Should().ContainSingle().Subject;
-        fields.Keys.Should().Contain(["sprk_basedate", "sprk_finalduedate", "statuscode"]);
+        fields.Keys.Should().Contain(["sprk_finalduedate", "statuscode"]).And.NotContain("sprk_basedate");
         fields.Keys.Should().NotIntersectWith(EngineEventColumns.WriterOnly).And.NotContain(EngineEventColumns.Source);
+    }
+
+    [Theory(DisplayName = "405h: the communication ad-hoc Create Task's base date is written to the person's own Task; on an engine Task it is refused and nothing is written")]
+    [InlineData(0, true)]
+    [InlineData(EngineEventColumns.EngineSourceValue, false)]
+    public async Task AdHocCreate_WithABaseDate(int origin, bool written)
+    {
+        _origin = origin;
+        var create = () => Service().CreateAdHocAsync(Communication, new CreateAdHocTaskRequest
+        {
+            Subject = "Call the client",
+            RegardingEntity = "sprk_matter",
+            RegardingRecordId = Matter,
+            BaseDate = new DateOnly(2027, 1, 4),
+        }, new ClaimsPrincipal(), CancellationToken.None);
+
+        if (written)
+        {
+            await create.Should().NotThrowAsync();
+            _written.Should().ContainSingle().Which.Keys.Should().Contain("sprk_basedate");
+            return;
+        }
+
+        (await create.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>())
+            .Which.Detail.Should().Contain(EngineEventRegardingLock.BaseDateReasonCode);
+        _written.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "402 must-fire: a payload through the same seam naming a stamp is refused, nothing written")]
     [InlineData(EngineEventColumns.RuleKey)]
     [InlineData(EngineEventColumns.IntentKey)]
     [InlineData(EngineEventColumns.ConfirmationState)]
+    [InlineData(EngineEventColumns.EngineSeal)] // task 405h
     public async Task ASeamPayloadNamingAStamp_IsRefused(string stamp)
     {
         var result = await ForwardingSeam().UpdateRecordAsync(new UpdateRecordRequest
@@ -163,11 +190,13 @@ public sealed class EngineTaskCommunicationApplyTests
         return seam.Object;
     }
 
-    private static IGenericEntityService TheRow()
+    private IGenericEntityService TheRow()
     {
         var app = new Mock<IGenericEntityService>();
         app.Setup(a => a.RetrieveAsync(Event, EngineTask, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(TheEngineTask());
         app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
+        app.Setup(a => a.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == Event && q.ColumnSet.Columns.Contains(EngineEventColumns.Source)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection([new Entity(Event, EngineTask) { [EngineEventColumns.Source] = new OptionSetValue(_origin) }]));
         app.Setup(a => a.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, CancellationToken _) => EntitySetNameFixtures.SetOf(table));
         return app.Object;

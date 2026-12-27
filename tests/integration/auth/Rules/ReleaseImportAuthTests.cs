@@ -14,11 +14,13 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Auth.SpeAdmin;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Auth.Rules;
@@ -48,11 +50,17 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
     /// <summary>The settings policy rows (task 418): <c>sprk_policy</c>, <c>sprk_policyversion</c>, <c>sprk_rulesimulation</c>.</summary>
     internal RuleSetFake SettingsRows { get; private set; } = new();
 
+    /// <summary>The docket candidate store of this test (task 501); null = the one the host registers.</summary>
+    internal ICandidateStore? Candidates { get; set; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.ConfigureTestServices(services =>
         {
+            var registeredCandidates = RegisteredDefault.Of<ICandidateStore>(services);
+            services.RemoveAll<ICandidateStore>();
+            services.AddScoped(sp => Candidates ?? registeredCandidates(sp));
             services.RemoveAll<ReleaseImporter>();
             services.RemoveAll<RuleStore>();
             services.AddScoped(_ => Rig.Importer);
@@ -84,6 +92,7 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
         Rig = new RulesStoreRig();
         SettingsRows = new RuleSetFake();
         CallerSystemUser = RulesStoreRig.ActingUser;
+        Candidates = null;
         Probe.Reset();
         Roles = DirectAdministrator();
         Reset();
@@ -285,6 +294,39 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         applied.GetProperty("releaseId").GetString().Should().Be(RulesReleaseFiles.ReleaseId);
         applied.GetProperty("effectiveFrom").GetDateTime().Should().Be(new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         applied.GetProperty("appliedBy").GetGuid().Should().Be(RulesStoreRig.ActingUser);
+    }
+
+    [Fact(DisplayName = "Import (task 405t): the response names each finding that does not refuse the release: code, summary, count and the first rule keys")]
+    public async Task Import_ReturnsTheFindingsThatDoNotRefuse()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        var (bundle, manifest) = RulesReleaseFiles.WithRule("US-TM-S8-SIXTH-YEAR", rule => rule["sources"] = new System.Text.Json.Nodes.JsonArray());
+
+        var response = await client.PostAsync(ImportUrl, Form(bundle, manifest));
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var finding = JsonDocument.Parse(body).RootElement.GetProperty("findings").EnumerateArray().Should().ContainSingle().Subject;
+        finding.GetProperty("code").GetString().Should().Be("RV026");
+        finding.GetProperty("severity").GetString().Should().Be("warning");
+        finding.GetProperty("summary").GetString().Should().Contain("citation");
+        finding.GetProperty("count").GetInt32().Should().Be(1);
+        finding.GetProperty("ruleKeys").EnumerateArray().Select(k => k.GetString()).Should().Equal("US-TM-S8-SIXTH-YEAR");
+    }
+
+    [Fact(DisplayName = "Import (task 405t): a rule the validator refuses is 422 content_invalid with the code, rule key and version; nothing is written")]
+    public async Task ARefusedRule_Is422()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        var (bundle, manifest) = RulesReleaseFiles.WithRule("US-TM-RENEWAL", rule => rule["cycle"]!["dueTaskType"] = "TM.NO.SUCH.TASK");
+
+        var response = await client.PostAsync(ImportUrl, Form(bundle, manifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("RV051 rule US-TM-RENEWAL v1 ");
+        (await ErrorCodeOf(response)).Should().Be("rules.release.content_invalid");
+        _fixture.Rig.RuleSets.Writes.Should().Be(0);
+        _fixture.Rig.Files.Gateway.Names.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Import (AC 2): posting the same release again answers 200 alreadyApplied and writes nothing")]

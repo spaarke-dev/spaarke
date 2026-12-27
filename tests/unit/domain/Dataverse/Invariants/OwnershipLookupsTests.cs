@@ -55,11 +55,12 @@ public class OwnershipLookupsTests
             RecordColumnSets.R1TableColumnPolicies[table].WriterOnlyColumns.Should().Contain(column);
         }
 
-        // The lookups a load does not support name tables that own nothing, so they need no place in the list.
+        // The lookups a load does not take name ownership parents: they are in the list, and the stamp rule refuses the row.
         foreach (var (table, columns) in RecordColumnSets.R1UnsupportedRegardingLookups)
         {
             SchemaLookups(table).Where(l => columns.Contains(l.Column)).Should().HaveCount(columns.Count)
-                .And.OnlyContain(l => !RecordOwnershipResolver.IsOwnershipParent(l.Target));
+                .And.OnlyContain(l => RecordOwnershipResolver.IsOwnershipParent(l.Target));
+            OwnershipLookups.ByTable[table].Select(l => l.Column).Should().Contain(columns);
         }
 
         RecordOwnershipResolver.IsOwnershipParent(RecordFilingLookups.ThreadTable).Should().BeFalse("a thread owns nothing");

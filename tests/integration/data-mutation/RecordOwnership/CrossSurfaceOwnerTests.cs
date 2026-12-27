@@ -119,6 +119,8 @@ public sealed class CrossSurfaceOwnerTests
         unified.Refusal.Code.Should().Be(RecordOwnerRefusal.NoDefaultOwnerTeam);
         var problem = RecordCreationProblemMap.ToProblemDetails(unified.Refusal, "sprk_project", unified.CorrelationId);
         problem.Extensions["errorCode"].Should().Be(RecordOwnerRefusal.NoDefaultOwnerTeam, "ADR-019: a stable code");
+        unified.Steps.Last().Should().Be(new RecordCreationStepRecord(
+            RecordCreationStep.Owner, RecordCreationStepState.Refused, RecordOwnerRefusal.NoDefaultOwnerTeam), "an owner refusal is the owner step's");
 
         _world.Creates.Should().BeEmpty("an unresolved owner never falls back to a user- or app-owned row");
     }
@@ -157,7 +159,8 @@ public sealed class CrossSurfaceOwnerTests
             "a step-7 fault is the owner's, refused by step 7 itself (NFR-01)");
         outcome.Steps.Should().Contain(s => s.Step == RecordCreationStep.SecureRootPlan && s.State == RecordCreationStepState.Ran,
             "the plan's own catalog read still answered: the fault is step 7's");
-        outcome.Steps.Last().Step.Should().Be(RecordCreationStep.Owner, "refused at step 7");
+        outcome.Steps.Last().Should().Be(new RecordCreationStepRecord(
+            RecordCreationStep.Owner, RecordCreationStepState.Refused, RecordCreationRefusal.OwnerUnavailableCode), "refused at step 7");
         RecordCreationProblemMap.ToProblemDetails(outcome.Refusal, "sprk_project", outcome.CorrelationId).Status
             .Should().Be(StatusCodes.Status503ServiceUnavailable);
         _world.Creates.Should().BeEmpty("nothing is written when the owner could not be decided");

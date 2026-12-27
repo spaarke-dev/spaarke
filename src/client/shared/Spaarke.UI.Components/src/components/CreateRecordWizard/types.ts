@@ -285,7 +285,8 @@ export interface ICreateRecordWizardConfig {
    *
    * Added by spaarkeai-mcp-bff-api-r3 task 027 (FR-16, FR-04d) for the
    * Microsoft 365 Copilot record-create widget (owner decision: no Next Steps
-   * in Copilot). Every other consumer omits this field, preserving the exact
+   * in Copilot), and used by `CreateIpRightWizard` (spaarke-ip-module-r1 task
+   * 042: an IP right has no follow-on actions). Every other consumer omits this field, preserving the exact
    * pre-existing step sequence (`[Associate To?] → Add file(s) → Entity info
    * → Next Steps`) — fully backward compatible, opt-in only.
    *

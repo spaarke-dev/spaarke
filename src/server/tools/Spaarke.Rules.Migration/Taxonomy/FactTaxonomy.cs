@@ -51,7 +51,11 @@ public static class FactTaxonomy
     /// <summary>The legacy "local" (national) filing date fields: their fact depends on the routes the rule is limited to (R4a-1).</summary>
     public static IReadOnlySet<string> LocalFilingFields { get; } = new HashSet<string>(StringComparer.Ordinal) { "IPRight.Local Filing Date", "IPRight.National Filing Date" };
 
-    /// <summary>The legacy "Filing Date" field (R4a-8): the right's own filing date, or the deemed date on a right with a parent.</summary>
+    /// <summary>
+    /// The legacy "Filing Date" field (R4a-8): the right's own filing date, or the deemed date on a right with a parent. On a right in the
+    /// national or regional phase of a PCT application it was the international filing date, and so is <c>asset.dates.filing</c> (owner,
+    /// 2026-12-26; task 203b).
+    /// </summary>
     public const string LegacyFilingDate = "IPRight.Filing Date";
 
     /// <summary>
@@ -78,6 +82,29 @@ public static class FactTaxonomy
         var admitted = Narrow(FilingTypeTaxonomy.CodesAt(offices, ipTypes), all, out _);
         return admitted.Count == 0 || admitted.Any(p => FilingTypeTaxonomy.CodesWithParent.Contains(p.Key));
     }
+
+    /// <summary>The filing types a right this rule matches can have; <paramref name="limited"/> is true when a test on them exists.</summary>
+    public static IReadOnlyList<string> Admitted(IEnumerable<JsonObject> tests, IReadOnlyList<string> offices, IReadOnlyList<string> ipTypes, out bool limited) =>
+        Narrow(FilingTypeTaxonomy.CodesAt(offices, ipTypes), tests, out limited).Select(p => p.Key).ToArray();
+
+    /// <summary>True when a "not in" test on the filing-type code, its route or its kind shuts the filing type out.</summary>
+    public static bool ShutsOut(IEnumerable<JsonObject> tests, string filingTypeCode)
+    {
+        var type = FilingTypeTaxonomy.Codes[filingTypeCode];
+        return tests.Where(t => t["test"]?.GetValue<string>() == "notIn").Any(t => (t["attr"]?.GetValue<string>() switch
+        {
+            ConditionTranslator.FilingTypeCode => filingTypeCode,
+            ConditionTranslator.RouteCode => type.Route,
+            ConditionTranslator.FilingKindCode => type.Kind,
+            _ => null,
+        }) is { } value && (t["values"] as JsonArray ?? []).Any(v => v!.GetValue<string>() == value));
+    }
+
+    /// <summary>True when a test asks for a parent at the International Bureau (<c>WO</c>) only: a PCT application.</summary>
+    public static bool AsksForPctParent(IEnumerable<JsonObject> tests) => tests.Any(t =>
+        t["attr"]?.GetValue<string>() == ConditionTranslator.ParentOffice
+        && t["test"]?.GetValue<string>() == "in"
+        && (t["values"] as JsonArray ?? []).All(v => v!.GetValue<string>() == "WO"));
 
     /// <summary>The filing types left by the "in" tests on code, route and kind; <paramref name="limited"/> is true when any such test exists.</summary>
     private static IReadOnlyList<KeyValuePair<string, FilingTypeRef>> Narrow(IReadOnlyList<KeyValuePair<string, FilingTypeRef>> admitted, IEnumerable<JsonObject> tests, out bool limited)

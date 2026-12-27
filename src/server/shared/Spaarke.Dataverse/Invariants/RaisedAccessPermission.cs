@@ -61,7 +61,7 @@ public sealed record RaisedAccessPermission
     public override string ToString() => "raised Access Permission (conditional on the judged row version)";
 
     /// <summary>The row version as the bulk writer reads it: the SDK property, else the <c>versionnumber</c> column.</summary>
-    private static string? RowVersionOf(Entity? row)
+    internal static string? RowVersionOf(Entity? row)
     {
         var version = row?.RowVersion
             ?? (row is not null && row.Attributes.TryGetValue("versionnumber", out var number) && number is not null

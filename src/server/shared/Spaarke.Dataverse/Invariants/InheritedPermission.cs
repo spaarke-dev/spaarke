@@ -27,6 +27,10 @@ public enum InheritedPermissionState
 /// <para><b>Every key gets an answer.</b> A pair can name a record that files nothing (a contact, an organization, a service
 /// request): the loader answers for it, and never throws, because a throw ends the whole call.</para>
 /// <para><b>An unknown level</b> at any top is <see cref="Undetermined"/>, never Standard.</para>
+/// <para><b>Row version.</b> An answer that is <see cref="InheritedPermissionState.Found"/> carries the version of the parent it was read
+/// from, always. <see cref="NoParent"/> carries it when the parent was read, and <see cref="Undetermined"/> may carry none. A row that
+/// takes its level from an answer without one is refused by the rules that read another fact of the same parent; an answer the row does
+/// not use, such as one about a service request its pair names, is not compared.</para>
 /// </remarks>
 public readonly record struct InheritedPermission
 {
@@ -51,8 +55,9 @@ public readonly record struct InheritedPermission
     /// <summary>Found, no parent, or undetermined.</summary>
     public InheritedPermissionState State { get; }
 
-    /// <summary>The row version of the parent this was read from. When the parent's stamps are loaded too
-    /// (<see cref="CoreAncestorRowDerivation.RowVersion"/>), both must come from one version of it.</summary>
+    /// <summary>The row version of the parent this was read from; every <see cref="InheritedPermissionState.Found"/> answer has one. When the
+    /// parent's stamps (<see cref="CoreAncestorRowDerivation.RowVersion"/>) or its mapped values (<see cref="MappingParent.RowVersion"/>)
+    /// are loaded too and the row uses them, all must come from one version of it.</summary>
     public string? RowVersion { get; init; }
 
     /// <summary>The level.</summary>

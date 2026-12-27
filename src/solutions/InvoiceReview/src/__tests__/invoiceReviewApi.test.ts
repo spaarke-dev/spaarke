@@ -2,6 +2,7 @@ import {
   createInvoiceReviewApi,
   firmsFailureMessage,
   isIncomplete,
+  isRetryableRepeatFailure,
   loadFailureMessage,
   routes,
   setFirmFailureMessage,
@@ -234,6 +235,11 @@ describe('failure messages', () => {
   it('names the kill switch, no access and sign-in on a failed read', () => {
     expect(loadFailureMessage(toFailure(problem(503, 'ebilling.disabled')))).toBe('eBilling is not enabled in this environment.');
     expect(loadFailureMessage(toFailure(problem(403, null)))).toBe('You do not have access to this invoice.');
+    // #4351: the rights check got no answer, so nothing is said about the reviewer's access, and a Repeat stays on offer.
+    const unanswered = toFailure(problem(403, null, { reasonCode: 'sdap.access.error.system_failure' }));
+    expect(loadFailureMessage(unanswered)).toBe('Your access to this invoice could not be checked. Retry in a moment.');
+    expect(isRetryableRepeatFailure(unanswered)).toBe(true);
+    expect(isRetryableRepeatFailure(toFailure(problem(403, null, { reasonCode: 'sdap.access.deny.insufficient_rights' })))).toBe(false);
     expect(loadFailureMessage(toFailure(new AuthError('no token')))).toMatch(/Sign-in/);
   });
 });

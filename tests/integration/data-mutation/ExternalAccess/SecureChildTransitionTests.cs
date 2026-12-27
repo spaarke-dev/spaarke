@@ -522,6 +522,44 @@ public class SecureChildTransitionTests : IClassFixture<ProvisionProjectTestFixt
     }
 
     /// <summary>
+    /// #4398 (uac-r2 pass 1, F1): a child pass that THROWS (here at its first re-own, before the write: a capturing logger
+    /// whose intercept throws stands in for a fault nothing in the pass wraps) ends Failed, and the endpoint answers
+    /// children_incomplete. The Problem detail carries the reconciler's neutral detail, never the exception's type: that is
+    /// in the server log only.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Transition_WhenTheChildPassThrows_TheProblemDetailNamesNoExceptionType(bool unsecure)
+    {
+        var rootId = Guid.NewGuid();
+        SeedRoot("sprk_project", rootId, owningTeam: unsecure ? SecureTeam : null);
+        _fixture.UseChildWorldForRoots();
+        SeedFamily("sprk_project", rootId, childrenIsolated: unsecure);
+        var reconcilerLog = new Sprk.Bff.Api.Tests.Services.Communication.CapturingLogger<SecureChildReconciler>();
+        var thrown = 0;
+        reconcilerLog.Intercept = (_, message) =>
+        {
+            if (message.Contains("reassign:") && thrown++ == 0)
+                throw new InvalidOperationException("injected fault in the child pass");
+        };
+        _fixture.ReconcilerLogger = reconcilerLog;
+
+        var response = await _fixture.CreateAuthenticatedClient()
+            .PostAsJsonAsync(unsecure ? UnsecureRoute : ProvisionRoute, new { projectId = rootId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        var problem = await JsonOf(response);
+        problem.GetProperty("reasonCode").GetString().Should().Be(
+            unsecure ? UnsecureProjectEndpoint.ReasonChildrenIncomplete : ProvisionProjectEndpoint.ReasonChildrenIncomplete);
+        var detail = problem.GetProperty("detail").GetString();
+        detail.Should().Contain(SecureChildReconciler.PassFaultedDetail);
+        detail.Should().NotContain(nameof(InvalidOperationException)).And.NotContain("Exception");
+        var fault = reconcilerLog.Entries.Should().ContainSingle(e => e.Message.Contains(SecureChildReconciler.PassFaultedCode)).Subject;
+        fault.Exception.Should().BeOfType<InvalidOperationException>("the type is in the server log");
+    }
+
+    /// <summary>
     /// Batch 4 integration, task 132 (C12) x task 148: the record's owner moved in Step 3, so an unsecure whose child pass
     /// is incomplete (children_incomplete, flag and shares kept) still evicts the record's owner change, exactly once —
     /// the colleagues of the new owner's business unit gain the record by ownership whether or not the children finished.

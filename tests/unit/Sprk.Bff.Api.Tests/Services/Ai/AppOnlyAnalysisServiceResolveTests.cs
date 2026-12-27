@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
@@ -41,8 +42,13 @@ public class AppOnlyAnalysisServiceResolveTests
         textExtractor: _extractor.Object,
         logger: Mock.Of<ILogger<AppOnlyAnalysisService>>(),
         containerResolver: TestRecordContainerResolver.ForBusinessUnitContainers(Drive),
+        migrationGuard: _guard,
         actionResolver: resolver ? _resolver.Object : null,
         actionRunner: runner ? _runner.Object : null);
+
+    // Data onboarding task 016: the guard over a batch double; a native document names no batch and makes no read.
+    private readonly Mock<IGenericEntityService> _batches = new();
+    private MigrationGuard _guard => TestMigrationGuard.Over(_batches.Object);
 
     private Guid ProfileableDocument()
     {
@@ -75,6 +81,49 @@ public class AppOnlyAnalysisServiceResolveTests
         _spe.VerifyNoOtherCalls();
         _resolver.VerifyNoOtherCalls();
         _runner.VerifyNoOtherCalls();
+    }
+
+    // ─── Data onboarding task 016 (FR-19, design §9.3): MigrationGuard ────────────────────────────────────────────────────
+
+    private Guid ImportedDocument(ImportBatchStatus status, bool contentNotMigrated = false)
+    {
+        var documentId = ProfileableDocument();
+        var batch = Guid.NewGuid();
+        _batches.WithBatch(batch, status);
+        var document = _documents.Object.GetDocumentAsync(documentId.ToString()).GetAwaiter().GetResult()!;
+        document.ImportBatchId = batch;
+        document.ContentNotMigrated = contentNotMigrated;
+        _documents.Invocations.Clear();
+        return documentId;
+    }
+
+    [Theory(DisplayName = "016: a document of an unreleased batch, or migrated without its content, is not profiled: no status, download, AI call or field write")]
+    [InlineData(ImportBatchStatus.Verified, false, MigrationGuard.ReasonUnreleasedBatch)]
+    [InlineData(ImportBatchStatus.Baselining, false, MigrationGuard.ReasonUnreleasedBatch)]
+    [InlineData(ImportBatchStatus.Released, true, MigrationGuard.ReasonContentNotMigrated)]
+    public async Task SuppressedDocument_IsNotProfiled(ImportBatchStatus status, bool contentNotMigrated, string reason)
+    {
+        var documentId = ImportedDocument(status, contentNotMigrated);
+
+        var result = await CreateSut().AnalyzeDocumentAsync(documentId);
+
+        result.IsSuccess.Should().BeFalse();
+        result.SuppressedReasonCode.Should().Be(reason);
+        _documents.Verify(x => x.GetDocumentAsync(documentId.ToString(), It.IsAny<CancellationToken>()), Times.Once);
+        VerifyNothingWasTouched();
+    }
+
+    [Fact(DisplayName = "016: a document of a released batch, with its content, is profiled as before")]
+    public async Task ReleasedDocument_IsProfiledAsBefore()
+    {
+        var documentId = ImportedDocument(ImportBatchStatus.Released);
+
+        var result = await CreateSut().AnalyzeDocumentAsync(documentId);
+
+        result.IsSuccess.Should().BeTrue();
+        result.SuppressedReasonCode.Should().BeNull();
+        _documents.Verify(x => x.UpdateDocumentFieldsAsync(documentId.ToString(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     // ─── The default name: the Document Profile Binding selects the Action ──────────────────────────────────────────────────

@@ -109,6 +109,10 @@ internal sealed class TaskActionCore
             // a record a task is filed under; such a task now takes the unfiled branch below, as any other non-parent type.
             ["account"] = "sprk_regardingaccount",
             ["contact"] = "sprk_regardingcontact",
+            // spaarke-ip-module-r1 task 032 (FR-17): the IP family and the IP right (typed lookups live on sprk_event since task
+            // 015). A task regarding a right gets sprk_regardingipright; the stamp copies its family onto sprk_regardingipfamily.
+            ["sprk_ipfamily"] = "sprk_regardingipfamily",
+            ["sprk_ipright"] = "sprk_regardingipright",
         };
 
     /// <summary>
@@ -134,6 +138,20 @@ internal sealed class TaskActionCore
             ? $"{RegardingNotFilableCode}: a task cannot be filed under a {regardingType.Trim()}: the task table has no "
               + "regarding column for it, so the task's owner could not follow it."
             : null;
+
+    /// <summary>spaarke-ip-module-r1 task 032 fix (uac-r2 review K): whether a task regarding <paramref name="regardingType"/> is
+    /// FILED under it (the type has an <c>sprk_event</c> regarding column), so the record's own access decides it.</summary>
+    internal static bool FilesRegarding(string? regardingType) =>
+        !string.IsNullOrWhiteSpace(regardingType) && RegardingFieldByEntity.ContainsKey(regardingType);
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 032 fix (uac-r2 review K): an IP regarding target — the IP family (a secure root no external
+    /// grant names, <c>SecureChildLineage.IsNonGrantRoot</c>) or a table no external caller reads
+    /// (<c>SecureChildLineage.NeverExternalTables</c>: the IP right). A playbook run with no acting person is refused one.
+    /// </summary>
+    internal static bool IsIpRegardingTarget(string? regardingType) =>
+        Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(regardingType)
+        || (regardingType is not null && Sprk.Bff.Api.Services.Access.SecureChildLineage.NeverExternalTables.Contains(regardingType));
 
     /// <summary>
     /// <c>sprk_event.sprk_regardingrecordname</c>'s live maximum length (spaarkedev1 describe, read-only, 2026-10-02:

@@ -16,6 +16,8 @@
 #       7. tests          dotnet test Spaarke.Rules.Tests (incl. the property and content-mutation suites) + Spaarke.Rules.Cli.Tests
 #       8. bundle         build-bundle twice into two folders; the bundle hash and bytes must match (task 201)
 #     stryker (nightly schedule, manual): the mutation run over the date library; never on a PR (too slow).
+#     interpreter-eval (nightly schedule, manual): the offline eval and ratchet of the AI signal interpreter (task 509, NFR-08).
+#       It uses made-up or recorded answers: no model call, no secret. tests/eval/docketing-interpreter/README.md
 #
 #   Every step is one `-Step` of scripts/ci/rules-content-check.ps1, so
 #   `pwsh scripts/ci/rules-content-check.ps1` reproduces the whole job locally.
@@ -152,6 +154,26 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: ./scripts/ci/rules-content-check.ps1 -Step bundle
+
+  interpreter-eval:
+    name: Interpreter eval (nightly or manual, offline)
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Gate self-test
+        run: python3 -E tests/eval/docketing-interpreter/test_gate.py
+
+      - name: Offline eval and ratchet
+        run: python3 -E tests/eval/docketing-interpreter/gate.py offline
 
   # --------------------------------------------------------------------------
   # Stryker mutation run (task 113): nightly and on manual dispatch only, never on a PR.

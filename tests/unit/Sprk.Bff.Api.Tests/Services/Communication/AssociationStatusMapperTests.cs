@@ -548,6 +548,28 @@ public class AssociationStatusMapperTests
 
     // ── Conflict → Ambiguous (owner priority (c)) ────────────────────────────────
 
+    /// <summary>intake-pipeline-r1 task 040: the trail lists only the conflicting targets, and says so when it leaves another one out.</summary>
+    [Theory]
+    [InlineData(0.55, true)]
+    [InlineData(0.40, false)] // never worth a review
+    public void Decide_AConflictThatLeavesOutAnotherCandidate_IsMarkedIncomplete(double third, bool incomplete)
+    {
+        var leftOut = Guid.NewGuid();
+        var decision = AssociationTestSupport.Mapper(enabled: true, threshold: 0.85).Decide(
+            new[]
+            {
+                Match(MatterField, Guid.NewGuid(), 0.90, RungKind.ExplicitReference),
+                Match(MatterField, Guid.NewGuid(), 0.90, RungKind.ThreadContinuity),
+                Match(MatterField, leftOut, third, RungKind.RecordNameMatch),
+            },
+            CommunicationDirection.Incoming, tenantKey: null);
+
+        decision.Status.Should().Be(AssociationStatusCodes.Ambiguous);
+        decision.Provenance.Candidates.Should().NotContain(c => c.TargetId == leftOut.ToString("D"));
+        decision.Provenance.Incomplete.Should().Be(incomplete);
+    }
+
+
     [Fact]
     public void Decide_TwoHighConfidenceTargetsOnSameField_LandsAmbiguousWithNoWrites()
     {

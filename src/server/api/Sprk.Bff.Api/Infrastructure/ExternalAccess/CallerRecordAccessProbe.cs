@@ -602,12 +602,13 @@ public class CallerRecordAccessProbe
     /// <remarks>
     /// <para>Added by ebilling-r1 task 095a review F1 (uac-r2 binding: a route must never answer the no-match 404 when it could not
     /// decide). <c>GET /api/finance/invoice-submissions?internetMessageId=</c> asks its table-level Read through this method, so an
-    /// OBO, WhoAmI or privilege-read fault is a 503 there and only a real "not held" is the uniform 404. Every other caller keeps
-    /// <see cref="CallerHoldsPrivilegeAsync"/>, which maps a fault to <c>false</c> exactly as before: the logic below is the one body of both.</para>
+    /// OBO, WhoAmI or privilege-read fault is a 503 there and only a real "not held" is the uniform 404. Since #4351 every route of
+    /// <c>FinanceAuthorizationFilter</c> asks it. <see cref="CallerHoldsPrivilegeAsync"/> maps a fault to <c>false</c>: the logic below is
+    /// the one body of both.</para>
     /// <para><b>Faulted</b>: no usable privilege name, no caller token, OBO or the environment URL not configured, a failed OBO
-    /// exchange, an unresolved caller systemuser, a non-success response, or an exception. <b>NotHeld</b>: a success response that
-    /// does not list the privilege (<see cref="ResponseGrantsPrivilege"/>: an empty array, another privilege or an unreadable body).
-    /// A cancelled request still throws.</para>
+    /// exchange, an unresolved caller systemuser, a non-success response, a success response that cannot be read, or an exception. <b>NotHeld</b>: a success response that
+    /// does not list the privilege (<see cref="ResponseGrantsPrivilege"/>: an empty array or another privilege).
+    /// A request cancelled during the privilege read throws; one cancelled during the OBO exchange or WhoAmI is Faulted.</para>
     /// </remarks>
     public virtual async Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(
         string? callerBearerToken,
@@ -697,7 +698,8 @@ public class CallerRecordAccessProbe
 
     /// <summary>
     /// <see cref="ResponseGrantsPrivilege"/> that tells an unreadable body apart: <c>true</c> or <c>false</c> when the body
-    /// carries a <c>RolePrivileges</c> array, <c>null</c> when it is empty, not JSON or has no such array (095a review K2).
+    /// carries a <c>RolePrivileges</c> array, <c>null</c> when it is empty, not JSON or has no such array (095a review K2), or when the
+    /// privilege is not listed and an entry cannot be read (#4351).
     /// </summary>
     internal static bool? ReadPrivilegeResponse(string? responseBody, string privilegeName)
     {
@@ -715,18 +717,25 @@ public class CallerRecordAccessProbe
                 return null;
             }
 
+            var everyEntryRead = true;
             foreach (var privilege in privileges.EnumerateArray())
             {
-                if (privilege.ValueKind == JsonValueKind.Object
-                    && privilege.TryGetProperty("PrivilegeName", out var name)
-                    && name.ValueKind == JsonValueKind.String
-                    && string.Equals(name.GetString(), privilegeName, StringComparison.OrdinalIgnoreCase))
+                if (privilege.ValueKind != JsonValueKind.Object
+                    || !privilege.TryGetProperty("PrivilegeName", out var name)
+                    || name.ValueKind != JsonValueKind.String)
+                {
+                    everyEntryRead = false;
+                    continue;
+                }
+
+                if (string.Equals(name.GetString(), privilegeName, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
             }
 
-            return false;
+            // An entry that cannot be read could be the privilege asked for, so "not held" was not established (#4351).
+            return everyEntryRead ? false : null;
         }
         catch (JsonException)
         {

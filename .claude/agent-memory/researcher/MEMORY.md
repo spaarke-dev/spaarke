@@ -59,6 +59,7 @@
 - [Dataverse Word templates](dataverse-word-templates-storage-merge-2026-08-13.md) — documenttemplate vs template
 
 ## Dataverse / Power Platform / MDA
+- [IP record architecture](ip-record-architecture-2026-12-07.md) — REC one typed sprk_ipright + family + link table; vendors publish no schema; alt-key `/` trap
 - [User BU change semantics](dataverse-user-bu-change-semantics-2026-10-28.md) — roles stripped, owned records move (defaults)
 - [T191a flagged-external baseline](uac191a-flagged-external-dataverse-baseline-2026-10-21.md) — hierarchy off; matrix on; root default team
 - [Dataverse cascade delete](dataverse-cascade-delete-2026-10-18.md) — Delete opts Cascade/RemoveLink/Restrict
@@ -75,6 +76,7 @@
 - [Background work hosting](background-work-hosting-best-practice-2026-09-12.md) — separate compute; Durable Task Scheduler GA
 - [Plugins state + alternatives](dataverse-plugins-state-alternatives-2026-09-25.md) — .NET Fx only; input to ADR-002
 - [LOB data INTO Dataverse](dataverse-ingestion-landing-options-2026-09-24.md) — REC own worker on UpsertMultiple
+- [Dataverse bulk load for onboarding](dataverse-bulk-load-onboarding-2026-12-07.md) — xMultiple 100-1,000 rows; 4 exec-s/s per user per server; 25,000/24h app-user pool; SPE migration API
 - [Dataverse env provisioning E2E](dataverse-env-provisioning-e2e-2026-08-22.md) — restrictGuestUserAccess default TRUE
 - [Record restriction / Secure Project](dataverse-record-restriction-secure-project-2026-08-20.md) — no record deny
 - [Cascade-share parent-child](dataverse-cascade-share-parent-child-access-2026-08-18.md) — one parental 1:N Cascade All
@@ -162,3 +164,4 @@
 - [Law-dept benchmarks + OCG provisions](law-dept-benchmarks-ocg-2026-11-03.md) — ACC 2025 medians by revenue band; RRR rates
 - [SPE container type limit/delete](spe-container-type-limit-delete-2026-11-16.md) — 25/tenant, standard not deletable, create
 - [Ribbon-to-PCF hand-off + home-grid host](pcf-ribbon-handoff-q1-q6-2026-12-03.md) — no documented call; custom events+callback payload; realm UNDOCUMENTED
+- [Create w/ existing client Id](dataverse-create-existing-id-duplicate-key-2026-12-13.md) — 0x80040237 listed; explicit Create-dup-id statement NOT documented

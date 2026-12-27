@@ -112,6 +112,20 @@ describe('QuickCloseButton', () => {
     expect(service.close).toHaveBeenCalledWith({ taskId: TASK, outcome: 'Completed', rightId: RIGHT, completedDate: '2026-12-10' });
   });
 
+  it('shows the completion date field when the server answers that this Task needs a date, and sends it (task 405b)', async () => {
+    const service = makeService({
+      close: failed(400, 'rules.closure.completed_date_required', 'A renewal Task closed as Completed needs the date the renewal was paid.'),
+    });
+    renderWithTheme(<QuickCloseButton service={service} taskId={TASK} rightId={RIGHT} outcomes={OUTCOMES} today="2027-01-20" />);
+    await pick('Completed');
+    expect(screen.queryByLabelText('Completion date')).toBeNull();
+    fireEvent.click(closeButton());
+    fireEvent.change(await screen.findByLabelText('Completion date'), { target: { value: '2027-01-15' } });
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(service.close).toHaveBeenCalledTimes(2));
+    expect(service.close).toHaveBeenLastCalledWith({ taskId: TASK, outcome: 'Completed', rightId: RIGHT, completedDate: '2027-01-15' });
+  });
+
   it('works from the keyboard: Tab to the picker, arrows and Enter to choose, Tab to Close, Enter to close', async () => {
     const user = userEvent.setup();
     const service = makeService({});

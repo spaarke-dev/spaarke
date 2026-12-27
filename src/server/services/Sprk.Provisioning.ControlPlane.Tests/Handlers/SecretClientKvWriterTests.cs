@@ -129,7 +129,7 @@ public sealed class SecretClientKvWriterTests
         var handler = new FakeSecretsHandler(SubscriptionId, TenantId) { RbacDenialsRemaining = 3 };
         var writer = NewWriter(handler, options: new KvSecretsPopulationOptions
         {
-            RbacPropagationTimeout = TimeSpan.FromSeconds(30),
+            RbacPropagationTimeout = TimeSpan.FromMinutes(10), // real time: a hang guard, not a limit this case may reach (#4699)
             RbacPropagationRetryInterval = TimeSpan.FromMilliseconds(1),
         });
         var entries = new List<KvSecretEntry>

@@ -248,6 +248,69 @@ Any email placed in that folder is picked up by `GraphSubscriptionManager` → t
 
 > **Add-in drag target (the second FR-B1 mechanism)**: routing an add-in-dropped email through the *same* Association Engine pipeline (so a dragged email yields identical engine output) is tracked separately as **task 043 — "Unify user-upload with capture (engine + dedup)"**, which depends on the Pillar C dedup foundation (tasks 021/024). Today the add-in save (`/api/office/save`) creates a `sprk_document` on the document-centric path and does not yet run the Association Engine.
 
+### Intake mailbox (the email door)
+
+An **intake mailbox** turns each email it receives into an intake request with a review run (spaarke-intake-pipeline-r1 task 040). The email is
+filed as usual first; the request comes last and never stops the filing.
+
+**To set one up** (after `scripts/Add-IntakeMailboxColumns.ps1` has run on the environment):
+
+1. Set up the mailbox for receiving as above (`sprk_receiveenabled = Yes`).
+2. Set **Is Intake Mailbox** (`sprk_isintakemailbox`) to Yes and choose **Intake Default Request Type** (`sprk_intakedefaultrequesttype`).
+   Left blank, the run classifies the email's files itself.
+3. Check the **business unit of the mailbox record**: its default team owns the requests. The people who should work on them must be in that team.
+4. Turn the door on: App Service setting `IntakePipeline__Doors__Email=true`. It is off by default. Run the script first: with the door on and
+   the columns missing, every inbound email is retried and ends in the dead-letter queue (it is still filed). At least one administrator must be
+   named in `Communication:OwnershipHoldAlertUserIds`: without one the door takes nothing, and the email is retried and dead-lettered.
+
+**What happens to an email:**
+
+| Email | Result |
+|---|---|
+| New email, any sender | One request (channel Email) with its own copies of the files, and one run |
+| Reply to an email of that request (one it received, or a status email we sent) | A further run on the same request. While a review is still open the run is held (`intake.reply_waits_for_open_review`); re-drive it once the review has ended (before that the re-drive answers `INTAKE_RUN_REVIEW_OPEN`). The re-drive asks the door's questions again: `INTAKE_REQUEST_ENDED` when the request is closed, returned or inactive, `INTAKE_RUN_EMAIL_REFUSED` when the email may not be used as it is filed now. A run held with `intake.email_not_taken` was made, but its email was refused before it was sent: correct the filing, then re-drive it |
+| Reply to an email about a request from another door | Filed only, with a Warning |
+| Reply to an email that is still being processed ("I forgot the file") | Waits up to about 15 minutes for that email's request and joins it; without one by then it gets its own request |
+| Email that only quotes a request number, or shares a thread | Never joins that request: only a real reply does |
+| No usable file | One request, sent to manual triage |
+| Automatic reply, out-of-office, bounce, bulk or mailing-list mail (`Precedence`, `List-Id`) | Filed only. Mail that reaches the mailbox through a mailing list is such mail |
+| Sender over the daily cap | Filed only, with a Warning and the metric `Intake.SenderCapExceeded`. The cap is `IntakePipeline__Email__PerSenderDailyCap` (default 20 runs per sender per UTC day). Logs name the sender by a hash, never by address |
+| Email received more than 3 days ago (a new mailbox hands in its whole Inbox) | Filed only, with a Warning |
+| Email that needs a person (below) | Filed only: no review starts. The administrators are told to create its request by hand, once per sender per day, and always when files of it are missing, a part of it may be on a request already or it has no sender; every such email is logged as an Error (query below) |
+| Our own email (stored as outgoing, or sent from one of our mailboxes) | Filed only |
+
+**An email needs a person when:**
+
+- it, or a stored email it answers, is filed under a secure or restricted record, or may belong to one, or its filing could not be decided
+  completely (an email filed before this version counts as such);
+- it has more than 20 files, or an attachment that is not a file (an attached email, a link to a file);
+- it is a reply whose sender was not From, To or Cc of the email it answers;
+- it is a reply on a request that is closed, returned or inactive. An email never reopens a request.
+
+When the alert names a request, a part of the email may have been copied to it before: withdraw what does not belong there.
+
+All emails that need a person, whether or not somebody was alerted (Log Analytics of the BFF; the ids open the emails):
+
+```kusto
+AppTraces
+| where Message has "the email door does not take it" or Message contains "unfinished (IntakeRefused"
+| project TimeGenerated, Message
+| order by TimeGenerated desc
+```
+
+The request names a requester only when exactly one active contact has the sender's address. Without one, no status emails are sent.
+
+If the administrators get **"Inbound email filed without its intake request"**, the email is filed but its request could not be completed.
+Fix the cause (usually the mailbox's business unit or its container) and resubmit the message from the ingestion queue's dead-letter; it
+continues where it stopped and never makes a second request, also after more than 3 days (for up to 14 days).
+
+The same holds after any **other** alert about an email at an intake mailbox, when the email was read from the mailbox within 3 days of its
+receipt. One that never could be read in that time ("not processed" while the mailbox was unreachable) is only filed when it is resubmitted
+later: create its request by hand.
+
+**Know before you turn it on:** the sender's address is not proof of who sent an email. See the list "Before the door is
+switched on" in `projects/spaarke-intake-pipeline-r1/notes/040-intake-mailbox.md`.
+
 ---
 
 ## Document Archival Configuration
@@ -400,6 +463,8 @@ Currently, association resolution uses the built-in cascade. To customize:
 | Monitor Folder | `sprk_monitorfolder` | Text (100) | (blank = Inbox) |
 | Auto Create Records | `sprk_autocreaterecords` | Yes/No | No |
 | Processing Rules | `sprk_processingrules` | Text (max) | (blank = no filtering) |
+| Is Intake Mailbox | `sprk_isintakemailbox` | Yes/No | No |
+| Intake Default Request Type | `sprk_intakedefaultrequesttype` | Choice | (blank = the run classifies) |
 
 **Archival Configuration**:
 

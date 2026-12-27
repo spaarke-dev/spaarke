@@ -116,7 +116,7 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
             case VerdictKind.Accept:
                 return CheckResult.Accept;
             case VerdictKind.Mismatch:
-                return Mismatch(row);
+                return Mismatch(row, verdict.IsOfThePayload);
             case VerdictKind.Undecided:
                 return Undecided(verdict.Why!);
         }
@@ -129,7 +129,7 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
 
         return named.State switch
         {
-            FactState.Present or FactState.Absent => verdict.Kind == VerdictKind.CompareStoredUrl ? StoredUrlDiffers() : Mismatch(row),
+            FactState.Present or FactState.Absent => verdict.Kind == VerdictKind.CompareStoredUrl ? StoredUrlDiffers() : Mismatch(row, isLasting: false),
             _ => Undecided("the table its regarding type names was not loaded"),
         };
     }
@@ -157,7 +157,8 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
         if (sentUrl is not null)
         {
             RegardingPair judged;
-            if (namesPair || !isUpdate)
+            var isOfThePayload = namesPair || !isUpdate;
+            if (isOfThePayload)
             {
                 judged = RegardingPair.Of(sentType, sentId);
             }
@@ -170,7 +171,7 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
             {
                 RegardingPairShape.Whole => Verdict.Compare(VerdictKind.CompareSentUrl, judged, sentUrl),
                 RegardingPairShape.Undecided => Verdict.Undecided(AlternateKeyType),
-                _ => Verdict.Mismatch,
+                _ => Verdict.Mismatch(isOfThePayload),
             };
         }
 
@@ -182,7 +183,7 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
         var next = RegardingPair.Of(sentType, sentId);
         if (next.Shape != RegardingPairShape.Whole)
         {
-            return next.Shape == RegardingPairShape.Undecided ? Verdict.Undecided(AlternateKeyType) : Verdict.Mismatch;
+            return next.Shape == RegardingPairShape.Undecided ? Verdict.Undecided(AlternateKeyType) : Verdict.Mismatch(isOfThePayload: true);
         }
 
         var storedUrl = row.Operation.ReadStored(RecordColumnSets.RegardingRecordUrlColumn);
@@ -214,11 +215,12 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
         return type.State != StoredValueState.Unread && id.State != StoredValueState.Unread;
     }
 
-    private CheckResult Mismatch(InvariantRow row) =>
+    private CheckResult Mismatch(InvariantRow row, bool isLasting) =>
         CheckResult.Reject(RecordUrlMismatchCode, RecordColumnSets.RegardingRecordUrlColumn,
             $"The regarding record URL ('{RecordColumnSets.RegardingRecordUrlColumn}') of a {_table} must be exactly {ExpectedForm} "
             + "for the record its regarding pair names; send that form"
-            + (row.Operation.Kind == InvariantOperationKind.Create ? ", or omit the URL." : "."));
+            + (row.Operation.Kind == InvariantOperationKind.Create ? ", or omit the URL." : "."),
+            isLasting);
 
     private CheckResult StoredUrlDiffers() =>
         CheckResult.Reject(StoredUrlDiffersCode, RecordColumnSets.RegardingRecordUrlColumn,
@@ -239,12 +241,15 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
         CompareStoredUrl,
     }
 
-    /// <summary>A judgment before the fact. <paramref name="Why"/> explains an undecided one; the rest is what a comparison needs.</summary>
-    private readonly record struct Verdict(VerdictKind Kind, string? Why, Guid TypeId, Guid RecordId, object? Url)
+    /// <summary>A judgment before the fact. <paramref name="Why"/> explains an undecided one; the rest is what a comparison needs.
+    /// <paramref name="IsOfThePayload"/> says that a mismatch comes from what the row sends alone.</summary>
+    private readonly record struct Verdict(
+        VerdictKind Kind, string? Why, Guid TypeId, Guid RecordId, object? Url, bool IsOfThePayload = false)
     {
         public static Verdict Accept => new(VerdictKind.Accept, null, Guid.Empty, Guid.Empty, null);
 
-        public static Verdict Mismatch => new(VerdictKind.Mismatch, null, Guid.Empty, Guid.Empty, null);
+        public static Verdict Mismatch(bool isOfThePayload) =>
+            new(VerdictKind.Mismatch, null, Guid.Empty, Guid.Empty, null, isOfThePayload);
 
         public bool AsksTheTable => Kind is VerdictKind.CompareSentUrl or VerdictKind.CompareStoredUrl;
 

@@ -49,6 +49,11 @@ internal sealed class OwnershipDirectory
     public static readonly Guid CustomerChildBu = Guid.Parse("0e5c0e5c-0086-4086-8086-0000000000c1");
     public static readonly Guid CustomerChildTeam = Guid.Parse("0e5c0e5c-0086-4086-8086-0000000000c2");
 
+    /// <summary>spaarke-ip-module-r1 task 038a: the IP owner team and the "Spaarke IP Users" team <see cref="WithIpOwnerTeams"/> adds to
+    /// <see cref="ChildBu"/>.</summary>
+    public static readonly Guid IpOwnerTeam = Guid.Parse("0e5c0038-0000-4038-8038-0000000000d1");
+    public static readonly Guid IpMembersTeam = Guid.Parse("0e5c0038-0000-4038-8038-0000000000d2");
+
     public const string SecureBuName = "Secure Record";
     public const string SecureOwnerTeamName = "Secure Record Owners";
 
@@ -191,7 +196,7 @@ internal sealed class OwnershipDirectory
             ["SecureRecord:BusinessUnitName"] = SecureBuName,
             ["SecureRecord:OwnerTeamName"] = SecureOwnerTeamName,
             ["ExternalAccess:CustomerBusinessUnitId"] = CustomerBusinessUnitSetting,
-        }).Build();
+        }.Concat(ExtraSettings)).Build();
 
         return new RecordOwnershipResolver(
             seam?.Invoke(entities.Object) ?? entities.Object, // ISS-010: a counting seam, when given
@@ -519,6 +524,9 @@ internal sealed class OwnershipDirectory
     /// <summary>uac-r2 191c: <c>ExternalAccess:CustomerBusinessUnitId</c> as the resolver reads it (null: unset).</summary>
     public string? CustomerBusinessUnitSetting { get; set; }
 
+    /// <summary>spaarke-data-onboarding-r1 task 036a: further settings the resolver reads (the import batch approver team keys).</summary>
+    public Dictionary<string, string?> ExtraSettings { get; } = new(StringComparer.Ordinal);
+
     /// <summary>413a-2b: the systemuserid WhoAmI answers on the app-only connection (the BFF application user); null: WhoAmI throws.</summary>
     public Guid? ApplicationUserId { get; set; }
 
@@ -566,6 +574,19 @@ internal sealed class OwnershipDirectory
     {
         _teams.Add((teamId, businessUnit, isDefault, teamType, name));
         return this;
+    }
+
+    /// <summary>spaarke-ip-module-r1 task 038a: the customer top unit's IP owner team (<see cref="IpOwnerTeam"/>, memberless) and its
+    /// "Spaarke IP Users" members' team (<see cref="IpMembersTeam"/>), in <see cref="ChildBu"/> (the unit <see cref="Standard"/> treats as
+    /// the customer's top unit), with an ACCESS-team decoy of the owner team's name inserted first so a team query that dropped
+    /// <c>teamtype = 0</c> matches two rows and refuses. A non-secure IP row (the ten <c>RecordOwnershipResolver.IpOwnerTables</c>) is
+    /// owned by this team; without it the create refuses <c>record_owner_ip_owner_team_unresolved</c> (there is no default-team fallback).
+    /// Opt-in: <see cref="Standard"/> stays as it was, so a world that does not ask for IP rows is unchanged.</summary>
+    public OwnershipDirectory WithIpOwnerTeams()
+    {
+        return WithTeam(Guid.NewGuid(), ChildBu, isDefault: false, teamType: 1, Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam.DefaultOwnerTeamName)
+            .WithTeam(IpOwnerTeam, ChildBu, isDefault: false, teamType: 0, Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam.DefaultOwnerTeamName)
+            .WithTeam(IpMembersTeam, ChildBu, isDefault: false, teamType: 0, Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam.DefaultMembersTeamName);
     }
 
     public OwnershipDirectory WithBusinessUnit(Guid businessUnitId, string name, Guid? parent = null)
@@ -692,6 +713,9 @@ internal sealed class OwnershipDirectory
                 {
                     ["businessunitid"] = new EntityReference("businessunit", u.BusinessUnit),
                 };
+                // Only when asked for, as Dataverse answers it (data-onboarding slice 4e-2: a caller that decides on the column itself).
+                if (columns.AllColumns || columns.Columns.Contains("isdisabled", StringComparer.OrdinalIgnoreCase))
+                    row["isdisabled"] = u.Disabled;
                 // Only when asked for, as Dataverse answers: a resolver that forgot the column reads it blank (not flagged).
                 if ((columns.AllColumns || columns.Columns.Contains("sprk_isexternal", StringComparer.OrdinalIgnoreCase))
                     && _externalFlags.TryGetValue(u.SystemUserId, out var flagged))

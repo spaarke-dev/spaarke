@@ -76,6 +76,9 @@ public class AutoFileOptions
         "sprk_matter",
         "sprk_project",
         "sprk_servicerequest",
+        // spaarke-ip-module-r1 task 033 (owner 2026-12-09/10: IP families and rights are core records, handled like matters): an
+        // inbound office number that names one right is auto-associated to it. A tenant override list REPLACES this one.
+        "sprk_ipright",
     };
 
     /// <summary>

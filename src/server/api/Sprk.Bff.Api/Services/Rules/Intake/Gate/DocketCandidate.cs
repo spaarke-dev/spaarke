@@ -43,9 +43,23 @@ internal sealed record ProposedPlan(string PlanJson, string PlanHash, string Rel
 /// <param name="OfficeDate">The office date of the Action (the date the office gives it, not the arrival date).</param>
 internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnly OfficeDate)
 {
+    /// <summary>What every claim key of a candidate starts with.</summary>
+    internal const string ClaimPrefix = "cand:";
+
+    /// <summary>What every claim key of <paramref name="rightId"/> starts with.</summary>
+    internal static string ClaimPrefixOf(Guid rightId) => $"{ClaimPrefix}{rightId:N}:";
+
     /// <summary>The key as one string (<c>cand:{right:N}:{code}:{yyyyMMdd}</c>), at most 200 characters: the width of the claim column.</summary>
     public string ToClaimKey() => string.Create(CultureInfo.InvariantCulture,
-        $"cand:{RightId:N}:{ActionTypeCode}:{OfficeDate.Year:D4}{OfficeDate.Month:D2}{OfficeDate.Day:D2}");
+        $"{ClaimPrefixOf(RightId)}{ActionTypeCode}:{OfficeDate.Year:D4}{OfficeDate.Month:D2}{OfficeDate.Day:D2}");
+
+    /// <summary>Keys compare without the case of the code, as the claim column's key does.</summary>
+    public bool Equals(CandidateKey? other) =>
+        other is not null && RightId == other.RightId && OfficeDate == other.OfficeDate
+        && string.Equals(ActionTypeCode, other.ActionTypeCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => HashCode.Combine(RightId, OfficeDate, StringComparer.OrdinalIgnoreCase.GetHashCode(ActionTypeCode));
 }
 
 /// <summary>A person's correction, stored beside the original (the labelled example task 501 exports and task 509 learns from).</summary>
@@ -53,7 +67,7 @@ internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnl
 /// <param name="At">When.</param>
 /// <param name="ActionTypeCode">The corrected Action type code, or null when unchanged.</param>
 /// <param name="OfficeDate">The corrected office date, or null when unchanged.</param>
-/// <param name="Facts">The corrected facts (the whole list), or null when unchanged.</param>
+/// <param name="Facts">The facts corrections have set (the whole list), or null when none named facts.</param>
 internal sealed record CandidateCorrection(Guid CorrectedBy, DateTimeOffset At, string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts);
 
 /// <summary>
@@ -64,7 +78,7 @@ internal sealed record CandidateCorrection(Guid CorrectedBy, DateTimeOffset At, 
 /// </summary>
 /// <remarks>
 /// <para><b>Never green.</b> <see cref="Band"/> is a <see cref="ConfidenceBand"/>, which has no Green member.</para>
-/// <para><b>Owner.</b> <see cref="OwnerId"/> is the reviewer (the row's owner once the store writes it); null until someone is assigned.
+/// <para><b>Owner.</b> <see cref="OwnerId"/> is the reviewer, kept in the payload; the row itself is owned like any record of its right. Null until someone is assigned.
 /// A candidate is read only by a caller who can read <see cref="RightId"/> (<see cref="CandidateDispositions.GetAsync"/>).</para>
 /// </remarks>
 internal sealed record DocketCandidate
@@ -77,6 +91,9 @@ internal sealed record DocketCandidate
 
     /// <summary>The longest source id and grounding source reference.</summary>
     internal const int RefMaxLength = 200;
+
+    /// <summary>The room the payload always keeps for <see cref="StopReason"/>.</summary>
+    internal const int StopReasonMaxLength = 40;
 
     private static readonly Regex CodePattern = new("^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
@@ -128,6 +145,23 @@ internal sealed record DocketCandidate
     /// <summary>When it was confirmed, corrected or dismissed.</summary>
     public DateTimeOffset? DispositionedAt { get; init; }
 
+    /// <summary>
+    /// The Actions of its type and date that were already on the right and that the person named when they confirmed it as a further one (task 500b); null for
+    /// an ordinary confirmation. Part of the confirmation, with <see cref="DispositionedBy"/> and <see cref="DispositionedAt"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Guid>? KnownActionEventIds { get; init; }
+
+    /// <summary>
+    /// How often finishing its confirmation was tried without a person (task 500b), counted in the payload before each try; 0 again when a person confirms.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int FinishTries { get; init; }
+
+    /// <summary>Why finishing its confirmation is not tried again without a person (a code of the resumer, task 500b); null while it is, and after a person confirms.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StopReason { get; init; }
+
     /// <summary>The candidate as the channels produced it, before a person's correction (without its plan; it never has an original of its own).</summary>
     public DocketCandidate? Original { get; init; }
 
@@ -142,9 +176,28 @@ internal sealed record DocketCandidate
     [JsonIgnore]
     public CandidateKey Key => new(RightId, Resolution.ActionTypeCode, OfficeDate);
 
+    /// <summary>Whether an office feed reported it, alone or with another channel. Such a candidate is shown one way, whatever is stored (task 500b).</summary>
+    [JsonIgnore]
+    public bool IsFromOfficeFeed => Sources.Any(s => s.Channel == CandidateChannel.OfficeFeed);
+
+    /// <summary>The band as it is shown, and as a band filter means it: red for a candidate from an office feed, otherwise <see cref="Band"/>.</summary>
+    [JsonIgnore]
+    public ConfidenceBand ShownBand => IsFromOfficeFeed ? ConfidenceBand.Red : Band;
+
     /// <summary>Whether the candidate is over: confirmed, corrected or dismissed. A terminal candidate only gains sources.</summary>
     [JsonIgnore]
     public bool IsTerminal => State != CandidateState.Pending;
+
+    /// <summary>
+    /// Whether nothing is left to do: dismissed, or confirmed or corrected with its Action recorded. A finished candidate stays finished; "confirmed, no
+    /// Action yet" is not finished.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsFinished => State == CandidateState.Dismissed || (IsTerminal && ActionEventId is not null);
+
+    /// <summary>Whether a person confirmed or corrected it and its Action is not kept on it yet: "finishing".</summary>
+    [JsonIgnore]
+    public bool IsFinishing => IsTerminal && !IsFinished;
 
     /// <summary>Whether <paramref name="code"/> is a well-formed Action type code.</summary>
     internal static bool IsWellFormedCode(string? code) =>

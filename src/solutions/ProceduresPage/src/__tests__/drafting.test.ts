@@ -69,7 +69,10 @@ describe('pollDrafting after the 202', () => {
   });
 
   it('polls the Procedure until draftingInProgress is false, then reads the marker once: done', async () => {
-    const readProcedure = sequence(withFlag(true), offline<ProcedureView>(), withFlag(true), withFlag(false));
+    const readProcedure = sequence(
+      withFlag(true), offline<ProcedureView>(),
+      failed<ProcedureView>(403, null, { reasonCode: 'sdap.access.error.system_failure' }), // #4351: no answer is not a refusal
+      withFlag(false));
     const readMarker = sequence(ok(ruleSetRead([])));
     await expect(pollDrafting(deps(readProcedure, readMarker))).resolves.toEqual({ kind: 'drafted' });
     expect(readProcedure).toHaveBeenCalledTimes(4);

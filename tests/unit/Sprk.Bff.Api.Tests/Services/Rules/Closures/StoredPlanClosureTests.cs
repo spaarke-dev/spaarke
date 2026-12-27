@@ -1,12 +1,22 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -20,7 +30,7 @@ public sealed class StoredPlanClosureTests
     private readonly ClosureTestRig _rig = new();
 
     [Theory(DisplayName = "A close on a run with a later build's plan closes the Task and its open siblings in one write")]
-    [MemberData(nameof(StoredPlanFixtures.All), MemberType = typeof(StoredPlanFixtures))]
+    [MemberData(nameof(StoredPlanFixtures.OfTheSharedAction), MemberType = typeof(StoredPlanFixtures))]
     public async Task Close_ClosesTheTaskAndItsSiblings(string fixture)
     {
         var tasks = Store(PlanJson.Parse(StoredPlanFixtures.Json(fixture)), StoredPlanFixtures.Json(fixture), StoredPlanFixtures.Hash(fixture));
@@ -40,7 +50,7 @@ public sealed class StoredPlanClosureTests
     }
 
     [Theory(DisplayName = "A confirmation on a run with a later build's plan makes the held item the Task that plan describes")]
-    [MemberData(nameof(StoredPlanFixtures.All), MemberType = typeof(StoredPlanFixtures))]
+    [MemberData(nameof(StoredPlanFixtures.OfTheSharedAction), MemberType = typeof(StoredPlanFixtures))]
     public async Task Confirm_MakesTheItemItsTask(string fixture)
     {
         var plan = PlanJson.Parse(StoredPlanFixtures.Json(fixture));
@@ -59,6 +69,7 @@ public sealed class StoredPlanClosureTests
         var tasks = Store(plan, StoredPlanFixtures.Json(fixture), StoredPlanFixtures.Hash(fixture), held: "period:1/due");
         plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey == "period:1/due").Alternative.Should().Be(PlanAlternative.OpenTasks);
 
+        RenewalsSwitchedOff();
         await ConfirmedAsPlanned(plan, tasks["period:1/due"], "period:1/due");
     }
 
@@ -79,11 +90,28 @@ public sealed class StoredPlanClosureTests
         _rig.Writes.Should().BeEmpty();
     }
 
+    /// <summary>What a held renewal item is checked with (task 405n), while renewals are not switched on: the comparison is a note and refuses nothing.</summary>
+    private void RenewalsSwitchedOff()
+    {
+        _rig.OtherTables = query => new EntityCollection(query.EntityName == IpRenewalPeriodWriter.RightTable
+            ? [new Entity(IpRenewalPeriodWriter.RightTable, ClosureTestRig.Right) { [IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(0) }]
+            : []);
+        _rig.Register = s =>
+        {
+            s.AddSingleton(new IpRenewalDecisionWriter(
+                new Mock<IGenericEntityService>(MockBehavior.Strict).Object, new Mock<IScheduledJobLease>(MockBehavior.Strict).Object,
+                new NoEngineRenewalTaskConfirmation(), _ => throw new InvalidOperationException("not asked"), (_, _) => throw new InvalidOperationException("not asked"),
+                TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance));
+            s.AddSingleton(RenewalGuards.Guard(_rig.Dataverse.Object, new RenewalInputsDouble(_rig.Dataverse.Object, switchedOn: false)));
+            s.AddSingleton(new RenewalPeriodTaskGuard(_rig.Dataverse.Object, NullLogger<RenewalPeriodTaskGuard>.Instance));
+        };
+    }
+
     private Task<ClosureResult> CloseAsync(Guid task) =>
         _rig.Service().CloseAsync(task, ClosureTestRig.Request(), _rig.Caller(), false, "corr-plan", CancellationToken.None);
 
     private Task<ConfirmResult> ConfirmAsync(Guid item) =>
-        _rig.Service().ConfirmAsync(item, ClosureTestRig.ConfirmRequest(), _rig.Caller(), CancellationToken.None);
+        _rig.Service().ConfirmAsync(item, new TaskConfirmRequest(ClosureTestRig.Right, "1"), _rig.Caller(), CancellationToken.None);
 
     private async Task ConfirmedAsPlanned(OutcomePlan plan, Guid item, string member)
     {
@@ -126,7 +154,7 @@ public sealed class StoredPlanClosureTests
             Set(row, EngineEventColumns.ClosureGroup, intent.ClosureGroup);
             if (intent.MemberKey != held)
                 row[CreateTaskHandler.TypeCodeColumn] = intent.TypeCode;
-            _rig.Rows[id] = row;
+            _rig.Rows[id] = row.Sealed();
             rows[intent.MemberKey] = id;
 
             _rig.RulesHeld.Add((intent.Rule.RuleKey, intent.Rule.Version));

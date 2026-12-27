@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/interpreter-thresholds.schema.json",
+  "title": "Docket interpreter thresholds",
+  "description": "Which Action types the AI signal interpreter may show as yellow, and from which score (spaarke-rules-engine-r1 task 509, U-11). Written by tests/eval/docketing-interpreter/gate.py, never by hand. An Action type that is not in highThresholds is red-only, listed or not. There is no green. The thresholds hold only for the Action version and model named here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "status",
+    "actionCode",
+    "actionVersion",
+    "model",
+    "modelTier",
+    "gate",
+    "highThresholds",
+    "redOnly"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "status": {
+      "enum": ["notCalibrated", "provisional"],
+      "description": "provisional: measured on synthetic notices only (task 012)."
+    },
+    "actionCode": {
+      "const": "docket-interpret"
+    },
+    "actionVersion": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "model": {
+      "type": ["string", "null"],
+      "description": "The model that gave the answers; null while none is measured."
+    },
+    "modelTier": {
+      "enum": ["Fast", "Standard", "Reasoning"]
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["high", "targetPrecision", "minPooled", "minPerType"],
+      "properties": {
+        "high": {
+          "type": "number",
+          "minimum": 0.999,
+          "maximum": 1
+        },
+        "targetPrecision": {
+          "type": "number",
+          "minimum": 0.99,
+          "maximum": 1
+        },
+        "minPooled": {
+          "type": "integer",
+          "minimum": 299
+        },
+        "minPerType": {
+          "type": "integer",
+          "minimum": 30
+        }
+      }
+    },
+    "highThresholds": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Z0-9]+([._][A-Z0-9]+)+$"
+      },
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0.999,
+        "maximum": 1
+      }
+    },
+    "redOnly": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["actionTypeCode", "samples", "reasons"],
+        "properties": {
+          "actionTypeCode": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]+([._][A-Z0-9]+)+$"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasons": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": ["tooFewSamples", "tooFewAtHigh", "errorAtHigh", "pooledGateNotMet", "notMeasured"]
+            }
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "status": {
+        "const": "notCalibrated"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "highThresholds": {
+        "maxProperties": 0
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "highThresholds": {
+        "minProperties": 1
+      },
+      "model": {
+        "type": "string"
+      }
+    }
+  }
+}

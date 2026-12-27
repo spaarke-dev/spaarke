@@ -129,7 +129,7 @@ public class IntakeRunStore
         RunRequest, RunJobType, RunStatus, RunCurrentStage, RunState, RunCorrelation, RunHarnessKey, RunEngineExecution, RowVersionColumn,
     ];
 
-    private static readonly string[] RequestColumns = [RequestIntakeStage, RequestType, RequestChannel, RequestCurrentRun, RowVersionColumn];
+    private static readonly string[] RequestColumns = [RequestIntakeStage, RequestType, RequestChannel, RequestCurrentRun, "statecode", RowVersionColumn];
 
     // The admin reads (task 023) have their OWN column lists, so the orchestrator's read (RunColumns) never asks for the re-drive columns:
     // a stamp where they are not created yet fails an admin read only, never a run.
@@ -457,6 +457,11 @@ public class IntakeRunStore
     private static DateTimeOffset? AsUtc(DateTime? value) =>
         value is { } v ? new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)) : null;
 
+    /// <summary>Whether a request row (its stage and <c>statecode</c> read) is closed, returned or inactive.</summary>
+    internal static bool HasEnded(Entity request) =>
+        request.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value is IntakeRequestStages.Closed or IntakeRequestStages.Returned
+        || request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 };
+
     /// <summary>Reads the request; null when it does not exist.</summary>
     public virtual async Task<IntakeRequestSnapshot?> ReadRequestAsync(Guid requestId, CancellationToken ct)
     {
@@ -473,6 +478,7 @@ public class IntakeRunStore
             RequestType = row.GetAttributeValue<OptionSetValue>(RequestType)?.Value,
             Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
+            IsEnded = HasEnded(row),
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
         };
@@ -599,13 +605,15 @@ public class IntakeRunStore
     /// first job runs, so "the request has a run" is true from the create on (the classify route's 409). The same rule as the Receive
     /// write: only when the request has no current run, or its current run is gone or terminal. No stage change and no status email.
     /// </summary>
+    /// <param name="refuseEnded">Task 040: false for a request that has ended (<see cref="IntakeRequestSnapshot.IsEnded"/>), decided on the row
+    /// the write is conditional on. For a run that would reopen it.</param>
     /// <returns>True when the run is (now) the request's current run.</returns>
-    public virtual async Task<bool> MakeCurrentRunAsync(Guid requestId, Guid runId, CancellationToken ct)
+    public virtual async Task<bool> MakeCurrentRunAsync(Guid requestId, Guid runId, CancellationToken ct, bool refuseEnded = false)
     {
         for (var attempt = 1; ; attempt++)
         {
             var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
-            if (request is null)
+            if (request is null || (refuseEnded && request.IsEnded))
             {
                 return false;
             }

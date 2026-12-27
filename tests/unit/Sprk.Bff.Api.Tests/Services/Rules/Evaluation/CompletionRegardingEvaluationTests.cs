@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -16,7 +17,9 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 
@@ -67,7 +70,7 @@ public class CompletionRegardingEvaluationTests
             [EngineEventColumns.IntentKey] = CompletionActions.ActionId(completed.Id.ToString("D"), outcome, CompletionCode),
             [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, SourceAction),
         };
-        rig.Rows.Rows[action.Id] = action;
+        rig.Rows.Rows[action.Id] = action.Sealed();
         rig.Rows.Versions[action.Id] = 1;
         AnswerTheCompletedTaskLookup(rig.Rows);
         return (rig, new EvaluateActionPayload(EvaluationRig.ActionId, Right), action);
@@ -212,6 +215,32 @@ public class CompletionRegardingEvaluationTests
 
     // ── Must not fire: no regarding, no lookup ──
 
+    [Theory(DisplayName = "405b job (must not fire): a completion Action keyed on a renewal period is evaluated with no regarding, no Task lookup and no Warning, whether it names a source Action or not (uac-r2)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Job_APeriodKeyedCompletion_IsRegardedAsNothing(bool sourceAction)
+    {
+        var (rig, payload, action) = await RigAsync(CompletedMember(), ContentCompletionOutcome.Completed);
+        action[EngineEventColumns.IntentKey] = CompletionActionKey.For(Right, CompletionCode, 3);
+        if (!sourceAction)
+            action.Attributes.Remove(EngineEventColumns.SourceAction);
+        action.Sealed();
+        var sibling = OpenSibling(); // open work of the right that the code's own rules close: something to plan
+        rig.Rows.Rows[sibling.Id] = sibling;
+
+        var (outcome, log) = await RunLoggedAsync(rig, payload);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().BeNull();
+        FollowUps(PlanOf(rig, payload), Block).Should().BeEmpty();
+        PlanOf(rig, payload).Intents.OfType<CloseTaskIntent>().Should().Contain(i => i.MemberKey.StartsWith(Block, StringComparison.Ordinal),
+            "the rules its code triggers are planned");
+        rig.Executor.Requests.Should().ContainSingle("and executed");
+        rig.Rows.Mock.Verify(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsTheLookup(q) && q.ColumnSet.Columns.Contains(EngineEventColumns.CompletionOutcome)),
+            It.IsAny<CancellationToken>()), Times.Never);
+        log.Entries.Should().NotContain(e => e.Level >= Microsoft.Extensions.Logging.LogLevel.Warning);
+    }
+
     [Fact(DisplayName = "H-4 job (must not fire): a person's Action of the completion code is evaluated with no regarding and no lookup")]
     public async Task Job_APersonsActionOfTheCompletionCode_HasNoRegarding()
     {
@@ -240,6 +269,7 @@ public class CompletionRegardingEvaluationTests
         var (rig, payload, action) = await RigAsync(completed);
         action["sprk_eventtypecode"] = "SYS.COMPLETION";
         action[EngineEventColumns.IntentKey] = CompletionActions.ActionId(completed.Id.ToString("D"), ContentCompletionOutcome.Completed, "SYS.COMPLETION");
+        action.Sealed();
 
         (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);
 
@@ -252,6 +282,7 @@ public class CompletionRegardingEvaluationTests
     {
         var completed = CompletedMember();
         completed.Attributes.Remove(EngineEventColumns.BlockId);
+        completed.Sealed();
         var (rig, payload, _) = await RigAsync(completed);
 
         var (outcome, log) = await RunLoggedAsync(rig, payload);
@@ -269,6 +300,7 @@ public class CompletionRegardingEvaluationTests
     [InlineData("deleted", CompletionRegardingCodes.TaskNotFound)]
     [InlineData("person", CompletionRegardingCodes.TaskNotFound)]
     [InlineData("unstamped", CompletionRegardingCodes.TaskUntrusted)]
+    [InlineData("notVerified", CompletionRegardingCodes.TaskUntrusted)] // task 405h
     [InlineData("otherRight", CompletionRegardingCodes.OtherRight)]
     [InlineData("reopened", CompletionRegardingCodes.NotCompleted)]
     [InlineData("otherOutcome", CompletionRegardingCodes.NotCompleted)]
@@ -299,12 +331,17 @@ public class CompletionRegardingEvaluationTests
         {
             case "keyEdited":
                 action[EngineEventColumns.IntentKey] = CompletionActions.ActionId(Guid.NewGuid().ToString("D"), ContentCompletionOutcome.Completed, CompletionCode);
+                action.Sealed();
                 break;
             case "deleted":
                 rig.Rows.Rows.TryRemove(completed.Id, out _);
                 break;
             case "unstamped":
                 completed.Attributes.Remove(EngineEventColumns.EngineRight);
+                completed.Sealed();
+                break;
+            case "notVerified":
+                completed[EngineEventColumns.ReleaseId] = "another-release";
                 break;
             case "reopened":
                 completed[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open);
@@ -322,6 +359,7 @@ public class CompletionRegardingEvaluationTests
                 break;
             case "identity":
                 completed[EngineEventColumns.BlockId] = EngineOpenBlockReaderTests.BlockOf(Guid.NewGuid(), DeadlineRule);
+                completed.Sealed();
                 break;
             case "tooMany":
                 for (var i = 0; i < CompletionRegarding.MaxCandidates; i++)
@@ -349,13 +387,24 @@ public class CompletionRegardingEvaluationTests
 
     // ── Must fire: the Action-side refusal and the retried fault ──
 
-    [Theory(DisplayName = "H-4 job (must fire): a completion Action that is not trusted (no intent key or source Action) fails the run; nothing evaluated or executed")]
+    [Theory(DisplayName = "H-4 job (must fire): a completion Action that is not trusted (no intent key; no source Action, unless its key is a renewal period's of its own right and code) fails the run; nothing evaluated or executed")]
     [InlineData("noKey")]
     [InlineData("noSource")]
+    [InlineData("noSource, another right's period key")]
+    [InlineData("noSource, another code's period key")]
+    [InlineData("noSource, a period past the last")]
     public async Task Job_AnUntrustedCompletionAction_FailsTheRun(string how)
     {
         var (rig, payload, action) = await RigAsync(CompletedMember());
         action.Attributes.Remove(how == "noKey" ? EngineEventColumns.IntentKey : EngineEventColumns.SourceAction);
+        action[EngineEventColumns.IntentKey] = how switch
+        {
+            "noSource, another right's period key" => CompletionActionKey.For(Guid.NewGuid(), CompletionCode, 3),
+            "noSource, another code's period key" => CompletionActionKey.For(Right, "US.TM.RENEWAL.OTHER", 3),
+            "noSource, a period past the last" => CompletionActionKey.For(Right, CompletionCode, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod + 1),
+            _ => action.GetAttributeValue<string>(EngineEventColumns.IntentKey),
+        };
+        action.Sealed();
 
         var (outcome, log) = await RunLoggedAsync(rig, payload);
 
@@ -410,6 +459,15 @@ public class CompletionRegardingEvaluationTests
         CompletionRegarding.IsCompletionCode(catalog, TaskMissedAction.TypeCode).Should().BeFalse();
         CompletionRegarding.IsCompletionCode(catalog, "SYS.COMPLETION").Should().BeFalse();
         CompletionRegarding.IsCompletionCode(catalog, null).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "405ad: the notPayableAction of a Task type is a completion Action code too, and only where the catalog has it")]
+    public void ANotPayableCode_IsACompletionCode()
+    {
+        CompletionRegarding.IsCompletionCode(RenewalReleaseTestData.CatalogWithNotPayable(), RenewalReleaseTestData.NotPayableAction).Should().BeTrue();
+        CompletionRegarding.IsCompletionCode(RenewalReleaseTestData.CatalogWithNotPayable(), RenewalReleaseTestData.PaidAction).Should().BeTrue();
+        CompletionRegarding.IsCompletionCode(RenewalReleaseTestData.CatalogWithNotPayable(), TaskMissedAction.TypeCode).Should().BeFalse();
+        CompletionRegarding.IsCompletionCode(MissWorld.Release.Value.Catalog, RenewalReleaseTestData.NotPayableAction).Should().BeFalse();
     }
 
     [Fact(DisplayName = "H-4: every code fits sprk_errorcode (50) and is distinct; the Task-side codes are the final codes about the Task, never the Action's or the fault's")]

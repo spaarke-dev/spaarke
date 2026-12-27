@@ -41,7 +41,7 @@ class WorkflowFiles(unittest.TestCase):
 
     def test_commands_are_the_ones_with_a_hosted_median(self):
         lib.check_names(self.commands, HOSTED)
-        self.assertEqual(sum(name.startswith("shard-") for name in self.commands), 6)
+        self.assertEqual(sum(name.startswith("shard-") for name in self.commands), 3)
         self.assertEqual(sum(name.startswith("office-") for name in self.commands), 5)
 
     def test_shard_filter_and_checkout_are_the_workflows(self):

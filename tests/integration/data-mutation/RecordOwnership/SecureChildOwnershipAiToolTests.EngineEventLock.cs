@@ -25,6 +25,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// <item>F1-a: a row the lock's read does not find gets the writer's usual not-found answer (the route's 404, the chat tool's
 /// caller-read error), the same answer as a missing id naming no locked column; never the retryable 503.</item>
 /// <item>F1-b: the chat tool words a lock refusal as what it is: "The update was NOT written: {reason} ({code})."</item>
+/// <item>Task 405ag, an Action deadlines were made from, and the type on the filing route: <c>SecureChildOwnershipAiToolTests.EngineEventDeadlines.cs</c>.</item>
 /// </list>
 /// </summary>
 public sealed partial class SecureChildOwnershipAiToolTests
@@ -36,6 +37,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
     /// <summary>The stored origin (<c>sprk_source</c>) of each event, as the app reads it for the lock.</summary>
     private readonly Dictionary<Guid, int> _eventOrigins = new();
 
+    /// <summary>Task 405b: the renewal Tasks, as the app reads them for the completion check.</summary>
+    private readonly TestInfrastructure.RenewalStampReads _renewalTasks = new();
+
     /// <summary>Events the lock's app-only read does not find.</summary>
     private readonly HashSet<Guid> _eventsTheAppDoesNotFind = new();
 
@@ -46,23 +50,37 @@ public sealed partial class SecureChildOwnershipAiToolTests
         app.Setup(a => a.RetrieveMultipleAsync(
                 It.Is<QueryExpression>(q => q.EntityName == EngineEventColumns.Table && q.ColumnSet.Columns.Contains(EngineEventColumns.Source)),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression query, CancellationToken _) =>
+            .Returns((QueryExpression query, CancellationToken _) =>
             {
-                var id = (Guid)query.Criteria.Conditions.First(c => c.AttributeName == EngineEventColumns.Table + "id").Values[0];
-                if (_eventsTheAppDoesNotFind.Contains(id))
-                    return new EntityCollection();
-                var row = new Entity(EngineEventColumns.Table, id);
-                if (_eventOrigins.TryGetValue(id, out var origin))
-                    row[EngineEventColumns.Source] = new OptionSetValue(origin);
-                return new EntityCollection(new List<Entity> { row });
+                if (_actions.Events.Count > 0 && TestInfrastructure.ActionLockReads.IsOne(query))
+                    return _actions.Answer(query);
+                return Task.FromResult(Origin(query));
             });
+        app.Setup(a => a.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => _actions.Events.Count > 0 && !q.ColumnSet.Columns.Contains(EngineEventColumns.Source)
+                    && TestInfrastructure.ActionLockReads.IsOne(q)),
+                It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) => _actions.Answer(query));
+        app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestInfrastructure.ActionLockReads.App);
+        _renewalTasks.On(app);
         return app.Object;
+
+        EntityCollection Origin(QueryExpression query)
+        {
+            var id = (Guid)query.Criteria.Conditions.First(c => c.AttributeName == EngineEventColumns.Table + "id").Values[0];
+            if (_eventsTheAppDoesNotFind.Contains(id))
+                return new EntityCollection();
+            var row = new Entity(EngineEventColumns.Table, id);
+            if (_eventOrigins.TryGetValue(id, out var origin))
+                row[EngineEventColumns.Source] = new OptionSetValue(origin);
+            return new EntityCollection(new List<Entity> { row });
+        }
     }
 
-    private Task<IResult> RefileEventWithTheLock(Guid id, Dictionary<string, object?> payload) =>
+    private Task<IResult> RefileEventWithTheLock(Guid id, Dictionary<string, object?> payload, Microsoft.Extensions.Logging.ILogger<Program>? logger = null) =>
         Sprk.Bff.Api.Api.Events.EventEndpoints.RefileEventAsync(
             id, Payload(payload), _user, _world.Resolver(), Restamper(), Children(), HttpContextOfCaller(),
-            NullLogger<Program>.Instance, CancellationToken.None, appOnlyEntities: EngineEventLockReader());
+            logger ?? NullLogger<Program>.Instance, CancellationToken.None, appOnlyEntities: EngineEventLockReader());
 
     private static Dictionary<string, object?> ToAnIpRight() => new()
     {
@@ -87,6 +105,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
     public async Task EventFiling_APersonsEvent_IsFiledToAnIpRight()
     {
         AnEventOfOrigin(0);
+        // Merge with spaarke-ip-module-r1 task 030 (2026-12-17): the IP right and family are ownership parents of an event filed under
+        // them (SecureChildLineage IpRegarding), so the re-file reads them; both are ordinary rows in the event's business unit.
+        _world.WithRecord("sprk_ipfamily", IpFamily, Directory.ChildBu, isSecure: false);
+        _world.WithRecord("sprk_ipright", IpRight, Directory.ChildBu, isSecure: false);
 
         var result = await RefileEventWithTheLock(Event, ToAnIpRight());
 
@@ -143,20 +165,21 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     // ── The chat update tool (F1-a, F1-b) ───────────────────────────────────────────────────────────────────────
 
-    private Task<ToolResult> ChatUpdateOfAnEvent(Guid id, string column, string value) =>
+    private Task<ToolResult> ChatUpdateOfAnEvent(
+        Guid id, string column, object value, Microsoft.Extensions.Logging.ILogger<DataverseUpdateRecordHandler>? logger = null) =>
         new DataverseUpdateRecordHandler(
                 _user, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
-                CreateLogger<DataverseUpdateRecordHandler>(), _world.Resolver(),
+                logger ?? CreateLogger<DataverseUpdateRecordHandler>(), _world.Resolver(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
                 scopes: Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
                     .GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(LockedWriteServices()),
-                appOnlyEntities: EngineEventLockReader())
+                appOnlyEntities: EngineEventLockReader(), renewals: _renewalTasks.Renewals)
             .ExecuteChatAsync(
                 BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new
                 {
                     tablename = "sprk_event",
                     recordId = id,
-                    item = new Dictionary<string, string> { [column] = value },
+                    item = new Dictionary<string, object> { [column] = value },
                 })) with
                 { UserId = Guid.NewGuid().ToString() },
                 BuildAnalysisTool(nameof(DataverseUpdateRecordHandler)), CancellationToken.None);
@@ -191,6 +214,65 @@ public sealed partial class SecureChildOwnershipAiToolTests
             $"({EngineEventRegardingLock.LockedReasonCode}).");
         result.ErrorMessage.Should().NotContain("owner could not be decided");
         _user.Patches.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b (#4428): the chat update tool cannot complete a renewal Task, worded as the rule and never as an owner question; one the caller cannot read gets their usual not-found")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateTool_ARenewalTask_IsNotCompleted(bool unreadable)
+    {
+        if (unreadable)
+            _user.MissingRows.Add(Event);
+        else
+            AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
+        _renewalTasks.MemberKeys[Event] = TestInfrastructure.RenewalStampReads.RenewalDue;
+
+        var result = await ChatUpdateOfAnEvent(Event, "statuscode", "659490002");
+
+        result.Success.Should().BeFalse();
+        _user.Patches.Should().BeEmpty();
+        if (unreadable)
+        {
+            result.ErrorCode.Should().Be(DataverseUserClientErrorCodes.NotFound);
+            return;
+        }
+
+        result.ErrorCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        result.ErrorMessage.Should().StartWith("The update was NOT written: a renewal task is completed in the docket task list with Close")
+            .And.NotContain("owner could not be decided");
+    }
+
+    [Fact(DisplayName = "405b switch off: the chat update tool completes a renewal Task as before, and its stamps are never read")]
+    public async Task UpdateTool_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
+    {
+        AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
+        _renewalTasks.MemberKeys[Event] = TestInfrastructure.RenewalStampReads.RenewalDue;
+        _renewalTasks.RenewalsOn = false;
+
+        var result = await ChatUpdateOfAnEvent(Event, "statuscode", "659490002");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _user.Patches.Should().ContainSingle();
+        _renewalTasks.Asked.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405h: the chat update tool cannot change the base date of an engine event, and says so; a person's and a System event's it changes")]
+    [InlineData(5, false)]
+    [InlineData(1, true)]
+    [InlineData(0, true)]
+    public async Task UpdateTool_ABaseDate(int origin, bool written)
+    {
+        AnEventOfOrigin(origin);
+
+        var result = await ChatUpdateOfAnEvent(Event, "sprk_basedate", "2027-03-01");
+
+        result.Success.Should().Be(written, result.ErrorMessage);
+        _user.Patches.Should().HaveCount(written ? 1 : 0);
+        if (!written)
+        {
+            result.ErrorCode.Should().Be(EngineEventRegardingLock.BaseDateReasonCode);
+            result.ErrorMessage.Should().Be($"The update was NOT written: {EngineEventRegardingLock.BaseDateReason} ({EngineEventRegardingLock.BaseDateReasonCode}).");
+        }
     }
 
     [Fact(DisplayName = "408b must not fire: the chat update tool re-types a person's event")]

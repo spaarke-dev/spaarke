@@ -9,7 +9,7 @@ namespace Spaarke.Dataverse.Invariants;
 /// <remarks>
 /// <para><b>Two rows.</b> The question is about the row as handed in, because facts are asked before derivations. The answer must
 /// have been decided over the parents of the row as every derivation left it, or it says nothing about the row to be written.</para>
-/// <para><b>A pair may name a party</b> (a contact, an organization), which is no ownership parent: it is in the question, and
+/// <para><b>A pair may name a party</b> (a contact, an organization, an account), which is no ownership parent: it is in the question, and
 /// neither the row's parents nor the answer's list it.</para>
 /// <para><b>A project's pair</b> has no lookup beside it, so its record is never among the row's parents. The question names the pair,
 /// and its answer is read without comparing parents.</para>
@@ -30,7 +30,7 @@ internal sealed class OwnerJudgment
     private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
 
     /// <summary>The lookup to a message's thread; null on a table that has none.</summary>
-    private readonly string? _threadColumn;
+    internal string? ThreadColumn { get; }
 
     private readonly bool _holdsPair;
 
@@ -44,7 +44,7 @@ internal sealed class OwnerJudgment
             ? lookups
             : throw new ArgumentException($"'{table}' is not a table whose owner a load asks for.", nameof(table));
         _holdsPair = RecordColumnSets.R1RegardingPairTables.Contains(Table);
-        _threadColumn = RecordFilingLookups.ByTable.TryGetValue(Table, out var filing)
+        ThreadColumn = RecordFilingLookups.ByTable.TryGetValue(Table, out var filing)
             ? filing.FirstOrDefault(l => l.Target == RecordFilingLookups.ThreadTable).Column
             : null;
     }
@@ -109,7 +109,7 @@ internal sealed class OwnerJudgment
             return fault;
         }
 
-        if (_threadColumn is { } threadColumn)
+        if (ThreadColumn is { } threadColumn)
         {
             if (!InheritedAccessPermissionJudgment.TryMerge(asked, threadColumn, out var thread))
             {

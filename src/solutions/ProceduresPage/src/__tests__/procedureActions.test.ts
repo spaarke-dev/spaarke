@@ -166,9 +166,12 @@ describe('New Procedure follows canCreate', () => {
     expect(await readCanCreate(api(Promise.resolve(ok({ canCreate: false }))))).toBe(false);
     expect(await readCanCreate(api(Promise.resolve(ok({ canCreate: null }))))).toBe(false);
     expect(await readCanCreate(api(Promise.resolve(ok({}))))).toBe(false);
-    expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(500, null))))).toBe(false);
+    expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(500, null))))).toBeNull(); // no answer: hidden, and asked again
     expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(403, null))))).toBe(false);
-    expect(await readCanCreate(api(Promise.reject(new Error('lost'))))).toBe(false);
+    expect(await readCanCreate(api(Promise.reject(new Error('lost'))))).toBeNull();
+    const unanswered = failed<ProcedureCreatePermissions>(403, null, { reasonCode: 'sdap.access.error.system_failure' });
+    expect(await readCanCreate(api(Promise.resolve(unanswered)))).toBeNull();
+    expect(canCreateProcedure('byFlags', null)).toBe(false);
   });
 
   it('canCreateProcedure: only an answered true, and never after the billing-admin 403', () => {

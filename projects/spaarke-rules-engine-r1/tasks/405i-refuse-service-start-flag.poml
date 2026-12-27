@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405i" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Refuse a rule that sets paidOtherChannelBeforeServiceStart, at every entry and when planning</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>After 405c lands on IP's branch (same planner file). Must be live before Rules:IpRenewals:Enabled goes on</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes which rules the engine accepts and plans; security ruling.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Small and fully specified; one refusal at known validators and one in the planner.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>405c</deps>
+    <tags>bff-api, security</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Until its conditions are met, refuse any rule whose cycle sets paidOtherChannelBeforeServiceStart: at save, publish and release import, with one stable code, and in the engine for a rule that is already stored.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 and pure rule evaluation.</role>
+  <goal>No rule, ours or a customer's, can drop a renewal period's Tasks because of the service start date.</goal>
+
+  <context>
+    <background>uac-r2 ruling 2026-12-22; read notes/renewal-period-standing.md "The service start date". A term due before sprk_renewalservicestartdate is raised as paid by another channel with no Task, and W3 writes the outcome. So no rule may use the flag until that date has its own checked change. A test over our own rules doesn't cover a customer's rule, so code must refuse it. Lifting the refusal is separate work and needs all of: the date field-secured on sprk_ipright and sprk_ipfamily; changed only through the typed instruction path with the same rights check; the person sees which terms would become "paid by another channel" before confirming; the change records who made it.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Rules/Validation/RuleChecker.Blocks.cs (CheckCycle) and DiagnosticCodes.cs</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/Cycles/CyclePlanner.cs</file>
+      <file role="read">src/server/api/Sprk.Bff.Api/Services/Rules/Store/ReleaseImporter.cs, Validation/ContentReleaseValidator.cs, and every other place a rule is saved, published, imported or simulated: list each and prove the refusal reaches it</file>
+      <file role="canonical-reference">RV067 in RuleChecker.Blocks.cs (an error the loader can't state field by field)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2">One stable error code at save, publish and release import. An error, not a warning.</constraint>
+    <constraint source="uac-r2 2">The engine refuses to plan from a stored rule that sets the flag: no intent, a said-not-silent reason, visible where failed evaluations are. It never plans as if the flag were absent.</constraint>
+    <constraint source="uac-r2 2">Keep a content test: no rule under content/docketing sets the flag. The schema example may stay if it is only parsed.</constraint>
+    <constraint source="purity">Spaarke.Rules stays pure (RulesPurityTests).</constraint>
+    <constraint source="golden files">No golden plan changes.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">List every rule entry path and the validator each runs.</step>
+    <step order="2">Add the refusal in the shared validator; close any path that skips it.</step>
+    <step order="3">Add the planner refusal, the content test and the negative tests.</step>
+    <step order="4">Verification and notes/task-405i-service-start-refusal.md.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Negative: a rule with the flag is refused with the stable code on each entry path, one test per path.</criterion>
+    <criterion testable="true">Negative: a stored rule with the flag plans nothing and reports the reason, with a service start date set and with none.</criterion>
+    <criterion testable="true">A rule without the flag validates and plans exactly as before; no golden change.</criterion>
+    <criterion testable="true">The content test fails when the flag is added to any rule under content/docketing.</criterion>
+    <criterion testable="true">Build 0/0 with -warnaserror; affected suites and ArchTests green; publish size recorded.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>A rule entry path runs no shared validator, or a released rule already sets the flag: stop and report.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>RuleChecker owns rule validation; CyclePlanner owns renewal planning.</existing>
+    <extension>Yes: one check in each. No new service, column or endpoint.</extension>
+    <cost-of-doing-nothing>A customer's rule could leave a renewal with no Task because someone edited a date that nobody was shown.</cost-of-doing-nothing>
+  </justification>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

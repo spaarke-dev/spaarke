@@ -39,6 +39,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Rules;
 public sealed class NoticeGroupSeamTests
 {
     private static readonly Guid Action = Guid.Parse("4070c000-0000-4000-8000-0000000051a1");
+    private static readonly Guid Right = Guid.Parse("4070c000-0000-4000-8000-0000000051b1");
     private static readonly Guid Matter = Guid.Parse("4070c000-0000-4000-8000-0000000051d1");
     private static readonly Guid Team = Guid.Parse("4070c000-0000-4000-8000-0000000051b2");
     private static readonly Guid Run = Guid.Parse("4070c000-0000-4000-8000-0000000051f1");
@@ -157,7 +158,7 @@ public sealed class NoticeGroupSeamTests
     };
 
     private static PlanExecutionRequest Request(bool finalDelivery, params PlanIntent[] intents) =>
-        new(Run, Action, Guid.Parse("4070c000-0000-4000-8000-0000000051b1"), null, "2027.Q1-full-draft", "settings-1", "corr-407c-seam", new OutcomePlan
+        new(Run, Action, Right, null, "2027.Q1-full-draft", "settings-1", "corr-407c-seam", new OutcomePlan
         {
             SchemaVersion = OutcomePlan.SupportedSchemaVersion,
             Source = new PlanSource { ActionId = Action.ToString("D"), ActionTypeCode = "US.PAT.MAINT.DUE" },
@@ -197,6 +198,8 @@ public sealed class NoticeGroupSeamTests
                     var row = new Entity(table, id);
                     if (table == "sprk_event")
                         row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+                    if (id == Action)
+                        row["sprk_regardingipright"] = new EntityReference("sprk_ipright", Right); // The run's Action is about the run's right (task 405ag).
                     if (table == "sprk_matter")
                     {
                         if (columns.Contains("sprk_assignedattorney1"))
@@ -254,6 +257,8 @@ public sealed class NoticeGroupSeamTests
             var services = new ServiceCollection().AddLogging();
             services.AddSingleton(dataverse.Object);
             services.AddSingleton<IEngineEventCreator>(Claims);
+            // The run recorder's create door resolves the owner (AddDataverseMetadataServices in the host).
+            services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble());
             services.AddSingleton(identities.Object);
             services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
             services.AddSingleton(sp => new OutboxService(sp.GetRequiredService<IGenericEntityService>(), NullLogger<OutboxService>.Instance));
@@ -262,6 +267,17 @@ public sealed class NoticeGroupSeamTests
             services.AddScoped(_ => AssignedAccessTestDoubles.Representation(links));
             // Task 407b: the EmailDraft handler takes the one server create (OfficeModule in the host); no plan here has an EmailDraft intent.
             services.AddScoped(_ => (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)));
+            // Task 405a: the RaiseRenewal handler takes IP's W3 writer (IpModule in the host); no plan here has a RaiseRenewal intent.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)));
+            // Task 405d: the executor's renewal guard takes IP's reader of a right's reinstatement (IpModule in the host); no plan here asks it.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.IpReinstatementReader)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader)));
+            // Tasks 405b and 405n: that handler also records a completion Action, and the executor's renewal guard takes the scheduling lease
+            // (SchedulingModule in the host); no plan here uses either.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionEnqueuer)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionEnqueuer)));
+            services.AddSingleton<Spaarke.Scheduling.IScheduledJobLease>(new Spaarke.Scheduling.ProcessLocalScheduledJobLease());
             services.AddRulesModule();
 
             // The per-run settings snapshot: the loader builds it from the stored body; here the body's noticeGroups section is given directly.
@@ -314,7 +330,7 @@ public sealed class NoticeGroupSeamTests
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(_rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) : null);
+            Task.FromResult(_rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = true, Resumable = true } : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct)
         {

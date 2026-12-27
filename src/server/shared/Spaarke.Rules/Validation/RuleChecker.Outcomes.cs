@@ -228,8 +228,8 @@ internal sealed partial class RuleChecker
         Matches(family.Purpose, ValidationPatterns.PurposeKey, Child(pointer, "purpose"), "purpose");
 
         var sourcePointer = Child(pointer, "memberSource");
-        var source = CheckFactPath(family.MemberSource, sourcePointer, "memberSource");
-        if (source is not null && source.Type != CatalogFactType.CodeList)
+        var source = CheckFactPath(family.MemberSource, sourcePointer, "memberSource").FirstOrDefault(f => f.Type != CatalogFactType.CodeList);
+        if (source is not null)
         {
             Error(DiagnosticCodes.FactTypeMismatch, sourcePointer, "memberSource '" + family.MemberSource + "' lists the members, so it is a code list; it is " + FactTypeName(source.Type), family.MemberSource);
         }

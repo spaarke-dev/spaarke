@@ -97,4 +97,15 @@ public enum RungKind
     /// metadata, distinct from the ADR-040 session ledger and the ADR-048 participant index.
     /// </summary>
     Affinity = 10,
+
+    /// <summary>
+    /// Rung (tier 0/1) — inbound office mail (spaarke-ip-module-r1 task 033, FR-18). An office number in the text
+    /// (<c>US 17/123,456</c>, <c>EP23123456.7</c>, <c>PCT/US2025/000100</c>, or a labelled number from the office's own sender domain)
+    /// matched, by office and normalised number (<c>IpRightNumberMatcher</c> over <c>IpNumberNormalizer</c>), to an existing
+    /// <c>sprk_ipright</c> and written to <c>sprk_regardingipright</c>. An exact identifier on an existing record, so it is an
+    /// explicit-reference-tier deterministic signal: AUTO-FILE-ELIGIBLE and deterministic-write-eligible in the mapper. Two or more rights
+    /// (one number on an EP application and its Unitary Patent, or several numbers) are proposed at 1.0 so the ladder reports Ambiguous
+    /// and writes nothing.
+    /// </summary>
+    IpOfficeNumber = 11,
 }

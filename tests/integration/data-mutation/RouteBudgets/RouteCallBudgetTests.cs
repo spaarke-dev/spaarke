@@ -227,7 +227,7 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
     // ── Hosts and doubles ─────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The caller-access probe's questions, counted at its three virtual seams and answered by the host's own <see cref="RecordingProbe"/>.
+    /// The caller-access probe's questions, counted at its four virtual seams and answered by the host's own <see cref="RecordingProbe"/>.
     /// One call is one question that reaches Dataverse (a batch of records is one round trip).
     /// </summary>
     private sealed class CountingProbe(RouteCallProfile profile, RecordingProbe inner)
@@ -239,6 +239,14 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
         {
             _ = profile.RecordCallAsync(CallBoundary.Dataverse, Seam, nameof(GetCallerRightsAsync), entitySet, $"{entitySet}(id)");
             return inner.GetCallerRightsAsync(callerBearerToken, entitySet, recordId, ct);
+        }
+
+        public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+        {
+            _ = profile.RecordCallAsync(
+                CallBoundary.Dataverse, Seam, nameof(GetCallerRightsForAuthorizationGateOrUnknownAsync), entitySet, $"{entitySet}(id)");
+            return inner.GetCallerRightsForAuthorizationGateOrUnknownAsync(callerBearerToken, entitySet, recordId, ct);
         }
 
         public override Task<IReadOnlyList<AccessRights>> GetCallerRightsForRecordsAsync(

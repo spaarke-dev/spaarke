@@ -12,12 +12,14 @@ using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Api.Insights;
 using Sprk.Bff.Api.Api.Intake;
+using Sprk.Bff.Api.Api.Ip;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Membership;
 using Sprk.Bff.Api.Api.Platform;
 using Sprk.Bff.Api.Api.Records;
 using Sprk.Bff.Api.Api.Notifications;
 using Sprk.Bff.Api.Api.Office;
+using Sprk.Bff.Api.Api.Onboarding;
 using Sprk.Bff.Api.Api.Reporting;
 using Sprk.Bff.Api.Api.SpeAdmin;
 using Sprk.Bff.Api.Api.Workspace;
@@ -262,6 +264,9 @@ public static class EndpointMappingExtensions
         // re-filed in the browser (G5). UNCONDITIONAL (bff-extensions.md §F.1): IDataverseUserClient, IRecordOwnershipResolver,
         // IFieldMappingDataverseService and CoreAncestorRestamper are all registered unconditionally.
         app.MapChildRecordEndpoints();
+        // spaarke-ip-module-r1 task 021: /api/ip (the typed key-field change). UNCONDITIONAL: IDataverseUserClient and
+        // IGenericEntityService are registered unconditionally; the IP module registers nothing it maps.
+        app.MapIpEndpoints();
         // Ontology task 071 (D-111): a person records how a budget inquiry turned out (write as the caller, record-level filter).
         app.MapInquiryEndpoints();
         // spaarke-intake-pipeline-r1 task 025: MapIntakeApprovalEndpoints() REMOVED; the intake claim is POST /api/v1/signals/{signalId}/claim
@@ -528,6 +533,14 @@ public static class EndpointMappingExtensions
         // Behind RequireAuthorization("SystemAdmin"), as the jobs group above. UNCONDITIONAL: IntakeRunStore and
         // DeadLetterQueueService are registered unconditionally (JobProcessingModule, WorkersModule).
         app.MapAdminIntakeRunsEndpoints();
+
+        // spaarke-data-onboarding-r1 task 036c (FR-03) — POST /api/admin/onboarding/batches/{batchId}/approve. Authenticated group;
+        // the route's ImportBatchAuthorizationFilter admits only members of the configured batch approver team (ADR-008).
+        app.MapOnboardingAdminEndpoints();
+
+        // spaarke-data-onboarding-r1 task 015 slice 4e-2 — POST /api/onboarding/batches/{batchId}/owner-answers. For the import job only:
+        // an app-only token with the route's own app role (OwnerAnswersAuthorizationFilter, ADR-008).
+        app.MapOwnerAnswersEndpoints();
 
         // R3 task 035 (FR-1A.9) — User-facing membership endpoint.
         // GET /api/users/me/memberships/{entityType} — resolves caller's memberships per

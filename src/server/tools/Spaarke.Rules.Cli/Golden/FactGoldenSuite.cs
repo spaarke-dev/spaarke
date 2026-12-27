@@ -38,7 +38,7 @@ internal static class FactGoldenSuite
         var triggers = rules
             .Select(r => r.Document.Match.Trigger)
             .OfType<ActionTypeTrigger>()
-            .Select(t => t.Code)
+            .SelectMany(t => t.Codes)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();

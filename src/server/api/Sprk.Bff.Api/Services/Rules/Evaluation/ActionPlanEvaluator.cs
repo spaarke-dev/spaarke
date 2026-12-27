@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -90,17 +91,21 @@ internal static class ActionEvaluationCodes
     /// <summary>The per-Action codes a caller may store as a count.</summary>
     internal static readonly IReadOnlyList<string> Final =
         [RightLinkMismatch, RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
-            RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch];
+            RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch,
+            ExecutorCodes.SealRefused, EvaluateActionJobHandler.EngineActionUntrustedCode]; // task 405h: an engine Action that is not verified
 
     internal static readonly IReadOnlyList<string> All =
-        [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable];
+        [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable,
+            ExecutorCodes.RenewalInputsUnavailable, // task 405n: what the plan's renewal parts were made from cannot be read now
+            EvaluateActionJobHandler.FamilyUnreadableCode]; // task 405ag: the right's family cannot be read now
 }
 
 /// <summary>
 /// The right an Action is about, as <see cref="ActionPlanEvaluator.TrustedRightAsync"/> derives it: the right, family, as-of and Action type
 /// code of the Action's one trusted evaluate run, or the code saying why there is none. Exactly one of <see cref="RightId"/> and
 /// <see cref="Code"/> is set. <see cref="EvaluatedAt"/> is when that run evaluated (task 411c R3 S4: the blocks created after it are not the
-/// Action's open blocks); null when the run's instant does not parse.
+/// Action's open blocks); null when the run's instant does not parse. <see cref="FamilyId"/> is what the run recorded, and decides nothing: the right's
+/// family is the one in its facts (task 405ag).
 /// </summary>
 internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDate? AsOf, string? TypeCode, string? Code, Instant? EvaluatedAt = null)
 {
@@ -113,6 +118,11 @@ internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDa
 /// </summary>
 internal sealed record ActionPlanEvaluation(OutcomePlan? Plan, string? ReleaseId, string? Code, Guid? RightId = null)
 {
+    /// <summary>
+    /// Task 405n: what the plan's renewal parts were made from. Null: the plan has none, or (only while the renewal switch is off) they could not be read.
+    /// </summary>
+    public ActionRenewalInputs? Renewal { get; init; }
+
     public static ActionPlanEvaluation Evaluated(OutcomePlan plan, string releaseId, Guid rightId) => new(plan, releaseId, null, rightId);
 
     public static ActionPlanEvaluation Unevaluated(string code) => new(null, null, code);
@@ -127,8 +137,8 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// <summary>
 /// The one shared "read the Action, derive its right from its intact evaluate run, evaluate it against the release" (spaarke-rules-engine-r1
 /// task 413a-4; uac-r2 2026-12-12 ruling (b), permanent for recalculation). Recalculation (<c>RecalculationJobHandler</c>) evaluates through
-/// it; the interactive commit (task 408) and the closure right check (409a/409b) may adopt it through <see cref="CheckRightAsync"/>, which has
-/// the shape of their <see cref="ActionRightSource"/> seam. Neither is wired to it here: 408's production source stays
+/// it; the interactive commit (task 408) may adopt it through <see cref="CheckRightAsync"/>, which has
+/// the shape of its <see cref="ActionRightSource"/> seam. It is not wired to it here (a close and a confirm have their own source, task 408b B1): 408's production source stays
 /// <see cref="InteractiveRulesService.NoActionRightSource"/> (the ruling does not cover the commit). Writes nothing.
 /// </summary>
 /// <remarks>
@@ -156,6 +166,8 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// (<c>RulesBackgroundFactCallerTests</c>), and a resolver that cannot be built here is the caller's configuration fault, not this class's.</para>
 /// <para><b>Passing versus final.</b> A read that throws (Dataverse, the facts, the file store) propagates: the caller retries and stores
 /// nothing. Only final answers come back as codes (<see cref="ActionEvaluationCodes.Final"/>).</para>
+/// <para><b>Renewal parts (task 405n).</b> What they were made from is recorded with the plan, as the evaluate job does, for the comparison before each
+/// renewal date is written. Not known now is a passing code while the renewal switch is on.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>EvaluateActionJobHandler</c> (evaluates for a right a job
 /// names, records a run, executes) and <c>InteractiveRulesService</c> (evaluates for the right a request names; its right seam answers
 /// Unavailable). (2) Extension: neither derives the right from the server's own record, and both are tied to their run recording and
@@ -174,12 +186,14 @@ internal sealed class ActionPlanEvaluator
     /// </summary>
     internal const string IpMemberPassKey = "ipmember";
 
-    private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate", EngineEventRegardingLock.RightColumn];
+    /// <summary>The check's own list (task 405h), which holds the Action's type code, base date and right link.</summary>
+    private static readonly string[] ActionColumns = EngineRowSeal.ReadColumns;
 
     private readonly IGenericEntityService _entities;
     private readonly RunRecorder _runs;
     private readonly RuleStore _store;
     private readonly TimeProvider _time;
+    private readonly RenewalInputsReader _renewals;
     private readonly ILogger<ActionPlanEvaluator> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
     private readonly EngineOpenBlockReader _openBlocks;
@@ -189,6 +203,7 @@ internal sealed class ActionPlanEvaluator
         RunRecorder runs,
         RuleStore store,
         TimeProvider time,
+        RenewalInputsReader renewals,
         ILogger<ActionPlanEvaluator> logger,
         DocketingRunSettingsLoader? settings = null,
         EngineOpenBlockReader? openBlocks = null)
@@ -197,6 +212,7 @@ internal sealed class ActionPlanEvaluator
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
 
@@ -219,7 +235,7 @@ internal sealed class ActionPlanEvaluator
     /// <summary>
     /// The <see cref="ActionRightSource"/> answer from the trusted right: <see cref="ActionRightCheck.Matches"/> when it is
     /// <paramref name="requestedRightId"/>, <see cref="ActionRightCheck.Mismatch"/> when it is another right, and
-    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to 408 and 409a/409b; not wired to either here.
+    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to the interactive commit (408); not wired to it here.
     /// It reads app-only: an adopter checks the caller's read on the Action first (K4).
     /// </summary>
     public async Task<ActionRightCheck> CheckRightAsync(Guid actionId, Guid requestedRightId, CancellationToken ct)
@@ -290,7 +306,7 @@ internal sealed class ActionPlanEvaluator
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateUnavailable);
         }
 
-        // 2. The facts of the trusted right, as the caller. A read fault propagates (passing); a contract version this build cannot read is final.
+        // 2. The facts of the trusted right, as the caller, for the right alone (task 405ag: the run's family is a record). A read fault propagates (passing); a contract version this build cannot read is final.
         var evaluatedAt = Instant.FromDateTimeOffset(_time.GetUtcNow());
         FactResolution resolution;
         try
@@ -300,13 +316,17 @@ internal sealed class ActionPlanEvaluator
                 RightId = right,
                 AsOf = evaluatedAt,
                 Caller = caller,
-                FamilyId = trusted.FamilyId,
                 ActionId = actionId.ToString("D", CultureInfo.InvariantCulture),
             }, ct).ConfigureAwait(false);
         }
         catch (FactContractVersionException)
         {
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.FactsUnavailable);
+        }
+        catch (IpFamilyUnreadException)
+        {
+            // Passing, with its own code: the caller tries again and stores nothing, and its last try says why (task 405ag).
+            return ActionPlanEvaluation.Unevaluated(EvaluateActionJobHandler.FamilyUnreadableCode);
         }
 
         if (resolution.Snapshot is not { } snapshot)
@@ -349,7 +369,16 @@ internal sealed class ActionPlanEvaluator
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.EvaluationFault);
         }
 
-        return ActionPlanEvaluation.Evaluated(plan, content.ReleaseId, right);
+        var evaluated = ActionPlanEvaluation.Evaluated(plan, content.ReleaseId, right);
+        if (!RenewalInputsReader.HasRenewalPart(plan))
+            return evaluated;
+
+        // 4. Task 405n: what the renewal parts were made from, from the same facts. Not known now: retried, or, while the comparison decides nothing, not recorded.
+        var hash = release.Key.ContentHash;
+        var inputs = await _renewals.RecordAsync(plan, content, hash, snapshot, typeCode!, base0, right, ct).ConfigureAwait(false);
+        return inputs is not null
+            ? evaluated with { Renewal = new ActionRenewalInputs(actionId, snapshot.FamilyId, hash, inputs) }
+            : _renewals.DecidesRecalculation(caller) ? ActionPlanEvaluation.Unevaluated(ExecutorCodes.RenewalInputsUnavailable) : evaluated;
     }
 
     private async Task<Entity?> ReadActionAsync(Guid actionId, CancellationToken ct)
@@ -369,6 +398,10 @@ internal sealed class ActionPlanEvaluator
 
     private async Task<ActionTrustedRight> TrustedRightOfAsync(Guid actionId, Entity action, CancellationToken ct)
     {
+        // Task 405h: an engine Action is used only when it is verified; its type code and base date are read after this.
+        if (await EvaluateActionJobHandler.EngineActionRefusalAsync(_entities, action, _logger, "Action's right", ct).ConfigureAwait(false) is { } refusal)
+            return ActionTrustedRight.None(refusal);
+
         var found = await _runs.FindRunsOfActionAsync(actionId, ct).ConfigureAwait(false);
         if (found.Count > RunRecorder.MaxRunsOfAction)
         {

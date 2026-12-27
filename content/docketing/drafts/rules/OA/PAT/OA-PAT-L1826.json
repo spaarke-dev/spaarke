@@ -10,7 +10,7 @@
   "assurance": "migrated-draft",
   "migratedFrom": [1826],
   "migrationConfidence": "low",
-  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
+  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MG-17", "MG-19", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -23,7 +23,7 @@
     "ipTypes": ["PATENT"]
   },
   "match": {
-    "trigger": "ASSET.FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.code",
@@ -65,6 +65,15 @@
         {
           "op": "plus",
           "period": "P3Y"
+        },
+        {
+          "op": "earliestOf",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing",
+          "period": "P2Y6M",
+          "sign": "plus",
+          "whenNull": "cannotEvaluate"
         },
         {
           "op": "roll",

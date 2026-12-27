@@ -306,6 +306,9 @@ public class ExternalTeamShareTests
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.RootRestricted, false)]
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.HardDeny, false)]
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.DocumentHidden, false)]
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F1): what the predicate answers for a row filed under an IP family
+    // (ExternalVisibilityTests.ATodoFiledUnderAMatterAndAnOrdinaryIpFamily_IsHidden_AndReachesAnEffectivelySecureRoot).
+    [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.NeverExternal, false)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.ReadFailed, true)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.RootUnreadable, true)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.NoRoot, false)]
@@ -1421,5 +1424,18 @@ public class ExternalTeamShareTests
 
         public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
             Exception? exception, Func<TState, Exception?, string> formatter) => Messages.Add((logLevel, formatter(state, exception)));
+    }
+
+    /// <summary>The communication-content tables, the IP family and the invoice family are never shared; a matter is.</summary>
+    [Fact(DisplayName = "#1821 must-fire: the communication-content tables, the IP family and the invoice family get no team share")]
+    public void TheNeverSharedTables_GetNoTeamShare()
+    {
+        foreach (var table in new[] { "sprk_emailreviewlog", "sprk_emailartifact", "sprk_attachmentartifact", "sprk_ipright", "sprk_ipfamily", "sprk_invoice" })
+        {
+            ExternalTeamShareSynchronizer.NeverSharedTables.Should().Contain(table);
+            ExternalTeamShareSynchronizer.TeamRightsFor(table).Should().BeNull(table);
+        }
+
+        ExternalTeamShareSynchronizer.TeamRightsFor("sprk_matter").Should().NotBeNull();
     }
 }

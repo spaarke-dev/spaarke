@@ -54,11 +54,29 @@ internal static class GateCodes
     /// <summary>The candidate's own fields are invalid (no source, a blank reference, an empty right, a malformed code).</summary>
     internal const string CandidateInvalid = "rules.candidate.invalid";
 
-    /// <summary>The store, the recorder or the access check is not available (no adapter registered, or it faulted). Nothing was applied; retry.</summary>
+    /// <summary>The decision is stored, and its Action could not be recorded yet: the resumer finishes it. Nobody has to enter it again.</summary>
+    internal const string Finishing = "rules.candidate.finishing";
+
+    /// <summary>
+    /// The store, the recorder or the access check is not available (no adapter registered, or it faulted). Retry. From a read, nothing was applied; from a
+    /// disposition that faulted, that is not known.
+    /// </summary>
     internal const string Unavailable = "rules.candidate.unavailable";
 
     /// <summary>The recorder refused to record the Action for good.</summary>
     internal const string RecordRefused = "rules.candidate.record_refused";
+
+    /// <summary>The caller may not create an event under the candidate's right. Nothing was written.</summary>
+    internal const string NotPermitted = "rules.candidate.not_permitted";
+
+    /// <summary>The Actions of the same type and date on the right that the caller can read are not the ones the call names. Nothing was written.</summary>
+    internal const string ActionExists = "rules.candidate.action_exists";
+
+    /// <summary>A row that is not the candidate's Action holds that Action's id or claim. Nothing was written.</summary>
+    internal const string ActionIdHeld = "rules.candidate.action_id_held";
+
+    /// <summary>The Action's date is one of the right's own (its filing or national phase entry date) and is entered there. Nothing was written.</summary>
+    internal const string DateOnRight = "rules.candidate.date_on_right";
 
     /// <summary>Reasons that survive a merge: a source cannot lift them by agreeing (post-checks and fact conflicts).</summary>
     internal static readonly IReadOnlySet<string> HardRed = new HashSet<string>(StringComparer.Ordinal) { PostCheckFailed, FactsConflict };
@@ -67,7 +85,8 @@ internal static class GateCodes
     internal static readonly IReadOnlyList<string> All =
     [
         RightMatchWeak, SignalTrustRed, AiBelowThreshold, AiConfidenceUnusable, PostCheckFailed, FactsConflict,
-        NotFound, Dismissed, AlreadyConfirmed, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Unavailable, RecordRefused,
+        NotFound, Dismissed, AlreadyConfirmed, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Finishing, Unavailable, RecordRefused,
+        NotPermitted, ActionExists, ActionIdHeld, DateOnRight,
     ];
 }
 
@@ -148,10 +167,8 @@ internal static class CandidateGate
         switch (signal.Resolution.Method)
         {
             case ResolutionMethod.Ai:
-                if (!IsFraction(signal.Resolution.Confidence) || !IsFraction(signal.AiHighThreshold))
-                    reasons.Add(GateCodes.AiConfidenceUnusable);
-                else if (signal.Resolution.Confidence < signal.AiHighThreshold)
-                    reasons.Add(GateCodes.AiBelowThreshold);
+                if (AiScoreReason(signal.Resolution.Confidence, signal.AiHighThreshold) is { } aiReason)
+                    reasons.Add(aiReason);
                 break;
 
             default:
@@ -165,6 +182,15 @@ internal static class CandidateGate
         return reasons.Count == 0
             ? new GateDecision(ConfidenceBand.Yellow, [])
             : new GateDecision(ConfidenceBand.Red, reasons);
+    }
+
+    /// <summary>Why an AI score does not earn yellow, or null when it does. The one place the score rule lives (the interpreter's result reads it too).</summary>
+    internal static string? AiScoreReason(double? confidence, double? highThreshold)
+    {
+        if (!IsFraction(confidence) || !IsFraction(highThreshold))
+            return GateCodes.AiConfidenceUnusable;
+
+        return confidence < highThreshold ? GateCodes.AiBelowThreshold : null;
     }
 
     private static bool IsFraction(double? value) => value is { } number && !double.IsNaN(number) && number >= 0d && number <= 1d;

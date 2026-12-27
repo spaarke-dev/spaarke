@@ -70,7 +70,7 @@ public class PrivateMessageSendContractTests : IClassFixture<PrivateMessageSendH
                 ["sprk_isinternalonly"] = false,
                 ["sprk_privilegeclassification"] = 100000000,
             };
-            foreach (var (_, field) in Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All)
+            foreach (var field in Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.FilingRegardingFields)
                 columns[$"_{field}_value"] = null;
             _fixture.Host.Query.Visible(CommunicationSet, source, JsonSerializer.Serialize(columns));
         }

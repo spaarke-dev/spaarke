@@ -534,7 +534,7 @@ public class UsFixtureTests
             using var rule = JsonDocument.Parse(File.ReadAllText(file));
             if (rule.RootElement.TryGetProperty("match", out var match) && match.TryGetProperty("trigger", out var trigger))
             {
-                triggers.Add(trigger.GetString()!);
+                triggers.UnionWith(trigger.ValueKind == JsonValueKind.Array ? trigger.EnumerateArray().Select(code => code.GetString()!) : [trigger.GetString()!]);
             }
         }
 

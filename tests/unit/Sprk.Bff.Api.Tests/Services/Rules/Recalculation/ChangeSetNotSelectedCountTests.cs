@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -84,7 +85,7 @@ public class ChangeSetNotSelectedCountTests
             row[stamp] = "x";
         if (typeCode is not null)
             row[CreateTaskHandler.TypeCodeColumn] = typeCode;
-        return row;
+        return row.Sealed();
     }
 
     [Fact(DisplayName = "413a-4 fold (must-not-fire): EngineTaskOrigin and EngineTaskRow agree on an engine Task and its creating version")]
@@ -93,9 +94,9 @@ public class ChangeSetNotSelectedCountTests
         var task = Task(Action, version: 3);
         EngineEventColumns.IsEngineStamped(task).Should().BeTrue("the fixture is a stamped engine row");
 
-        EngineTaskRow.IsCreateTaskRowOf(task, Action).Should().BeTrue();
-        EngineTaskOrigin.IsCreateTaskRowOf(task, Action).Should().BeTrue();
-        EngineTaskOrigin.OwnVersionOf(task, Action).Should().Be(1).And.Be(EngineTaskRow.CreatingVersionOf(task, Action));
+        EngineTaskRow.IsCreateTaskRowOf(task.Verified(RecalculationWorld.App), Action).Should().BeTrue();
+        EngineTaskOrigin.IsCreateTaskRowOf(task.Verified(RecalculationWorld.App), Action).Should().BeTrue();
+        EngineTaskOrigin.OwnVersionOf(task.Verified(RecalculationWorld.App), Action).Should().Be(1).And.Be(EngineTaskRow.CreatingVersionOf(task.Verified(RecalculationWorld.App), Action));
         EngineTaskOrigin.IsCreatedBy(task, RecalculationWorld.App).Should().Be(EngineTaskRow.IsAppCreated(task, RecalculationWorld.App)).And.BeTrue();
         EngineTaskOrigin.MaxRuleVersion.Should().Be(EngineTaskRow.MaxRuleVersion);
         EngineTaskOrigin.CreatedByColumn.Should().Be("createdby");
@@ -105,14 +106,14 @@ public class ChangeSetNotSelectedCountTests
     public void TheKeptVariants_StillDiffer()
     {
         var empty = Task(Guid.Empty);
-        EngineTaskRow.CreatingVersionOf(empty, Guid.Empty).Should().Be(1, "EngineTaskRow never refused an empty Action id");
-        EngineTaskOrigin.IsCreateTaskRowOf(empty, Guid.Empty).Should().BeFalse();
-        EngineTaskOrigin.OwnVersionOf(empty, Guid.Empty).Should().BeNull();
+        EngineTaskRow.CreatingVersionOf(empty.Verified(RecalculationWorld.App), Guid.Empty).Should().Be(1, "EngineTaskRow never refused an empty Action id");
+        EngineTaskOrigin.IsCreateTaskRowOf(empty.Verified(RecalculationWorld.App), Guid.Empty).Should().BeFalse();
+        EngineTaskOrigin.OwnVersionOf(empty.Verified(RecalculationWorld.App), Guid.Empty).Should().BeNull();
         EngineTaskOrigin.IsCreateTaskIntentOf(empty.GetAttributeValue<string>(EngineEventColumns.IntentKey), Guid.Empty, "US-PAT-OA-3MO", 1, "m1").Should().BeFalse();
 
         var untyped = Task(Action, typeCode: null);
-        EngineTaskRow.IsCreateTaskRowOf(untyped, Action).Should().BeFalse("recalculation requires the type code (uac-r2 pass 2)");
-        EngineTaskOrigin.IsCreateTaskRowOf(untyped, Action).Should().BeTrue("the completion and close paths never asked for one");
+        EngineTaskRow.IsCreateTaskRowOf(untyped.Verified(RecalculationWorld.App), Action).Should().BeFalse("recalculation requires the type code (uac-r2 pass 2)");
+        EngineTaskOrigin.IsCreateTaskRowOf(untyped.Verified(RecalculationWorld.App), Action).Should().BeTrue("the completion and close paths never asked for one");
     }
 
     [Fact(DisplayName = "413a-4 fold (must-fire): another Action, another member, a version beyond the cap, and a blank key fail in both")]
@@ -120,17 +121,18 @@ public class ChangeSetNotSelectedCountTests
     {
         var other = Guid.Parse("413a4000-0000-4000-8000-0000000000a2");
         var task = Task(Action);
-        EngineTaskRow.IsCreateTaskRowOf(task, other).Should().BeFalse();
-        EngineTaskOrigin.IsCreateTaskRowOf(task, other).Should().BeFalse();
+        EngineTaskRow.IsCreateTaskRowOf(task.Verified(RecalculationWorld.App), other).Should().BeFalse();
+        EngineTaskOrigin.IsCreateTaskRowOf(task.Verified(RecalculationWorld.App), other).Should().BeFalse();
 
         var moved = Task(Action);
         moved[EngineEventColumns.MemberKey] = "m2";
-        EngineTaskRow.IsCreateTaskRowOf(moved, Action).Should().BeFalse();
-        EngineTaskOrigin.IsCreateTaskRowOf(moved, Action).Should().BeFalse();
+        moved.Sealed();
+        EngineTaskRow.IsCreateTaskRowOf(moved.Verified(RecalculationWorld.App), Action).Should().BeFalse();
+        EngineTaskOrigin.IsCreateTaskRowOf(moved.Verified(RecalculationWorld.App), Action).Should().BeFalse();
 
         var capped = Task(Action, version: EngineTaskRow.MaxRuleVersion + 1);
-        EngineTaskRow.IsCreateTaskRowOf(capped, Action).Should().BeFalse();
-        EngineTaskOrigin.IsCreateTaskRowOf(capped, Action).Should().BeFalse();
+        EngineTaskRow.IsCreateTaskRowOf(capped.Verified(RecalculationWorld.App), Action).Should().BeFalse();
+        EngineTaskOrigin.IsCreateTaskRowOf(capped.Verified(RecalculationWorld.App), Action).Should().BeFalse();
 
         EngineTaskRow.CreatingVersionOf(" ", Action, "US-PAT-OA-3MO", 1, "m1").Should().BeNull();
         EngineTaskRow.CreatingVersionOf(task.GetAttributeValue<string>(EngineEventColumns.IntentKey), Action, " ", 1, "m1").Should().BeNull();

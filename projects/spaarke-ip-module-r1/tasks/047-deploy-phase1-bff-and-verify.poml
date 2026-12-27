@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="047" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Phase 1 deploy: BFF to dev through the uac-r2 gate, then integration and timing checks</title>
+    <phase>1 Patents end to end (deploy)</phase>
+    <gate>046 and all Phase 1 BFF tasks complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and post-deploy integration tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Procedural deployment request and scripted verification.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deploys the BFF from the branch; no other task may change BFF code while the build is taken.</parallel-reason>
+    <deps>046, 023, 027, 028, 031, 033, 037</deps>
+    <tags>deploy, azure, bff-api, integration-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Get the Phase 1 BFF deployed to dev by sending a /bff-deploy request to the unified-access-control-r2 gate session, then run the Phase 1 integration and timing checks against dev.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF deployment and integration testing.</role>
+  <goal>The branch's BFF runs on dev (deployed by the uac-r2 gate session with /bff-deploy); the worked examples create end to end; 10 parallel creates give distinct numbers; the access matrix, email match and wizard retry pass; NFR-01 and NFR-02 timings are recorded in notes/phase1-verification.md.</goal>
+
+  <context>
+    <background>Project CLAUDE.md §5: BFF deploys to dev use the /bff-deploy skill only, requested from the uac-r2 gate session; never az webapp deploy. Memory rule: BFF URL is host only. Spec Success Criteria 1-5; NFR-01 (single create ≤ 1 s p95), NFR-02 (20-member preview ≤ 3 s, commit ≤ 5 s). Integration tests written by tasks 024, 030, 031, 037 run against dev.</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-ip-module-r1/notes/phase1-verification.md</file>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md</file>
+      <file role="canonical-reference">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="046" status="pending">Schema imported.</dependency>
+      <dependency task="037" status="pending">Wizard commit.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: deployment. Request the deploy from the uac-r2 gate session through the operator; never run az webapp deploy or /bff-deploy directly from this session.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: the build deployed. Publish size ≤ 60 MB total, recorded with the delta against a fresh master build.</constraint>
+    <constraint source="ADR-015">Scope: verification logs and notes. Identifiers and timings only.</constraint>
+    <constraint source="project">Scope: live writes. Test records created in dev are fixture data; delete them after verification with the owner's OK (owner rule: remove unused artefacts).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Run /conflict-check; build and measure publish size against a fresh master build.</step>
+    <step order="2">Write the deploy request (branch, commit, publish size, change summary) for the operator to send to the uac-r2 gate session; wait for confirmation of the deploy.</step>
+    <step order="3">Run the integration tests against dev: worked examples, 10 parallel creates, access matrix, inbound email match, wizard retry.</step>
+    <step order="4">Time single create (p95 over 20 runs), 20-member preview and commit; record in notes/phase1-verification.md.</step>
+    <step order="5">Get the owner's OK; delete the test records created in dev.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the gate session declines or defers the deploy, STOP and report; do not deploy another way.</trigger>
+    <trigger>If a timing misses NFR-01 or NFR-02, STOP and report the numbers before any optimisation.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/phase1-verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The gate session confirms the deploy of the named commit to dev with /bff-deploy.</criterion>
+    <criterion testable="true">The patent worked example is created end to end through the BFF on dev with no free-text classification.</criterion>
+    <criterion testable="true">10 parallel creates on dev give 10 distinct consecutive numbers.</criterion>
+    <criterion testable="true">The access matrix, inbound email match and wizard retry integration tests pass on dev.</criterion>
+    <criterion testable="true">Single create p95 ≤ 1 s; 20-member preview ≤ 3 s; commit ≤ 5 s server time; numbers recorded.</criterion>
+    <criterion testable="true">Negative: no az webapp deploy was run from this session; test records removed after owner OK.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

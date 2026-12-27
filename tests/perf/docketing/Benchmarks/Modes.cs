@@ -65,7 +65,7 @@ internal static class Modes
         var entries = rules.Where(r => r.Document.Match.Trigger is ActionTypeTrigger).Sum(r => (long)r.Document.Scope.Offices.Count * r.Document.Scope.IpTypes.Count);
         sb.AppendLine("| Index entries = sum over action-triggered rules of offices x IP types (the 'expanded instances' of this content) | " + entries.ToString("N0", Inv) + " |");
         sb.AppendLine("| Rules the index does not cover (trigger is not an Action type code) | " + real.Content.Rules.Count(r => r.Document.Match.Trigger is not ActionTypeTrigger) + " |");
-        sb.AppendLine("| Distinct trigger codes | " + rules.Select(r => r.Document.Match.Trigger).OfType<ActionTypeTrigger>().Select(t => t.Code).Distinct().Count() + " |");
+        sb.AppendLine("| Distinct trigger codes | " + rules.Select(r => r.Document.Match.Trigger).OfType<ActionTypeTrigger>().SelectMany(t => t.Codes).Distinct().Count() + " |");
         sb.AppendLine("| Rules scoped to office ANY | " + rules.Count(r => r.Document.Scope.Offices.Contains("ANY")) + " |");
         sb.AppendLine("| Bundle size (bytes) | " + PerfData.Bytes.Length.ToString("N0", Inv) + " |");
         sb.AppendLine();
@@ -89,7 +89,7 @@ internal static class Modes
         var perTrigger = new List<int>();
         foreach (var key in real.CandidatesByKey().Keys)
         {
-            foreach (var group in real.CandidatesByKey()[key].GroupBy(r => ((ActionTypeTrigger)r.Document.Match.Trigger).Code))
+            foreach (var group in real.CandidatesByKey()[key].SelectMany(r => ((ActionTypeTrigger)r.Document.Match.Trigger).Codes).GroupBy(code => code))
             {
                 perTrigger.Add(group.Count());
             }

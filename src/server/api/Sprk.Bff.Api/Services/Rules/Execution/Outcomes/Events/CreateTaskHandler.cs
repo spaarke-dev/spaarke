@@ -23,8 +23,9 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// the due date is named by its one owner's constant (<see cref="EventStateColumns.DueDate"/>) in the owner's Date Only shape
 /// (<see cref="DataverseDateOnly.Format"/>). It is a CREATE value, so it carries no reschedule stamps: <see cref="EventStateColumns.AddDueDate"/>
 /// is the UPDATE builder (a due-date change), and <see cref="EventStateColumns"/> leaves a new row's initial values to the create pipeline. The
-/// status triple is never named at create (<see cref="NeverWrittenAtCreate"/>): a new row takes the platform default, and a close or
-/// cancel is an update through the owner.</para>
+/// status triple is never named by this handler (<see cref="NeverWrittenAtCreate"/>): a new row takes the platform default, and a close or
+/// cancel is an update through the owner. The one exception is not here: a Task planned closed (<see cref="CreateTaskIntent.ClosedOutcome"/>,
+/// task 405c) is created closed by the engine creator (<see cref="EngineEventCreate.Closed"/>), from the owner's own builder.</para>
 /// <para><b>No assignment email</b> (decision U-21): the create goes through the engine creator, never the Assign Task decision.</para>
 /// <para><b>Drafts.</b> A Task has no draft form: a Draft gate is held for confirmation by the executor (<see cref="CanDraft"/> false).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>IEventsCapability.CreateAsync</c> and

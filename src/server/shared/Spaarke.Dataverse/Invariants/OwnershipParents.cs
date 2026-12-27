@@ -21,6 +21,11 @@ public static class OwnershipParents
         "sprk_matter",
         "sprk_workassignment",
         "sprk_servicerequest",
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family is a secure-flagged root
+        // (SecureChildLineage.NonGrantRoots), and a right is its child and the parent of its links, inventor links,
+        // ownership rows and the activities regarding it. Both UserOwned (docs/data-model, task 012).
+        "sprk_ipfamily",
+        "sprk_ipright",
         "sprk_agreement",
         "sprk_analysis",
         "sprk_billingevent",
@@ -43,7 +48,15 @@ public static class OwnershipParents
         "sprk_spendsignal",
         "sprk_spendsnapshot",
         "sprk_todo",
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 rulings 2026-12-08): an import batch is the parent of its approval Decision
+        // Record, its report StoredFile and its stage runs. UserOwned (task 011's script). Its answer is the configured batch approver
+        // team, not its business unit's (RecordOwnershipResolver). A non-secure core of its own family, like the service request: not a
+        // reparentable child, no SecureChildLineage entry or target.
+        // A parent ONLY through ImportBatchFilingLookups: every other lookup to a batch (a landed row's stamp) is a citation.
+        ImportBatch,
     ];
+
+    private const string ImportBatch = "sprk_importbatch";
 
     private static readonly FrozenSet<string> TableSet = Tables.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
@@ -78,6 +91,44 @@ public static class OwnershipParents
             ("sprk_communication", PrivateContextReference.Matter),
             ("sprk_communication", PrivateContextReference.Project),
             ("sprk_communication", PrivateContextReference.WorkAssignment),
+            // spaarke-ip-module-r1 task 030: a family's or a right's optional matter (FR-28, set by hand) is a cross-reference,
+            // never filing: the family is the IP record's core record (D-IP-05). Read as a parent it would file a right under the
+            // matter's business unit, and a secure matter would pull an ordinary family's right into its isolation.
+            // SecureChildLineage leaves the lookup out too.
+            ("sprk_ipfamily", "sprk_matterid"),
+            ("sprk_ipright", "sprk_matterid"),
+            // spaarke-ip-module-r1 task 051 (uac-r2 K2, 2026-12-10, task 050 review): a design item's representation document (the
+            // drawing or photograph) is a citation, never filing: the item is owned like its right even when the document it cites is
+            // secure. SecureChildLineage leaves the lookup out too.
+            ("sprk_ipdesignitem", "sprk_representationdocumentid"),
+            // spaarke-ip-module-r1 task 060b (owner decision 2026-12-11): a renewal's invoice is a cross-reference, never filing. The
+            // invoice is an ownership-parent table and many renewals share one (a provider's bulk annuity invoice); read as a parent it
+            // would file a renewal under the invoice's matter or business unit, and a secure matter's invoice would pull an ordinary
+            // right's renewal into its isolation. The right is the renewal's only parent (SecureChildLineage leaves the lookup out too;
+            // the family is its stamp).
+            ("sprk_iprenewal", "sprk_invoiceid"),
+            // spaarke-ip-module-r1 task 037b (b1): a wizard run's basis right is a cross-reference, never filing. The family is the
+            // run's only parent (SecureChildLineage leaves the lookup out too); read as a parent the right would only repeat its family.
+            ("sprk_ipwizardrun", "sprk_basisrightid"),
+            // spaarke-rules-engine-r1 task 411c R3 (uac-r2 ruling C) with spaarke-ip-module-r1 task 030: an engine row's right stamp
+            // (its engine-right lookup, named once, in the entry below) names the right the row is ABOUT, stamped once by
+            // EngineEventCreator; the row is filed under its source Action only. The IP right is an ownership parent (task 030), so the
+            // stamp would otherwise be read as filing. SecureChildLineage leaves the lookup out too (sprk_event files under its
+            // sprk_regarding* lookups only).
+            ("sprk_event", "sprk_engineright"),
+        }.ToFrozenSet();
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 gate review): the ONLY (child table, lookup column) pairs that file a row under an
+    /// import batch, in lower case: its approval Decision Record, its stage runs and its report StoredFile. Any other lookup to a batch
+    /// is a citation (<see cref="IsCitation(string?, string?, string?)"/>), and the BFF's resolver drops a batch parent from the
+    /// question of any other child table (<see cref="MayBeFiledUnderImportBatch"/>).
+    /// </summary>
+    private static readonly FrozenSet<(string Table, string Column)> ImportBatchFilingLookups = new[]
+        {
+            ("sprk_decisionrecord", "sprk_regardingimportbatch"),
+            ("sprk_processingjob", ImportBatch),
+            ("sprk_storedfile", ImportBatch),
         }.ToFrozenSet();
 
     /// <summary>Whether a lookup to <paramref name="table"/> files a row under a parent for ownership.</summary>
@@ -87,4 +138,21 @@ public static class OwnershipParents
     /// any case.</summary>
     public static bool IsCitation(string? table, string? column) =>
         table is not null && column is not null && Citations.Contains((table.ToLowerInvariant(), column.ToLowerInvariant()));
+
+    /// <summary><see cref="IsCitation(string?, string?)"/> for a lookup whose TARGET is known: also true for a lookup to an import batch
+    /// that does not file the row under it (<see cref="IsImportBatchFiling"/>), such as the <c>sprk_importbatch</c> stamp on a landed
+    /// row. Code that has the target asks this one.</summary>
+    public static bool IsCitation(string? table, string? column, string? target) =>
+        IsCitation(table, column)
+        || (string.Equals(target?.Trim(), ImportBatch, StringComparison.OrdinalIgnoreCase) && !IsImportBatchFiling(table, column));
+
+    /// <summary>Whether <paramref name="column"/> of <paramref name="table"/> files the row under an import batch, in any case.</summary>
+    public static bool IsImportBatchFiling(string? table, string? column) =>
+        table is not null && column is not null
+        && ImportBatchFilingLookups.Contains((table.Trim().ToLowerInvariant(), column.Trim().ToLowerInvariant()));
+
+    /// <summary>Whether a row of <paramref name="table"/> may have an import batch as an ownership parent.</summary>
+    public static bool MayBeFiledUnderImportBatch(string? table) =>
+        !string.IsNullOrWhiteSpace(table)
+        && ImportBatchFilingLookups.Any(l => string.Equals(l.Table, table.Trim(), StringComparison.OrdinalIgnoreCase));
 }

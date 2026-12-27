@@ -109,6 +109,47 @@ public sealed class CommunicationProposalApplySeamTests
             NullLogger<CommunicationProposalApplyService>.Instance);
     }
 
+    /// <summary>#4448: the apply step reads a STORED HTML email, rebuilt by the real <see cref="CommunicationService"/>.</summary>
+    private void TheStoredEmailIsHtml(string html)
+    {
+        var stored = new Entity("sprk_communication", CommunicationId)
+        {
+            ["sprk_subject"] = "Weekly update",
+            ["sprk_body"] = html,
+            ["sprk_bodyformat"] = new OptionSetValue((int)BodyFormat.HTML),
+        };
+        var rows = new Mock<IGenericEntityService>();
+        rows.Setup(r => r.RetrieveAsync("sprk_communication", CommunicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(stored);
+        var service = Sprk.Bff.Api.Tests.Services.Communication.SuggestAssociationsTests.BuildService(rows.Object);
+        _envelopeReader
+            .Setup(r => r.ReconstructEnvelopeAsync(CommunicationId, It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CancellationToken ct) => service.ReconstructEnvelopeAsync(id, ct));
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheQuoteIsInTheBodyOfAStoredHtmlEmail_AppliesTheUpdate()
+    {
+        var sut = BuildSut();
+        TheStoredEmailIsHtml("<html><body><p>Please note the closing has been moved&nbsp;to <b>August 15, 2026</b></p></body></html>");
+
+        await sut.ApplyAsync(ReviewLogId, new ClaimsPrincipal(), CancellationToken.None);
+
+        _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheQuoteIsNotInTheStoredHtmlEmail_Refuses422AndNeverWrites()
+    {
+        var sut = BuildSut();
+        TheStoredEmailIsHtml("<html><body><p>Please note the closing has been moved to <b>August 16, 2026</b></p></body></html>");
+
+        var act = () => sut.ApplyAsync(ReviewLogId, new ClaimsPrincipal(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be("CITATION_NOT_FOUND");
+        _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // (a) + the impersonation-threading property + (e) exactly-one-audit-row.
     [Fact]
     public async Task ApplyAsync_WhenConfirmedAllowListedProposal_AppliesUnderCallerImpersonationAndWritesOneAuditRow()

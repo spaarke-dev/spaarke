@@ -8,8 +8,8 @@ namespace Spaarke.Rules.Cli;
 /// Spaarke.Rules.Cli validate [content-folder] [--stage load|publish] [--updatable-field path]...
 /// Spaarke.Rules.Cli analyze  [content-folder] [--stage load|publish] [--ip-filing-types file] [--with-validator] [--updatable-field path]...
 /// Spaarke.Rules.Cli golden   [content-folder] [--allow-no-rules]
-/// Spaarke.Rules.Cli build-bundle [content-folder] --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder] [--engine-version v] [--record-build-time] [--allow-uncited-drafts] [--updatable-field path]...
-/// Spaarke.Rules.Cli assemble [content-folder] --drafts folder --out folder [--report folder] [--label label] [--updatable-field path]...
+/// Spaarke.Rules.Cli build-bundle [content-folder] --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder] [--engine-version v] [--record-build-time] [--allow-uncited-drafts] [--updatable-field path]... [--accept-doubt key]...
+/// Spaarke.Rules.Cli assemble [content-folder] --drafts folder --out folder [--report folder] [--label label] [--updatable-field path]... [--accept-doubt key]...
 /// </code>
 /// Exit codes are in <see cref="ExitCodes"/>: 0 clean, 1 errors, 2 usage. Warnings never change the exit code. The content folder
 /// defaults to <c>content/docketing</c> under the folder holding <c>Spaarke.sln</c>. Task 201 added <c>build-bundle</c>; task 211
@@ -23,9 +23,9 @@ public static class Program
         + "validate: [--stage load|publish] [--updatable-field path]...; "
         + "analyze: [--stage load|publish] [--ip-filing-types file] [--with-validator] [--updatable-field path]...; "
         + "golden: [--allow-no-rules] (pass when no rule was evaluated; otherwise that fails the run); "
-        + "build-bundle: --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder] [--engine-version v] [--record-build-time] [--allow-uncited-drafts] [--updatable-field path]... "
+        + "build-bundle: --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder] [--engine-version v] [--record-build-time] [--allow-uncited-drafts] [--updatable-field path]... [--accept-doubt key]... "
         + "(writes bundle.json and manifest.json, default folder releases/{version-label}); "
-        + "assemble: --drafts folder --out folder [--report folder] [--label label] [--updatable-field path]... (curated content plus every migrated draft into one tree, with a coverage report). Exit codes: 0 clean, 1 errors, 2 usage.";
+        + "assemble: --drafts folder --out folder [--report folder] [--label label] [--updatable-field path]... [--accept-doubt key]... (curated content plus every migrated draft into one tree, with a coverage report). Exit codes: 0 clean, 1 errors, 2 usage.";
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 

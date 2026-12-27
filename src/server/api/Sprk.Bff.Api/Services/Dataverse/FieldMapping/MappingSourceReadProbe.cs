@@ -4,8 +4,10 @@ using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 
@@ -21,12 +23,15 @@ internal sealed class MappingSourceReader
 {
     private MappingSourceReader(
         CallerRecordAccessProbe? probe, string? callerBearerToken, Func<Guid, CancellationToken, Task<bool>>? documentShown,
-        Func<Guid, CancellationToken, Task<bool>>? analysisShown)
+        Func<Guid, CancellationToken, Task<bool>>? analysisShown, Func<CancellationToken, Task<bool>>? callerIsInternal,
+        bool includeIpRight)
     {
         Probe = probe;
         CallerBearerToken = callerBearerToken;
         DocumentShown = documentShown;
         AnalysisShown = analysisShown;
+        CallerIsInternal = callerIsInternal;
+        IncludeIpRight = includeIpRight;
     }
 
     /// <summary>The caller-rights probe, or <see langword="null"/> for the system principal.</summary>
@@ -53,19 +58,37 @@ internal sealed class MappingSourceReader
     /// </summary>
     internal Func<Guid, CancellationToken, Task<bool>>? AnalysisShown { get; }
 
+    /// <summary>
+    /// Whether this caller is an internal user, as the route asks it (<see cref="MappingSourceReadProbe.IsInternalCallerAsync"/>),
+    /// or <see langword="null"/> when the route gave no answer. With no answer an IP family source is not mapped. Asked only for a
+    /// family source, only after the caller's Read has allowed it, and before the family is read app-only.
+    /// <see langword="false"/> and a throw both mean "not internal".
+    /// </summary>
+    internal Func<CancellationToken, Task<bool>>? CallerIsInternal { get; }
+
+    /// <summary>
+    /// Whether this read may map from an IP right (a member's basis right). Off unless the family wizard's member create sets it: every
+    /// other caller read maps nothing from a right and does not ask the caller's rights on it. That create's routes admit internal users only.
+    /// </summary>
+    internal bool IncludeIpRight { get; }
+
     /// <summary>True for the system principal: the source is read app-only without a caller probe.</summary>
     internal bool IsSystem => Probe is null;
 
     /// <summary>A system creator (generation job, playbook node, ingestion, the repair pass): reads app-only.</summary>
-    internal static MappingSourceReader System { get; } = new(null, null, null, null);
+    internal static MappingSourceReader System { get; } = new(null, null, null, null, null, false);
 
     /// <summary>A caller: the source is read only after <see cref="MappingSourceReadProbe.CheckCallerReadOfSourceAsync"/>
     /// answers Read and, for a document, <paramref name="documentShown"/> shows it (for an analysis,
-    /// <paramref name="analysisShown"/>).</summary>
+    /// <paramref name="analysisShown"/>; for an IP family, <paramref name="callerIsInternal"/> answers true). An IP right is a source only with
+    /// <paramref name="includeIpRight"/>.</summary>
     internal static MappingSourceReader ForCaller(
         CallerRecordAccessProbe probe, string? callerBearerToken, Func<Guid, CancellationToken, Task<bool>>? documentShown = null,
-        Func<Guid, CancellationToken, Task<bool>>? analysisShown = null)
-        => new(probe ?? throw new ArgumentNullException(nameof(probe)), callerBearerToken, documentShown, analysisShown);
+        Func<Guid, CancellationToken, Task<bool>>? analysisShown = null, Func<CancellationToken, Task<bool>>? callerIsInternal = null,
+        bool includeIpRight = false)
+        => new(
+            probe ?? throw new ArgumentNullException(nameof(probe)), callerBearerToken, documentShown, analysisShown, callerIsInternal,
+            includeIpRight);
 }
 
 /// <summary>A resolved mapping source: the record whose fields a new record inherits (FR-03).</summary>
@@ -170,6 +193,45 @@ internal static class MappingSourceReadProbe
     /// (field-mapping-server-write-path-r1 task 028: the send path fills an email's subject and body from it).</summary>
     internal const string AnalysisLogicalName = "sprk_analysis";
 
+    /// <summary>The IP family's entity set: a mapping source outside <see cref="EntityAccessFilter"/>'s map.</summary>
+    internal const string IpFamilyEntitySet = "sprk_ipfamilies";
+
+    /// <summary>True when <paramref name="entityLogicalName"/> names the IP family table (trimmed, any case, as the map compares).</summary>
+    internal static bool IsIpFamilySource(string? entityLogicalName) =>
+        string.Equals(entityLogicalName?.Trim(), IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The IP right's entity set: a mapping source for the one read that asks for it (<see cref="MappingSourceReader.IncludeIpRight"/>).</summary>
+    internal const string IpRightEntitySet = "sprk_iprights";
+
+    /// <summary>True when <paramref name="entityLogicalName"/> names the IP right table (trimmed, any case, as the map compares).</summary>
+    internal static bool IsIpRightSource(string? entityLogicalName) =>
+        string.Equals(entityLogicalName?.Trim(), IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether the request's signed-in user is an internal user, for a source only internal users may map from: the one
+    /// classification the internal-only routes ask (<see cref="RulesEndpoints.ClassifyInternalCallerAsync"/>). A contact, a user
+    /// flagged external, an unresolved caller, a fault and no request are all <see langword="false"/>. Only a cancellation of
+    /// <paramref name="ct"/> propagates.
+    /// </summary>
+    internal static async Task<bool> IsInternalCallerAsync(HttpContext? httpContext, ILogger? logger, CancellationToken ct)
+    {
+        if (httpContext is null)
+        {
+            return false;
+        }
+
+        var decision = await RulesEndpoints.ClassifyInternalCallerAsync(httpContext, rethrowCallerCancellation: true, ct).ConfigureAwait(false);
+        if (decision.Access != RulesEndpoints.InternalCallerAccess.Internal)
+        {
+            logger?.LogInformation(
+                "[FIELD-MAPPING-SOURCE] The caller is not known to be an internal user ({Access}, {FaultType}).",
+                decision.Access, decision.FaultType);
+            return false;
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Task 043 (owner 2026-11-04): THE entity set of a field-mapping source, shared by the three mapping-source readers
     /// (<see cref="CheckCallerReadOfSourceAsync"/>, <see cref="MappingSourceCallerMask.ApplyAsync"/> and the push's source
@@ -182,8 +244,13 @@ internal static class MappingSourceReadProbe
     /// <para>An analysis resolves ONLY when <paramref name="includeAnalysis"/> is set, which only the send-time fill's read
     /// path sets (<see cref="MappingSourceReader.AnalysisShown"/> given). Every other reader (the create's mapping read, the
     /// push's source checks) leaves it off, so an analysis stays a table they cannot authorize, as before the send fill.</para>
+    /// <para>spaarke-ip-module-r1: an IP family resolves for every reader; the internal-user rule is each caller path's own
+    /// (<see cref="ReadAsync"/>, the push's source check). An IP right resolves ONLY when <paramref name="includeIpRight"/>
+    /// is set: by a read that carries <see cref="MappingSourceReader.IncludeIpRight"/>, and by the caller mask, which runs after such a read
+    /// was allowed. Every other reader leaves it off, so a right stays a table they cannot authorize.</para>
     /// </summary>
-    internal static bool TryResolveSourceEntitySet(string? entityLogicalName, out string entitySet, bool includeAnalysis = false)
+    internal static bool TryResolveSourceEntitySet(
+        string? entityLogicalName, out string entitySet, bool includeAnalysis = false, bool includeIpRight = false)
     {
         if (EntityAccessFilter.TryResolveEntitySet(entityLogicalName, out entitySet))
         {
@@ -201,6 +268,18 @@ internal static class MappingSourceReadProbe
             && RegardingNameFields.EntitySetName(AnalysisLogicalName) is { } analysisSet)
         {
             entitySet = analysisSet;
+            return true;
+        }
+
+        if (IsIpFamilySource(entityLogicalName))
+        {
+            entitySet = IpFamilyEntitySet;
+            return true;
+        }
+
+        if (includeIpRight && IsIpRightSource(entityLogicalName))
+        {
+            entitySet = IpRightEntitySet;
             return true;
         }
 
@@ -243,7 +322,7 @@ internal static class MappingSourceReadProbe
     /// <see cref="TryResolveSourceEntitySet"/>, so a <c>sprk_document</c> is asked on the Document access path's set. The
     /// quick-create filter keeps <see cref="CheckCallerReadAsync"/>, so its responses are unchanged (NFR-07). Never throws
     /// except a cancellation of <paramref name="ct"/>. An analysis is asked only with <paramref name="includeAnalysis"/>
-    /// (see <see cref="TryResolveSourceEntitySet"/>); otherwise it is <see cref="CallerReadDecision.EntityTypeNotAuthorizable"/>.
+    /// and an IP right only with <paramref name="includeIpRight"/> (see <see cref="TryResolveSourceEntitySet"/>); otherwise it is <see cref="CallerReadDecision.EntityTypeNotAuthorizable"/>.
     /// </summary>
     internal static async Task<CallerReadCheck> CheckCallerReadOfSourceAsync(
         CallerRecordAccessProbe probe,
@@ -251,11 +330,12 @@ internal static class MappingSourceReadProbe
         string? entityLogicalName,
         Guid recordId,
         CancellationToken ct,
-        bool includeAnalysis = false)
+        bool includeAnalysis = false,
+        bool includeIpRight = false)
     {
         ArgumentNullException.ThrowIfNull(probe);
 
-        if (!TryResolveSourceEntitySet(entityLogicalName, out var entitySet, includeAnalysis))
+        if (!TryResolveSourceEntitySet(entityLogicalName, out var entitySet, includeAnalysis, includeIpRight))
         {
             return new CallerReadCheck(CallerReadDecision.EntityTypeNotAuthorizable, string.Empty, AccessRights.None, null);
         }
@@ -339,9 +419,26 @@ internal static class MappingSourceReadProbe
                 return MappingSourceRead.Unavailable;
             }
 
+            // An IP family is mapped from only on a route that says whether the caller is an internal user (the same shape as a
+            // document): with no answer the caller-rights probe is not asked.
+            if (IsIpFamilySource(source.EntityLogicalName) && reader.CallerIsInternal is null)
+            {
+                logger?.LogInformation(
+                    "[FIELD-MAPPING-SOURCE] This read carries no internal-user decision for the caller; an IP family source maps nothing.");
+                return MappingSourceRead.Unavailable;
+            }
+
+            // An IP right is mapped from only by the read that asks for it: any other maps nothing, with the caller-rights probe not asked.
+            if (IsIpRightSource(source.EntityLogicalName) && !reader.IncludeIpRight)
+            {
+                logger?.LogInformation(
+                    "[FIELD-MAPPING-SOURCE] This read may not map from an IP right; an IP right source maps nothing.");
+                return MappingSourceRead.Unavailable;
+            }
+
             var check = await CheckCallerReadOfSourceAsync(
                     probe, reader.CallerBearerToken, source.EntityLogicalName, source.RecordId, ct,
-                    includeAnalysis: reader.AnalysisShown is not null)
+                    includeAnalysis: reader.AnalysisShown is not null, includeIpRight: reader.IncludeIpRight)
                 .ConfigureAwait(false);
 
             if (!check.IsAllowed)
@@ -374,6 +471,13 @@ internal static class MappingSourceReadProbe
             // caller, as the analysis routes withhold it; asked before anything of it is read app-only.
             if (IsAnalysisSource(source.EntityLogicalName)
                 && !await IsAnalysisShownAsync(reader, source.RecordId, logger, ct).ConfigureAwait(false))
+            {
+                return MappingSourceRead.Unavailable;
+            }
+
+            // An IP family is mapped from only for an internal user, decided before anything of it is read app-only. Not internal, no
+            // answer and a fault are the same Unavailable as no Read.
+            if (IsIpFamilySource(source.EntityLogicalName) && !await IsInternalAsync(reader, logger, ct).ConfigureAwait(false))
             {
                 return MappingSourceRead.Unavailable;
             }
@@ -441,6 +545,27 @@ internal static class MappingSourceReadProbe
         catch (Exception ex)
         {
             logger?.LogWarning(ex, "[FIELD-MAPPING-SOURCE] The analysis decision faulted; no mapping (fail closed).");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The route's answer for the caller (<see cref="MappingSourceReader.CallerIsInternal"/>): <see langword="false"/> when the
+    /// route gave none, when it answers "not internal", and when it throws. A cancellation of <paramref name="ct"/> propagates.
+    /// </summary>
+    private static async Task<bool> IsInternalAsync(MappingSourceReader reader, ILogger? logger, CancellationToken ct)
+    {
+        try
+        {
+            return reader.CallerIsInternal is { } callerIsInternal && await callerIsInternal(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "[FIELD-MAPPING-SOURCE] The internal-user decision faulted; no mapping (fail closed).");
             return false;
         }
     }

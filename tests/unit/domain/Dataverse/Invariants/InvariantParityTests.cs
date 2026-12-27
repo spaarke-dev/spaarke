@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 /// for example, a document's Access Permission, which step 2 leaves to the app-only refusal) and has its own parity
 /// (<see cref="AccessColumnsParityTests"/>). <see cref="OnUpdate_RowsOneAndTwo_JudgeThePayload"/> (U4, U10) runs every entry.</para>
 /// </remarks>
-public class InvariantParityTests
+public partial class InvariantParityTests
 {
     private const string Blocked = ServerOwnedColumnRule.BlockedColumnCode;
     private const string WriterOnly = ServerOwnedColumnRule.WriterOnlyColumnCode;

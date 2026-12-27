@@ -137,6 +137,13 @@ public static class FilingTypeTaxonomy
     /// </summary>
     public static IReadOnlySet<string> DirectFilingRoutes { get; } = new HashSet<string>(StringComparer.Ordinal) { "NATIONAL", "REGIONAL", "EU_WIDE" };
 
+    /// <summary>
+    /// True when a direct filing at one of the offices has the regional route (a trademark at BX, <c>BX-TM-APP</c>). The legacy procedure
+    /// "national" meant such a filing too: it had no value of its own for a regional office.
+    /// </summary>
+    public static bool FilesOnRegionalRoute(IEnumerable<string> offices, IReadOnlyList<string> ipTypes) =>
+        offices.SelectMany(o => ipTypes.Select(t => Original(o, t))).Any(c => c is not null && Codes[c].Route == "REGIONAL");
+
     /// <summary>Codes never mapped by migration: valid nowhere until IP seeds their offices (IP task 016 hand-off).</summary>
     public static IReadOnlySet<string> ValidNowhere { get; } = new HashSet<string>(StringComparer.Ordinal) { "XX-TM-REREG", "XX-DES-REREG" };
 

@@ -85,6 +85,25 @@ public sealed class ValidateCommandTests
         load.Out.Should().Contain("warning RV026");
     }
 
+    [Theory(DisplayName = "405i: a rule that sets the service-start flag exits 1 with RV069 at the load and the publish stage; the same tree without the flag exits 0")]
+    [InlineData("load")]
+    [InlineData("publish")]
+    public void ServiceStartFlag_ExitsOne(string stage)
+    {
+        using var flagged = TempContent.WithValidRule();
+        flagged.AddCycleRule(serviceStartFlag: true);
+        using var control = TempContent.WithValidRule();
+        control.AddCycleRule(serviceStartFlag: false);
+
+        var refused = Cli.Run("validate", flagged.Root, "--stage", stage);
+        var passed = Cli.Run("validate", control.Root, "--stage", stage);
+
+        passed.Exit.Should().Be(ExitCodes.Ok, passed.Out + passed.Err);
+        passed.Out.Should().Contain("Validated 2 rule file(s)").And.NotContain("RV069");
+        refused.Exit.Should().Be(ExitCodes.Errors, refused.Out);
+        refused.Out.Should().Contain("error RV069 rules/US/PAT/US-PAT-MAINTENANCE.json#/cycle/paidOtherChannelBeforeServiceStart");
+    }
+
     [Fact(DisplayName = "validate (negative): a malformed catalog exits 1 and the rule check is not drowned out by it")]
     public void MalformedCatalog_ExitsOne()
     {
@@ -165,6 +184,26 @@ public sealed class ValidateCommandTests
         withInvalid.Exit.Should().Be(ExitCodes.Errors);
         withInvalid.Out.Should().Contain("signal-map/US-PAT.json");
         withValid.Out.Should().NotContain("signal-map/US-PAT.json#", "the valid example map must give no finding of its own");
+    }
+
+    [Fact(DisplayName = "405t: validate checks the signal maps against the catalog: a map to an Action type the catalog lacks exits 1 with RV110 at the map's entry; the same tree with the Action types gives none")]
+    public void SignalMapToAnUnknownActionType_ExitsOne()
+    {
+        using var content = TempContent.WithValidRule();
+        content.Copy(RepoContent.Example("signal-map.valid.us-pat.json"), "signal-map/US-PAT.json");
+
+        var without = Cli.Run("validate", content.Root);
+        foreach (var code in new[] { "US.PAT.OA.FINAL.MAILED", "US.PAT.ALLOWANCE.MAILED" })
+        {
+            content.AddActionType(code);
+        }
+
+        var with = Cli.Run("validate", content.Root);
+
+        without.Exit.Should().Be(ExitCodes.Errors, without.Out);
+        without.Out.Should().Contain("error RV110 signal-map/US-PAT.json#/entries/");
+        with.Out.Should().NotContain("RV110");
+        with.Exit.Should().Be(ExitCodes.Ok, with.Out);
     }
 
     [Fact(DisplayName = "validate: a calendar file that does not load exits 1")]

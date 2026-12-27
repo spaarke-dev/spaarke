@@ -2,6 +2,38 @@
 
 > State, not history. Checkpoint 2026-12-19. Work runs in per-task worktrees cut from origin/master (the old main worktree `spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, is far behind master: do not build there). Owner direction: finish the project, run tasks in parallel where possible.
 
+## Active task (2026-12-22, evening)
+
+**The repository is PUBLIC.** Notes in git say what is required, nothing else. Detail goes in the shared session notes folder (`side-session-notes/local_b9a9f678-...`). **Never push** t405, t405c, t405j, t405j-land or t405k as they are.
+
+| Task | State |
+|---|---|
+| 409c, PR #4437 | **Merged to master 16f9b560a2 on the owner's go; the Console deploy to DEV succeeded.** The server part still needs a BFF deploy (uac-r2). When master is merged into the 405b branch: set 409c to completed in its POML and its index row (both arrive with master). Check the next nightly client-tests run for DocketClosing. |
+| 405b part 1 | Reviewed once (Opus). Fixes with uac-r2's four rulings being built: agent acb2b428722fea97a, worktree `spaarke-wt-rre-t405` (uncommitted code there is its own). Then full ArchTests, size, uac-r2 for two passes, merge into IP's branch. Merge notes: `405b-merge-with-409c.md` (shared folder). |
+| 405b part 2 | Not started: completion intake and paid elsewhere; a fresh Opus implementer. |
+| 405c | Final fix built (code head e0da9beed5, docs after it), read and accepted by me. **Review held:** uac-r2 wants IP's 064c-1 fix in first. IP sends one merged sha of `ip-r1/period-standing-final`; then merge it once into 405c (three small conflicts: IpRenewalPeriodWriter.cs, IpRenewalDecisionWriterTests.Standing.cs, RaiseRenewalHandlerTests.cs), run full ArchTests, unit and seam tests and size, and send that version to uac-r2 for two passes. It touches the MCP preview text: tell mcp-r2 before it merges. No Failed renewal run is re-driven on DEV before 405n and 405o. |
+| 405h, seal | Shape AGREED by uac-r2. POML rewritten in seven slices. Starts after 405b and 405c land. |
+| 405j | Accepted. Local `t405j-land` (9f4797404c), lands with 405c. |
+| 405k to 405q, daily renewal check | Shape AGREED; briefs committed with all of uac-r2's rulings of 2026-12-22. **405k is being built:** agent a13cea2faaab5b128, worktree `spaarke-wt-rre-arch`, branch t405k. 405n waits for 405c, 405k and IP's W3 row state (`IpRenewalRowState`), and is built in two parts that land together. 405f waits for IP's shared test table (`tests/fixtures/ip-renewal-instruction-levels/cases.json`) and goes live with IP 064c-1. |
+| 405r, checked date correction | New; required before the switch; waits for the owner's answer, then a short shape to uac-r2. |
+| 408b part B1 (rre-408b) | Brief ready. Starts from IP's branch once #4437 and 405b are on it: **send rre-408b that sha.** Its two index rows are in its own notes folder (`local_4d54f7e0-.../408b-index-rows.md`); apply them together with the B1/B2 POMLs. |
+| 405d, 405e, 405f, 405g, 405i, 410 | Not started. 405g moves after the switch only if the owner agrees (IP asks, OQ-12). |
+
+**Switch-on list:** `notes/renewal-period-standing.md` on the 405c branch (requirements only).
+
+**Next actions, in order:**
+1. When 405b reports: full ArchTests with `$TEMP/archshards3.sh <worktree> <label>` (8 parts; the parts must add up to the listed count), size with `/c/tmp/pubsize/measure.sh <label> <sha>`, adr-check, then uac-r2.
+2. When 405c reports: the same, then uac-r2 with IP's shas; tell mcp-r2.
+3. When 405k reports: full ArchTests, size, one uac-r2 pass; then 405n and 405l.
+4. The owner's answers below; then 405r's shape, 405b part 2, 405e, 405f, 405h, 405i.
+5. 405h before hand-out: add its hand-off to 405l and 405m (the check verifies the seal and lists native completions); B1's comparison is not yet in its brief.
+
+**Owner answers waiting:** (1) correct wrong engine dates through a checked step, not on the form (recommended; changes FR-17, record it there); (2) who is told when the daily check fails, and when a right has no paralegal (suggested: the rules administrator; also who that is). In 412's session: may a person with only Read on a Task snooze their own reminder (recommended yes). **Answered in 412's session:** the digest is the Daily Briefing's due-soon list; a snooze is per person. 414's DEV load test was approved there and has run. In other sessions: OQ-12 and the reinstatement record (IP); build 96's DEV deploy (uac-r2).
+
+**Issues filed today:** #4454 to #4459, #4468 (a plan near the size limit), #4469 (release after a rollback; task 413e, before 413b).
+
+**Test tips:** `-p:NuGetAudit=false` on this lineage. The PC times out tests when several suites run at once; rerun timeouts alone. At most four agents run at once.
+
 ## Quick recovery
 
 | Field | Value |

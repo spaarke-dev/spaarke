@@ -23,7 +23,7 @@ public class RecipientAliasRungTests
     public RecipientAliasRungTests() => _rung = new RecipientAliasRung(_dv.Object);
 
     private void MatterResolves(string referenceNumber, Guid matterId) =>
-        _dv.Setup(d => d.QueryMatterByReferenceNumberAsync(referenceNumber, It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryMatterByReferenceNumberAsync(referenceNumber, It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("sprk_matter") { Id = matterId });
 
     private static NormalizedMessage Envelope(
@@ -144,7 +144,7 @@ public class RecipientAliasRungTests
             new AssociationContext(), CancellationToken.None);
 
         matches.Should().BeEmpty();
-        _dv.Verify(d => d.QueryMatterByReferenceNumberAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _dv.Verify(d => d.QueryMatterByReferenceNumberAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()), Times.Never);
     }
 
     [Theory]

@@ -83,6 +83,14 @@ internal readonly record struct RegardingPair(RegardingPairShape Shape, Guid Typ
     /// which of the two the platform follows is not proven.</summary>
     internal static bool NamesById(EntityReference reference) => reference.Id != Guid.Empty && reference.KeyAttributes.Count == 0;
 
+    /// <summary>The id half as the text its column holds: text as it is, a <see cref="Guid"/> written out, none for none. False for a
+    /// value of any other kind.</summary>
+    internal static bool TryIdText(object? value, out string? text)
+    {
+        text = value is Guid id ? id.ToString("D") : value as string;
+        return text is not null || value is null;
+    }
+
     /// <summary>The record id in <paramref name="value"/>, read as <see cref="Of"/> reads the id half; false when it names no
     /// record.</summary>
     internal static bool TryReadId(object? value, out Guid id)

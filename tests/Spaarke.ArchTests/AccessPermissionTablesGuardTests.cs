@@ -33,7 +33,7 @@ public class AccessPermissionTablesGuardTests
     /// (task 046). No master code reads or writes either table meanwhile. The IP branch's merge removes this list in the same
     /// PR; must-fire B fails until it does.
     /// </summary>
-    private static readonly string[] CodeLandsLater = ["sprk_ipfamily", "sprk_ipright"];
+    private static readonly string[] CodeLandsLater = []; // emptied by the IP branch's merge of origin/master (2026-12-17): its code names both tables
 
     /// <summary>The only tables <see cref="CodeLandsLater"/> may ever hold (must-fire A).</summary>
     private static readonly IReadOnlySet<string> CodeLandsLaterAllowed =
