@@ -17,6 +17,14 @@ public enum IpFactsChangeKind
     /// <summary>The filing type (<c>sprk_filingtypeid</c>).</summary>
     [JsonStringEnumMemberName("FILING_TYPE")]
     FilingType,
+
+    /// <summary>The national-phase entry date (<c>sprk_nationalphaseentrydate</c>).</summary>
+    [JsonStringEnumMemberName("ENTRY_DATE")]
+    EntryDate,
+
+    /// <summary>The base date of the right's creating Action, while neither date of the right changed.</summary>
+    [JsonStringEnumMemberName("ACTION_DATE")]
+    ActionDate,
 }
 
 /// <summary>A right a change was refused for: its id and the code. No text.</summary>
@@ -53,7 +61,8 @@ public sealed record IpFactsChange(
     /// <summary>The most refused rights a row holds. Past it <see cref="MoreRefused"/> says that there are more.</summary>
     public const int MaxRefused = 100;
 
-    /// <summary>Whether every right that descends from the changed one is told too: with another filing date, parent or filing type.</summary>
+    /// <summary>Whether the engine is told about every right that descends from the changed one too: with another filing date, parent or filing type. With another
+    /// entry date or Action date only, it is told about the changed right alone.</summary>
     [JsonIgnore]
     public bool ReachesDescendants =>
         Kinds.Any(k => k is IpFactsChangeKind.FilingDate or IpFactsChangeKind.Parent or IpFactsChangeKind.FilingType);

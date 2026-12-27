@@ -21,7 +21,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>One row.</b> A row starts a pass, or goes on with the one it is in. At the start of a pass the date is copied
 /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>): the date the PCT application has now, to the phase rights that hold the replaced date or none.
 /// Then <see cref="IIpRulesEngineGateway.FactsChangedAsync"/> is called for the changed right first and its descendants after it, in the order of their ids,
-/// whatever the rights hold. The place is kept in the row after every <see cref="ChunkSize"/> rights and whenever the row is left, on the row's own version.</para>
+/// whatever the rights hold; for the changed right alone when no kind of the row reaches further (<see cref="IpFactsChange.ReachesDescendants"/>). The place is kept in the row after every <see cref="ChunkSize"/> rights and whenever the row is left, on the row's own version.</para>
 /// <para><b>The answers.</b> Unavailable, or a call that faults: the row is left at its place until the next run. Refused: the right and the code are noted
 /// (<see cref="IpFactsChange.WithRefused"/>) and the pass goes on. A right signalled again has the same change id.</para>
 /// <para><b>Closing.</b> A row is closed only by a complete pass that started at least <see cref="LateAfter"/> after the row was created and whose copy left

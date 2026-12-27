@@ -204,7 +204,7 @@ public static class IpEndpoints
                 "by the application, conditional on the version read (409 ip_change_conflict when the right changed in between). When the change sets " +
                 "the date the filing type's code names and the right has a creating Action, that Action's base date is set to the same date in " +
                 "the same transaction (both or neither; an Action the application did not write for this right is 500 ip_check_failed, nothing " +
-                "written). Another filing date is recorded for the follow-up in that same transaction; when that can't be done nothing is written (503 " +
+                "written). Another filing date or entry date, or another base date of that Action while both dates stay, is recorded for the follow-up in that same transaction; when that can't be done nothing is written (503 " +
                 "ip_change_not_available, 500 ip_check_failed). Another filing date of a PCT application is 503 ip_pct_filing_date_not_available while the " +
                 "setting Ip:PctFilingDateCorrection:Enabled is off. On, the national and regional phase rights below it that the caller can read, and that hold the " +
                 "earlier date or none, get the new one, and the answer is 200: rights (id, and outcome FOLLOWED, OTHER_DATE for a right that holds another date and is " +

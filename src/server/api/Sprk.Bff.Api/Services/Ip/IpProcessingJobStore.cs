@@ -43,7 +43,7 @@ public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = nul
 
 /// <summary>
 /// The IP module's rows in <c>sprk_processingjob</c>: the one place that creates, reads and updates them. Today the change requests of a right's
-/// filing date, parent or filing type (<see cref="ProcessingJobType.IpFactsChanged"/>, content <see cref="IpFactsChange"/>).
+/// dates, parent or filing type (<see cref="ProcessingJobType.IpFactsChanged"/>, content <see cref="IpFactsChange"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>Owner.</b> The Secure Record owner team, set in the create itself. <see cref="KeepBeforeChangeAsync"/> asks for it; the caller of

@@ -125,7 +125,8 @@ public sealed partial class IpBaseDateChangeTests
 
         var expected = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Unspecified);
         var requests = _committed.Should().ContainSingle("the right and the Action are one transaction").Subject;
-        requests.Should().HaveCount(column == "sprk_filingdate" ? 3 : 2, "another filing date has its change request row in the same transaction");
+        requests.Should().HaveCount(3, "another date has its change request row in the same transaction");
+        _jobs.Single().Change.Kinds.Should().Equal(column == "sprk_filingdate" ? IpFactsChangeKind.FilingDate : IpFactsChangeKind.EntryDate);
 
         var right = requests[0].Should().BeOfType<UpdateRequest>().Subject;
         right.Target.LogicalName.Should().Be("sprk_ipright");
@@ -166,11 +167,12 @@ public sealed partial class IpBaseDateChangeTests
         (await ChangeLogged($$"""{"{{column}}":"2026-04-01"}""")).Should().BeOfType<NoContent>();
 
         var date = new DateTime(2026, 4, 1);
-        var requests = _committed.Should().ContainSingle("the right and the Action are one transaction").Subject.Cast<UpdateRequest>().ToList();
+        var requests = _committed.Should().ContainSingle("the right, the Action and the change request are one transaction").Subject.OfType<UpdateRequest>().ToList();
         requests.Select(r => r.Target.Id).Should().Equal(RightId, ActionId(IpCreatingTrigger.Created, code));
         requests[0].Target[column].Should().Be(date);
         requests[1].Target["sprk_basedate"].Should().Be(date);
         _actionRows.Values.Should().ContainSingle().Which["sprk_basedate"].Should().Be(date);
+        _jobs.Single().Change.Should().BeEquivalentTo(new IpFactsChange(RightId, [IpFactsChangeKind.ActionDate], ActingUser), "neither date of the right changed");
     }
 
     [Fact]
@@ -183,6 +185,7 @@ public sealed partial class IpBaseDateChangeTests
 
         var action = (UpdateRequest)_committed.Should().ContainSingle().Subject[1];
         action.Target["sprk_basedate"].Should().Be(new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Unspecified));
+        _jobs.Single().Change.Kinds.Should().Equal([IpFactsChangeKind.FilingDate, IpFactsChangeKind.EntryDate], "a moved Action has no kind of its own when a date changed");
     }
 
     [Fact]

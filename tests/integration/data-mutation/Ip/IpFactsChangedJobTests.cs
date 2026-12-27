@@ -535,6 +535,24 @@ public sealed partial class IpFactsChangedJobTests
         Told().Should().Equal([Pct, .. Enumerable.Range(1, 40).Select(N)]);
     }
 
+    [Theory]
+    [InlineData(false, IpFactsChangeKind.EntryDate)]
+    [InlineData(false, IpFactsChangeKind.ActionDate)]
+    [InlineData(true, IpFactsChangeKind.FilingDate, IpFactsChangeKind.EntryDate)]
+    [InlineData(true, IpFactsChangeKind.EntryDate, IpFactsChangeKind.Parent)]
+    [InlineData(true, IpFactsChangeKind.FilingType, IpFactsChangeKind.EntryDate)]
+    public async Task AnEntryDateOrAnActionDateAlone_IsToldForTheChangedRightOnly_AnyOtherKindForEveryDescendant(bool all, params IpFactsChangeKind[] kinds)
+    {
+        Right(N(1), Pct, DirectType, Old);
+        Changed(kinds: kinds);
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        await Run();
+
+        Told().Should().Equal(all ? [Pct, N(1)] : [Pct]);
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
     [Fact]
     public async Task ALargeTree_IsWalkedOverSeveralRuns()
     {

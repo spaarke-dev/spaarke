@@ -61,11 +61,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// a right with no creating Action (e.g. Planned since create) leaves the Action alone, and so does an Action whose own code is not the filing
 /// type's current one: the filing type was changed after it, and it runs from the date its own code names. With an Action there, no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/> and a code that cannot be read, is empty or names no known date fails closed (500).</para>
-/// <para><b>The change request.</b> A change that gives the right another filing date, a cleared one included, creates its row in
+/// <para><b>The change request.</b> A change that gives the right another filing date or another entry date, a cleared one included, or that moves the base
+/// date of its creating Action while both dates stay, creates one row with every kind that applies (<see cref="IpFactsChangeKind"/>) in
 /// <c>sprk_processingjob</c> (<see cref="IpProcessingJobStore.RowForTransaction"/>) in that same transaction, so the right, its Action and the
 /// row are stored together or not at all, on every route a right can be on. Without exactly one owner team for the row the change is 503
-/// <see cref="IpErrorCodes.ChangeNotAvailable"/>, and a read that faults is 500; nothing is written. A date sent as it is stored, or a change of the
-/// entry date alone, makes no row.</para>
+/// <see cref="IpErrorCodes.ChangeNotAvailable"/>, and a read that faults is 500; nothing is written. Dates sent
+/// as they are stored, with an Action that already runs from its date or none, make no row.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpStageChange"/>, <see cref="IpKeyFieldChange"/> (typed changes
 /// of other fixed columns) and the generic update paths. (2) Extension: the key-field change runs the identity, classification and family checks
 /// and the stage change derives a status; a base date needs neither, only the base-date rule on a clear, so it is a third typed operation over
@@ -227,14 +228,15 @@ internal static class IpBaseDateChange
             }
         }
 
-        // ── The change request row of another filing date, for the same transaction (none when the date stays) ──────────────────────
+        // ── The change request row, for the same transaction (none when both dates and the Action's stay) ────────────────────────────
         var changeId = Guid.NewGuid(); // once per request, before anything is written
-        var (changeRow, notRecorded) = await ChangeRowAsync(id, changeId, stored.Row, fields, actingUser, entities, configuration, logger, traceId, ct).ConfigureAwait(false);
+        var (changeRow, notRecorded) = await ChangeRowAsync(
+            id, changeId, stored.Row, fields, actions.Any(a => a.Moves), actingUser, entities, configuration, logger, traceId, ct).ConfigureAwait(false);
         if (notRecorded is not null)
             return notRecorded;
 
         // ── One write, as the application: the right's two date columns and that name only, conditional on the version read; with an Action to keep in step
-        //    or another filing date, the right's update, the Action's sprk_basedate and the row in ONE transaction (all or none) ──────────────────
+        //    or a change request, the right's update, the Action's sprk_basedate and the row in ONE transaction (all or none) ──────────────────
         var rowVersion = stored.Version.ToString(CultureInfo.InvariantCulture);
         try
         {
@@ -245,7 +247,7 @@ internal static class IpBaseDateChange
             else
             {
                 List<OrganizationRequest> requests = [RightUpdate(id, rowVersion, fields)];
-                foreach (var (actionId, baseDate, actionVersion) in actions)
+                foreach (var (actionId, baseDate, actionVersion, _) in actions)
                     requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate, actionVersion));
                 if (changeRow is not null)
                     requests.Add(changeRow);
@@ -315,21 +317,30 @@ internal static class IpBaseDateChange
             : (null, IpPctFilingDateCorrection.NotAvailable(Tag, id, logger, traceId));
     }
 
-    /// <summary>The create of the change request row, when the change gives the right another filing date than <paramref name="storedRow"/> holds; or why
-    /// it can't be made. Writes nothing.</summary>
+    /// <summary>The create of the change request row, when the change gives the right another date than <paramref name="storedRow"/> holds or
+    /// <paramref name="actionMoves"/>; or why it can't be made. Writes nothing.</summary>
     private static async Task<(CreateRequest? Row, IResult? Refusal)> ChangeRowAsync(
-        Guid id, Guid changeId, JsonElement storedRow, IReadOnlyDictionary<string, object> fields, Guid person, IGenericEntityService entities,
+        Guid id, Guid changeId, JsonElement storedRow, IReadOnlyDictionary<string, object> fields, bool actionMoves, Guid person, IGenericEntityService entities,
         IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
     {
-        if (!IpKeyChangePerson.Changes(storedRow, fields.Where(f => f.Key == IpBaseDateMap.FilingDateColumn).ToDictionary()))
+        bool Changes(string column) => IpKeyChangePerson.Changes(storedRow, fields.Where(f => f.Key == column).ToDictionary());
+        var kinds = new List<IpFactsChangeKind>();
+        if (Changes(IpBaseDateMap.FilingDateColumn))
+            kinds.Add(IpFactsChangeKind.FilingDate);
+        if (Changes(IpBaseDateMap.NationalPhaseEntryDateColumn))
+            kinds.Add(IpFactsChangeKind.EntryDate);
+        if (kinds.Count == 0 && actionMoves)
+            kinds.Add(IpFactsChangeKind.ActionDate);
+        if (kinds.Count == 0)
             return (null, null);
 
-        if (!IpInternationalFilingDateRule.TryReadStoredDate(storedRow, IpBaseDateMap.FilingDateColumn, out var replaced))
+        DateOnly? replaced = null;
+        if (kinds.Contains(IpFactsChangeKind.FilingDate) && !IpInternationalFilingDateRule.TryReadStoredDate(storedRow, IpBaseDateMap.FilingDateColumn, out replaced))
             return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, "stored_date_not_read", logger, traceId));
 
         try
         {
-            var content = new IpFactsChange(id, [IpFactsChangeKind.FilingDate], person, replaced).ToContent();
+            var content = new IpFactsChange(id, kinds, person, replaced).ToContent();
             var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(entities, configuration, ct).ConfigureAwait(false);
             if (teamId is not { } ownerTeam)
                 return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, IpProcessingJobStore.NoTeamCode(refusal), logger, traceId));
@@ -413,11 +424,12 @@ internal static class IpBaseDateChange
     }
 
     /// <summary>
-    /// The creating Action(s) whose <c>sprk_basedate</c> this change must set, each with the value written to the right; or the refusal. Empty
+    /// The creating Action(s) whose <c>sprk_basedate</c> this change must set, each with the value written to the right and whether it runs from another
+    /// date today; or the refusal. Empty
     /// when the change sets no date, the right has no row at any of 062's ids, its code is <c>NONE</c>, the change does not set the date the code
     /// names, or the right's Action has another code than its filing type's. A row there that is not the application's Action for this right (062's trust check) refuses the whole change.
     /// </summary>
-    private static async Task<(IReadOnlyList<(Guid ActionId, DateTime BaseDate, string RowVersion)> Actions, IResult? Failure)> ActionsToSyncAsync(
+    private static async Task<(IReadOnlyList<(Guid ActionId, DateTime BaseDate, string RowVersion, bool Moves)> Actions, IResult? Failure)> ActionsToSyncAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, Change change, IReadOnlyDictionary<string, object> fields, IDataverseUserClient user,
         IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
@@ -502,7 +514,7 @@ internal static class IpBaseDateChange
 
         // An Action moves only by the date its OWN code names. One of another code belongs to an earlier filing type and keeps its date.
         // The Action's update is conditional on the version read here (uac-r2): a row changed since rolls the transaction back (409).
-        var actions = new List<(Guid ActionId, DateTime BaseDate, string RowVersion)>();
+        var actions = new List<(Guid ActionId, DateTime BaseDate, string RowVersion, bool Moves)>();
         foreach (var row in trusted.Where(h => string.Equals(IpCreatingActionWriter.CodeOf(h), code!.Trim(), StringComparison.Ordinal)))
         {
             var actionId = row.Id;
@@ -513,7 +525,7 @@ internal static class IpBaseDateChange
                 return ([], CheckFailed());
             }
 
-            actions.Add((actionId, baseDate, actionVersion));
+            actions.Add((actionId, baseDate, actionVersion, IpCreatingActionWriter.BaseDateOf(row) != DateOnly.FromDateTime(baseDate)));
         }
 
         return (actions, null);

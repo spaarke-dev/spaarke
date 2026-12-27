@@ -11,8 +11,8 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 (PCT filing date, slice 3): another filing date of a right and its change request row (<c>sprk_processingjob</c>, job type 10)
-/// are stored in one transaction, with the creating Action when there is one: all or none. A date that stays makes no row.
+/// spaarke-ip-module-r1 (PCT filing date, slice 3): another filing date or entry date of a right, or another date of its creating Action alone, and its
+/// change request row (<c>sprk_processingjob</c>, job type 10) are stored in one transaction: all or none. When nothing changes there is no row.
 /// </summary>
 public sealed partial class IpBaseDateChangeTests
 {
@@ -78,17 +78,67 @@ public sealed partial class IpBaseDateChangeTests
     }
 
     [Theory]
-    [InlineData("""{"sprk_filingdate":"2026-03-14"}""")]
-    [InlineData("""{"sprk_nationalphaseentrydate":"2026-06-01"}""")]
-    [InlineData("""{"sprk_filingdate":"2026-03-14","sprk_nationalphaseentrydate":null}""")]
-    public async Task ChangeRequest_AFilingDateThatStays_HasNoRow_AndNeedsNoOwnerTeam(string json)
+    [InlineData("""{"sprk_filingdate":"2026-03-14"}""", null)]
+    [InlineData("""{"sprk_nationalphaseentrydate":"2026-06-01"}""", "2026-06-01")]
+    [InlineData("""{"sprk_filingdate":"2026-03-14","sprk_nationalphaseentrydate":null}""", null)]
+    public async Task ChangeRequest_DatesThatStay_HaveNoRow_AndNeedNoOwnerTeam(string json, string? entryDate)
     {
+        StoredRight["sprk_nationalphaseentrydate"] = entryDate;
         _jobs.Teams.Clear();
 
         (await Change(json)).Should().BeOfType<NoContent>();
 
         _jobs.Stored.Should().BeEmpty();
         _writes.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ChangeRequest_DatesThatStay_WithAnActionThatRunsFromItsDate_HaveNoRow()
+    {
+        AddAction(IpCreatingTrigger.Created);
+        _jobs.Teams.Clear();
+
+        (await Change("""{"sprk_filingdate":"2026-03-14"}""")).Should().BeOfType<NoContent>();
+
+        _jobs.Stored.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("2026-06-01", null)]
+    [InlineData("2026-06-01", "2026-05-01")]
+    [InlineData(null, "2026-05-01")]
+    public async Task ChangeRequest_AnotherEntryDateAlone_HasARowOfItsKind_InOneTransaction(string? entryDate, string? stored)
+    {
+        StoredRight["sprk_lifecycle"] = Planned;
+        StoredRight["sprk_nationalphaseentrydate"] = stored;
+        IReadOnlyList<OrganizationRequest>? sent = null;
+        _app.Setup(a => a.ExecuteTransactionAsync(Moq.It.IsAny<IReadOnlyList<OrganizationRequest>>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) => { sent = requests; return Transaction(requests); });
+
+        (await Change($$"""{"sprk_nationalphaseentrydate":{{(entryDate is null ? "null" : $"\"{entryDate}\"")}}}""")).Should().BeOfType<NoContent>();
+
+        sent!.Select(r => r.GetType()).Should().Equal(typeof(UpdateRequest), typeof(CreateRequest));
+        _jobs.Single().Change.Should().BeEquivalentTo(new IpFactsChange(RightId, [IpFactsChangeKind.EntryDate], ActingUser), "it holds no date");
+    }
+
+    [Fact]
+    public async Task ChangeRequest_BothDatesInOneRequest_HaveOneRowWithBothKinds()
+    {
+        (await Change("""{"sprk_filingdate":"2026-04-01","sprk_nationalphaseentrydate":"2026-06-01"}""")).Should().BeOfType<NoContent>();
+
+        _jobs.Single().Change.Should().BeEquivalentTo(
+            new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate, IpFactsChangeKind.EntryDate], ActingUser, new DateOnly(2026, 3, 14)));
+    }
+
+    [Fact]
+    public async Task ChangeRequest_AnotherEntryDateAlone_WithoutAnOwnerTeam_IsNotMade_AndNothingIsWritten()
+    {
+        _jobs.Teams.Clear();
+
+        Problem(await Change("""{"sprk_nationalphaseentrydate":"2026-06-01"}"""), StatusCodes.Status503ServiceUnavailable, "ip_change_not_available")
+            .ProblemDetails.Detail.Should().Be(NotAvailableText);
+
+        NothingStored();
     }
 
     [Theory]
