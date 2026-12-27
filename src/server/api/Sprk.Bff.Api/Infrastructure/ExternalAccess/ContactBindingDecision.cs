@@ -1846,7 +1846,22 @@ public static class ContactBindingDecision
     }
 
     /// <summary>
-    /// The rows of a <see cref="ContactsBoundToQuery"/> result as the lookup <see cref="DecideBoundContact"/>
+    /// <see cref="ContactsBoundToQuery(Guid)"/> for a set of object ids: every contact bound to any of them, EVERY statecode. Not bounded:
+    /// the caller reads every page. Read the rows with <see cref="BoundContactLookup"/>.
+    /// </summary>
+    public static QueryExpression ContactsBoundToQuery(IReadOnlyCollection<Guid> oids)
+    {
+        ArgumentNullException.ThrowIfNull(oids);
+        var query = new QueryExpression("contact")
+        {
+            ColumnSet = new ColumnSet("contactid", "statecode", ExternalObjectIdColumn, IdentityPlaneColumn),
+        };
+        query.Criteria.AddCondition(ExternalObjectIdColumn, ConditionOperator.In, oids.Select(oid => (object)oid.ToString("D")).ToArray());
+        return query;
+    }
+
+    /// <summary>
+    /// The rows of a <see cref="ContactsBoundToQuery(Guid)"/> result as the lookup <see cref="DecideBoundContact"/>
     /// reads. A row whose <c>statecode</c> is absent maps to an unknown state, which is not active (ADR-003: only
     /// <c>statecode = 0</c> resolves).
     /// </summary>
