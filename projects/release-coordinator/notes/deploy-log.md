@@ -2,6 +2,16 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — IP buttons, forms, views and menu from `2b99622153`: steps 2 and 3 LIVE, one app-designer step open
+
+- **Decision:** the owner's yes in this session: 2026-12-26 for the change itself, 2026-12-27 ("Yes to both") for the two extra hides (Add Existing on the lists, Delete on the forms of trademark classes, design items, renewals).
+- **Checks before:** `IpRibbons` unchanged on dev since 2026-12-10; a fresh export against IP's file (SHA-256 `1400612c1431`) showed additions only; the three new tables had no sprk ribbon entries; the dry run of step 3 showed exactly the approved items.
+- **Step 2, buttons:** `Import-SolutionScoped.ps1 -SolutionUniqueName IpRibbons`, job 17:49:44Z to 17:51:06Z, 100%, no failure or warning. Read-back: the exported ribbons equal the file for all nine tables; the hidden buttons are no longer served for the three tables; "Right actions" is served on `sprk_ipright`.
+- **Step 3:** `Deploy-IpMatterManagementUi.ps1 -Apply` 18:01:38Z to 18:04:03Z (form script, six new views, IP Right and IP Renewal forms, two menu entries), 11 changes, read-back clean; `-Verify` PASS 18:05Z.
+- **Open:** `sprk_iprenewal` is not listed as a table of the Matter Management app: `AddAppComponents` answers success and does nothing on dev (known, IP's `task-040-notes.md`). It must be added in the app designer (Add page > Table > Use existing), saved and published; until then the renewal lists and forms may not open there.
+- **Not checked:** nobody has opened the forms, lists or buttons in the app. Browsers and servers can show old buttons for hours.
+- **Rollback** (`C:\code_files\spaarke-restore-points\dev`): `ribbons-ip-20261227T172605Z`, `ip040-backup-20261227-130241` (forms and site map), `forms-ip-20261227T174525Z`, `webresources\sprk_ipright_form.js-20261210T144342Z.js`.
+
 ## 2026-12-27 — Dev BFF build 105: `bc95e5efb4` (master): LIVE, watch PASSED
 
 - **Contents since 104:** intake #4746 (email door, off), rules-engine #4752 (tests) and #4753 (European renewals; planner number 4 to 5). Not in it: #4756, and IP's change to the id of a right's creating Action.

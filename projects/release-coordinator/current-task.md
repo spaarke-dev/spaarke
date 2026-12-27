@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~15:52Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~18:15Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | No deploy or watch running. Build 105 `bc95e5efb4` is live on dev since 2026-12-27 12:28:42Z, watch passed, END notices sent; inbound mail not seen yet (intake checks the next email read-only). Sealing on since 01:58:50Z. Control plane `2b99622153` is live. The Console part of #4753 (two timeline titles) is not published: next Console round |
-| **Next action** | (1) IP pages: steps 1 and 4 and the event form script are live. On the owner's yes to the two extra hides: check that nobody changed IpRibbons on dev since 2026-12-26 (IP asks), import the ribbon file, word to IP, then `Deploy-IpMatterManagementUi.ps1 -Apply` and `-Verify`, result to IP. If the owner says no: ask IP for a file without them. (2) Owner questions open HERE: the ACME rehearsal on a sandbox copy; the two extra hides (recommend yes to both). (3) Then the Console, add-ins and PCF round, notices to field-mapping, intake, mcp-r3; remove `C:\wtbffe-2b99622153` at the end. (4) Two-hourly session check (this session's schedule only, CronList) |
+| **Next action** | (1) IP pages: all four steps live (18:05Z); open: add `sprk_iprenewal` to the Matter Management app in the app designer, then `Deploy-IpMatterManagementUi.ps1 -Verify` and tell IP. (2) ACME rehearsal: the owner said yes HERE 2026-12-27 for the copy only (create, import, provisioning's steps, delete). Create nothing until provisioning reports the owner's yes for its steps; order and safety steps in the plan file outside the repo. (3) PCF: CommunicationTimeline 1.0.17 (messaging #4745, merged `272ac637c0`; check footer 1.0.17, an email-only form with timeline and reply box; send nothing; report to messaging). (4) Then the Console, add-ins and the remaining PCFs, notices to field-mapping, intake, mcp-r3; remove `C:\wtbffe-2b99622153` at the end. (5) Two-hourly session check (this session's schedule only, CronList). ci-self-hosting proposes to retire `deploy-bff-api.yml`: no objection; it sends me the head |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | `C:\wtbffe-2b99622153` after the build round (safe script). Rollback copies in `deploy/rollback`: builds 99 to 103; 104 needs a snapshot before the next deploy |
