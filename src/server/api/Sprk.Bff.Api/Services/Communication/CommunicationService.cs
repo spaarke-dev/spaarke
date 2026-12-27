@@ -2904,6 +2904,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "A reply parent set by server code must be on a shared-mailbox email that names its parent message.");
         }
 
+        // Spaarke-intake-pipeline-r1 task 043: pinned attachment versions are defined for a shared-mailbox email, one complete pin per
+        // attached document, in order. Refused before anything is sent or written.
+        if (request.PinnedAttachments is { } pins
+            && (request.CommunicationType != CommunicationType.Email
+                || request.SendMode != SendMode.SharedMailbox
+                || !PinsMatchAttachments(pins, request.AttachmentDocumentIds)))
+        {
+            throw new InvalidOperationException(
+                "Pinned attachments must be on a shared-mailbox email and name each attached document, its version and its drive item.");
+        }
+
         // ISS-010 part E (#3184): the deferred post-send tail is defined for an email and (#4504) a Message.
         // bff-performance-r1 task 021 (FR-01): since task 020 the job archives exactly the attachment versions the send read and stamps the thread the send named, so attachments and an
         // explicit thread are allowed. Server-send options (in-memory attachments the job cannot read again) and system mail keep their
@@ -3030,7 +3041,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (request.AttachmentDocumentIds is { Length: > 0 })
         {
             var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
+                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend,
+                pinned: request.PinnedAttachments));
             fileAttachments = prepared.Attachments;
             attachmentSources = prepared.Sources;
         }
@@ -4824,7 +4836,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ? new PreparedAttachments([], [])
             : await DownloadAndBuildAttachmentsAsync(
                 sent.Select(a => a.DocumentId).ToArray(), communicationId.ToString(), ct,
-                pinned: sent);
+                pinned: sent, alreadySent: true);
 
     /// <summary>
     /// Task 020 (review fix F4): the attachment copies of a sent email's post-send archive (<c>ArchiveToSpe</c>), on
@@ -5888,6 +5900,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         public int? OwnAccessPermission { get; init; }
     }
 
+    /// <summary>One complete pin (document, version, drive item) for each attached document, in the same order.</summary>
+    private static bool PinsMatchAttachments(IReadOnlyList<CommunicationPostSendAttachment> pins, string[]? documentIds) =>
+        documentIds is { Length: > 0 }
+        && documentIds.Length == pins.Count
+        && documentIds.Select((id, i) => pins[i] is { } pin
+                && string.Equals(pin.DocumentId, id, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(pin.VersionId)
+                && !string.IsNullOrWhiteSpace(pin.DriveItemId))
+            .All(complete => complete);
+
     /// <summary>
     /// Downloads files from SPE, validates attachment count and total size limits,
     /// and builds a list of channel-neutral <see cref="Channels.ChannelAttachment"/> objects for the sender.
@@ -5903,25 +5925,29 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// records the file version of each attachment it reads (<see cref="OutboundAttachmentSource.VersionId"/>), so the job archives
     /// exactly those bytes. The version is read before and after the download; when it moved meanwhile, or cannot be read, none is
     /// recorded (the send is never failed for it; the job then raises the archive bell).</param>
-    /// <param name="pinned">Task 020 (review fix): the post-send job reads, index-aligned, exactly these versions
-    /// (<see cref="ReadPinnedVersionAsync"/>). The send already applied the size limit to these bytes, so it is not applied again
-    /// against today's file size. Issue #4044: each pin also names the drive item the send read; a document row that points at another
-    /// item now, or a pin that recorded none, is refused (409 <see cref="AttachmentVersionUnavailableCode"/>) before any byte is read.</param>
+    /// <param name="pinned">Task 020 (review fix) and intake task 043: read, index-aligned, exactly these versions
+    /// (<see cref="ReadPinnedVersionAsync"/>). Issue #4044: each pin also names the drive item it was taken from; a document row that
+    /// points at another item now, or a pin that recorded none, is refused (409 <see cref="AttachmentVersionUnavailableCode"/>) before
+    /// any byte is read. A send with pins is also held to the size limit on the bytes it reads.</param>
+    /// <param name="alreadySent">The post-send job re-reading what a send transmitted: the send already applied the size limit to
+    /// these bytes, so it is not applied again against today's file size.</param>
     private async Task<PreparedAttachments> DownloadAndBuildAttachmentsAsync(
         string[] attachmentDocumentIds,
         string correlationId,
         CancellationToken ct,
         bool recordVersions = false,
-        IReadOnlyList<CommunicationPostSendAttachment>? pinned = null)
+        IReadOnlyList<CommunicationPostSendAttachment>? pinned = null,
+        bool alreadySent = false)
     {
         var attachments = new List<ChannelAttachment>(attachmentDocumentIds.Length);
+        long pinnedBytes = 0;
         var sources = new List<OutboundAttachmentSource>(attachmentDocumentIds.Length);
 
-        // Pinned (the post-send job): the send already applied the total-size limit to these bytes, so today's sizes are not
-        // held to it again. Every other check (row, pointer, container, SPE file) still runs.
-        var caps = pinned is null
-            ? AttachmentSourceCaps.Email
-            : AttachmentSourceCaps.Email with { MaxTotalBytes = long.MaxValue };
+        // The post-send job: the send already applied the total-size limit to these bytes, so today's sizes are not held to it
+        // again. Every other check (row, pointer, container, SPE file) still runs.
+        var caps = alreadySent
+            ? AttachmentSourceCaps.Email with { MaxTotalBytes = long.MaxValue }
+            : AttachmentSourceCaps.Email;
 
         var checkedSources = await CheckAttachmentSourcesAsync(
             attachmentDocumentIds,
@@ -5935,11 +5961,30 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 string? versionId;
                 if (pinned is not null)
                 {
-                    // bff-performance-r1 task 020 (review fix, #archive-pin): the post-send job reads exactly the version the send recorded.
+                    // bff-performance-r1 task 020 (review fix, #archive-pin): exactly the pinned version is read.
                     // source.Index < pinned.Count: the check step's item check (#4044) refused any other index.
                     versionId = pinned[source.Index].VersionId;
                     contentBytes = await ReadPinnedVersionAsync(
                         speFileStore, source.DocumentId, source.DriveId, source.ItemId, versionId, correlationId, source.Index, ct);
+
+                    // Intake task 043: a pinned version's size can differ from the file's reported size, so the bytes are counted.
+                    pinnedBytes += contentBytes.Length;
+                    if (!alreadySent && pinnedBytes > MaxTotalAttachmentSizeBytes)
+                    {
+                        throw new SdapProblemException(
+                            code: "ATTACHMENT_LIMIT_EXCEEDED",
+                            title: "Attachments Too Large",
+                            detail: $"Total attachment size exceeds {MaxTotalAttachmentSizeBytes / (1024 * 1024)}MB limit. "
+                                    + $"Total size so far: {pinnedBytes} bytes.",
+                            statusCode: 400,
+                            extensions: new Dictionary<string, object>
+                            {
+                                ["correlationId"] = correlationId,
+                                ["maxTotalSizeBytes"] = MaxTotalAttachmentSizeBytes,
+                                ["currentTotalSizeBytes"] = pinnedBytes,
+                                ["failedAtIndex"] = source.Index
+                            });
+                    }
                 }
                 else
                 {
@@ -5972,7 +6017,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
                 // Issue #4044: a send records the drive item it read, so its post-send job can refuse a row that points elsewhere later.
                 sources.Add(new OutboundAttachmentSource(
-                    source.DocumentId, source.DriveId, versionId, pinned is null ? source.ItemId : null));
+                    source.DocumentId, source.DriveId, versionId, alreadySent ? null : source.ItemId));
 
                 _logger.LogDebug(
                     "Attachment {Index}/{Total} prepared | Name: {Name}, Size: {Size} bytes, CorrelationId: {CorrelationId}",
@@ -6000,8 +6045,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <see cref="SpeFileStore"/> of the check's scope (the email send reads each file here, so its refusal order is unchanged).
     /// </param>
     /// <param name="pinned">
-    /// Optional; set only by the email send's post-send job (issue #4044). Index-aligned with the documents: each document's row must
-    /// still point at the drive item the send read (<see cref="CommunicationPostSendAttachment.DriveItemId"/>), checked after the
+    /// Optional; set by the email send's post-send job (issue #4044) and by a send with pinned attachments (intake task 043).
+    /// Index-aligned with the documents: each document's row must
+    /// still point at the drive item the pin was taken from (<see cref="CommunicationPostSendAttachment.DriveItemId"/>), checked after the
     /// container check and before any metadata or byte is read; otherwise 409 <see cref="AttachmentVersionUnavailableCode"/>.
     /// </param>
     /// <returns>One <see cref="CheckedAttachmentSource"/> per document, in request order.</returns>
