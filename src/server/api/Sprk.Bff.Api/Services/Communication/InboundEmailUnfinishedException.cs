@@ -27,6 +27,9 @@ public enum InboundEmailUnfinishedReason
     /// <summary>The email is filed at an intake mailbox, but its request or the request's run is not complete (intake-pipeline-r1 task 040).</summary>
     IntakeIncomplete,
 
+    /// <summary>The email is filed at an intake mailbox, but its files may not be copied to a request (task 040): a person must act.</summary>
+    IntakeRefused,
+
     /// <summary>Any other failure after the row was created.</summary>
     Other,
 }
@@ -50,6 +53,10 @@ public sealed class InboundEmailUnfinishedException : Exception
 
     public InboundEmailUnfinishedReason Reason { get; }
 
+    /// <summary>One-way name of the sender (<see cref="InboundEmailUnfinishedReason.IntakeRefused"/>): the administrators are told once per
+    /// sender and day.</summary>
+    public string? SenderHash { get; init; }
+
     public Guid? CommunicationId { get; }
 
     /// <summary>How many files are not stored, at most (<see cref="InboundEmailUnfinishedReason.StorageIncomplete"/>): a step that
@@ -68,6 +75,7 @@ public sealed class InboundEmailUnfinishedException : Exception
             InboundEmailUnfinishedReason.StateUnknown =>
                 "The inbound email is in Spaarke, but whether its processing finished could not be read.",
             InboundEmailUnfinishedReason.IntakeIncomplete => "The inbound email is filed, but its intake request is not complete.",
+            InboundEmailUnfinishedReason.IntakeRefused => "The inbound email is filed, but its files may not be copied to an intake request.",
             InboundEmailUnfinishedReason.LockNotAcquired => "Another run is working on the inbound email.",
             _ => "The processing of the inbound email stopped before its end.",
         };

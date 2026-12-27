@@ -113,6 +113,19 @@ internal sealed class InboundRun
     public Task MarkAsync(string marker) =>
         _idempotency?.MarkEventAsProcessedAsync(MarkerKey(marker), MarkerRetention, CancellationToken.None) ?? Task.CompletedTask;
 
+    // The email door's markers (intake-pipeline-r1 task 040). By the email's row, not by the message: a reply asks about another email.
+    internal const string IntakeDecided = "decided";
+    internal const string IntakeFailed = "failed";
+
+    private static string IntakeKey(Guid communicationId, string marker) => $"comm-intake:{communicationId:N}:{marker}";
+
+    /// <summary>Null when there is no store to ask.</summary>
+    public async Task<bool?> HasIntakeAsync(Guid communicationId, string marker, CancellationToken ct) =>
+        _idempotency is null ? null : await _idempotency.IsEventProcessedAsync(IntakeKey(communicationId, marker), ct);
+
+    public Task MarkIntakeAsync(Guid communicationId, string marker) =>
+        _idempotency?.MarkEventAsProcessedAsync(IntakeKey(communicationId, marker), MarkerRetention, CancellationToken.None) ?? Task.CompletedTask;
+
     /// <summary>
     /// The first of <paramref name="markers"/> that is there; <see langword="null"/> when none is. A marker read answers a cache fault
     /// as "not there", so when none is seen the cache is asked for the lock this run holds: only a cache that answers with it is

@@ -273,12 +273,106 @@ public sealed class IntakeMailboxStepTests
 
         var outcome = await world.DeliverNextAsync("stranger-1", InboundMailWorld.Thread, reply: false);
 
-        outcome.Status.Should().Be(JobStatus.Completed, "a retry cannot change it");
+        outcome.Status.Should().Be(JobStatus.Failed);
+        world.Mail.Restart();
+        (await world.DeliverNextAsync("stranger-1", InboundMailWorld.Thread, reply: false, delivery: 5)).Status.Should().Be(JobStatus.Poisoned);
         world.Runs.Should().ContainSingle();
         world.Requests.Should().ContainSingle();
         world.Intake.Uploads.Should().HaveCount(uploaded);
         NeedsAPerson(world).Should().BeTrue();
     }
+
+    [Fact]
+    public async Task AReplyToAnEmailWeSentAboutTheRequest_IsARunOfIt()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        SeedSent(world, world.Requests.Single().Id);
+
+        await world.DeliverNextAsync("reply-1", SecondThread, reply: true, answers: SentId);
+
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task AReplyWhileTheAnsweredEmailIsStillBeingProcessed_Waits()
+    {
+        var world = new DoorWorld();
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime);
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, answers: "<earlier@firm.example>");
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        world.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AReplyToAnOlderEmailThatStartedNothing_IsANewRequest()
+    {
+        var world = new DoorWorld();
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime.AddHours(-2));
+
+        await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, answers: "<earlier@firm.example>");
+
+        world.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AnEmailTheDoorFailedOn_IsStillTakenWhenItIsResubmittedDaysLater()
+    {
+        var world = new DoorWorld();
+        world.Mail.ReceivedAt = world.Intake.Bed.Time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
+        world.Intake.Owner = new RecordOwnerResolution(RecordOwnerOutcome.Refused, null, "unreadable", "test");
+        await world.Mail.DeliverAsync(delivery: 5);
+        world.Requests.Should().BeEmpty();
+
+        world.Intake.Owner = null;
+        world.Intake.Bed.Time.Advance(TimeSpan.FromDays(5));
+        world.Mail.Restart(TimeSpan.FromDays(5));
+        var outcome = await world.Mail.DeliverAsync(jobId: Guid.NewGuid());
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(InboundMailWorld.Mailbox)]
+    [InlineData(InboundMailWorld.OtherMailbox)]
+    public async Task AFinishedEmailThatIsMovedLongAfter_RaisesNoAlert(string mailbox)
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync(mailbox: mailbox);
+        world.Mail.Cache.Lose("");
+        world.Mail.MessageGone = true;
+
+        var outcome = await world.Mail.DeliverAsync(jobId: Guid.NewGuid(), mailbox: mailbox);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Mail.All("appnotification").Should().NotContain(n => n.GetAttributeValue<string>("title") == "Inbound email not finished");
+    }
+
+    private const string SentId = "<status-1@spaarke.example>";
+
+    /// <summary>An email this server sent about the request (a status email).</summary>
+    private static void SeedSent(DoorWorld world, Guid request) => world.Mail.Seed(
+        new Entity("sprk_communication", Guid.Parse("04000000-0000-4000-8000-0000000000d1"))
+        {
+            ["sprk_internetmessageid"] = SentId,
+            ["sprk_direction"] = new OptionSetValue(100000001),
+            ["sprk_regardingservicerequest"] = new EntityReference(IntakeRunStore.RequestEntity, request),
+        });
+
+    /// <summary>A received email the door has not answered for.</summary>
+    private static void SeedReceived(DoorWorld world, DateTime createdOn) => world.Mail.Seed(
+        new Entity("sprk_communication", Guid.Parse("04000000-0000-4000-8000-0000000000d2"))
+        {
+            ["sprk_internetmessageid"] = "<earlier@firm.example>",
+            ["sprk_direction"] = new OptionSetValue(100000000),
+            ["createdon"] = createdOn,
+        });
 
     [Fact]
     public async Task MailOnAThreadItSharesWithAnotherRequest_IsItsOwnRequest()
@@ -333,6 +427,11 @@ public sealed class IntakeMailboxStepTests
         world.Requests.Should().BeEmpty();
         world.Intake.Uploads.Should().BeEmpty();
         NeedsAPerson(world).Should().BeTrue();
+
+        // Anyone can send such emails without end: a sender is announced once a day.
+        var told = world.Mail.All("appnotification").Count;
+        await world.DeliverNextAsync("many-2", SecondThread, reply: false);
+        world.Mail.All("appnotification").Should().HaveCount(told);
     }
 
     private static bool NeedsAPerson(DoorWorld world) => world.Mail.All("appnotification").Any(n =>
@@ -400,12 +499,14 @@ public sealed class IntakeMailboxStepTests
         await world.Mail.DeliverAsync();
         var request = world.Requests.Single();
         request[IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.Console);
+        request.Attributes.Remove("sprk_regardingcommunication"); // no email started it; we only wrote about it
         world.Intake.Bed.Dataverse.Seed(request);
+        SeedSent(world, request.Id);
 
-        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, answers: SentId);
 
         outcome.Status.Should().Be(JobStatus.Completed);
-        world.Mail.All("sprk_communication").Should().HaveCount(2);
+        world.Mail.All("sprk_communication").Should().HaveCount(3);
         world.Requests.Should().ContainSingle();
         world.Runs.Should().ContainSingle();
     }

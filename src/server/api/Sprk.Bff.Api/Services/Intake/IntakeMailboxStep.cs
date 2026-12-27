@@ -19,9 +19,12 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <param name="ReceivedAt">When the mailbox received it; null when the message does not say.</param>
 /// <param name="AnsweredMessageIds">The message ids it answers, nearest first: In-Reply-To, then References from the newest. Empty: no reply.</param>
 /// <param name="IsAutomatic">An automatic reply, a bounce or other machine mail (<see cref="IntakeMailboxStep.IsAutomatic"/>).</param>
+/// <param name="FailedBefore">The door failed on this email before, so a late delivery is a resubmit, not an old Inbox.</param>
+/// <param name="IsDecidedAsync">Whether the door has answered for another filed email. True when that is not known.</param>
 /// <param name="ReadFilesAsync">Reads the email's files that count (the inbound filter applied). Called only when a run will start.</param>
 public sealed record IntakeMail(
     Guid MailboxId, Guid CommunicationId, string? Sender, DateTimeOffset? ReceivedAt, IReadOnlyList<string> AnsweredMessageIds, bool IsAutomatic,
+    bool FailedBefore, Func<Guid, CancellationToken, Task<bool>> IsDecidedAsync,
     Func<CancellationToken, Task<IReadOnlyList<IntakeMailFile>>> ReadFilesAsync);
 
 /// <summary>What <see cref="IntakeMailboxStep.RunAsync"/> did with one email.</summary>
@@ -39,7 +42,7 @@ public enum IntakeMailOutcome
     /// <summary>Received too long ago (<see cref="IntakeMailboxStep.MaxAge"/>): filed, no request and no run.</summary>
     TooOld,
 
-    /// <summary>Filed under a record whose content the door may not copy. Final: a retry cannot change it, so a person must act.</summary>
+    /// <summary>Filed under a secure record, so the door may not copy it. Final: a retry cannot change it, so a person must act.</summary>
     ContainerRefused,
 
     /// <summary>More files than <see cref="IntakeMailboxStep.MaxFiles"/>. Final: a person must act.</summary>
@@ -96,6 +99,9 @@ public class IntakeMailboxStep
 
     /// <summary>The most files one email may bring: every file can cost an AI call, and anyone can send an email.</summary>
     internal const int MaxFiles = 20;
+
+    /// <summary>How long a reply waits for the request of the email it answers, when the door has not answered for that email yet.</summary>
+    internal static readonly TimeSpan AnsweredWait = TimeSpan.FromHours(1);
 
     /// <summary>How many of the answered message ids are looked up, nearest first.</summary>
     private const int MaxAnswered = 20;
@@ -155,6 +161,11 @@ public class IntakeMailboxStep
         static bool Is(string name, string expected) => string.Equals(name, expected, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Whether the mailbox is an intake mailbox. Asked only while the door is on: its column may not exist otherwise.</summary>
+    public virtual async Task<bool> IsIntakeMailboxAsync(Guid mailboxId, CancellationToken ct) =>
+        (await _entities.RetrieveAsync(MailboxEntity, mailboxId, [IsIntakeMailbox], ct).ConfigureAwait(false))
+        .GetAttributeValue<bool?>(IsIntakeMailbox) == true;
+
     /// <summary>Runs the step for one filed email.</summary>
     /// <exception cref="IntakeMailUnfinishedException">The request or its run could not be completed; the same email can be run again.</exception>
     public virtual async Task<IntakeMailOutcome> RunAsync(IntakeMail mail, CancellationToken ct)
@@ -196,7 +207,7 @@ public class IntakeMailboxStep
 
         // A repeat of an email whose run exists reads no file again. The cap is asked only before anything of the email exists.
         var hasRun = await _submit.HasRunAsync(replyTo ?? ownRequestId, PassFor(mail.CommunicationId), ct).ConfigureAwait(false);
-        if (!hasRun && !hasOwnRequest && mail.ReceivedAt is { } received && received < _time.GetUtcNow() - MaxAge)
+        if (!hasRun && !hasOwnRequest && !mail.FailedBefore && mail.ReceivedAt is { } received && received < _time.GetUtcNow() - MaxAge)
         {
             _logger.LogWarning("Email door: {CommunicationId} was received on {ReceivedAt:u}, more than {MaxAge} days ago; filed, no request",
                 mail.CommunicationId, received, MaxAge.TotalDays);
@@ -211,7 +222,7 @@ public class IntakeMailboxStep
         // Before a file is read or a row is written: a request would carry a secure email's file name.
         if (!hasRun && !await IsOutsideSecureRecordsAsync(mail.CommunicationId, replyTo, ct).ConfigureAwait(false))
         {
-            _logger.LogWarning("Email door: {CommunicationId} is filed under a record whose content may not be copied; filed, no run", mail.CommunicationId);
+            _logger.LogWarning("Email door: {CommunicationId} is filed under a secure record; filed, no run", mail.CommunicationId);
             return IntakeMailOutcome.ContainerRefused;
         }
 
@@ -245,7 +256,7 @@ public class IntakeMailboxStep
 
     /// <summary>
     /// Whether the email is under no secure record, by the rule that places its own files (<see cref="CommunicationContainerResolver"/>; a
-    /// filing that cannot be read or is being re-stamped throws, and is retried; one that can never be decided is a no). That rule refuses every email filed on a service request. A reply to a status email is filed
+    /// filing that cannot be read or is being re-stamped throws, and is retried; the last delivery says that a person must act). That rule refuses every email filed on a service request. A reply to a status email is filed
     /// on the request it replies on, so exactly that link is left out of the question; every other record the email names still counts.
     /// </summary>
     private async Task<bool> IsOutsideSecureRecordsAsync(Guid communicationId, Guid? replyTo, CancellationToken ct)
@@ -280,10 +291,11 @@ public class IntakeMailboxStep
         {
             return await _containers.ResolvePreparedContainerAsync(asked, ordinary, ct).ConfigureAwait(false) == ordinary;
         }
-        catch (SdapProblemException problem) when (problem.Code is RecordContainerResolver.AncestorUnverifiableCode
-            or RecordContainerResolver.AncestorAmbiguousCode or RecordContainerResolver.IpSecureFamilyNotSupportedCode)
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
         {
-            return false;
+            // Retried, although most of these never change: a failed read of a service request has the same code as a filing nobody can decide.
+            _logger.LogWarning("Email door: {CommunicationId}: its container was refused ({Code})", communicationId, problem.Code);
+            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
         }
     }
 
@@ -300,7 +312,7 @@ public class IntakeMailboxStep
             return (null, false);
         }
 
-        var emails = await ReadAsync(CommunicationEntity, [CommunicationMessageId, CommunicationRequest, CommunicationDirection], MaxEmailsRead, ct,
+        var emails = await ReadAsync(CommunicationEntity, [CommunicationMessageId, CommunicationRequest, CommunicationDirection, "createdon"], MaxEmailsRead, ct,
             new ConditionExpression(CommunicationMessageId, ConditionOperator.In, [.. ids.Cast<object>()])).ConfigureAwait(false);
         foreach (var email in ids.SelectMany(id => emails.Where(e =>
             e.Id != mail.CommunicationId && string.Equals(e.GetAttributeValue<string>(CommunicationMessageId), id, StringComparison.Ordinal))))
@@ -337,6 +349,13 @@ public class IntakeMailboxStep
             requestId = (await ReadAsync(IntakeRunStore.RunEntity, [IntakeRunStore.RunRequest], 1, ct,
                 new ConditionExpression(RunCorrelation, ConditionOperator.Equal, answered.Id.ToString("D"))).ConfigureAwait(false))
                 .FirstOrDefault()?.GetAttributeValue<EntityReference>(IntakeRunStore.RunRequest)?.Id;
+            if (requestId is null
+                && answered.GetAttributeValue<DateTime?>("createdon") > _time.GetUtcNow().UtcDateTime - AnsweredWait
+                && !await mail.IsDecidedAsync(answered.Id, ct).ConfigureAwait(false))
+            {
+                // "I forgot the file", sent while the first email is still being processed: wait, or one conversation gets two requests.
+                throw new IntakeMailUnfinishedException(mail.CommunicationId, null);
+            }
         }
         else
         {
@@ -421,7 +440,11 @@ public class IntakeMailboxStep
 
 /// <summary>The email is filed, but its intake request or run is not complete. The message carries ids and codes only: it becomes dead-letter text.</summary>
 public sealed class IntakeMailUnfinishedException(Guid communicationId, IntakeSubmitOutcome? outcome)
-    : Exception($"The intake request of email {communicationId:D} is not complete ({outcome?.ToString() ?? "AnsweredRequestUnfinished"}).");
+    : Exception($"The intake request of email {communicationId:D} is not complete ({outcome?.ToString() ?? "AnsweredRequestUnfinished"}).")
+{
+    /// <summary>What the submit answered; null when the email waits for the request of the email it answers.</summary>
+    public IntakeSubmitOutcome? Outcome { get; } = outcome;
+}
 
 /// <summary>The email has more files than the door takes. Thrown before any content is read.</summary>
 public sealed class IntakeMailTooManyFilesException(int count) : Exception($"The email has {count} files, more than the email door takes.")

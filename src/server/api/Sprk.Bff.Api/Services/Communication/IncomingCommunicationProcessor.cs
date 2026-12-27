@@ -286,6 +286,12 @@ public sealed class IncomingCommunicationProcessor
                 mailboxEmail);
         }
 
+        if (onlyTheDoor && account is not null && !await IsIntakeMailboxAsync(account.Id, ct))
+        {
+            await run.MarkAsync(InboundRun.Finished);
+            return;
+        }
+
         // ── Step 3: Fetch full message from Graph ────────────────────────────────
         // Using GraphClientFactory.ForApp() per ADR-007.
         Message message;
@@ -315,6 +321,15 @@ public sealed class IncomingCommunicationProcessor
             if (run.CommunicationId is null)
             {
                 throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.MessageGone, communicationId: null, innerException: ex);
+            }
+
+            if (onlyTheDoor)
+            {
+                // Most likely an old, finished email that was moved: nothing says that anything of it is missing.
+                _logger.LogWarning(
+                    "Inbound email {CommunicationId} left the mailbox; whether the email door owed it a request is not known.", run.CommunicationId);
+                await run.MarkAsync(InboundRun.Finished);
+                return;
             }
 
             // #2625: the message left the mailbox before its run finished. No retry brings it back. Any other 404 is about the
@@ -2770,6 +2785,7 @@ public sealed class IncomingCommunicationProcessor
             return;
         }
 
+        var sender = Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.SenderHash(message.From?.EmailAddress?.Address);
         try
         {
             if (account is null)
@@ -2784,12 +2800,14 @@ public sealed class IncomingCommunicationProcessor
                         throw new InvalidOperationException("The email's mailbox is not known, so whether it is an intake mailbox is not known.");
                     }
 
+                    await run.MarkIntakeAsync(communicationId, InboundRun.IntakeDecided);
                     return;
                 }
             }
 
             if (await serverSent())
             {
+                await run.MarkIntakeAsync(communicationId, InboundRun.IntakeDecided);
                 return;
             }
 
@@ -2800,15 +2818,29 @@ public sealed class IncomingCommunicationProcessor
                     message.ReceivedDateTime,
                     AnsweredMessageIds: [.. new[] { envelope.InReplyTo }.Concat(envelope.References.Reverse()).OfType<string>()],
                     IsAutomatic: Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.IsAutomatic(headers),
+                    FailedBefore: await run.HasIntakeAsync(communicationId, InboundRun.IntakeFailed, ct) == true,
+                    IsDecidedAsync: async (email, token) => await run.HasIntakeAsync(email, InboundRun.IntakeDecided, token) != false,
                     token => ReadIntakeFilesAsync(scope, run, message, mailboxEmail, token)), ct);
             if (outcome is Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.ContainerRefused
                 or Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.TooManyFiles)
             {
-                await AlertAdministratorsAsync(InboundAlert.IntakeRefused, run.GraphMessageId, communicationId, missingFiles: 0, ct);
+                // Final: the job completes, so this line is the floor when no administrator can be told.
+                _logger.LogError("Inbound email {CommunicationId} is filed, but the email door does not take it ({Outcome}); a person must act",
+                    communicationId, outcome);
+                await AlertIntakeRefusedAsync(run.GraphMessageId, communicationId, sender, missingFiles, ct);
             }
+
+            await run.MarkIntakeAsync(communicationId, InboundRun.IntakeDecided);
         }
         catch (Exception ex) when (!IsStopping(ex, ct))
         {
+            await run.MarkIntakeAsync(communicationId, InboundRun.IntakeFailed);
+            if (ex is Sprk.Bff.Api.Services.Intake.IntakeMailUnfinishedException
+                { Outcome: Sprk.Bff.Api.Services.Intake.IntakeSubmitOutcome.ContainerRefused })
+            {
+                throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.IntakeRefused, communicationId, missingFiles, ex) { SenderHash = sender };
+            }
+
             // Names the filed email, so the next delivery goes on from it; the administrators' alert says what is missing.
             throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.IntakeIncomplete, communicationId, missingFiles, ex);
         }
@@ -2833,6 +2865,35 @@ public sealed class IncomingCommunicationProcessor
         using var scope = _scopeFactory.CreateScope();
         return scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is { IsOn: true }
             && await run.ReadStateAsync(ct) is null;
+    }
+
+    private async Task<bool> IsIntakeMailboxAsync(Guid mailboxId, CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        return scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>() is { IsOn: true } door
+            && await door.IsIntakeMailboxAsync(mailboxId, ct);
+    }
+
+    /// <summary>
+    /// Tells the administrators that the door does not take an email: once per sender and day, because anyone can send such emails without
+    /// end. The email's own Error log line is written every time.
+    /// </summary>
+    internal async Task AlertIntakeRefusedAsync(
+        string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var idempotency = scope.ServiceProvider.GetService<IIdempotencyService>();
+        var told = $"comm-intake:refused:{senderHash}";
+        if (idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
+        {
+            return;
+        }
+
+        await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct);
+        if (idempotency is not null)
+        {
+            await idempotency.MarkEventAsProcessedAsync(told, TimeSpan.FromDays(1), CancellationToken.None);
+        }
     }
 
     /// <summary>The door alone, then the end marker, so the next delivery of the email asks nothing.</summary>
@@ -3055,8 +3116,10 @@ public sealed class IncomingCommunicationProcessor
                 + "Resubmit its message from the ingestion queue's dead-letter to finish it."),
             InboundAlert.IntakeRefused => (
                 "Inbound email needs an intake request by hand",
-                "An inbound email at an intake mailbox is filed, but it starts no review by itself: it is filed under a record whose files may "
-                + "not be copied, or it has too many files. Create its request by hand if it needs one. Resubmitting it does not help."),
+                "An inbound email at an intake mailbox is filed, but it starts no review by itself: its files may not be copied from where "
+                + "it is filed, or it has too many files. Create its request by hand if it needs one. Further emails of the same sender are not "
+                + "announced for a day."
+                + (missingFiles > 0 ? $" Up to {missingFiles} file(s) of it are not stored." : string.Empty)),
             InboundAlert.MessageGone => (
                 "Inbound email not finished",
                 "An inbound email is in Spaarke, but its processing did not finish: its message left the mailbox before that. Its files, "

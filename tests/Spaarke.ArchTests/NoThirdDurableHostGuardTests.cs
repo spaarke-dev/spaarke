@@ -88,6 +88,15 @@ public sealed class NoThirdDurableHostGuardTests
             "ADR-052 sanctioned BFF durable host (intake's runner): the one place a door creates and first sends a run; reached from a delivery by the email door (task 040)",
     };
 
+    private const string IntakeRunner = "Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler";
+
+    /// <summary>The <see cref="Allowed"/> types that only start a run of <see cref="IntakeRunner"/>.</summary>
+    private static readonly IReadOnlySet<string> EmailDoorStarters = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "Sprk.Bff.Api.Services.Jobs.Handlers.IncomingCommunicationJobHandler",
+        "Sprk.Bff.Api.Services.Intake.IntakeRunStarter",
+    };
+
     /// <summary>
     /// Known continuations outside the allowed runner, each with the reason it stays and its ADR. Empty at task 022. May shrink, never
     /// grow: a new entry is an owner decision (a third host), and an entry no continuation names fails as stale.
@@ -129,6 +138,10 @@ public sealed class NoThirdDurableHostGuardTests
             + "work should return Failure (redelivery) or re-send the delivered contract. A new Baseline entry needs the owner's "
             + "decision.\nSTALE: the entry no longer takes part in a continuation; delete it.\n\n"
             + string.Join("\n", problems));
+
+        // The email door may START an intake run (task 040); neither type may take part in any other runner's continuation.
+        var strays = found.Where(c => c.Runner != IntakeRunner && c.Participants.Any(EmailDoorStarters.Contains)).ToList();
+        Assert.True(strays.Count == 0, "Allowed only as starters of intake's runner: " + string.Join("; ", strays));
 
         // Non-vacuous: the scan read the handlers and found intake's continuation.
         Assert.True(handlers.Count >= 20, $"Only {handlers.Count} job handlers were found; the handler scan is broken.");
