@@ -141,7 +141,7 @@ internal interface IIpRulesEngineGateway
     /// Says that the filing date, the parent or the filing type of right <paramref name="rightId"/> changed, or that the right follows one that did.
     /// <paramref name="changeId"/> is the change request (<see cref="IpProcessingJobStore"/>), the same for every right of one change and on every repeat.
     /// <paramref name="actingUserId"/> is the person who made the change, for the engine's record only. An implementation reads the right itself. Neither
-    /// implementation takes a change yet, and nothing calls it.
+    /// implementation takes a change yet. The one caller is <see cref="IpFactsChangedJob"/>.
     /// </summary>
     Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct);
 }

@@ -33,7 +33,7 @@ internal sealed record IpDateToCopy(Guid PctRightId, DateOnly? Date, DateOnly? R
 /// <remarks>
 /// <para><b>The setting</b> (<see cref="EnabledKey"/>, off by default, read for each request and each run). Off: a change of the filing date of any PCT
 /// application is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> with <see cref="NotAvailableDetail"/>, and the follow-up does nothing.</para>
-/// <para><b>One right</b> (<see cref="CopyAsync"/>, the request and the follow-up alike). The right is read again; it gets the date only
+/// <para><b>One right</b> (<see cref="CopyAsync"/>, the request and <see cref="IpFactsChangedJob"/> alike). The right is read again; it gets the date only
 /// when it is still below the application, still on a phase route and holds the replaced date or none. The write is the application's, conditional on
 /// the version read, with the person who corrected the date (<see cref="IpKeyChangePerson"/>). The right's creating Action runs from the entry date
 /// and stays as it is.</para>

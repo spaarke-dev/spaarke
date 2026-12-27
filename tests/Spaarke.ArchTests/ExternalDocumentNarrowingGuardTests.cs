@@ -1410,6 +1410,8 @@ public class ExternalDocumentNarrowingGuardTests
             "spaarke-ip-module-r1 DEF-40 (c): writes a sprk_ipright's 8 stage-change columns only (IpStageChange.StageChangeColumns: stage, closed reason, derived status, approval; ParseChange refuses any other column), after the caller's rights are checked; never a document.",
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
             "spaarke-ip-module-r1 B4: writes a sprk_ipright's two base dates only (sprk_filingdate, sprk_nationalphaseentrydate; ParseChange refuses any other column) and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
+        ["Sprk.Bff.Api.Services.Ip.IpProcessingJobStore::MoveOnAsync"] =
+            "spaarke-ip-module-r1 (PCT filing date): writes a sprk_processingjob's sprk_payload and sprk_status only (Table, two literal keys), under the row version read; never a document.",
         ["Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection::CopyAsync"] =
             "spaarke-ip-module-r1 (PCT filing date): writes a sprk_ipright's sprk_filingdate and sprk_keychangebyid only (IpFamilyInvariant.RightTable, two literal keys), under the row version read; never a document.",
         // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every

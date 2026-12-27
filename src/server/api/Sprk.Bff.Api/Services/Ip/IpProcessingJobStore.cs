@@ -1,12 +1,15 @@
+using System.Data;
 using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -29,6 +32,9 @@ public enum IpJobRowOutcome
 /// <summary>A usable row: its id, status, row version (the guard of every later write) and content.</summary>
 public sealed record IpJobRow(Guid Id, ProcessingJobStatus Status, string RowVersion, string? Content);
 
+/// <summary>One row of the list of open rows: its id, when it was created, and whether this application alone wrote it.</summary>
+public sealed record IpOpenJobRow(Guid Id, DateTime CreatedOn, bool Trusted);
+
 /// <summary>An answer of <see cref="IpProcessingJobStore"/>.</summary>
 /// <param name="Outcome">What happened.</param>
 /// <param name="Row">The row, for <see cref="IpJobRowOutcome.Found"/> only.</param>
@@ -36,7 +42,7 @@ public sealed record IpJobRow(Guid Id, ProcessingJobStatus Status, string RowVer
 public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = null, string? Code = null);
 
 /// <summary>
-/// The IP module's rows in <c>sprk_processingjob</c>: the one place that creates and reads them. Today the change requests of a right's
+/// The IP module's rows in <c>sprk_processingjob</c>: the one place that creates, reads and updates them. Today the change requests of a right's
 /// filing date, parent or filing type (<see cref="ProcessingJobType.IpFactsChanged"/>, content <see cref="IpFactsChange"/>).
 /// </summary>
 /// <remarks>
@@ -48,6 +54,8 @@ public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = nul
 /// only as the job type it was asked for. Any other row is answered with <see cref="NotTrusted"/> and left as it is.</para>
 /// <para><b>Two ways to create.</b> <see cref="KeepBeforeChangeAsync"/> writes the row on its own, before a change that another identity
 /// makes. <see cref="RowForTransaction"/> gives the create to a caller that commits it together with the change.</para>
+/// <para><b>Afterwards</b> only the follow-up lists the open rows (<see cref="OpenRowsAsync"/>) and updates one (<see cref="MoveOnAsync"/>: its content and
+/// status only, conditional on the version read, never its owner).</para>
 /// <para>Neither the initiator nor an idempotency key is set, so no reader of the other job types can select the row by them.</para>
 /// <para>A static class that takes its dependencies, as the other IP writes (ADR-010). A fault is thrown, never answered.</para>
 /// <para><b>Component justification.</b> <i>Existing</i>: <c>RunRecorder</c>, <c>IntakeRunStore</c> and <c>OnboardingStageRunCreator</c> each
@@ -71,6 +79,8 @@ public static class IpProcessingJobStore
     private const string StatusColumn = "sprk_status";
     private const string ContentColumn = "sprk_payload";
     private const string OwnerColumn = "ownerid";
+    private const string CreatedOnColumn = "createdon";
+    private const int OpenRowsPage = 5000;
 
     private static readonly string[] ReadColumns =
     [
@@ -187,6 +197,70 @@ public static class IpProcessingJobStore
         }
 
         return new(IpJobRowOutcome.Found, new IpJobRow(rowId, (ProcessingJobStatus)known, version, row.GetAttributeValue<string>(ContentColumn)));
+    }
+
+    /// <summary>
+    /// The open rows of <paramref name="jobType"/>, oldest first, without their content. A row that this application did not create and last modify, or that
+    /// does not say when it was created, is listed as not trusted. For the follow-up only: it reads as the application.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    public static async Task<IReadOnlyList<IpOpenJobRow>> OpenRowsAsync(IGenericEntityService entities, ProcessingJobType jobType, CancellationToken ct)
+    {
+        EnsureOwnType(jobType);
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var query = new QueryExpression(Table)
+        {
+            ColumnSet = new ColumnSet(CreatedOnColumn, "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"),
+            PageInfo = new PagingInfo { Count = OpenRowsPage, PageNumber = 1 },
+        };
+        query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)jobType);
+        query.Criteria.AddCondition(StatusColumn, ConditionOperator.Equal, (int)ProcessingJobStatus.Pending);
+        query.AddOrder(CreatedOnColumn, OrderType.Ascending);
+        query.AddOrder(Table + "id", OrderType.Ascending);
+
+        var open = new List<IpOpenJobRow>();
+        while (true)
+        {
+            var page = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            foreach (var row in page.Entities)
+            {
+                var createdOn = row.GetAttributeValue<DateTime?>(CreatedOnColumn);
+                open.Add(new(row.Id, createdOn ?? DateTime.MaxValue, createdOn is not null && RunRecorder.IntegrityOf(row, app) == RunIntegrity.Intact));
+            }
+
+            if (!page.MoreRecords)
+            {
+                return open;
+            }
+
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
+    }
+
+    /// <summary>
+    /// Gives an open row its new content and status, conditional on the version of <paramref name="row"/>. The row as it is stored now, or <c>null</c> when
+    /// someone else changed it: nothing was written, or the row can't be used any more.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    public static async Task<IpJobRow?> MoveOnAsync(
+        IGenericEntityService entities, ProcessingJobType jobType, IpJobRow row, string content, ProcessingJobStatus status, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        EnsureOwnRow(jobType, row.Id, content);
+
+        var fields = new Dictionary<string, object>(StringComparer.Ordinal) { [ContentColumn] = content, [StatusColumn] = new OptionSetValue((int)status) };
+        try
+        {
+            await entities.UpdateIfRowVersionMatchesAsync(Table, row.Id, row.RowVersion, fields, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
+        {
+            return null;
+        }
+
+        return (await ReadAsync(entities, jobType, row.Id, ct).ConfigureAwait(false)).Row;
     }
 
     /// <summary>The row's name: its kind and its id only.</summary>

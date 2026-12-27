@@ -6,6 +6,7 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-ip-module-r1 (PCT filing date, slice 3): a change request row of the IP store is created by the two typed changes of a right only, each by its
 /// own method: the base-date change in its transaction, the key-field change before its write. No create of a right, job or other route makes one.
+/// Only the follow-up (<see cref="IpFactsChangedJob"/>) lists the open rows and updates one.
 /// Enforced by: this guard, with a control that must fire.
 /// </summary>
 /// <remarks><b>Maintenance.</b> A new caller must make the change it is about only when the row is there; add it to <see cref="Callers"/> with that change.</remarks>
@@ -17,9 +18,18 @@ public class IpProcessingJobStoreCallerGuardTests
         $"{nameof(IpKeyFieldChange)} -> {nameof(IpProcessingJobStore.KeepBeforeChangeAsync)}",
     ];
 
+    private static readonly string[] FollowUp =
+    [
+        $"{nameof(IpFactsChangedJob)} -> {nameof(IpProcessingJobStore.MoveOnAsync)}",
+        $"{nameof(IpFactsChangedJob)} -> {nameof(IpProcessingJobStore.OpenRowsAsync)}",
+    ];
+
     private static List<string> CreatesIn(IEnumerable<Type> types) =>
+        CallsIn(types, nameof(IpProcessingJobStore.RowForTransaction), nameof(IpProcessingJobStore.KeepBeforeChangeAsync));
+
+    private static List<string> CallsIn(IEnumerable<Type> types, params string[] methods) =>
         [.. IlCallScan.MethodReferences(types)
-            .Where(r => r.Target.DeclaringType == typeof(IpProcessingJobStore) && r.Target.Name is nameof(IpProcessingJobStore.RowForTransaction) or nameof(IpProcessingJobStore.KeepBeforeChangeAsync))
+            .Where(r => r.Target.DeclaringType == typeof(IpProcessingJobStore) && methods.Contains(r.Target.Name))
             .Select(r => $"{Outermost(r.Caller).Name} -> {r.Target.Name}").Distinct().Order(StringComparer.Ordinal)];
 
     private static Type Outermost(Type type) => type.DeclaringType is { } outer ? Outermost(outer) : type;
@@ -27,10 +37,19 @@ public class IpProcessingJobStoreCallerGuardTests
     [Fact(DisplayName = "IP change requests: the base-date change and the key-field change create them, each in its own way, and nothing else does")]
     public void TheTwoTypedChangesCreateTheRows() => Assert.Equal(Callers, CreatesIn(typeof(Program).Assembly.GetTypes()));
 
+    [Fact(DisplayName = "IP change requests: only the follow-up lists the open rows and updates one")]
+    public void OnlyTheFollowUpListsAndUpdatesTheRows() =>
+        Assert.Equal(FollowUp, CallsIn(typeof(Program).Assembly.GetTypes(), nameof(IpProcessingJobStore.OpenRowsAsync), nameof(IpProcessingJobStore.MoveOnAsync)));
+
     [Fact(DisplayName = "IP change requests control (must fire): another caller is seen, inside an async method too")]
     public void AnotherCallerFires() =>
         Assert.Equal([$"{nameof(IpProcessingJobStoreCallerControl)} -> {nameof(IpProcessingJobStore.KeepBeforeChangeAsync)}"],
             CreatesIn(IlCallScan.WithNested(typeof(IpProcessingJobStoreCallerControl))));
+
+    [Fact(DisplayName = "IP change requests control (must fire): another reader of the open rows is seen")]
+    public void AnotherReaderFires() =>
+        Assert.Equal([$"{nameof(IpProcessingJobStoreCallerControl)} -> {nameof(IpProcessingJobStore.OpenRowsAsync)}"],
+            CallsIn(IlCallScan.WithNested(typeof(IpProcessingJobStoreCallerControl)), nameof(IpProcessingJobStore.OpenRowsAsync), nameof(IpProcessingJobStore.MoveOnAsync)));
 }
 
 /// <summary>CONTROL for <see cref="IpProcessingJobStoreCallerGuardTests"/>, never called.</summary>
@@ -39,4 +58,7 @@ internal static class IpProcessingJobStoreCallerControl
     internal static async Task<IpJobRowOutcome> Elsewhere(Spaarke.Dataverse.IGenericEntityService entities, Microsoft.Extensions.Configuration.IConfiguration configuration) =>
         (await IpProcessingJobStore.KeepBeforeChangeAsync(
             entities, configuration, Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged, Guid.NewGuid(), "{}", CancellationToken.None)).Outcome;
+
+    internal static async Task<int> List(Spaarke.Dataverse.IGenericEntityService entities) =>
+        (await IpProcessingJobStore.OpenRowsAsync(entities, Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged, CancellationToken.None)).Count;
 }

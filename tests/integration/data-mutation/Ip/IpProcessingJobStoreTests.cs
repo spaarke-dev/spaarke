@@ -177,6 +177,45 @@ public sealed class IpProcessingJobStoreTests
         _rows.Stored.Should().ContainSingle();
     }
 
+    // ── The open rows and what the follow-up writes ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheOpenRows_AreListedOldestFirst_OverAllPages_AndSayWhichCanBeUsed()
+    {
+        static Guid Id(int n) => Guid.Parse($"0b430000-0000-4000-8000-0000000001{n:x2}");
+        var day = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        _rows.PageSize = 2;
+        foreach (var n in Enumerable.Range(0, 7))
+            _rows.Seed(Id(n), row => row["createdon"] = day.AddHours(-n));
+        _rows.Stored[Id(1)]["modifiedby"] = new EntityReference("systemuser", Person);
+        _rows.Stored[Id(2)]["createdby"] = new EntityReference("systemuser", Person);
+        _rows.Stored[Id(3)]["createdonbehalfby"] = new EntityReference("systemuser", Person);
+        _rows.Stored[Id(5)]["sprk_status"] = new OptionSetValue((int)ProcessingJobStatus.Failed);
+        _rows.Stored[Id(6)]["sprk_jobtype"] = new OptionSetValue(3);
+
+        var open = await IpProcessingJobStore.OpenRowsAsync(_app.Object, FactsChanged, CancellationToken.None);
+
+        open.Should().Equal(
+            new IpOpenJobRow(Id(4), day.AddHours(-4), true), new IpOpenJobRow(Id(3), day.AddHours(-3), false), new IpOpenJobRow(Id(2), day.AddHours(-2), false),
+            new IpOpenJobRow(Id(1), day.AddHours(-1), false), new IpOpenJobRow(Id(0), day, true));
+    }
+
+    [Fact]
+    public async Task ARowThatMovesOn_GetsItsContentAndStatusOnly_OnTheVersionRead()
+    {
+        await Create();
+        var read = (await Read()).Row!;
+
+        var now = await IpProcessingJobStore.MoveOnAsync(_app.Object, FactsChanged, read, "{\"a\":2}", ProcessingJobStatus.Failed, CancellationToken.None);
+
+        now.Should().Be(new IpJobRow(RowId, ProcessingJobStatus.Failed, "2", "{\"a\":2}"));
+        _rows.Updates.Should().ContainSingle().Which.Fields.Keys.Should().BeEquivalentTo(["sprk_payload", "sprk_status"]);
+
+        (await IpProcessingJobStore.MoveOnAsync(_app.Object, FactsChanged, read, "{}", ProcessingJobStatus.Pending, CancellationToken.None))
+            .Should().BeNull("someone wrote the row after that read");
+        _rows.Updates.Should().ContainSingle();
+    }
+
     // ── The content ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -194,7 +233,8 @@ public sealed class IpProcessingJobStoreTests
     [Fact]
     public void TheContent_CarriesThePlaceAndTheRefusedRights_ForTheFollowUp()
     {
-        var change = new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate], Person, Place: Guid.NewGuid(), Refused: [new(Guid.NewGuid(), "a.code")]);
+        var change = new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate], Person,
+            Place: new(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), Guid.NewGuid(), true), Refused: [new(Guid.NewGuid(), "a.code")], MoreRefused: true);
 
         IpFactsChange.TryRead(change.ToContent(), out var read).Should().BeTrue();
         read.Should().BeEquivalentTo(change);

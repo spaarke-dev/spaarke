@@ -94,16 +94,18 @@ C# mirror: `Sprk.Bff.Api.Models.ProcessingJobType` (`IntakeRun = 7`; `Onboarding
 
 ## IP change requests (job type 10)
 
-One row per change of a right's filing date, parent or filing type, on every filing type. Created with the change or before it: a change whose row can't be stored is refused. A new right makes none. Written and read only by `IpProcessingJobStore` (`src/server/api/Sprk.Bff.Api/Services/Ip/`). The option is added by [`Set-IpFactsChangedJobType.ps1`](../../scripts/Set-IpFactsChangedJobType.ps1), before the first BFF build that writes such rows runs in the environment.
+One row per change of a right's filing date, parent or filing type, on every filing type. Created with the change or before it: a change whose row can't be stored is refused. A new right makes none. Written and read only by `IpProcessingJobStore` (`src/server/api/Sprk.Bff.Api/Services/Ip/`); followed by the scheduled job `ip-facts-changed` (`IpFactsChangedJob`, every 5 minutes, registered disabled, and off while `Ip:PctFilingDateCorrection:Enabled` is off). The option is added by [`Set-IpFactsChangedJobType.ps1`](../../scripts/Set-IpFactsChangedJobType.ps1), before the first BFF build that writes such rows runs in the environment.
 
 | Column | Value |
 |---|---|
 | `sprk_processingjobid` | The change id, made by the server |
 | `sprk_name` | "IP facts changed" and the change id |
 | `ownerid` | The Secure Record owner team. No team or several: the change is refused |
-| `sprk_status` | Pending until the follow-up of the change is complete |
-| `sprk_payload` | JSON: `rightId`, `kinds` (`DATE`, `PARENT`, `FILING_TYPE`), `personId` (the systemuser of the request), `replacedDate` (the filing date before the change), `place` (where the follow-up goes on), `refused` (right id and code). Ids, codes and that one date; nothing else |
+| `sprk_status` | Pending until the follow-up of the change is complete. Then Completed, or Failed when the engine refused at least one right (`refused`). No other status is used |
+| `sprk_payload` | JSON: `rightId`, `kinds` (`DATE`, `PARENT`, `FILING_TYPE`), `personId` (the systemuser of the request), `replacedDate` (the filing date before the change, `DATE` only; removed on closing), `place` (`startedOn`: when the pass began; `after`: the last right it came to; `notAllCopied`: true when a right is left without the date; removed on closing), `refused` (right id and code of each right the engine refused in the last pass, at most 100), `moreRefused` (true when there are more). Ids, codes, that one date and that time; nothing else |
 
+- **The follow-up** goes through the open rows, oldest first. A pass copies the date a PCT application has now to the phase rights below it that hold the replaced date or none (`DATE` only), then tells the rules engine about the changed right and every right that descends from it, with the row's id as the change id. The place is kept on the row's version.
+- **Closing.** Only a complete pass that started at least 30 minutes after the row was created, and left no right without the date, closes the row. That holds for a change that did not happen, too.
 - A row is used only when the application created it and last modified it. Any other row is left as it is and reported by code.
 - `sprk_initiatedby`, `sprk_createdbyperson`, `sprk_idempotencykey` and the lookups stay empty. Every route and job that reads another job type leaves these rows out or answers "not found".
 

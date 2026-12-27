@@ -951,7 +951,8 @@ internal static class IpKeyFieldChange
 
     /// <summary>
     /// Creates the change request row (<see cref="IpProcessingJobStore"/>) before the caller's write; <c>null</c> when it is there and the write may
-    /// follow. A write that then fails leaves the row, which the follow-up closes without doing anything: the right still holds what it held.
+    /// follow. A write that then fails, or whose outcome is not known, leaves the row. The follow-up (<see cref="IpFactsChangedJob"/>) tells the engine about the
+    /// right and its descendants as they are then, and closes the row by the same rule as any other.
     /// </summary>
     private static async Task<IResult?> RecordChangeAsync(
         Guid id, Guid changeId, IReadOnlyList<IpFactsChangeKind> facts, DateOnly? replacedDate, Guid person, IGenericEntityService entities,

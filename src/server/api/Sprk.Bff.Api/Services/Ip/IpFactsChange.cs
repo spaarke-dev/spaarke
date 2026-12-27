@@ -22,25 +22,46 @@ public enum IpFactsChangeKind
 /// <summary>A right a change was refused for: its id and the code. No text.</summary>
 public sealed record IpRefusedRight(Guid RightId, string Code);
 
+/// <summary>Where the follow-up of a change is: the pass it is in and how far that pass has come.</summary>
+/// <param name="StartedOn">When the pass started, before it read anything.</param>
+/// <param name="After">The last right the pass came to; null before the first one.</param>
+/// <param name="NotAllCopied">True when the pass left a right without the corrected date; null otherwise.</param>
+public sealed record IpFactsPlace([property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null);
+
 /// <summary>
 /// What a row of job type <see cref="Models.ProcessingJobType.IpFactsChanged"/> holds: which right changed, what changed, who changed it, the
-/// filing date that was replaced, and how far the follow-up is. Ids, codes and that one date; no other content (ADR-015), and no list of the
-/// rights already handled.
+/// filing date that was replaced, and how far the follow-up is. Ids, codes, that one date and the time a pass started; no other content (ADR-015), and
+/// no list of the rights already handled.
 /// </summary>
 /// <param name="RightId">The changed right.</param>
 /// <param name="Kinds">What changed: at least one, each once. One request can change the parent, the filing type and the filing date together.</param>
 /// <param name="PersonId">The <c>systemuser</c> of the request's checked identity. Never taken from what a client sends.</param>
-/// <param name="ReplacedDate">The filing date the right had before a change of kind <see cref="IpFactsChangeKind.FilingDate"/>; null when it had none.</param>
-/// <param name="Place">The right the follow-up goes on after; null before it has started.</param>
-/// <param name="Refused">The rights refused so far; null when there are none.</param>
+/// <param name="ReplacedDate">The filing date the right had before a change of kind <see cref="IpFactsChangeKind.FilingDate"/>; null when it had none,
+/// and once the row is closed.</param>
+/// <param name="Place">Where the follow-up is; null when its next run starts a new pass, and once the row is closed.</param>
+/// <param name="Refused">The rights refused in the last pass, at most <see cref="MaxRefused"/>; null when there are none.</param>
+/// <param name="MoreRefused">True when more rights were refused than <paramref name="Refused"/> holds; null otherwise.</param>
 public sealed record IpFactsChange(
     [property: JsonRequired] Guid RightId,
     [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,
     [property: JsonRequired] Guid PersonId,
     DateOnly? ReplacedDate = null,
-    Guid? Place = null,
-    IReadOnlyList<IpRefusedRight>? Refused = null)
+    IpFactsPlace? Place = null,
+    IReadOnlyList<IpRefusedRight>? Refused = null,
+    bool? MoreRefused = null)
 {
+    /// <summary>The most refused rights a row holds. Past it <see cref="MoreRefused"/> says that there are more.</summary>
+    public const int MaxRefused = 100;
+
+    /// <summary>Whether every right that descends from the changed one is told too: with another filing date, parent or filing type.</summary>
+    [JsonIgnore]
+    public bool ReachesDescendants =>
+        Kinds.Any(k => k is IpFactsChangeKind.FilingDate or IpFactsChangeKind.Parent or IpFactsChangeKind.FilingType);
+
+    /// <summary>The change with one more refused right, or, when it holds as many as it may, with the mark that there are more.</summary>
+    public IpFactsChange WithRefused(Guid rightId, string code) =>
+        Refused is { Count: >= MaxRefused } ? this with { MoreRefused = true } : this with { Refused = [.. Refused ?? [], new IpRefusedRight(rightId, code)] };
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -95,5 +116,5 @@ public sealed record IpFactsChange(
         && change.Kinds.All(Enum.IsDefined)
         && change.Kinds.Distinct().Count() == change.Kinds.Count
         && (change.ReplacedDate is null || change.Kinds.Contains(IpFactsChangeKind.FilingDate))
-        && (change.Refused is null || change.Refused.All(r => r is not null && r.RightId != Guid.Empty && !string.IsNullOrWhiteSpace(r.Code)));
+        && (change.Refused is null || change.Refused.Count <= MaxRefused && change.Refused.All(r => r is not null && r.RightId != Guid.Empty && !string.IsNullOrWhiteSpace(r.Code)));
 }

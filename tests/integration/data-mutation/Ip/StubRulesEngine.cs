@@ -88,8 +88,17 @@ internal sealed class StubRulesEngine : IIpRulesEngineGateway
     public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
 
-    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) =>
-        Task.FromResult(IpFactsChangedOutcome.Unavailable);
+    /// <summary>Every changed right the stub was told about, in order.</summary>
+    internal List<(Guid RightId, Guid ChangeId, Guid? PersonId)> FactsCalls { get; } = [];
+
+    /// <summary>The answer for a changed right. Not set: unavailable.</summary>
+    internal Func<Guid, IpFactsChangedOutcome>? FactsAnswer { get; set; }
+
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct)
+    {
+        FactsCalls.Add((rightId, changeId, actingUserId));
+        return Task.FromResult(FactsAnswer?.Invoke(rightId) ?? IpFactsChangedOutcome.Unavailable);
+    }
 
     /// <summary>
     /// The canned answer to a creating Action: one docketing task, and the CycleSchedule renewal for the NEXT period only (period 1, anchored on

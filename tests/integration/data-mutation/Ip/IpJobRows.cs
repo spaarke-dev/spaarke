@@ -1,3 +1,5 @@
+using System.Data;
+using System.Globalization;
 using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -13,7 +15,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// The application's <c>sprk_processingjob</c> rows and the Secure Record owner team, as the IP store meets them: a create stamps this
-/// application as creator and modifier and refuses an id that is taken (0x80040237), as Dataverse does.
+/// application as creator and modifier and refuses an id that is taken (0x80040237), as Dataverse does. An update is conditional on the version.
 /// </summary>
 internal sealed class IpJobRows
 {
@@ -49,6 +51,23 @@ internal sealed class IpJobRows
                         : Task.FromException<Entity>(Fault(unchecked((int)0x80040217)));
                 }
             });
+        app.Setup(a => a.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == Table), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) => ListFault is { } fault
+                ? Task.FromException<EntityCollection>(fault)
+                : Task.FromResult(Page(query)));
+        app.Setup(a => a.UpdateIfRowVersionMatchesAsync(Table, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                var row = Stored[id];
+                if (version != Convert.ToString(row["versionnumber"], CultureInfo.InvariantCulture))
+                    throw new DBConcurrencyException("ConcurrencyVersionMismatch");
+                Updates.Add((id, fields));
+                foreach (var (column, value) in fields)
+                    row[column] = value;
+                row["modifiedby"] = new EntityReference("systemuser", Application);
+                row["versionnumber"] = (long)row["versionnumber"] + 1;
+                return Task.CompletedTask;
+            });
         app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => Application);
     }
 
@@ -70,6 +89,18 @@ internal sealed class IpJobRows
     public Exception? CreateFault { get; set; }
 
     public Dictionary<Guid, Entity> Stored { get; } = [];
+
+    /// <summary>When a row is created.</summary>
+    public Func<DateTime> Now { get; set; } = () => new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>Every update that was stored, in order.</summary>
+    public List<(Guid Id, Dictionary<string, object> Fields)> Updates { get; } = [];
+
+    /// <summary>Thrown by the list of the rows.</summary>
+    public Exception? ListFault { get; set; }
+
+    /// <summary>How many rows a page of the list has.</summary>
+    public int PageSize { get; set; } = 5000;
 
     /// <summary>What happened, in order: "row" for a row created on its own; a test adds the change.</summary>
     public List<string> Order { get; } = [];
@@ -126,8 +157,20 @@ internal sealed class IpJobRows
             row[column] = value;
         row["createdby"] = new EntityReference("systemuser", Application);
         row["modifiedby"] = new EntityReference("systemuser", Application);
+        row["createdon"] = Now();
         row["versionnumber"] = 1L;
         return row;
+    }
+
+    /// <summary>A page of the rows whose option columns equal the conditions, in the asked order (<c>createdon</c>, then the id).</summary>
+    private EntityCollection Page(QueryExpression query)
+    {
+        query.Orders.Select(o => (o.AttributeName, o.OrderType)).Should().Equal(("createdon", OrderType.Ascending), (Table + "id", OrderType.Ascending));
+        var rows = Stored.Values
+            .Where(row => query.Criteria.Conditions.All(c => c.Operator == ConditionOperator.Equal && Equals(((OptionSetValue)row[c.AttributeName]).Value, c.Values.Single())))
+            .OrderBy(row => row.GetAttributeValue<DateTime?>("createdon")).ThenBy(row => row.Id).ToList();
+        var from = (query.PageInfo.PageNumber - 1) * PageSize;
+        return new EntityCollection([.. rows.Skip(from).Take(PageSize)]) { MoreRecords = rows.Count > from + PageSize };
     }
 
     private static EntityCollection Rows(string table, IEnumerable<Guid> ids) => new([.. ids.Select(id => new Entity(table, id))]);
