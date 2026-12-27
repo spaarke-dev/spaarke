@@ -77,6 +77,9 @@ public sealed class RunnerCoreConsumerCensusTests
         [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
+        ["Sprk.Bff.Api.Services.Ip.IpProcessingJobStore"] =
+            "the IP change request (job type 10, spaarke-ip-module-r1; owner decision 2026-12-27): its follow-up, a scheduled job, saves its place and status on "
+            + "the row version read; one repeatable follow-up per row, no run, no continuation",
     };
 
     /// <summary>Every writer of the table (see the type remarks), exact.</summary>
