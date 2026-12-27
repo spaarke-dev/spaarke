@@ -78,7 +78,8 @@ public sealed class AffinityStore
         IReadOnlyCollection<AffinitySignal> signals,
         string? tenantKey,
         int minConfirmations,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action? reportFailedLookup = null)
     {
         if (signals is null || signals.Count == 0)
             return null;
@@ -137,6 +138,7 @@ public sealed class AffinityStore
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Affinity lookup failed (non-fatal); treating as no affinity match.");
+            reportFailedLookup?.Invoke();
             return null;
         }
     }

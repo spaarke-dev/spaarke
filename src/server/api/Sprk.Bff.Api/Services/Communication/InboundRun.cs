@@ -28,6 +28,9 @@ internal sealed class InboundRun
     /// <summary>Written just before the create: a row without it is never resumed.</summary>
     internal const string Started = "started";
 
+    /// <summary>The email was read before it was too old for the email door (intake-pipeline-r1 task 040).</summary>
+    internal const string SeenInTime = "intake:in-time";
+
     /// <summary>The LAST write of a run.</summary>
     internal const string Finished = "finished";
 
@@ -112,6 +115,15 @@ internal sealed class InboundRun
     /// <summary>Not cancellable: the work the marker stands for is done.</summary>
     public Task MarkAsync(string marker) =>
         _idempotency?.MarkEventAsProcessedAsync(MarkerKey(marker), MarkerRetention, CancellationToken.None) ?? Task.CompletedTask;
+
+    // The email door began to copy the email, or failed on it (intake-pipeline-r1 task 040). By the email's row: two mailboxes can hand it in.
+    private static string IntakeBegunKey(Guid communicationId) => $"comm-intake:{communicationId:N}:begun";
+
+    public Task<bool> HasIntakeBegunAsync(Guid communicationId, CancellationToken ct) =>
+        _idempotency?.IsEventProcessedAsync(IntakeBegunKey(communicationId), ct) ?? Task.FromResult(false);
+
+    public Task MarkIntakeBegunAsync(Guid communicationId) =>
+        _idempotency?.MarkEventAsProcessedAsync(IntakeBegunKey(communicationId), MarkerRetention, CancellationToken.None) ?? Task.CompletedTask;
 
     /// <summary>
     /// The first of <paramref name="markers"/> that is there; <see langword="null"/> when none is. A marker read answers a cache fault

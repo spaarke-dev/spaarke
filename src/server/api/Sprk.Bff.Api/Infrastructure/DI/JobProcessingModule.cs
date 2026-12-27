@@ -115,6 +115,11 @@ public static class JobProcessingModule
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Intake.IntakeRunStarter>>()));
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRequestSubmitService>();
+        // Task 040 (FR-17): the email door, called by IncomingCommunicationProcessor once an email is filed. Unconditional; ships off:
+        // IntakePipeline:Doors:Email (ADR-032). A factory only for the column probe, which is the ancestor resolver's own.
+        services.AddScoped(sp => ActivatorUtilities.CreateInstance<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>(
+            sp, (Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.EntityColumnProbe)
+                sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>().ProbeColumnsAsync));
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.ConsoleReturn>();
 
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,

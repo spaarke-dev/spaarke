@@ -116,8 +116,10 @@ public static class IpOfficeNumberExtractor
     /// <param name="text">The text to scan; scanned up to <see cref="MaxScanLength"/> characters.</param>
     /// <param name="senderAddress">The sender, for the office of a number that names none.</param>
     /// <param name="knownOfficeCodes">The ST.3 codes of the office reference table (upper case).</param>
+    /// <param name="reportFailedLookup">Told when numbers are missing from the answer: more than <see cref="MaxCandidates"/>, or the scan
+    /// timed out.</param>
     public static IReadOnlyList<IpOfficeNumberCandidate> Extract(
-        string? text, string? senderAddress, IReadOnlySet<string> knownOfficeCodes)
+        string? text, string? senderAddress, IReadOnlySet<string> knownOfficeCodes, Action? reportFailedLookup = null)
     {
         ArgumentNullException.ThrowIfNull(knownOfficeCodes);
         if (string.IsNullOrWhiteSpace(text))
@@ -179,6 +181,7 @@ public static class IpOfficeNumberExtractor
         catch (RegexMatchTimeoutException)
         {
             // A pathological text yields what was found so far (never a throw into the capture path).
+            reportFailedLookup?.Invoke();
         }
 
         var seen = new HashSet<(string, string?, IpNumberKind?)>();
@@ -187,11 +190,13 @@ public static class IpOfficeNumberExtractor
         {
             if (seen.Add((candidate.OfficeSt3Code, IpNumberNormalizer.Normalise(candidate.PrintedNumber), candidate.Kind)))
             {
-                result.Add(candidate);
                 if (result.Count == MaxCandidates)
                 {
+                    reportFailedLookup?.Invoke();
                     break;
                 }
+
+                result.Add(candidate);
             }
         }
 
