@@ -22,6 +22,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -144,19 +145,24 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         return await _client.SendAsync(request);
     }
 
-    private static object? BodyFor(string verb) => verb switch
+    private static object BodyFor(string verb, string version) => verb switch
     {
-        "correct" => new { officeDate = "2026-12-03" },
-        "reassign" => new { ownerId = Cand.Reviewer },
-        _ => null,
+        "correct" => new { officeDate = "2026-12-03", version },
+        "reassign" => new { ownerId = Cand.Reviewer, version },
+        _ => new { version },
     };
 
-    private Task<HttpResponseMessage> DispositionAsync(Guid id, string verb) => SendAsync("POST", $"{Queue}/{id:D}/{verb}", BodyFor(verb));
+    /// <summary>The version a card that is opened now would give.</summary>
+    private string VersionNow(Guid id) => (Store.All.SingleOrDefault(c => c.Id == id)?.Version ?? 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>A disposition of the card opened just now, or of the one that gave <paramref name="version"/>.</summary>
+    private Task<HttpResponseMessage> DispositionAsync(Guid id, string verb, string? version = null) =>
+        SendAsync("POST", $"{Queue}/{id:D}/{verb}", BodyFor(verb, version ?? VersionNow(id)));
 
     private DocketCandidate Seed(
         Guid? right = null, ConfidenceBand band = ConfidenceBand.Yellow, Guid? owner = null, IReadOnlyList<ExtractedFact>? facts = null)
     {
-        var candidate = Cand.Candidate(Cand.Signal(right: right, facts: facts)) with { Band = band, OwnerId = owner };
+        var candidate = Cand.Candidate(Cand.Signal(right: right, facts: facts)) with { Band = band, OwnerId = owner, Version = 1 };
         Store.Put(candidate);
         return candidate;
     }
@@ -227,7 +233,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     public static TheoryData<string> Verbs() => new() { "confirm", "correct", "reassign", "dismiss" };
 
     private Task<HttpResponseMessage> RouteAsync(string method, string route, Guid id, bool authenticated = true) =>
-        SendAsync(method, Queue + route.Replace("{id}", id.ToString("D")), method == "POST" ? BodyFor(route[(route.LastIndexOf('/') + 1)..]) : null, authenticated);
+        SendAsync(method, Queue + route.Replace("{id}", id.ToString("D")), method == "POST" ? BodyFor(route[(route.LastIndexOf('/') + 1)..], VersionNow(id)) : null, authenticated);
 
     [Theory(DisplayName = "501 AC6: an anonymous caller is 401 on every reviewer route and nothing is read or written")]
     [MemberData(nameof(ReviewerRoutes))]
@@ -387,7 +393,9 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     private static IEnumerable<Guid> IdsOf(JsonElement body) => body.GetProperty("actionEventIds").EnumerateArray().Select(id => id.GetGuid());
 
     private Task<HttpResponseMessage> RecordFurtherAsync(Guid id, string verb, params Guid[] known) => SendAsync("POST", $"{Queue}/{id:D}/{verb}",
-        verb == "confirm" ? new { knownActionEventIds = known } : new { officeDate = "2026-12-03", knownActionEventIds = known });
+        verb == "confirm"
+            ? new { knownActionEventIds = known, version = VersionNow(id) }
+            : new { officeDate = "2026-12-03", knownActionEventIds = known, version = VersionNow(id) });
 
     [Theory(DisplayName = "500b must-fire: the ids of the 409, sent back, record a further Action; a repeat is alreadyDone")]
     [InlineData("confirm")]
@@ -679,7 +687,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
             method: cause switch { FeedCause.SharedNumber => ResolutionMethod.Code, FeedCause.UntrustedCode => ResolutionMethod.Title, _ => ResolutionMethod.Ai },
             confidence: cause == FeedCause.None ? 0.95 : null, threshold: cause == FeedCause.None ? 0.9 : null,
             failedChecks: failedChecks, facts: facts, right: right);
-        var candidate = Cand.Candidate(signal with { Source = signal.Source with { ReceivedOn = new DateOnly(2026, 12, day) } }, id);
+        var candidate = Cand.Candidate(signal with { Source = signal.Source with { ReceivedOn = new DateOnly(2026, 12, day) } }, id) with { Version = 1 };
         string[] stored = cause switch { FeedCause.SharedNumber => [GateCodes.RightMatchWeak], FeedCause.UntrustedCode => [GateCodes.SignalTrustRed], _ => [] };
         if (failedChecks is { Count: > 0 })
             stored = [.. stored, GateCodes.PostCheckFailed];
@@ -1017,7 +1025,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     {
         var candidate = Seed();
         Grant(candidate.RightId);
-        Task<HttpResponseMessage> Correct(string date) => SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { officeDate = date });
+        Task<HttpResponseMessage> Correct(string date) => SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { officeDate = date, version = VersionNow(candidate.Id) });
         Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
         await Correct("2026-11-30");
 
@@ -1041,7 +1049,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     {
         var candidate = Seed();
         Grant(candidate.RightId);
-        Task<HttpResponseMessage> Correct(string officeDate) => SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { officeDate });
+        Task<HttpResponseMessage> Correct(string officeDate) => SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { officeDate, version = VersionNow(candidate.Id) });
         Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
         await Correct("2026-11-30");
         Recorder.Force = new CandidateRecordResult(CandidateRecordState.Refused, null, code);
@@ -1061,7 +1069,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         Grant(candidate.RightId);
         Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
 
-        var corrected = await SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { facts = new[] { new { name = "baseDate", value = "2026-11-30" } } });
+        var corrected = await SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { facts = new[] { new { name = "baseDate", value = "2026-11-30" } }, version = "1" });
         var typist = (await CardFactsAsync(candidate.Id)).Single();
         Recorder.Force = null;
         Caller = "colleague";
@@ -1095,6 +1103,151 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await ErrorCodeOf(response)).Should().Be(GateCodes.Conflict);
         NothingWritten();
+    }
+
+    // ── The version the person saw, and a stopped confirmation ───────────────────────────────────────────────
+
+    private async Task<string> CardVersionAsync(Guid id) => (await JsonOf(await SendAsync("GET", $"{Queue}/{id:D}"))).GetProperty("version").GetString()!;
+
+    [Theory(DisplayName = "500b must-fire: a decision on a card that is no longer what is stored is 409 and nothing is written; on the card as it is now it applies")]
+    [MemberData(nameof(Verbs))]
+    public async Task ADecision_AppliesOnlyToTheCardThatWasSeen(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Access.ReadableUsers.Add(Cand.Reviewer);
+        var seen = await CardVersionAsync(candidate.Id);
+        var colleaguesChoice = Guid.NewGuid();
+        Store.Mutate(candidate.Id, c => c with { OwnerId = colleaguesChoice });
+
+        var stale = await DispositionAsync(candidate.Id, verb, seen);
+
+        stale.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ErrorCodeOf(stale)).Should().Be("rules.candidate.conflict");
+        NothingWritten();
+        Store.All.Single().OwnerId.Should().Be(colleaguesChoice);
+        (await DispositionAsync(candidate.Id, verb, await CardVersionAsync(candidate.Id))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a version the caller's checks were not made on is 409, also when it is the stored one by the time the decision is made")]
+    [MemberData(nameof(Verbs))]
+    public async Task AVersionThatWasNotChecked_Is409(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Access.ReadableUsers.Add(Cand.Reviewer);
+        Store.AfterNextFind = store => store.Mutate(candidate.Id, c => c with { Facts = TwoSourceFacts() });
+
+        var response = await DispositionAsync(candidate.Id, verb, "2");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "500b must-fire: a decision without a version, or with something that is not one, is 400 and nothing is written")]
+    [MemberData(nameof(Verbs))]
+    public async Task ADecisionWithoutAVersion_Is400(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Access.ReadableUsers.Add(Cand.Reviewer);
+        object without = verb switch
+        {
+            "correct" => new { officeDate = "2026-12-03" },
+            "reassign" => new { ownerId = Cand.Reviewer },
+            _ => new { },
+        };
+
+        var responses = new List<HttpResponseMessage>
+        {
+            await SendAsync("POST", $"{Queue}/{candidate.Id:D}/{verb}"),
+            await SendAsync("POST", $"{Queue}/{candidate.Id:D}/{verb}", without),
+        };
+        foreach (var version in new[] { "", "0", "-1", " 1", "1.0", "x", "99999999999" })
+            responses.Add(await DispositionAsync(candidate.Id, verb, version));
+
+        foreach (var response in responses)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await ErrorCodeOf(response)).Should().Be("rules.review.invalid_request");
+        }
+
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "500b must-fire: a decision whose answer was lost, sent again from the same card, is alreadyDone although the candidate has another version now")]
+    [MemberData(nameof(Verbs))]
+    public async Task ARepeatFromTheSameCard_IsAlreadyDone(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Access.ReadableUsers.Add(Cand.Reviewer);
+        var seen = await CardVersionAsync(candidate.Id);
+        (await DispositionAsync(candidate.Id, verb, seen)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var writes = Store.Replaces;
+
+        var repeat = await DispositionAsync(candidate.Id, verb, seen);
+
+        (await CardVersionAsync(candidate.Id)).Should().NotBe(seen);
+        repeat.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await JsonOf(repeat)).GetProperty("outcome").GetString().Should().Be("alreadyDone");
+        Store.Replaces.Should().Be(writes);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a repeat from the same card finishes a confirmation that is being finished, also after the resumer has tried; the card gives no stop reason meanwhile")]
+    [InlineData("confirm")]
+    [InlineData("correct")]
+    public async Task ARepeatFromTheSameCard_ResumesAFinishingOne(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        var seen = await CardVersionAsync(candidate.Id);
+        Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+        await DispositionAsync(candidate.Id, verb, seen);
+        Store.Mutate(candidate.Id, c => c with { FinishTries = 1 });
+        Recorder.Force = null;
+        var running = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+
+        var repeat = await DispositionAsync(candidate.Id, verb, seen);
+
+        running.GetProperty("candidate").GetProperty("status").GetString().Should().Be("finishing");
+        running.GetProperty("stopReason").ValueKind.Should().Be(JsonValueKind.Null);
+        repeat.StatusCode.Should().Be(HttpStatusCode.OK);
+        Recorder.Recorded.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "500b must-fire: the card says why a finishing was stopped; only a decision on that card takes the confirmation over")]
+    [InlineData("confirm", "right_changed", "right_changed")]
+    [InlineData("confirm", "right_closed", "right_closed")]
+    [InlineData("confirm", "right_gone", "right_gone")]
+    [InlineData("confirm", "tries_spent", "tries_spent")]
+    [InlineData("confirm", "no_person", "no_person")]
+    [InlineData("confirm", "a_reason_of_later", "stopped")]
+    [InlineData("correct", "right_changed", "right_changed")]
+    public async Task AStoppedConfirmation_IsTakenOverFromItsOwnCardOnly(string verb, string stored, string shown)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        var seen = await CardVersionAsync(candidate.Id);
+        Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+        await DispositionAsync(candidate.Id, verb, seen);
+        Recorder.Force = null;
+        Store.Mutate(candidate.Id, c => c with { FinishTries = CandidateResumer.MaxTries + 1, StopReason = stored });
+        Caller = "colleague";
+
+        var card = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+        var stale = await DispositionAsync(candidate.Id, verb, seen);
+        var confirmer = Store.All.Single().DispositionedBy;
+        var again = await DispositionAsync(candidate.Id, verb, card.GetProperty("version").GetString());
+
+        card.GetProperty("candidate").GetProperty("status").GetString().Should().Be("finishing");
+        card.GetProperty("stopReason").GetString().Should().Be(shown);
+        stale.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ErrorCodeOf(stale)).Should().Be("rules.candidate.conflict");
+        confirmer.Should().Be(Person);
+        again.StatusCode.Should().Be(HttpStatusCode.OK);
+        Store.All.Single().DispositionedBy.Should().Be(Colleague);
+        (await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"))).GetProperty("stopReason").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact(DisplayName = "501: the list's owner, band, office, age and page filters reach the store")]
@@ -1139,7 +1292,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     [Theory(DisplayName = "501: a correct or reassign request that says nothing usable is 400 and nothing is written")]
     [InlineData("correct", null, "rules.review.invalid_request")]
-    [InlineData("correct", "{}", "rules.candidate.correction_invalid")]
+    [InlineData("correct", "{\"version\":\"1\"}", "rules.candidate.correction_invalid")]
     [InlineData("correct", "{\"facts\":[null]}", "rules.review.invalid_request")]
     [InlineData("correct", "{\"facts\":[{\"name\":\"Not A Name\",\"value\":\"x\",\"span\":{\"sourceRef\":\"email:50000000-0000-4000-8000-0000000000e1\",\"start\":0,\"length\":1}}]}", "rules.review.invalid_request")]
     [InlineData("reassign", "{}", "rules.review.invalid_request")]

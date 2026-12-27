@@ -299,7 +299,7 @@ public sealed class CandidateReviewerAuthTests
         var candidate = Cand.Candidate(Cand.Signal(right: right)) with { OwnerId = current };
         _store.Put(candidate);
         return await new CandidateDispositions(_store, Access(new IpFactResolver(ip, NullLogger<IpFactResolver>.Instance)), new FakeActionRecorder(), TimeProvider.System,
-            NullLogger<CandidateDispositions>.Instance).ReassignAsync(candidate.Id, User, Cand.User(), CancellationToken.None);
+            NullLogger<CandidateDispositions>.Instance).ReassignAsync(candidate.Id, candidate.Version, User, Cand.User(), CancellationToken.None);
     }
 
     [Fact]

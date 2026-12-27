@@ -41,20 +41,22 @@ internal sealed record DispositionResult(
     DispositionOutcome Outcome, DocketCandidate? Candidate = null, string? Code = null, Guid? ActionEventId = null, IReadOnlyList<Guid>? ActionEventIds = null,
     string? RightDateColumn = null, bool EarlierCorrectionStands = false);
 
-/// <summary>What a person says with a confirm. The body is optional.</summary>
+/// <summary>What a person says with a confirm.</summary>
 /// <param name="KnownActionEventIds">
 /// The Actions of the candidate's type and date that are already on the right, when the person records a further one: all that the last answer named
 /// (<see cref="DispositionResult.ActionEventIds"/>), in any order. Null or empty for none.
 /// </param>
-internal sealed record CandidateConfirmRequest(IReadOnlyList<Guid>? KnownActionEventIds);
+/// <param name="Version">The version of the card the person decided on. The route reads it and requires it.</param>
+internal sealed record CandidateConfirmRequest(IReadOnlyList<Guid>? KnownActionEventIds, string? Version = null);
 
 /// <summary>What a person changes on a candidate before confirming it. At least one of the first three members is set.</summary>
+/// <param name="Version">As in <see cref="CandidateConfirmRequest"/>.</param>
 /// <param name="ActionTypeCode">The right Action type code, or null to keep it.</param>
 /// <param name="OfficeDate">The right office date, or null to keep it.</param>
 /// <param name="Facts">The right facts (the whole list), or null to keep them.</param>
 /// <param name="KnownActionEventIds">As in <see cref="CandidateConfirmRequest"/>, for the corrected type and date.</param>
 internal sealed record CandidateCorrectionRequest(
-    string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts, IReadOnlyList<Guid>? KnownActionEventIds = null);
+    string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts, IReadOnlyList<Guid>? KnownActionEventIds = null, string? Version = null);
 
 /// <summary>
 /// The dispositions of a docket candidate (spaarke-rules-engine-r1 task 500; FR-28; ADR-041): confirm, correct, reassign, dismiss. A person
@@ -82,8 +84,10 @@ internal sealed record CandidateCorrectionRequest(
 /// Action id. A crash after (1) or (2), or a recorder that is unavailable, leaves the candidate marked without an Action id ("finishing"); the next
 /// confirm resumes at (2), the claim gives it the one Action, and completes (3). One whose finishing was stopped (<see cref="DocketCandidate.StopReason"/>) is
 /// first marked again, with that person and time and without the stop, so that it is tried again when (2) or (3) does not end. A recorder that refuses for good hands the candidate back to Pending.</para>
-/// <para><b>The checked version.</b> Confirm and correct name the version the caller's checks were made on. A Pending candidate with another version
-/// is <see cref="DispositionOutcome.Conflict"/> and nothing is written; one already confirmed or corrected answers as above.</para>
+/// <para><b>The checked version.</b> Every disposition names the version the person decided on, which is also the one the caller's checks were made on. A candidate
+/// with another version is <see cref="DispositionOutcome.Conflict"/> and nothing is written. That is asked where the call would decide something: of a Pending
+/// candidate, and of one whose finishing was stopped, because confirming that one makes the caller its confirmer. A repeat of a decision that is stored
+/// answers, or resumes, as above, whatever version it names; so does a reassign to the reviewer it already has.</para>
 /// <para><b>Correct.</b> The corrected candidate is stored first (without a plan, since the plan was computed from the facts before; the original
 /// and the correction beside it; the state is still Pending; a named fact without a span takes the span of the one fact of its name), then confirmed as above with state Corrected. The Action recorded is the corrected one. A correction that would give the candidate
 /// the key of another candidate is refused (<see cref="GateCodes.KeyHeld"/>). A retry of a correct (the candidate is Corrected) resumes or answers
@@ -175,7 +179,7 @@ internal sealed class CandidateDispositions
             {
                 // A retry of a correct whose recording did not finish (or that already finished): resume it, or answer the one Action. The
                 // stored correction stands: values of this call that differ from it are not applied, and the answer says so.
-                var resumed = await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, ct).ConfigureAwait(false);
+                var resumed = ChangedSinceChecked(candidate, checkedVersion) ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, ct).ConfigureAwait(false);
                 return resumed with { EarlierCorrectionStands = !Holds(candidate, correction) };
             }
             if (candidate.IsTerminal)
@@ -213,13 +217,15 @@ internal sealed class CandidateDispositions
     }
 
     /// <summary>Moves a Pending candidate to another reviewer.</summary>
-    internal Task<DispositionResult> ReassignAsync(Guid candidateId, Guid newOwnerId, ClaimsPrincipal caller, CancellationToken ct) =>
+    internal Task<DispositionResult> ReassignAsync(Guid candidateId, int checkedVersion, Guid newOwnerId, ClaimsPrincipal caller, CancellationToken ct) =>
         RunAsync(candidateId, caller, ct, async candidate =>
         {
             if (candidate.State == CandidateState.Dismissed)
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.Dismissed);
             if (candidate.IsTerminal)
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.AlreadyConfirmed);
+            if (candidate.OwnerId != newOwnerId && ChangedSinceChecked(candidate, checkedVersion) is { } changed)
+                return changed;
             if (newOwnerId == Guid.Empty || !await _access.CanUserReadAsync(candidate.RightId, newOwnerId, ct).ConfigureAwait(false))
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.AssigneeInvalid);
             if (candidate.OwnerId == newOwnerId)
@@ -232,13 +238,15 @@ internal sealed class CandidateDispositions
         });
 
     /// <summary>Dismisses a Pending candidate. Nothing is created.</summary>
-    internal Task<DispositionResult> DismissAsync(Guid candidateId, ClaimsPrincipal caller, Guid callerUserId, CancellationToken ct) =>
+    internal Task<DispositionResult> DismissAsync(Guid candidateId, int checkedVersion, ClaimsPrincipal caller, Guid callerUserId, CancellationToken ct) =>
         callerUserId == Guid.Empty ? NoPerson() : RunAsync(candidateId, caller, ct, async candidate =>
         {
             if (candidate.State == CandidateState.Dismissed)
                 return new DispositionResult(DispositionOutcome.AlreadyDone, candidate);
             if (candidate.IsTerminal)
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.AlreadyConfirmed);
+            if (ChangedSinceChecked(candidate, checkedVersion) is { } changed)
+                return changed;
 
             var dismissed = candidate with { State = CandidateState.Dismissed, DispositionedBy = callerUserId, DispositionedAt = _time.GetUtcNow() };
             var stored = await _store.ReplaceAsync(dismissed, candidate.Version, ct).ConfigureAwait(false);
@@ -361,9 +369,10 @@ internal sealed class CandidateDispositions
             : (new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.PayloadTooLarge), null);
     }
 
-    // The caller's checks were made on one version of a Pending candidate: another version was not checked.
+    // The person decided on one version, and the caller's checks were made on it: another version was neither seen nor checked. Asked where the call would decide
+    // something: a waiting candidate, or a stopped confirmation, which the caller would take over.
     private static DispositionResult? ChangedSinceChecked(DocketCandidate candidate, int checkedVersion) =>
-        candidate.State == CandidateState.Pending && candidate.Version != checkedVersion
+        (candidate.State == CandidateState.Pending || candidate is { IsFinishing: true, StopReason: not null }) && candidate.Version != checkedVersion
             ? new DispositionResult(DispositionOutcome.Conflict, candidate, GateCodes.Conflict)
             : null;
 

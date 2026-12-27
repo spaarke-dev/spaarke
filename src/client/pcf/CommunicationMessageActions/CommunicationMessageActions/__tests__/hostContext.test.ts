@@ -67,9 +67,13 @@ describe('resolveMessageTarget', () => {
     expect(result.threadId).toBeUndefined();
   });
 
-  it('placed on an Email-typed sprk_communication → mode "unsupported"', () => {
+  it('placed on an Email-typed sprk_communication → mode "notMessage"', () => {
     const result = resolveMessageTarget('sprk_communication', 'comm-guid-1', 100000000, 'thread-guid-3');
-    expect(result.mode).toBe('unsupported');
+    expect(result).toEqual({ mode: 'notMessage' });
+  });
+
+  it('a sprk_communication whose type is not known → mode "unsupported", never "notMessage"', () => {
+    expect(resolveMessageTarget('sprk_communication', 'comm-guid-1', null, null).mode).toBe('unsupported');
   });
 
   it('placed on an unrecognized entity → mode "unsupported"', () => {

@@ -275,7 +275,7 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         tables.Select(t => t.Table).Should().Equal(ReferenceDataSet.TableNames);
         tables.Single(t => t.Table == "sprk_eventtype_ref").Rows.Should().HaveCount(17);
         tables.Single(t => t.Table == "sprk_agreementtype").Rows.Should().HaveCount(12);
-        tables.Single(t => t.Table == "sprk_triagecategory").Rows.Should().HaveCount(10);
+        tables.Single(t => t.Table == "sprk_triagecategory").Rows.Should().HaveCount(11);
         foreach (var table in tables)
         {
             table.Rows.Select(r => r.Id).Should().OnlyHaveUniqueItems($"{table.Table} primary keys are the fixed ids code depends on");
