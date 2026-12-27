@@ -44,12 +44,14 @@ internal static class AssociationProvenanceJson
 
     private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
 
-    /// <summary>The stored trail to read, or <c>null</c> when there is none or it is not a trail (intake-pipeline-r1 task 040).</summary>
+    /// <summary>The stored trail to read, or <c>null</c> when there is none or it is not a trail (intake-pipeline-r1 task 040). One written
+    /// before trails said so reads as <see cref="AssociationProvenance.Incomplete"/>.</summary>
     internal static AssociationProvenance? Read(string? json)
     {
         try
         {
-            return string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<AssociationProvenance>(json, ReadOptions);
+            var trail = string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<AssociationProvenance>(json, ReadOptions);
+            return trail is { Version: < AssociationProvenance.FirstVersionWithIncomplete } ? trail with { Incomplete = true } : trail;
         }
         catch (JsonException)
         {

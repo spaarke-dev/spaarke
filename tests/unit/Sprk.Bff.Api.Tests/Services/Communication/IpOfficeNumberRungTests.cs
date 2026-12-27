@@ -385,6 +385,80 @@ public class IpOfficeNumberRungTests
         (await Evaluate(Mail("US 19/300,001"))).Should().ContainSingle();
     }
 
+    // ── What the rung leaves out is reported (intake-pipeline-r1 task 040) ───────
+
+    private static async Task<int> ReportsAsync(IpOfficeNumberRung rung, NormalizedMessage message)
+    {
+        var reports = 0;
+        await rung.EvaluateAsync(message, new AssociationContext { ReportFailedLookup = () => reports++ }, CancellationToken.None);
+        return reports;
+    }
+
+    [Fact]
+    public async Task ARightThatIsNotProposed_IsReported_AndOneThatIsProposedIsNot()
+    {
+        var secureFamily = Guid.NewGuid();
+        _secureFamilies.Add(secureFamily);
+        AddRight(UsOffice, app: "17123456", family: secureFamily);
+        AddRight(UsOffice, app: "18200001", secure: true);
+        AddRight(UsOffice, app: "19300001");
+
+        (await ReportsAsync(NewRung(), Mail("US 17/123,456"))).Should().Be(1);
+        (await ReportsAsync(NewRung(), Mail("US 18/200,001"))).Should().Be(1);
+        (await ReportsAsync(NewRung(), Mail("US 19/300,001 and US 18/200,001"))).Should().Be(1);
+        (await ReportsAsync(NewRung(), Mail("US 19/300,001"))).Should().Be(0);
+        (await ReportsAsync(NewRung(), Mail("US 19/999,999"))).Should().Be(0, "no right has the number");
+    }
+
+    [Fact]
+    public async Task OfficesThatCannotBeRead_AreReportedForEveryEmail_AlsoWhileTheFailureIsRemembered()
+    {
+        var reads = 0;
+        _dv.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_countryregion_ref"), It.IsAny<CancellationToken>()))
+            .Callback(() => reads++)
+            .ThrowsAsync(new TimeoutException());
+        var rung = NewRung();
+
+        (await ReportsAsync(rung, Mail("US 17/123,456"))).Should().Be(1);
+        (await ReportsAsync(rung, Mail("US 17/123,456"))).Should().Be(1);
+
+        reads.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(10, 0)]
+    [InlineData(11, 1)]
+    public async Task MoreRightsWithOneNumberThanAreReturned_AreReported(int rights, int reports)
+    {
+        // As Dataverse answers: no more rows than were asked for.
+        _dv.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => new EntityCollection(_rights.Take(q.TopCount!.Value)
+                .Select(r => new DataverseEntity("sprk_ipright", r.Id)).ToList()));
+        for (var i = 0; i < rights; i++)
+            AddRight(UsOffice, app: "17123456");
+
+        (await ReportsAsync(NewRung(), Mail("US 17/123,456"))).Should().Be(reports);
+        (await Evaluate(Mail("US 17/123,456"))).Should().HaveCount(10);
+    }
+
+    [Theory]
+    [InlineData(8, 0)]
+    [InlineData(9, 1)]
+    public async Task MoreNumbersThanAreLookedUp_AreReported(int numbers, int reports)
+    {
+        var named = Enumerable.Range(1, numbers).Select(i => $"US 17/123,45{i}").ToList();
+
+        (await ReportsAsync(NewRung(), Mail(string.Join("; ", named.Append(named[0]))))).Should().Be(reports, "a number that stands twice is one");
+    }
+
+    [Fact]
+    public async Task AScanThatTimedOut_IsReported()
+    {
+        var labels = string.Concat(Enumerable.Repeat("pat ", IpOfficeNumberExtractor.MaxScanLength / 4));
+
+        (await ReportsAsync(NewRung(), Mail(labels, from: "noreply@uspto.gov"))).Should().Be(1);
+    }
+
     // ── Through the real ladder and the resolver ─────────────────────────────────
 
     private IncomingAssociationResolver NewResolver() => new(

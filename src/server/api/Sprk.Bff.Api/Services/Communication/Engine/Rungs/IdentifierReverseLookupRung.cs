@@ -246,16 +246,17 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
     /// classified well-formed (alpha-prefixed/separator-bearing) vs bare-numeric (4+ pure digits). Well-formed
     /// is scanned first so a token that could satisfy both keeps the stronger classification (the patterns are
     /// disjoint in practice — well-formed requires an alpha prefix, bare-numeric is pure digits). Capped at
-    /// <see cref="MaxDistinctTokens"/>. Best-effort (NFR-04): a regex timeout yields no tokens for that section.
+    /// <see cref="MaxDistinctTokens"/>; a token left out is reported. Best-effort (NFR-04): a regex timeout yields no tokens for that section.
     /// </summary>
     private static IReadOnlyList<TokenCandidate> ExtractTokens(NormalizedMessage message, Action? reportFailedLookup)
     {
         var byValue = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); // value → isWellFormed
         var order = new List<string>();
+        var cut = false;
 
         void Scan(Regex pattern, bool wellFormed, string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || byValue.Count >= MaxDistinctTokens)
+            if (string.IsNullOrWhiteSpace(text) || cut)
                 return;
             try
             {
@@ -272,13 +273,16 @@ public sealed class IdentifierReverseLookupRung : IAssociationRung
                     // #123456 and became the record's primary Regarding. Skip it.
                     if (!wellFormed && IsSubstringOfWellFormedToken(value, byValue))
                         continue;
-                    if (!byValue.ContainsKey(value))
+                    if (byValue.ContainsKey(value))
+                        continue;
+                    if (byValue.Count >= MaxDistinctTokens)
                     {
-                        byValue[value] = wellFormed;
-                        order.Add(value);
-                        if (byValue.Count >= MaxDistinctTokens)
-                            return;
+                        cut = true;
+                        reportFailedLookup?.Invoke();
+                        return;
                     }
+                    byValue[value] = wellFormed;
+                    order.Add(value);
                 }
             }
             catch (RegexMatchTimeoutException)
