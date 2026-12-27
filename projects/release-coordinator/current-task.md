@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~06:45Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~07:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -122,7 +122,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-27 ~06:35Z)
+## Open for the owner (survey of the sessions, 2026-12-27 ~07:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -138,6 +138,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
    NEW 04:00Z: admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: start task 014, code only, off by default (recommend yes, and to go on through the code-only tasks without asking each time). My one message on this reason was sent 19:52Z; do not send another.
    NEW 06:35Z: messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: merge #4745 so that email replies are linked in every conversation, or first change it so that private ones stay unlinked (recommend merge: the email reaches the same people either way, only the stored copy is hidden from outside users).
    NEW 06:35Z: word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: leave the filed-email storage change for now, or build it (it recommends leaving it; uac-r2 has no objection; details stay in that session).
+   NEW 07:50Z: data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: an exception in `.gitleaks.toml` for the column name `sprk_assignedlawfirm1` in one test folder, for #4750 (recommend yes: checked here, the scan has one finding and it is that column name in a test; `ci-cd-workflow.md` prescribes exactly this).
    Still waiting on screen: ci-self-hosting, since ~01:01Z.
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
@@ -151,7 +152,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
-06:35Z: no nudge; every session works or waits for the owner, who has answered in no session since 01:56Z. rules-engine lists admin monitoring's 014 among its own questions too.
+07:50Z: no nudge; every session works or waits for the owner, who has answered in no session since 01:56Z. #4746 (intake) has clean checks at `9f390366e6`, but intake is preparing another version.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
