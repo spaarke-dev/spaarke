@@ -356,6 +356,8 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
     /// <c>not_saved</c>.</param>
     /// <param name="excludedDocumentId">A document never listed: the matched <c>.eml</c> on a refused match (an archive is never a
     /// standalone attachment; this only keeps that true whatever the lookup answers).</param>
+    /// <param name="communicationId">Task 171: the saved <c>.eml</c>'s own communication, whose attachment rows' documents are listed
+    /// too (<see cref="DocumentUrlIdentityResolution.FindAttachedDocumentsAsync"/>); <see langword="null"/> on <c>not_saved</c>.</param>
     /// <remarks>
     /// ADR-008 Amendment A1: these documents are found by this lookup (the request names only the email's keys), so each one is
     /// checked here, as the caller, with the check the route's filter makes on the <c>.eml</c>: <c>read</c> through
@@ -373,7 +375,8 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
         DocumentUrlIdentityResolution.EmailKeys keys,
         HttpContext context,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? communicationId = null)
     {
         try
         {
@@ -392,6 +395,17 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
 
             found.AddRange(await DocumentUrlIdentityResolution.FindStandaloneEmailAttachmentsAsync(
                 keys.InternetMessageId, services.GetRequiredService<IGenericEntityService>(), ct));
+
+            // Task 171: last, so a document that is also a child or a standalone attachment keeps that entry (GroupBy below).
+            var saved = found.Count;
+            if (communicationId is { } communication && communication != Guid.Empty)
+            {
+                found.AddRange(await DocumentUrlIdentityResolution.FindAttachedDocumentsAsync(
+                    communication, services.GetRequiredService<IGenericEntityService>(), ct));
+            }
+
+            // Compared by reference: exactly the entries the task 171 lookup added.
+            var sentWith = found.Skip(saved).ToHashSet<DocumentEntity>(ReferenceEqualityComparer.Instance);
 
             var candidates = found
                 .Select(document => (Document: document, Id: Guid.TryParse(document.Id, out var id) ? id : Guid.Empty))
@@ -416,7 +430,7 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 "email-identity:saved-attachments", logger, ct);
             if (all.IsAllowed)
             {
-                return NamesOf(candidates.Select(c => c.Document));
+                return NamesOf(OncePerAttachment(candidates.Select(c => c.Document), sentWith));
             }
 
             if (IsSystemFailure(all))
@@ -447,7 +461,7 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 }
             }
 
-            return NamesOf(readable);
+            return NamesOf(OncePerAttachment(readable, sentWith));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -457,6 +471,19 @@ public sealed class DocumentEmailIdentityFilter : IEndpointFilter
                 savedEmlId);
             return null;
         }
+
+        // Task 171 (review): archiving a sent email also saves a copy of each attachment, so one attachment can be found twice: its copy
+        // and the document it was sent from. Per attachment name, a sent-with document counts only beyond the entries already
+        // there; otherwise the pane would take a second, unsaved attachment of that name for saved.
+        static List<DocumentEntity> OncePerAttachment(IEnumerable<DocumentEntity> readableDocuments, HashSet<DocumentEntity> sentWith) =>
+            readableDocuments
+                .GroupBy(Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.AttachmentNameOf, StringComparer.OrdinalIgnoreCase)
+                .SelectMany(sameName =>
+                {
+                    var others = sameName.Where(d => !sentWith.Contains(d)).ToList();
+                    return others.Concat(sameName.Where(sentWith.Contains).Skip(others.Count));
+                })
+                .ToList();
 
         static SavedAttachments NamesOf(IEnumerable<DocumentEntity> readableDocuments)
         {

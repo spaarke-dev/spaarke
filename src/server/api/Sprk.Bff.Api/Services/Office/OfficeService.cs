@@ -703,7 +703,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             return containerRefusal;
                         }
 
-                        currentContainer = filedContainerId!;
+                        // Task 171: an email Spaarke stored itself keeps its .eml in the archive, not in the governing record's
+                        // container; its attachments are kept with it.
+                        currentContainer = !string.Equals(filedContainerId, attachmentAdd.DriveId, StringComparison.Ordinal)
+                            && await IsEmlInItsCommunicationsArchiveAsync(
+                                request, attachmentAdd, resaveCommunicationId, userId, cancellationToken)
+                                ? attachmentAdd.DriveId
+                                : filedContainerId!;
                     }
                     else
                     {
@@ -3031,6 +3037,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// <list type="bullet">
     /// <item>differs from the drive, and option P stored the <c>.eml</c> in its row's C's secure container
     /// (<see cref="IsEmlInItsSecureOwnersContainerAsync"/>, F-A): the drive, so the add proceeds there;</item>
+    /// <item>differs from the drive, and Spaarke itself stored the <c>.eml</c> in the shared email archive
+    /// (<see cref="IsEmlInItsCommunicationsArchiveAsync"/>, task 171): the drive, so the children are kept with their email;</item>
     /// <item>is the drive, and the children may be secure-owned (<see cref="AddsChildrenMayBeSecureOwnedAsync"/>, A: an <c>.eml</c>
     /// saved before option P; #4103 repairs it): <see cref="string.Empty"/>, so the add gets the mismatch answer.</item>
     /// </list>
@@ -3052,6 +3060,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
         {
             return await IsEmlInItsSecureOwnersContainerAsync(request, plan, communicationId, userId, cancellationToken)
+                || await IsEmlInItsCommunicationsArchiveAsync(request, plan, communicationId, userId, cancellationToken)
                 ? plan.DriveId
                 : currentContainer;
         }
@@ -3187,6 +3196,34 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 plan.EmlDocumentId);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Task 171: whether <paramref name="plan"/>'s <c>.eml</c> is where Spaarke's own archiving puts it. An email sent from
+    /// Spaarke, or captured from a mailbox, is stored in <c>Communication:ArchiveContainerId</c> whatever record it is filed to, so
+    /// its drive differs from the record's business-unit container and every add to it was refused (OFFICE_009).
+    /// <see langword="true"/> only when the .eml row's own communication (<paramref name="communicationId"/>, never the request's)
+    /// resolves NOW, by the archiver's own rule (<see cref="RecordContainerResolver.DeriveCommunicationContainersAsync"/>), to a
+    /// container that is not secure and is the <c>.eml</c>'s drive, and the children cannot be secure-owned
+    /// (<see cref="AddsChildrenMayBeSecureOwnedAsync"/>). The caller has already refused a secure pick. The attachment's bytes are
+    /// already in that container, inside the <c>.eml</c>. An undecided communication, or a fault, is <see langword="false"/>.
+    /// </summary>
+    private async Task<bool> IsEmlInItsCommunicationsArchiveAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        if (communicationId is not { } communication || communication == Guid.Empty)
+        {
+            return false;
+        }
+
+        var archive = await _containerResolver.DeriveCommunicationContainersAsync(communication, cancellationToken);
+        return archive is { Decided: true, IsSecure: false }
+            && archive.Allows(plan.DriveId)
+            && !await AddsChildrenMayBeSecureOwnedAsync(request, plan, communication, userId, cancellationToken);
     }
 
     /// <summary>

@@ -76,6 +76,71 @@ public sealed class DocumentEmailIdentitySavedAttachmentSizesContractTests
         entry.TryGetProperty("size", out _).Should().BeFalse();
     }
 
+    // ── Task 171: a document the email was sent with is already saved, though it is no child of the .eml ─────────────────
+
+    [Fact]
+    public async Task T171_SavedEmail_ListsTheDocumentItWasSentWith_UnderTheAttachmentsName_AfterTheChildren()
+    {
+        var emlId = Guid.NewGuid();
+        var child = Child("Exhibit A.pdf", size: 1024);
+        var sent = Guid.NewGuid();
+        QueryExpression? captured = null;
+        var host = Host(eml: emlId, children: new[] { child }, standalone: Array.Empty<Entity>(),
+            readable: new[] { emlId, Guid.Parse(child.Id), sent },
+            sentWith: new[] { SentWith(sent, "Timesheet.docx", 53797), SentWith(Guid.Parse(child.Id), "Exhibit A.pdf", 1024) },
+            onSentWithQuery: q => captured = q);
+
+        var body = await Resolve(host);
+
+        Files(body).Should().BeEquivalentTo(new[] { ("Exhibit A.pdf", (long?)1024), ("Timesheet.docx", (long?)53797) });
+        captured!.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "sprk_communication")
+            .Which.Values.Should().Equal(SentC);
+    }
+
+    [Fact]
+    public async Task T171_TheArchivedCopyOfAnAttachment_AndTheDocumentItWasSentFrom_CountOnce()
+    {
+        // Two different files named report.pdf were sent; the caller reads the copy and the source of the first only.
+        var emlId = Guid.NewGuid();
+        var copy = Standalone("report.pdf", size: null);
+        var source = Guid.NewGuid();
+        var host = Host(eml: emlId, children: Array.Empty<DocumentEntity>(), standalone: new[] { copy },
+            readable: new[] { emlId, copy.Id, source },
+            sentWith: new[] { SentWith(source, "report.pdf", 500), SentWith(Guid.NewGuid(), "report.pdf", 900) });
+
+        var body = await Resolve(host);
+
+        body.GetProperty("savedAttachmentFiles").GetArrayLength().Should().Be(1, "the second report.pdf is not known to be saved");
+    }
+
+    [Fact]
+    public async Task T171_ADocumentSentWithTheEmail_ThatTheCallerMayNotRead_OrWithNoSize_IsNotListed()
+    {
+        var emlId = Guid.NewGuid();
+        var unsized = Guid.NewGuid();
+        var host = Host(eml: emlId, children: Array.Empty<DocumentEntity>(), standalone: Array.Empty<Entity>(),
+            readable: new[] { emlId, unsized },
+            sentWith: new[] { SentWith(Guid.NewGuid(), "Hidden.docx", 10), SentWith(unsized, "Unsized.docx", null) });
+
+        var raw = await RawResolve(host);
+
+        raw.Should().NotContain("Hidden.docx").And.NotContain("Unsized.docx");
+    }
+
+    [Fact]
+    public async Task T171_TheDocumentsTheEmailWasSentWithCannotBeRead_TheNamesAndSizesAreOmitted()
+    {
+        var emlId = Guid.NewGuid();
+        var child = Child("Exhibit A.pdf", size: 1024);
+        var host = Host(eml: emlId, children: new[] { child }, standalone: Array.Empty<Entity>(),
+            readable: new[] { emlId, Guid.Parse(child.Id) }, sentWith: null, hasCommunication: true);
+
+        var body = await Resolve(host);
+
+        body.TryGetProperty("savedAttachmentNames", out _).Should().BeFalse();
+        body.TryGetProperty("savedAttachmentFiles", out _).Should().BeFalse();
+    }
+
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -121,6 +186,21 @@ public sealed class DocumentEmailIdentitySavedAttachmentSizesContractTests
         FileSize = size,
     };
 
+    private static readonly Guid SentC = Guid.Parse("17100000-0000-4000-8000-0000000000c1");
+
+    /// <summary>An attachment row of the email, joined to the document it was sent from.</summary>
+    private static Entity SentWith(Guid document, string name, int? size)
+    {
+        var row = new Entity("sprk_communicationattachment", Guid.NewGuid())
+        {
+            ["sprk_name"] = name,
+            ["sprk_document"] = new EntityReference("sprk_document", document),
+        };
+        if (size is { } bytes)
+            row["doc.sprk_filesize"] = new AliasedValue("sprk_document", "sprk_filesize", bytes);
+        return row;
+    }
+
     private static Entity Standalone(string name, int? size)
     {
         var row = new Entity("sprk_document", Guid.NewGuid()) { ["sprk_documentname"] = name, ["sprk_filename"] = name };
@@ -134,16 +214,25 @@ public sealed class DocumentEmailIdentitySavedAttachmentSizesContractTests
             .Select(e => (e.GetProperty("name").GetString()!, e.TryGetProperty("size", out var s) ? s.GetInt64() : (long?)null))
             .ToList();
 
+    /// <param name="sentWith">Task 171: the email's attachment rows; <see langword="null"/> with <paramref name="hasCommunication"/> = the read throws.</param>
     /// <param name="standalone">The standalone lookup's answer; <see langword="null"/> = the read throws.</param>
     private WebApplicationFactory<Program> Host(
         Guid? eml, DocumentEntity[]? children, Entity[]? standalone, IEnumerable<Guid> readable,
-        Action<QueryExpression>? onStandaloneQuery = null)
+        Action<QueryExpression>? onStandaloneQuery = null, Entity[]? sentWith = null, bool hasCommunication = false,
+        Action<QueryExpression>? onSentWithQuery = null)
     {
+        hasCommunication |= sentWith is not null;
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entityService
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsArchiveLookup(q)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(eml is { } emlId
-                ? new List<Entity> { DocumentEmailIdentityResolutionTests.Row(emlId) }
+                ? new List<Entity>
+                {
+                    hasCommunication
+                        ? DocumentEmailIdentityResolutionTests.Row(
+                            emlId, ("sprk_relatedcommunication", new EntityReference("sprk_communication", SentC)))
+                        : DocumentEmailIdentityResolutionTests.Row(emlId),
+                }
                 : new List<Entity>()));
         var standaloneRead = entityService
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsStandaloneLookup(q)), It.IsAny<CancellationToken>()))
@@ -156,6 +245,18 @@ public sealed class DocumentEmailIdentitySavedAttachmentSizesContractTests
             .Setup(e => e.RetrieveMultipleAsync(
                 It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
+
+        if (hasCommunication)
+        {
+            var sentWithRead = entityService
+                .Setup(e => e.RetrieveMultipleAsync(
+                    It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationattachment"), It.IsAny<CancellationToken>()))
+                .Callback((QueryExpression q, CancellationToken _) => onSentWithQuery?.Invoke(q));
+            if (sentWith is null)
+                sentWithRead.ThrowsAsync(new HttpRequestException("Dataverse unavailable"));
+            else
+                sentWithRead.ReturnsAsync(new EntityCollection(sentWith.ToList()));
+        }
 
         var allowed = readable.ToHashSet();
         var accessSource = new Mock<IAccessDataSource>();
