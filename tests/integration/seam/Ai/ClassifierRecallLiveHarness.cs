@@ -129,8 +129,9 @@ public sealed class ClassifierRecallLiveHarness
             }
 
             choices.Should().ContainKey(choicesRef);
-            choices[choicesRef].Should().Contain(set.Items.Select(i => i.Label).Distinct(),
-                "every key label must be a live, enabled category the classifier can emit");
+            // An extra fixture may carry a proposed category; without its overlay row those items simply count as missed.
+            choices[choicesRef].Should().Contain(RecallFixture.Load().Items.Select(i => i.Label).Distinct(),
+                "every label of the standard set must be a live, enabled category the classifier can emit");
             var guidance = choices[LookupChoicesResolver.GuidanceKey(choicesRef)];
             guidance.Should().Contain(l => l.StartsWith("Fee / rate change — ", StringComparison.Ordinal) && l.Contains("Scope / budget change"));
             guidance.Should().Contain(l => l.StartsWith("Scope / budget change — ", StringComparison.Ordinal) && l.Contains("Fee / rate change"));
@@ -337,6 +338,30 @@ public sealed class ClassifierRecallLiveHarness
     }
 
     [Fact]
+    public async Task Token_IsAskedOncePerScope_UntilItIsAboutToExpire()
+    {
+        var asked = new List<string>();
+        var lifetime = TimeSpan.FromHours(1);
+        var inner = new Mock<TokenCredential>();
+        inner.Setup(c => c.GetTokenAsync(It.IsAny<TokenRequestContext>(), It.IsAny<CancellationToken>()))
+            .Returns((TokenRequestContext c, CancellationToken _) =>
+            {
+                lock (asked) asked.Add(c.Scopes[0]);
+                return ValueTask.FromResult(new AccessToken(c.Scopes[0], DateTimeOffset.UtcNow.Add(lifetime)));
+            });
+        var reused = new ReusedTokenCredential(inner.Object);
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => reused.GetTokenAsync(new(["one"]), CancellationToken.None).AsTask()));
+        reused.GetToken(new(["two"]), CancellationToken.None).Token.Should().Be("two");
+        asked.Should().Equal("one", "two");
+
+        lifetime = TimeSpan.FromMinutes(1);
+        await reused.GetTokenAsync(new(["three"]), CancellationToken.None);
+        await reused.GetTokenAsync(new(["three"]), CancellationToken.None);
+        asked.Should().Equal("one", "two", "three", "three");
+    }
+
+    [Fact]
     public async Task Overlay_LeavesAFailedLiveReadEmpty()
     {
         // The live names read returns [] on an HTTP failure; an overlay must not turn that into a one-category enum.
@@ -515,7 +540,8 @@ public sealed class ClassifierRecallLiveHarness
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Information).AddProvider(logs));
         services.AddMemoryCache();
         services.AddSingleton<IHostEnvironment>(new HarnessHostEnvironment("Production")); // dev BFF ASPNETCORE_ENVIRONMENT
-        services.AddSingleton<TokenCredential>(new AzureCliCredential(new AzureCliCredentialOptions { TenantId = tenantId }));
+        services.AddSingleton<TokenCredential>(new ReusedTokenCredential(new AzureCliCredential(
+            new AzureCliCredentialOptions { TenantId = tenantId, ProcessTimeout = TimeSpan.FromMinutes(3) })));
         services.Configure<DocumentIntelligenceOptions>(configuration.GetSection("DocumentIntelligence"));
         services.Configure<AiClassificationOptions>(configuration.GetSection("Communication:AiClassification"));
         services.Configure<AutoFileOptions>(_ => { });
@@ -576,6 +602,39 @@ public sealed class ClassifierRecallLiveHarness
         services.AddSingleton<AiClassificationRung>();
 
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+    }
+
+    /// <summary>
+    /// Asks <paramref name="inner"/> once per scope and reuses the token until five minutes before it expires. Every new
+    /// ScopeResolverService asks for a token, and on a busy PC one <c>az</c> call can outlast its timeout, which the
+    /// resolver then reports as a missing row.
+    /// </summary>
+    private sealed class ReusedTokenCredential(TokenCredential inner) : TokenCredential
+    {
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly Dictionary<string, AccessToken> _tokens = new(StringComparer.Ordinal);
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            Task.Run(() => GetTokenAsync(requestContext, cancellationToken).AsTask(), cancellationToken).GetAwaiter().GetResult();
+
+        public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            var key = string.Join(' ', requestContext.Scopes);
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                if (!_tokens.TryGetValue(key, out var token) || token.ExpiresOn < DateTimeOffset.UtcNow.AddMinutes(5))
+                {
+                    _tokens[key] = token = await inner.GetTokenAsync(requestContext, cancellationToken);
+                }
+
+                return token;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
     }
 
     private sealed class HarnessHostEnvironment(string name) : IHostEnvironment

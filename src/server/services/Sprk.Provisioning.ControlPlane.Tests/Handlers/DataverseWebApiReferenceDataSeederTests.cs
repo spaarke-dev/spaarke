@@ -275,7 +275,7 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         tables.Select(t => t.Table).Should().Equal(ReferenceDataSet.TableNames);
         tables.Single(t => t.Table == "sprk_eventtype_ref").Rows.Should().HaveCount(17);
         tables.Single(t => t.Table == "sprk_agreementtype").Rows.Should().HaveCount(12);
-        tables.Single(t => t.Table == "sprk_triagecategory").Rows.Should().HaveCount(10);
+        tables.Single(t => t.Table == "sprk_triagecategory").Rows.Should().HaveCount(11);
         foreach (var table in tables)
         {
             table.Rows.Select(r => r.Id).Should().OnlyHaveUniqueItems($"{table.Table} primary keys are the fixed ids code depends on");
@@ -907,8 +907,8 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         var result = await BuildSeeder(fake, [], ReferenceDataSet.Pack).SeedAsync(PackInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        fake.Posts.Should().HaveCount(87 + 8 + 161 + 1 - 4,
-            "the 87 taxonomy rows, the 169 D5 billing rows and the eBilling settings row, less the four dev rows that are present");
+        fake.Posts.Should().HaveCount(88 + 8 + 161 + 1 - 4,
+            "the 88 taxonomy rows, the 169 D5 billing rows and the eBilling settings row, less the four dev rows that are present");
         var created = fake.Posts.Select(p => p.Body).ToList();
         created.Should().NotContain(b => b.Contains("\"LITG\"") || b.Contains("\"PAT\""));
         created.Should().Contain(b => b.Contains("\"CORPMA\""));
