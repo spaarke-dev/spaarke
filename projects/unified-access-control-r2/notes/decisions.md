@@ -3561,3 +3561,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: dev build 104 (2671a192d2) live since 06:00Z, 30-minute watch passed.
 - 2026-12-27: PR 4746 (intake, email door, off): AGREE at 9755c4b8c927377c7473c2953cd079b51bfad591 with green ArchTests and CI; three more switch-on items answered by message.
 - 2026-12-27: rules 405an commit A (owner kind for run rows, tests only, no lines): AGREE at e891eaecaee8248d3b389567543e78181d95a60a with green CI; same content on the IP branch covered; every line comes with its code.
+- 2026-12-27: PR 4746: AGREE moved to 9ac9ac4ad4ac2b7b5d0f806477f4b4c644548506 (a refused run that was never sent is held); same conditions.
