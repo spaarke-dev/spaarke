@@ -123,15 +123,15 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-27 ~18:50Z)
+## Open for the owner (survey of the sessions, 2026-12-27 ~19:55Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: the RQST-0025 look and the NDA test: the owner said "will do it later" (17:37Z) and lets intake go on without them. Do not ask again. Still holds up the engine image swap and ai-consolidation 063c.
 2. Sign-ins to dev in the session's own browser pane: mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: its earlier decisions: do not raise ("Leave it").
-5. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f` (NEW 18:03Z): run its preparation and setup steps on the temporary ACME copy (recommend yes; the owner's yes here does not cover them). The rehearsal waits for this.
-6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: the three field locks on the IP columns on dev: all three, the first two, or not now (recommend all three). It also asks for the owner's yes for the dev step of the two candidate columns (SpaarkeMaster hold).
+5. Here (asked 19:05Z): IP's larger ribbon file, New hidden for seven IP tables, lists and forms (recommend yes; else the three lists already approved).
+6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: the owner's yes for the dev step of the two candidate columns (SpaarkeMaster hold). The three IP field locks were approved 19:19Z and are being applied.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: (a) NEW 17:47Z: retire the unused `deploy-bff-api.yml` (recommend yes; provisioning and I agree); (b) the second half of the window test: the owner opens a test window in his own terminal with the command in that session, then writes "open" there (recommend yes; empty test group, at most 20 minutes).
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
@@ -144,7 +144,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered by the owner 17:12Z to 17:21Z, in the sessions: rules-engine (European renewal dates right; all seven decisions, AI test at most $0.60), IP (two questions), intake (create the category), messaging (merge #4745), data-onboarding (exception), admin monitoring (task 014), word-add-in (build the storage change), ai-consolidation (update from master); here: IP buttons and ACME copy.
 
-18:50Z: one nudge, to rre-414 (its trial assembly may hang since ~17:56Z); every other session works or waits for the owner. Small, since 11:50Z: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
+19:55Z: two nudges: admin monitoring (start its task 016, documentation only) and messaging (fix #4767 in a small PR; I import the control with the next PCF round). The owner is talking to ci-self-hosting about item 7a. Every other session works or waits. Small, since 11:50Z: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
