@@ -195,3 +195,62 @@ owner-answers answers for rows and knows no UPN; `ContactUserRepresentation` tel
 inactive contact do not count, while here both do; the rules need sight of every user, which the job must not have. Without it: every map with a user in it is refused.
 
 **Pull requests:** 1. Part A with this route: two Opus passes and uac-r2's read. 2. The fallback team (section 5, conditions in section 7).
+
+## 9. Part B: the design (2026-12-27; proposed to uac-r2, not built)
+
+Sections 5 and 7 hold. This section says how, and where the code asks for more than they say.
+
+**Three columns on `sprk_importbatch`, not one.** All three are written by the BFF only, secured as `sprk_loadedby` is, and checked by `-Verify`.
+
+| Column | Holds | Written |
+|---|---|---|
+| `sprk_fallbackteam` (lookup, team, Restrict on delete) | The chosen team | By the route, while Staged |
+| `sprk_fallbackteamby` (lookup, user) | Who chose it, for four-eyes | With the team, in the same update |
+| `sprk_approvedfallbackteam` (lookup, team, Restrict on delete) | The team as approved | At the approval; cleared by a re-map, as the approved report hash is |
+
+- `ApprovedFieldsMatch` compares the chosen and the approved team; both empty is a match. The approval's Decision Record states the team too.
+- An empty column counts only with the read proven (`SecuredColumnReadProof`), at the approval and in the owner route.
+- `ImportBatchStore.ReadAsync` does not read them. The approval, the claim for loading and the owner route do. So other batch reads work in an environment
+  without the columns, and these three answer 503 there.
+
+**The route:** `PUT /api/admin/onboarding/batches/{batchId}/fallback-team`, body `{ teamId }`, null to clear. Capability `OperateBatch`, as the trigger policy
+request; only while Staged; an equal value writes nothing. With four-eyes on, the person in `sprk_fallbackteamby` cannot approve.
+
+**The report states the team** (or null) as it states the trigger policy hash, and the approval refuses a report that states another team than the batch holds,
+or none. The report's hash is what is approved, so no new input to the approval route is needed. 034 builds the report.
+
+**When the fallback answers.** All of these:
+1. The question names no parent and no pair.
+2. The refusal is positively "no owner source": a mark of its own on the resolver's one answer for "no parent and no acting user", or "acting user refused", or
+   "would keep its creator" when the question names no acting user. Never the code `record_owner_no_source` alone: it is also the default of other refusals.
+3. The chosen team is the approved one (while Loading), and it passes the check below in this call.
+
+**Rows without an acting user are asked about.** Today `OwnerJudgment.Ask` makes no question for a new row with no parent, no pair and no creator, and the row is
+refused in the job. With part 2 it asks. The BFF then answers with the fallback or with the refusal, so the rule stays in one place.
+
+**The team's check,** once per call, a fault is not kept:
+- `ConfiguredOwnerTeam.ResolveInCustomerUnitAsync` by id: an owner team, no unit's default team, in the customer's units, not in or below the Secure Record unit.
+- New: the team's unit and every unit above it are enabled.
+- `SecureChildShareSynchronizer.IsSecureOwnerTeamAsync` is false. "Not known" is a fault.
+- The other reserved unit, the ontology writer's, is known to provisioning only. See question 3.
+- A team that fails the check: the refusal stands. A check that could not finish: `FaultCode`.
+
+**The marker is a state of its own,** `owned_by_fallback`, with the team, the reason (`no_owner_source`, `acting_user_refused`) and no parents. The contract reads a
+state it does not know as undecided, so a job without part 2 writes nothing from it. A new member beside `owned` would be ignored by such a job, and the row
+written. The contract also refuses the state with a parent or without a known reason.
+
+**In the response:** the team's id, its name and how many enabled people are in it, or "not known". 034 shows them with the rows per table and reason; "not known"
+blocks. No name is logged.
+
+**`BulkRecordWriter.RequireOwner`** takes a team only, with its census entry, its comments and a test that a user is refused. No production caller on master passes an
+owner yet; the rules engine is asked.
+
+**Component justification (CLAUDE.md §11).** Existing: the trigger policy request route, the owner-answers route, `ConfiguredOwnerTeam`. Extension: the check, the gate and
+the approval are extended; the choice needs a route because no existing one writes a batch field of this kind. Without it: rows with no parent and no usable
+creator cannot be loaded at all.
+
+**Questions to uac-r2**
+1. Three columns instead of one?
+2. Rows of a table that keeps its creator, with no acting user named: fallback (proposed), or does the refusal stand?
+3. The ontology writer's unit: may the BFF refuse it by the name that provisioning uses, from one shared constant?
+4. The columns come to DEV after the merge. Until then the approval and the owner route answer 503 there. Nothing on DEV uses them yet. Acceptable?
