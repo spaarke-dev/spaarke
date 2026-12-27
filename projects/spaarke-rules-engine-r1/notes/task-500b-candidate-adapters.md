@@ -57,7 +57,7 @@ The engine takes them as two Actions. A Task's key holds the id of its source Ac
 ### The evaluation of the Action
 
 - The evaluate job takes an Action for a candidate's only when its id is the one derived from the candidate in its claim, its origin is System and this application created it on nobody's behalf, all from columns it read. Any other Action is checked as before, at no extra read.
-- It then reads the candidate as the application (the column metadata and one query) and compares: confirmed or corrected by a person in the payload, the copied state equal to it, this Action's id or none yet, and the same type, date and right.
+- It then reads the candidate as the application (the column metadata and one query) and compares: confirmed or corrected by a person in the payload, this Action's id or none yet, and the same type, date and right.
 - Different: `rules.evaluate.candidate_mismatch`, final, with a review item that says `moved` or `not_as_confirmed`; `EvaluateActionJobHandler.CandidateMismatchText` has the words of each. The candidate cannot be read: `rules.evaluate.candidate_unavailable`, retried. Nothing is planned, and the Tasks that are there stay. An Action that is put back is evaluated by its next job.
 - A recalculation does not read candidates yet: it answers `rules.recalc.base_date_mismatch` for a candidate's Action. The registration of slice 2b waits for that part, and for the screen that shows the review item.
 
@@ -262,7 +262,7 @@ One `sprk_event` of type `SYS.DOCKET_CANDIDATE`, created by the system principal
 - It is filed under the matched right, which decides its owner and its security. The right's family is stamped on it, no matter or project.
 - Origin is Engine, `sprk_engineright` is the same right, `sprk_intentkey` is the candidate's key (`cand:`), and `sprk_engineseal` seals the row. It has no rule stamps, member, block, source Action, person or due date.
 - The name is always "Docket candidate". Fact values and source references are in `sprk_candidatepayload` only. The source document is not linked on the row.
-- State, band, channel and candidate id are also written to their columns, the band as it is shown. No reader follows them in place of the payload; the evaluation refuses a candidate whose state column differs from it.
+- State, band, channel and candidate id are also written to their columns, the band as it is shown. No reader follows them; the evaluation logs a state column that differs from the payload.
 - `sprk_candidatefinished` (Yes/No) is No at the create. It becomes Yes in the update that writes a finished payload, and never goes back. Finished: dismissed, or confirmed or corrected with its Action recorded. "Confirmed, no Action yet" is not finished. An empty column says "not finished".
 - The store chooses the row id, and that is the candidate's id. `CandidateStoreResult.Candidate` carries it.
 - A right that is gone, cannot be read or is no right: nothing is written, and the store is unavailable.

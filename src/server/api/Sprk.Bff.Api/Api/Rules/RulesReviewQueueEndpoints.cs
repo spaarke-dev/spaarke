@@ -277,6 +277,9 @@ public static partial class RulesEndpoints
     {
         switch (result.Outcome)
         {
+            case DispositionOutcome.Applied or DispositionOutcome.AlreadyDone when result.EarlierCorrectionStands:
+                return ReviewProblem(StatusCodes.Status409Conflict, GateCodes.EarlierCorrection,
+                    "An earlier correction of this candidate is stored and recorded. The values you just sent were not applied.", http);
             case DispositionOutcome.Applied or DispositionOutcome.AlreadyDone when result.Candidate is { } candidate:
                 return Results.Ok(new ReviewDispositionResponse(
                     candidate.Id,
@@ -320,6 +323,9 @@ public static partial class RulesEndpoints
                     _ => StatusCodes.Status422UnprocessableEntity,
                 };
                 return ReviewProblem(status, result.Code ?? GateCodes.RecordRefused, "The candidate as it stands does not take this.", http);
+            case DispositionOutcome.Unavailable when result is { EarlierCorrectionStands: true, Candidate.IsFinishing: true }:
+                return ReviewProblem(StatusCodes.Status503ServiceUnavailable, GateCodes.Finishing,
+                    "An earlier correction is stored and is being finished. The values you just sent were not applied.", http);
             case DispositionOutcome.Unavailable when result.Candidate is { IsFinishing: true }:
                 return ReviewProblem(StatusCodes.Status503ServiceUnavailable, GateCodes.Finishing,
                     "The decision is stored and is being finished. Do not enter it again.", http);

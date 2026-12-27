@@ -94,6 +94,37 @@ public sealed class CandidateReviewFixTests
         _recorder.Calls.Should().Be(1);
     }
 
+    [Theory(DisplayName = "500b must-fire: a correct with other values than the stored correction finishes the stored one and says its own values were not applied")]
+    [InlineData("the type", true)]
+    [InlineData("the date", true)]
+    [InlineData("a fact", true)]
+    [InlineData("the same in small letters", false)]
+    [InlineData("one of the stored values", false)]
+    public async Task Correct_WithOtherValues_SaysTheEarlierOneStands(string what, bool stands)
+    {
+        var candidate = await Seed(Cand.Signal());
+        var stored = new CandidateCorrectionRequest(OtherCode, new DateOnly(2026, 12, 3), null);
+        _recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+        await Dispositions().CorrectAsync(candidate.Id, candidate.Version, stored, Caller, Cand.Person, "c1", CancellationToken.None);
+        var second = what switch
+        {
+            "the type" => stored with { ActionTypeCode = "US.PAT.OA.RESTRICTION.MAILED" },
+            "the date" => stored with { OfficeDate = new DateOnly(2026, 12, 4) },
+            "a fact" => stored with { Facts = [new ExtractedFact("typedByHand", "2026-12-04")] },
+            "the same in small letters" => stored with { ActionTypeCode = OtherCode.ToLowerInvariant() },
+            _ => new CandidateCorrectionRequest(null, stored.OfficeDate, null),
+        };
+
+        var unfinished = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, second, Caller, Cand.Person, "c2", CancellationToken.None);
+        _recorder.Force = null;
+        var finished = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, second, Caller, Cand.Person, "c3", CancellationToken.None);
+        var repeated = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, second, Caller, Cand.Person, "c4", CancellationToken.None);
+
+        (unfinished.Outcome, finished.Outcome, repeated.Outcome).Should().Be((DispositionOutcome.Unavailable, DispositionOutcome.Applied, DispositionOutcome.AlreadyDone));
+        new[] { unfinished, finished, repeated }.Should().OnlyContain(r => r.EarlierCorrectionStands == stands);
+        (_store.All.Single().Resolution.ActionTypeCode, _store.All.Single().OfficeDate).Should().Be((OtherCode, new DateOnly(2026, 12, 3)));
+    }
+
     // ── F1-4 ────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "500 review F1-4: a corrected candidate handed back to Pending and then confirmed plain still ends Corrected")]
