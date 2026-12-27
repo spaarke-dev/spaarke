@@ -19,7 +19,9 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <c>GET</c> and <c>PUT /api/ip/admin/numbering</c> (the family pattern and scope); <c>POST /api/ip/admin/families/{id}/renumber</c> and
 /// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias);
 /// <c>POST /api/ip/admin/renewals/{id}/true-outcome</c> (the true outcome of a period whose statement "closed by mistake" has a record that is not trusted;
-/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own Read and Write on the renewal's right.</para>
+/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own Read and Write on the renewal's right;
+/// <c>GET /api/ip/admin/unfinished</c> (what stays unfinished on IP rights, <see cref="IpUnfinishedList"/>: rights by name only when the administrator can read
+/// them, one general mark for all others).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (the IP group; its routes are typed record changes by
 /// ordinary IP users) and <c>PersonAccessAdministrationEndpoints</c> (the role-gated admin route-group shape). Extension: a separate file
 /// so the administrator gate sits on one group and no ordinary route can inherit it by accident, and so parallel IP tasks do not edit
@@ -111,6 +113,18 @@ public static class IpAdminEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status500InternalServerError)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        admin.MapGet("/unfinished", GetUnfinishedAsync)
+            .WithName("GetIpUnfinishedFollowUps")
+            .WithSummary("List what stays unfinished on IP rights")
+            .WithDescription("Read fresh; nothing is stored or changed. 'entries': kind (CHANGE_OPEN, CHANGE_NOT_USABLE, OTHER_FILING_DATE, ENGINE_REFUSED, MISTAKE_NOT_TRUSTED, " +
+                "SETTLEMENT_NOT_TRUSTED, ANSWERS_DIFFER, FILING_TYPE_ACTION), the right by id and name when the caller can read it (null for CHANGE_NOT_USABLE), a code, and since " +
+                "when, where known. 'othersExist': there are also entries about rights the caller can't read; no number and no kind. 'notRead': the kinds that could not be read, " +
+                "or not all of them; never an empty list instead. 'notComplete': there are more entries than the list goes through.")
+            .Produces<IpUnfinishedList.Answer>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
     }
 
     private static string RenumberDescription(string noun) =>
@@ -169,6 +183,16 @@ public static class IpAdminEndpoints
         HttpContext httpContext,
         CancellationToken ct) =>
         renewals.RecordTrueOutcomeOfUntrustedStatementAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> GetUnfinishedAsync(
+        [FromServices] IGenericEntityService entities,
+        [FromServices] IpClosedByMistakeReader mistakes,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] TimeProvider clock,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpUnfinishedList.ReadAsync(entities, mistakes, user, clock, logger, httpContext.TraceIdentifier, ct);
 
     /// <summary>The acting administrator's systemuserid, as the authorization filter established it (for the audit line).</summary>
     private static Guid? Actor(HttpContext httpContext) => IpAdministratorAuthorizationFilter.DecisionOf(httpContext)?.SystemUserId;

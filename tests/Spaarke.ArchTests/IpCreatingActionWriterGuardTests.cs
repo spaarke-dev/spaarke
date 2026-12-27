@@ -30,7 +30,8 @@ namespace Spaarke.ArchTests;
 /// (<c>IpCreatingActionWriter.BaseDateUpdate</c>, <c>sprk_basedate</c> only) is built only by <c>IpBaseDateChange.ApplyAsync</c>, which sends it
 /// in the right's transaction; the Action's deterministic ids (<c>ActionIdOf</c>, <c>ActionIdsOf</c>) are computed only inside the writer, and the rows at
 /// them are read (<c>ReadActionsOfAsync</c>) only by the writer, the base-date change's <c>ActionsToSyncAsync</c> and the key-field change's
-/// <c>CreatingActionAsync</c>, which writes none, so no other code addresses an IP creating Action by id; and the base-date change references only
+/// <c>CreatingActionAsync</c>, which writes none, and for many rights (<c>ReadActionsOfManyAsync</c>) only by the administrators' list
+/// (<c>IpUnfinishedList.ActionsAsync</c>), which writes nothing, so no other code addresses an IP creating Action by id; and the base-date change references only
 /// <c>UpdateIfRowVersionMatchesAsync</c>, <c>ExecuteTransactionAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (its read of
 /// the Action is the writer's <c>ReadActionsOfAsync</c>).</item>
 /// </list>
@@ -164,19 +165,30 @@ public class IpCreatingActionWriterGuardTests
     internal static readonly MemberSig DeletedEarlier = Sig(Writer, "DeletedEarlierAsync",
         "Sprk.Bff.Api.Services.Ip.Engine.IpDeletedActionMark", Entities, "System.Guid", "System.String", Ct);
 
+    /// <summary>The same read for many rights, and its one caller: the administrators' list. It writes nothing.</summary>
+    internal static readonly MemberSig ReadActionsOfMany = Sig(Writer, "ReadActionsOfManyAsync", Entities, "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", Ct);
+
+    private const string UnfinishedList = "Sprk.Bff.Api.Services.Ip.IpUnfinishedList";
+
+    internal static readonly MemberSig UnfinishedListActions = Sig(UnfinishedList, "ActionsAsync", Entities,
+        "System.Lazy`1<System.Threading.Tasks.Task`1<System.Collections.Generic.IReadOnlyList`1<" + UnfinishedList + "/FilingType>>>",
+        "Sprk.Bff.Api.Services.Ip.Engine.IpDeletedActionMark", UnfinishedList + "/Findings", Ct);
+
     private static readonly MemberSig Judge = Sig(Writer, "Judge", "System.Collections.Generic.IReadOnlyList`1<Microsoft.Xrm.Sdk.Entity>",
         "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionSpec", "System.Guid", "System.Guid");
 
     private static readonly MemberSig ReportSecondAction = Sig(Writer, "ReportSecondActionAsync", "System.Guid", "System.Guid", "System.Guid", Ct);
 
     /// <summary>
-    /// The callers of the ids and of the read at them, each in the writer but two: the base-date change's lookup and the key-field change's question.
+    /// The callers of the ids and of the reads at them, each in the writer but three: the base-date change's lookup, the key-field change's question and the
+    /// administrators' list.
     /// </summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> ActionIdCallers =
     [
         (ActionIdOf, new HashSet<MemberSig> { WriteAsync, ActionIdsOf, DeletedEarlier }),
-        (ActionIdsOf, new HashSet<MemberSig> { IsActionOfRight, Judge, ReadActionsOf }),
+        (ActionIdsOf, new HashSet<MemberSig> { IsActionOfRight, Judge, ReadActionsOf, ReadActionsOfMany }),
         (ReadActionsOf, new HashSet<MemberSig> { WriteAsync, ReportSecondAction, BaseDateChangeFindActions, KeyFieldChangeAsksActions }),
+        (ReadActionsOfMany, new HashSet<MemberSig> { UnfinishedListActions }),
     ];
 
     /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
@@ -575,6 +587,7 @@ internal static class IpCreatingActionWriterGuardControlFixtures
     internal static async Task<Microsoft.Xrm.Sdk.Messages.UpdateRequest> ForeignBaseDateUpdate(Spaarke.Dataverse.IGenericEntityService entities, System.Guid right)
     {
         await IpCreatingActionWriter.ReadActionsOfAsync(entities, right, CancellationToken.None);
+        await IpCreatingActionWriter.ReadActionsOfManyAsync(entities, [right], CancellationToken.None);
         _ = IpCreatingActionWriter.ActionIdsOf(right);
         return IpCreatingActionWriter.BaseDateUpdate(
             IpCreatingActionWriter.ActionIdOf(right, IpCreatingTrigger.Created, "ASSET.FILING.RECORDED"), System.DateTime.MinValue, "1");

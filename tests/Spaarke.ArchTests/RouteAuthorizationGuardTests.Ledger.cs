@@ -731,7 +731,8 @@ public partial class RouteAuthorizationGuardTests
             "The IP administrator routes under /api/ip/admin (their own group, mapped from MapIpEndpoints): PATCH /filing-types/{id:guid} (a firm's name, hidden flag and suffix only; "
             + "any other column is ip_reference_row_protected before a read), GET and PUT /numbering (the family pattern and scope, validated by IpNumberPattern.Parse), "
             + "POST /families/{id:guid}/renumber and POST /rights/{id:guid}/renumber (audited, old number kept as an alias), and POST /renewals/{id:guid}/true-outcome (the true outcome of a period whose statement "
-            + "of a mistake has a record that is not trusted; the administrator's own Read and Write on the right are asked as well). The whole group is for internal users only "
+            + "of a mistake has a record that is not trusted; the administrator's own Read and Write on the right are asked as well), and GET /unfinished (what stays unfinished on IP rights: found as the application, "
+            + "answered with the rights the administrator can read, id and name read as the caller, and one general mark for all others; it writes nothing). The whole group is for internal users only "
             + "(the shared AddEndpointFilter(RequireInternalCallerAsync), first) and sits behind AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration, assigned to the caller directly; one uniform 403)."),
 
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (FR-13, FR-25) ----
@@ -2352,6 +2353,7 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/ip/admin/families/{id:guid}/renumber",
                 "POST /api/ip/admin/rights/{id:guid}/renumber",
                 "POST /api/ip/admin/renewals/{id:guid}/true-outcome",
+                "GET /api/ip/admin/unfinished",
             }),
         new AdminOnlyGroup("Api/Ai/RagEndpoints.cs", RagApiKeyCredential,
             "enqueue-indexing is SERVICE AUTOMATION behind the RagApiKey machine credential (no user acts). The key "

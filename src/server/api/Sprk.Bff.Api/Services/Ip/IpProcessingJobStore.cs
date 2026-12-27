@@ -35,6 +35,11 @@ public sealed record IpJobRow(Guid Id, ProcessingJobStatus Status, string RowVer
 /// <summary>One row of the list of open rows: its id, when it was created, and whether this application alone wrote it.</summary>
 public sealed record IpOpenJobRow(Guid Id, DateTime CreatedOn, bool Trusted);
 
+/// <summary>One row of the administrators' list (<see cref="IpProcessingJobStore.UnfinishedRowsAsync"/>).</summary>
+/// <param name="Usable">Whether this application alone wrote the row and it says that it is open, or closed with a refused right. The content of any other row
+/// is not used.</param>
+public sealed record IpUnfinishedJobRow(Guid Id, DateTime CreatedOn, ProcessingJobStatus? Status, bool Usable, string? Content);
+
 /// <summary>An answer of <see cref="IpProcessingJobStore"/>.</summary>
 /// <param name="Outcome">What happened.</param>
 /// <param name="Row">The row, for <see cref="IpJobRowOutcome.Found"/> only.</param>
@@ -55,7 +60,7 @@ public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = nul
 /// <para><b>Two ways to create.</b> <see cref="KeepBeforeChangeAsync"/> writes the row on its own, before a change that another identity
 /// makes. <see cref="RowForTransaction"/> gives the create to a caller that commits it together with the change.</para>
 /// <para><b>Afterwards</b> only the follow-up lists the open rows (<see cref="OpenRowsAsync"/>) and updates one (<see cref="MoveOnAsync"/>: its content and
-/// status only, conditional on the version read, never its owner).</para>
+/// status only, conditional on the version read, never its owner). The administrators' list reads what is not finished (<see cref="UnfinishedRowsAsync"/>).</para>
 /// <para>Neither the initiator nor an idempotency key is set, so no reader of the other job types can select the row by them.</para>
 /// <para>A static class that takes its dependencies, as the other IP writes (ADR-010). A fault is thrown, never answered.</para>
 /// <para><b>Component justification.</b> <i>Existing</i>: <c>RunRecorder</c>, <c>IntakeRunStore</c> and <c>OnboardingStageRunCreator</c> each
@@ -236,6 +241,67 @@ public static class IpProcessingJobStore
 
             query.PageInfo.PageNumber++;
             query.PageInfo.PagingCookie = page.PagingCookie;
+        }
+    }
+
+    /// <summary>
+    /// What is not finished among the rows of <paramref name="jobType"/>, for the administrators' list: every row that is not closed or that someone else wrote,
+    /// oldest first, and the rows closed with a refused right, newest first. Two queries of at most <paramref name="limit"/> rows each; <c>More</c> when there are
+    /// more. It reads as the application and writes nothing.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    public static async Task<(IReadOnlyList<IpUnfinishedJobRow> Rows, bool More)> UnfinishedRowsAsync(
+        IGenericEntityService entities, ProcessingJobType jobType, int limit, CancellationToken ct)
+    {
+        EnsureOwnType(jobType);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (app == Guid.Empty)
+        {
+            throw new InvalidOperationException("The application's identity is not known, so no row can be judged.");
+        }
+
+        var open = Query(OrderType.Ascending);
+        var either = new FilterExpression(LogicalOperator.Or);
+        either.AddCondition(StatusColumn, ConditionOperator.NotIn, (int)ProcessingJobStatus.Completed, (int)ProcessingJobStatus.Failed);
+        either.AddCondition(StatusColumn, ConditionOperator.Null);
+        either.AddCondition("createdby", ConditionOperator.NotEqual, app);
+        either.AddCondition("modifiedby", ConditionOperator.NotEqual, app);
+        either.AddCondition("createdonbehalfby", ConditionOperator.NotNull);
+        either.AddCondition("modifiedonbehalfby", ConditionOperator.NotNull);
+        open.Criteria.AddFilter(either);
+
+        var failed = Query(OrderType.Descending);
+        failed.Criteria.AddCondition(StatusColumn, ConditionOperator.Equal, (int)ProcessingJobStatus.Failed);
+
+        var rows = new Dictionary<Guid, IpUnfinishedJobRow>();
+        var more = false;
+        foreach (var query in (QueryExpression[])[open, failed])
+        {
+            var found = (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                         ?? throw new InvalidOperationException("The rows were not answered.")).Entities;
+            more |= found.Count > limit;
+            foreach (var row in found.Take(limit))
+            {
+                var createdOn = row.GetAttributeValue<DateTime?>(CreatedOnColumn);
+                var status = (ProcessingJobStatus?)row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value;
+                rows.TryAdd(row.Id, new(row.Id, createdOn ?? DateTime.MaxValue, status,
+                    createdOn is not null && status is ProcessingJobStatus.Pending or ProcessingJobStatus.Failed
+                        && RunRecorder.IntegrityOf(row, app) == RunIntegrity.Intact,
+                    row.GetAttributeValue<string>(ContentColumn)));
+            }
+        }
+
+        return ([.. rows.Values], more);
+
+        QueryExpression Query(OrderType order)
+        {
+            var query = new QueryExpression(Table) { ColumnSet = new ColumnSet([.. ReadColumns, CreatedOnColumn]), TopCount = limit + 1 };
+            query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)jobType);
+            query.AddOrder(CreatedOnColumn, order);
+            query.AddOrder(Table + "id", OrderType.Ascending);
+            return query;
         }
     }
 

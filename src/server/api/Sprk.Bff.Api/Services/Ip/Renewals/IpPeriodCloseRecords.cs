@@ -37,6 +37,9 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
     private const string MistakeFact = "mistakenOutcome";
     private const string TrueOutcomeFact = "mistakeStatementId";
 
+    /// <summary>The facts that tell a statement "closed by mistake" and a true outcome.</summary>
+    internal static readonly IReadOnlyList<string> TellingFactsOfMistakes = [MistakeFact, TrueOutcomeFact];
+
     private const string DecidedOnToWriteFact = "decidedOnToWrite";
     private const string RowCreatedOnFact = "rowCreatedOn";
 
@@ -417,6 +420,41 @@ internal static class IpPeriodCloseRecords
         ArgumentNullException.ThrowIfNull(recordIds);
         var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns() };
         query.Criteria.AddCondition(IpRenewalDecisionWriter.RecordIdColumn, ConditionOperator.In, recordIds.Cast<object>().ToArray());
+        return query;
+    }
+
+    /// <summary>The newest <paramref name="top"/> records that say by their action code that they are a statement "closed by mistake" or a true outcome, of every right
+    /// and whoever wrote them.</summary>
+    internal static QueryExpression QueryOfMistakes(int top)
+    {
+        var query = NewestFirst(top);
+        query.Criteria.AddCondition(ActionColumn, ConditionOperator.In, IpRenewalDecisionKey.MistakeActionCode(), IpRenewalDecisionKey.TrueOutcomeActionCode());
+        return query;
+    }
+
+    /// <summary>The newest <paramref name="top"/> records of the Ontology writer that are such a record by their facts (<see cref="KindOf"/>) under another action code.
+    /// Only somebody else's change does that, so only records that were changed by somebody else are asked for.</summary>
+    internal static QueryExpression QueryOfMistakesUnderAnotherCode(Guid ontologyWriter, int top)
+    {
+        var query = NewestFirst(top);
+        WriterCreatedRecord.AddConditions(query.Criteria, ontologyWriter);
+        var changed = query.Criteria.AddFilter(LogicalOperator.Or);
+        changed.AddCondition(ApplicationDecisionRecord.ModifiedByColumn, ConditionOperator.NotEqual, ontologyWriter);
+        changed.AddCondition(ApplicationDecisionRecord.ModifiedOnBehalfByColumn, ConditionOperator.NotNull);
+        var code = query.Criteria.AddFilter(LogicalOperator.Or);
+        code.AddCondition(ActionColumn, ConditionOperator.NotIn, IpRenewalDecisionKey.MistakeActionCode(), IpRenewalDecisionKey.TrueOutcomeActionCode());
+        code.AddCondition(ActionColumn, ConditionOperator.Null);
+        var facts = query.Criteria.AddFilter(LogicalOperator.Or);
+        foreach (var fact in IpPeriodRecordFacts.TellingFactsOfMistakes)
+            facts.AddCondition(SnapshotColumn, ConditionOperator.Like, $"%\"{fact}\"%");
+        return query;
+    }
+
+    private static QueryExpression NewestFirst(int top)
+    {
+        var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns(), TopCount = top };
+        query.AddOrder(CreatedOnColumn, OrderType.Descending);
+        query.AddOrder(IpRenewalDecisionWriter.RecordIdColumn, OrderType.Ascending);
         return query;
     }
 

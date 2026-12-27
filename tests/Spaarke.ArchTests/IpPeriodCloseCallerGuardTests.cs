@@ -20,7 +20,8 @@ namespace Spaarke.ArchTests;
 /// who may ask. W5 reads them under the right's lease, for the true outcome; <c>IpRenewalByHand.StatementsAsync</c> after the caller's access was checked, and
 /// <c>IpStageChange.LapsedPeriodAsync</c>, for a reinstatement and its preview, after the caller's Write on the right was. The rules engine asks in one place,
 /// <c>RenewalMistakeStatements.ReadAsync</c>, for its own decisions about a period's Tasks and Actions; its callers are pinned in
-/// <c>IpRenewalCorrectionIntakeCallerGuardTests</c>.</item>
+/// <c>IpRenewalCorrectionIntakeCallerGuardTests</c>. The administrators' list (<c>IpUnfinishedList.MistakesAsync</c>) reads them behind the administrator role and
+/// answers with the rights the caller can read; it alone asks which rights have such records (<c>RightsWithRecordsAsync</c>).</item>
 /// <item><b>The raises to the rules engine</b> (<c>IIpRulesEngineGateway</c>'s <c>RaisePeriodCompletedAsync</c>, <c>RaisePeriodNotPayableAsync</c> and
 /// <c>RaiseClosedByMistakeAsync</c>): one caller each, <c>IpPeriodCloseRaise</c>, through the interface only. Its step after a close is called by
 /// the method that has just written the row (<c>IpRenewalByHand.CloseRecordedAsync</c>), as is the step after a true outcome
@@ -42,7 +43,7 @@ public class IpPeriodCloseCallerGuardTests
 
     private static readonly string[] PinNames =
     [
-        "close record", "correction record", "statements in force", "statements and clashes", "completed raise", "not payable raise", "mistake raise",
+        "close record", "correction record", "statements in force", "statements and clashes", "rights with statements", "completed raise", "not payable raise", "mistake raise",
         "raise after a close", "raise after a statement", "raise after a true outcome",
     ];
 
@@ -50,6 +51,10 @@ public class IpPeriodCloseCallerGuardTests
     private static readonly string[] EmptyPins = [];
 
     private const string ByHand = "Sprk.Bff.Api.Services.Ip.IpRenewalByHand";
+
+    /// <summary>The administrators' list: a read behind the administrator role; the answer has only the rights the caller can read.</summary>
+    private static readonly MemberSig AdministratorsList = Sig("Sprk.Bff.Api.Services.Ip.IpUnfinishedList", "MistakesAsync", Reader,
+        "Sprk.Bff.Api.Services.Ip.IpUnfinishedList/Findings", Ct);
 
     /// <summary>The close of a period for a person: it records the close.</summary>
     internal static readonly MemberSig CloseRoute = Sig(ByHand, "CloseAsync", "System.Guid", "System.Text.Json.JsonElement", "System.String", "System.String", Ct);
@@ -110,7 +115,9 @@ public class IpPeriodCloseCallerGuardTests
             Sig(ByHand, "StatementsAsync", ByHand + "/Caller", Ct),
             Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.RenewalMistakeStatements", "ReadAsync", "System.Guid", Ct),
             Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.CorrectedCompletionActions", "StatementsOf", Reader),
+            AdministratorsList,
         }),
+        "rights with statements" => (Sig(Reader, "RightsWithRecordsAsync", "System.Int32", Ct), new HashSet<MemberSig> { AdministratorsList }),
         "completed raise" or "not payable raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { AfterClose }),
         "mistake raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { RaiseMistake }),
         "raise after a close" => (AfterClose, new HashSet<MemberSig> { CloseRecorded }),
@@ -174,6 +181,7 @@ public class IpPeriodCloseCallerGuardTests
     [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceCall))]
     [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceMethodGroup))]
     [InlineData("statements and clashes", nameof(IpPeriodCloseGuardControlFixtures.StatementsLambda))]
+    [InlineData("rights with statements", nameof(IpPeriodCloseGuardControlFixtures.RightsCall))]
     [InlineData("completed raise", nameof(IpPeriodCloseGuardControlFixtures.CompletedCall))]
     [InlineData("not payable raise", nameof(IpPeriodCloseGuardControlFixtures.NotPayableMethodGroup))]
     [InlineData("mistake raise", nameof(IpPeriodCloseGuardControlFixtures.MistakeLambda))]
@@ -232,6 +240,8 @@ internal static class IpPeriodCloseGuardControlFixtures
 
     internal static Func<Task<IpMistakeStatements>> StatementsLambda(IpClosedByMistakeReader reader) => () => reader.ReadAsync([], CancellationToken.None);
 
+    internal static Task<IpRightsWithMistakes> RightsCall(IpClosedByMistakeReader reader) => reader.RightsWithRecordsAsync(1, CancellationToken.None);
+
     internal static Task<IpRaiseOutcome> CompletedCall(IIpRulesEngineGateway gateway, IpPeriodClosedRaise raise) =>
         gateway.RaisePeriodCompletedAsync(raise, Guid.Empty, CancellationToken.None);
 
@@ -258,5 +268,6 @@ internal static class IpPeriodCloseGuardControlFixtures
         + nameof(IIpRulesEngineGateway.RaiseClosedByMistakeAsync) + nameof(IpPeriodCloseRaise.AfterCloseAsync)
         + nameof(IpPeriodCloseRaise.AfterStatementAsync) + nameof(IpPeriodCloseRaise.AfterTrueOutcomeAsync) +
         nameof(DecisionRecordWriter.WriteIpPeriodCloseAsync) + nameof(DecisionRecordWriter.WriteIpPeriodCorrectionAsync)
-        + nameof(IpClosedByMistakeReader.ReadInForceAsync) + nameof(IpClosedByMistakeReader.ReadAsync);
+        + nameof(IpClosedByMistakeReader.ReadInForceAsync) + nameof(IpClosedByMistakeReader.ReadAsync)
+        + nameof(IpClosedByMistakeReader.RightsWithRecordsAsync);
 }

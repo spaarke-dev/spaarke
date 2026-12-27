@@ -6,7 +6,8 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-ip-module-r1 (PCT filing date, slice 3): a change request row of the IP store is created by the two typed changes of a right only, each by its
 /// own method: the base-date change in its transaction, the key-field change before its write. No create of a right, job or other route makes one.
-/// Only the follow-up (<see cref="IpFactsChangedJob"/>) lists the open rows and updates one.
+/// Only the follow-up (<see cref="IpFactsChangedJob"/>) lists the open rows and updates one. Only the administrators' list (<c>IpUnfinishedList</c>) reads what is
+/// not finished: it is behind the administrator role, writes nothing, and trims the rights to the caller.
 /// Enforced by: this guard, with a control that must fire.
 /// </summary>
 /// <remarks><b>Maintenance.</b> A new caller must make the change it is about only when the row is there; add it to <see cref="Callers"/> with that change.</remarks>
@@ -24,6 +25,8 @@ public class IpProcessingJobStoreCallerGuardTests
         $"{nameof(IpFactsChangedJob)} -> {nameof(IpProcessingJobStore.OpenRowsAsync)}",
     ];
 
+    private static readonly string[] AdministratorsList = [$"{nameof(IpUnfinishedList)} -> {nameof(IpProcessingJobStore.UnfinishedRowsAsync)}"];
+
     private static List<string> CreatesIn(IEnumerable<Type> types) =>
         CallsIn(types, nameof(IpProcessingJobStore.RowForTransaction), nameof(IpProcessingJobStore.KeepBeforeChangeAsync));
 
@@ -40,6 +43,15 @@ public class IpProcessingJobStoreCallerGuardTests
     [Fact(DisplayName = "IP change requests: only the follow-up lists the open rows and updates one")]
     public void OnlyTheFollowUpListsAndUpdatesTheRows() =>
         Assert.Equal(FollowUp, CallsIn(typeof(Program).Assembly.GetTypes(), nameof(IpProcessingJobStore.OpenRowsAsync), nameof(IpProcessingJobStore.MoveOnAsync)));
+
+    [Fact(DisplayName = "IP change requests: only the administrators' list reads what is not finished")]
+    public void OnlyTheAdministratorsListReadsWhatIsNotFinished() =>
+        Assert.Equal(AdministratorsList, CallsIn(typeof(Program).Assembly.GetTypes(), nameof(IpProcessingJobStore.UnfinishedRowsAsync)));
+
+    [Fact(DisplayName = "IP change requests control (must fire): another reader of what is not finished is seen")]
+    public void AnotherReaderOfWhatIsNotFinishedFires() =>
+        Assert.Equal([$"{nameof(IpProcessingJobStoreCallerControl)} -> {nameof(IpProcessingJobStore.UnfinishedRowsAsync)}"],
+            CallsIn(IlCallScan.WithNested(typeof(IpProcessingJobStoreCallerControl)), nameof(IpProcessingJobStore.UnfinishedRowsAsync)));
 
     [Fact(DisplayName = "IP change requests control (must fire): another caller is seen, inside an async method too")]
     public void AnotherCallerFires() =>
@@ -61,4 +73,7 @@ internal static class IpProcessingJobStoreCallerControl
 
     internal static async Task<int> List(Spaarke.Dataverse.IGenericEntityService entities) =>
         (await IpProcessingJobStore.OpenRowsAsync(entities, Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged, CancellationToken.None)).Count;
+
+    internal static async Task<int> Unfinished(Spaarke.Dataverse.IGenericEntityService entities) =>
+        (await IpProcessingJobStore.UnfinishedRowsAsync(entities, Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged, 1, CancellationToken.None)).Rows.Count;
 }

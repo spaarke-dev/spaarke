@@ -356,14 +356,42 @@ internal sealed class IpCreatingActionWriter
     internal static async Task<IReadOnlyList<Entity>> ReadActionsOfAsync(IGenericEntityService entities, Guid rightId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        var ids = ActionIdsOf(rightId);
+        var query = QueryAt(ActionIdsOf(rightId));
+        return [.. (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities ?? Enumerable.Empty<Entity>()];
+    }
+
+    /// <summary>The most rights <see cref="ReadActionsOfManyAsync"/> asks about in one query.</summary>
+    internal const int RightsPerRead = 100;
+
+    /// <summary><see cref="ReadActionsOfAsync"/> for many rights, one query for every <see cref="RightsPerRead"/>. No answer throws. For the administrators' list,
+    /// which writes nothing.</summary>
+    internal static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<Entity>>> ReadActionsOfManyAsync(
+        IGenericEntityService entities, IReadOnlyCollection<Guid> rightIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(rightIds);
+        var held = new Dictionary<Guid, IReadOnlyList<Entity>>();
+        foreach (var batch in rightIds.Distinct().Chunk(RightsPerRead))
+        {
+            var ids = batch.ToDictionary(right => right, ActionIdsOf);
+            var rows = (await entities.RetrieveMultipleAsync(QueryAt([.. ids.Values.SelectMany(i => i)]), ct).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("The Actions were not answered.")).Entities.ToDictionary(r => r.Id);
+            foreach (var (right, own) in ids)
+                held[right] = [.. own.Where(a => rows.ContainsKey(a.Id)).Select(a => rows[a.Id])];
+        }
+
+        return held;
+    }
+
+    private static QueryExpression QueryAt(IReadOnlyCollection<IpCreatingActionId> ids)
+    {
         var query = new QueryExpression(Table)
         {
             ColumnSet = new ColumnSet(CreatedByColumn, CreatedOnBehalfByColumn, RightColumn, TypeCodeColumn, BaseDateColumn, VersionColumn),
             TopCount = ids.Count,
         };
         query.Criteria.AddCondition(IdColumn, ConditionOperator.In, [.. ids.Select(a => (object)a.Id)]);
-        return [.. (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities ?? Enumerable.Empty<Entity>()];
+        return query;
     }
 
     /// <summary>The row version of a row <see cref="ReadActionsOfAsync"/> read (<see cref="Entity.RowVersion"/>, else its <c>versionnumber</c>); <c>null</c> when absent.</summary>
