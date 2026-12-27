@@ -2,6 +2,18 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — Trial run of SpaarkeMaster 1.6.0.0 on a temporary copy of ACME: PASSED (the real ACME is unchanged)
+
+- **Owner's go:** 17:15Z here (copy, import, follow-up steps, delete the copy) and 19:19Z in provisioning's session (its steps).
+- **Copy:** full copy into a new sandbox, 19:46Z to ~20:37Z; disconnected by provisioning before background work was switched on (21:03Z); administration mode on throughout.
+- **Import:** published managed package 1.6.0.0 (hash checked), 21:08:59Z to 22:16:27Z, **67.5 minutes**, 1.4.0.1 to 1.6.0.0, 0 failures, no holding solution. 3 warnings: mobile offline can't be disabled by import for Account, Business Unit, Person (harmless).
+- **pac stopped waiting at 60 minutes and printed "Solution import failed"** while the server went on. For the real run: `--max-async-wait-time 180`, the server's status decides, never a second start.
+- **Provisioning's follow-up steps:** 22:27Z to 22:42Z, nothing failed; roles and keys as expected.
+- **Real window (proposal):** 4 hours with nobody in ACME: backup and check 30 min, import up to 2 h, setup 30 min, user test 30 min, reserve 30 min.
+- **Not proven by the copy:** an ordinary user saving records after the import; needs such a person in the window.
+- **Kept:** the import job data in `C:\code_files\spaarke-restore-points\acme-rehearsal-20261227`.
+- **Copy deleted:** see the state file until confirmed.
+
 ## 2026-12-27 — PCF CommunicationMessageActions 1.0.16 at master `3ab7fba67a` (#4770, for #4767): LIVE
 
 - **Asked by:** messaging. **Contents:** on a record that is not a Message, the control shows nothing instead of a "Message actions are unavailable" box. No server change.
