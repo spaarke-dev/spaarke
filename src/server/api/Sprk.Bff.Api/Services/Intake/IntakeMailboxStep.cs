@@ -20,11 +20,12 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <param name="ReceivedAt">When the mailbox received it; null when the message does not say.</param>
 /// <param name="AnsweredMessageIds">The message ids it answers, nearest first: In-Reply-To, then References from the newest. Empty: no reply.</param>
 /// <param name="IsAutomatic">An automatic reply, a bounce or other machine mail (<see cref="IntakeMailboxStep.IsAutomatic"/>).</param>
-/// <param name="FailedBefore">The door failed on this email before, so a late delivery is a resubmit, not an old Inbox.</param>
+/// <param name="BegunBefore">The door began to copy this email, or failed on it, before.</param>
+/// <param name="SeenInTime">The email was handed in before it was old, so a late delivery is a resubmit, not an old Inbox.</param>
 /// <param name="ReadFilesAsync">Reads the email's files that count (the inbound filter applied). Called only when a run will start.</param>
 public sealed record IntakeMail(
     Guid MailboxId, Guid CommunicationId, string? Sender, DateTimeOffset? ReceivedAt, IReadOnlyList<string> AnsweredMessageIds, bool IsAutomatic,
-    bool FailedBefore,
+    bool BegunBefore, bool SeenInTime,
     Func<CancellationToken, Task<IReadOnlyList<IntakeMailFile>>> ReadFilesAsync);
 
 /// <summary>What <see cref="IntakeMailboxStep.RunAsync"/> did with one email.</summary>
@@ -135,7 +136,7 @@ public class IntakeMailboxStep
     /// </summary>
     internal static readonly TimeSpan AnsweredWait = TimeSpan.FromMinutes(14);
 
-    /// <summary>How many of the answered message ids are looked up, nearest first.</summary>
+    /// <summary>In how many of the answered emails, nearest first, the request is looked for.</summary>
     private const int MaxAnswered = 20;
 
     /// <summary>The most emails of one sender (one day) that are read. A full page is treated as "over the cap".</summary>
@@ -180,8 +181,8 @@ public class IntakeMailboxStep
     internal static IntakeRunPass PassFor(Guid communicationId) => new("Email", $"email-{communicationId:N}", "email-enqueued");
 
     /// <summary>
-    /// True for mail a machine sent on its own (RFC 3834 <c>Auto-Submitted</c> other than <c>no</c>, the older auto-reply headers, an empty
-    /// <c>Return-Path</c>: a bounce). Without this rule our own status email and the requester's out-of-office reply would start run after run.
+    /// True for mail a machine or a list sent (RFC 3834 <c>Auto-Submitted</c> other than <c>no</c>, the older auto-reply headers, an empty
+    /// <c>Return-Path</c>: a bounce; <c>Precedence</c> bulk, junk or list; <c>List-Id</c>). Without this rule our own status email and the requester's out-of-office reply would start run after run.
     /// </summary>
     public static bool IsAutomatic(IEnumerable<(string Name, string? Value)> headers)
     {
@@ -191,7 +192,9 @@ public class IntakeMailboxStep
             var value = raw?.Trim() ?? string.Empty;
             if ((Is(name, "Auto-Submitted") && value.Length > 0 && !value.StartsWith("no", StringComparison.OrdinalIgnoreCase))
                 || Is(name, "X-Autoreply") || Is(name, "X-Autorespond")
-                || (Is(name, "Return-Path") && value == "<>"))
+                || (Is(name, "Return-Path") && value == "<>")
+                || (Is(name, "Precedence") && (Is(value, "bulk") || Is(value, "junk") || Is(value, "list")))
+                || (Is(name, "List-Id") && value.Length > 0))
             {
                 return true;
             }
@@ -210,7 +213,7 @@ public class IntakeMailboxStep
     /// <summary>Whether an email received then is older than the door takes (<see cref="MaxAge"/>).</summary>
     public bool IsOld(DateTimeOffset? receivedAt) => receivedAt < _time.GetUtcNow() - MaxAge;
 
-    private bool IsOld(IntakeMail mail) => !mail.FailedBefore && IsOld(mail.ReceivedAt);
+    private bool IsOld(IntakeMail mail) => !mail.BegunBefore && !mail.SeenInTime && IsOld(mail.ReceivedAt);
 
     /// <summary>Runs the step for one filed email.</summary>
     /// <exception cref="IntakeMailUnfinishedException">The request or its run could not be completed; the same email can be run again.</exception>
@@ -243,10 +246,12 @@ public class IntakeMailboxStep
         // Its own request first (a redelivery resumes it, whatever it answers), then the one it answers.
         var ownRequestId = IntakeRequestSubmitService.MailRequestIdFor(mail.CommunicationId);
         Answered? answered = null;
-        var hasOwnRequest = await _submit.FindRequestAsync(ownRequestId, ct).ConfigureAwait(false) is not null;
+        var ownRequest = await _submit.FindRequestAsync(ownRequestId, ct).ConfigureAwait(false);
+        var hasOwnRequest = ownRequest is not null;
+        var (answeredEmails, areAllRead) = await ReadAnsweredEmailsAsync(mail, ct).ConfigureAwait(false);
         if (!hasOwnRequest)
         {
-            answered = await FindAnsweredRequestAsync(mail, ct).ConfigureAwait(false);
+            answered = await FindAnsweredRequestAsync(mail, answeredEmails, ct).ConfigureAwait(false);
             if (answered is { IsEmailRequest: false })
             {
                 _logger.LogWarning(
@@ -258,8 +263,9 @@ public class IntakeMailboxStep
 
         var replyTo = answered?.Request.Id;
 
-        // A repeat of an email whose run exists reads no file again. The cap is asked only before anything of the email exists.
-        var hasRun = await _submit.HasRunAsync(replyTo ?? ownRequestId, PassFor(mail.CommunicationId), ct).ConfigureAwait(false);
+        // A repeat of an email whose run exists reads no file again, and one whose run is under way asks nothing again. Age and cap are asked
+        // only before anything of the email exists.
+        var (hasRun, isUnderWay) = await _submit.FindRunAsync(replyTo ?? ownRequestId, PassFor(mail.CommunicationId), ct).ConfigureAwait(false);
         if (!hasRun && !hasOwnRequest && IsOld(mail))
         {
             _logger.LogWarning("Email door: {CommunicationId} was received on {ReceivedAt:u}, more than {MaxAge} days ago; filed, no request",
@@ -273,19 +279,23 @@ public class IntakeMailboxStep
         }
 
         // An earlier attempt may have copied a part before it stopped: a refusal then names the request.
-        var leftBefore = hasOwnRequest ? ownRequestId : mail.FailedBefore ? replyTo : null;
-        if (!hasRun && answered is not null && RefusedReply(mail, answered) is { } refusedReply)
+        var leftBefore = hasOwnRequest ? ownRequestId : mail.BegunBefore || hasRun ? replyTo : null;
+        var refusal = isUnderWay ? null
+            : ownRequest is { IsEnded: true } ? IntakeMailOutcome.RequestEnded
+            : answered is null ? null : RefusedReply(mail, answered);
+        if (refusal is { } refused)
         {
-            _logger.LogWarning("Email door: {CommunicationId} replies on request {RequestId} ({Outcome}); filed, no run",
-                mail.CommunicationId, replyTo, refusedReply);
-            return new(refusedReply, leftBefore);
+            _logger.LogWarning("Email door: {CommunicationId} is not taken on request {RequestId} ({Outcome}); filed, no run",
+                mail.CommunicationId, replyTo ?? ownRequestId, refused);
+            return new(refused, leftBefore);
         }
 
         // Before a file is read or a row is written, and again before each file (SubmitMailAsync): a person can file the email meanwhile.
+        Guid[] emails = [mail.CommunicationId, .. answeredEmails.Select(e => e.Id)];
         bool ordinary;
         try
         {
-            ordinary = hasRun || await IsOrdinaryAsync(mail.CommunicationId, replyTo, ct).ConfigureAwait(false);
+            ordinary = isUnderWay || (areAllRead && await AreOrdinaryAsync(emails, replyTo, ct).ConfigureAwait(false));
         }
         catch (IntakeMailUnfinishedException ex) when (leftBefore is not null)
         {
@@ -315,7 +325,7 @@ public class IntakeMailboxStep
                 PassFor(mail.CommunicationId), mail.MailboxId, mail.CommunicationId,
                 mailbox.GetAttributeValue<OptionSetValue>(DefaultRequestType)?.Value, replyTo,
                 replyTo is null ? await FindRequesterAsync(mail.Sender, ct).ConfigureAwait(false) : null, files,
-                async token => hasRun || await MayStillCopyAsync(mail.CommunicationId, replyTo, token).ConfigureAwait(false)), ct).ConfigureAwait(false);
+                async token => isUnderWay || await MayStillCopyAsync(emails, replyTo, token).ConfigureAwait(false)), ct).ConfigureAwait(false);
         if (result.Outcome != IntakeSubmitOutcome.Accepted)
         {
             _logger.LogWarning("Email door: {CommunicationId} not submitted for request {RequestId} ({Outcome}, {ReasonCode})",
@@ -347,9 +357,7 @@ public class IntakeMailboxStep
     /// </summary>
     private static IntakeMailOutcome? RefusedReply(IntakeMail mail, Answered answered)
     {
-        var stage = answered.Request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestIntakeStage)?.Value;
-        if (stage is IntakeRequestStages.Closed or IntakeRequestStages.Returned
-            || answered.Request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 })
+        if (IntakeRunStore.HasEnded(answered.Request))
         {
             return IntakeMailOutcome.RequestEnded;
         }
@@ -361,12 +369,37 @@ public class IntakeMailboxStep
         return wasPartOfIt ? null : IntakeMailOutcome.ReplyFromOutsider;
     }
 
-    /// <summary><see cref="IsOrdinaryAsync"/> while files are being copied: an answer that cannot be told now stops the copy as a no does.</summary>
-    private async Task<bool> MayStillCopyAsync(Guid communicationId, Guid? replyTo, CancellationToken ct)
+    /// <summary>The email whose run this is, or null for a run of another door.</summary>
+    public static Guid? EmailOfRun(Guid requestId, Guid runId, string? correlationId) =>
+        Guid.TryParse(correlationId, out var email) && IntakeRunStore.RunIdFor(requestId, PassFor(email).PassKey) == runId ? email : null;
+
+    /// <summary>
+    /// Whether the waiting run of an email may be sent now: what the door asks before it copies, over the email and, for a reply, the email
+    /// that started the request (an inbound email's row does not keep which emails it answers).
+    /// </summary>
+    public virtual async Task<bool> MayStillRunAsync(Guid communicationId, Guid requestId, CancellationToken ct)
+    {
+        if (requestId == IntakeRequestSubmitService.MailRequestIdFor(communicationId))
+        {
+            return await MayStillCopyAsync([communicationId], null, ct).ConfigureAwait(false);
+        }
+
+        var request = await _entities.RetrieveAsync(
+            IntakeRunStore.RequestEntity, requestId, [IntakeRequestSubmitService.RequestCommunication], ct).ConfigureAwait(false);
+        var first = request.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication)?.Id;
+        return await MayStillCopyAsync(first is { } id ? [communicationId, id] : [communicationId], requestId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <see cref="AreOrdinaryAsync"/> while files are being copied, and whether the request has ended meanwhile: an answer that cannot be told
+    /// now stops the copy as a no does. <paramref name="emails"/> begins with the email itself.
+    /// </summary>
+    private async Task<bool> MayStillCopyAsync(IReadOnlyList<Guid> emails, Guid? replyTo, CancellationToken ct)
     {
         try
         {
-            return await IsOrdinaryAsync(communicationId, replyTo, ct).ConfigureAwait(false);
+            var request = await _submit.FindRequestAsync(replyTo ?? IntakeRequestSubmitService.MailRequestIdFor(emails[0]), ct).ConfigureAwait(false);
+            return request is not { IsEnded: true } && await AreOrdinaryAsync(emails, replyTo, ct).ConfigureAwait(false);
         }
         catch (IntakeMailUnfinishedException)
         {
@@ -375,15 +408,66 @@ public class IntakeMailboxStep
     }
 
     /// <summary>
-    /// Whether the email may be copied to an ordinary request: its filing is decided, and neither where it is filed nor any record the filing
-    /// considered (<see cref="AssociationProvenance.Candidates"/>, written or not) is secure or restricted. No candidate at all is ordinary.
+    /// Whether the email may be copied to an ordinary request. Asked of the email itself (the first of <paramref name="emails"/>) and of every
+    /// stored email it answers: its filing is decided, and neither where it is filed nor any record the filing considered
+    /// (<see cref="AssociationProvenance.Candidates"/>, written or not) is secure or restricted. No candidate at all is ordinary.
     /// </summary>
-    /// <exception cref="IntakeMailUnfinishedException">It cannot be told now, or the filing was not written: the job retries, and at its last
+    /// <exception cref="IntakeMailUnfinishedException">It cannot be told now, or a filing was not written: the job retries, and at its last
     /// delivery a person is told.</exception>
-    private async Task<bool> IsOrdinaryAsync(Guid communicationId, Guid? replyTo, CancellationToken ct)
+    private async Task<bool> AreOrdinaryAsync(IReadOnlyList<Guid> emails, Guid? replyTo, CancellationToken ct)
     {
-        var row = await _entities.RetrieveAsync(CommunicationEntity, communicationId, ["sprk_associationprovenance"], ct).ConfigureAwait(false);
-        if (AssociationProvenanceJson.Read(row.GetAttributeValue<string>("sprk_associationprovenance")) is not { } filing)
+        var candidates = new HashSet<(string Table, Guid Id)>();
+        foreach (var email in emails)
+        {
+            if (!await AddCandidatesAsync(email, replyTo, candidates, ct).ConfigureAwait(false)
+                || !await IsOutsideSecureRecordsAsync(email, replyTo, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            foreach (var (table, id) in candidates)
+            {
+                if ((await _records.ResolveForRecordWithFixedFallbackAsync(table, id, Ordinary, ct).ConfigureAwait(false)).Outcome
+                    != ContainerDecisionOutcome.ResolvedFallback)
+                {
+                    return false;
+                }
+            }
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        {
+            _logger.LogWarning("Email door: {CommunicationId}: a record it may belong to was refused ({Code})", emails[0], problem.Code);
+            throw new IntakeMailUnfinishedException(emails[0], IntakeSubmitOutcome.ContainerRefused);
+        }
+
+        foreach (var email in emails)
+        {
+            if (await IsRestrictedAsync(email, candidates, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Adds the records the email's filing considered. False when that filing is not complete, or names a request other than the one replied to.
+    /// </summary>
+    private async Task<bool> AddCandidatesAsync(Guid communicationId, Guid? replyTo, HashSet<(string Table, Guid Id)> candidates, CancellationToken ct)
+    {
+        var row = await _entities.RetrieveAsync(
+            CommunicationEntity, communicationId, ["sprk_associationprovenance", CommunicationDirection], ct).ConfigureAwait(false);
+        var trail = row.GetAttributeValue<string>("sprk_associationprovenance");
+        if (string.IsNullOrWhiteSpace(trail) && row.GetAttributeValue<OptionSetValue>(CommunicationDirection) is { } direction && direction.Value != IncomingDirection)
+        {
+            return true; // an email we sent is filed by its sender, not by the matching; where it is filed is asked all the same
+        }
+
+        if (AssociationProvenanceJson.Read(trail) is not { } filing)
         {
             _logger.LogWarning("Email door: {CommunicationId}: its filing is not written", communicationId);
             throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
@@ -396,7 +480,6 @@ public class IntakeMailboxStep
         }
 
         var parties = CoreAncestorResolver.PartyRegardingColumns[CommunicationEntity].Select(p => p.Column).ToHashSet(StringComparer.Ordinal);
-        var candidates = new HashSet<(string Table, Guid Id)>();
         foreach (var candidate in filing.Candidates.Where(c => !parties.Contains(c.Field)))
         {
             if (!Guid.TryParse(candidate.TargetId, out var id))
@@ -414,29 +497,7 @@ public class IntakeMailboxStep
             }
         }
 
-        if (!await IsOutsideSecureRecordsAsync(communicationId, replyTo, ct).ConfigureAwait(false))
-        {
-            return false;
-        }
-
-        try
-        {
-            foreach (var (table, id) in candidates)
-            {
-                if ((await _records.ResolveForRecordWithFixedFallbackAsync(table, id, Ordinary, ct).ConfigureAwait(false)).Outcome
-                    != ContainerDecisionOutcome.ResolvedFallback)
-                {
-                    return false;
-                }
-            }
-        }
-        catch (SdapProblemException problem) when (problem.StatusCode < 500)
-        {
-            _logger.LogWarning("Email door: {CommunicationId}: a record it may belong to was refused ({Code})", communicationId, problem.Code);
-            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
-        }
-
-        return !await IsRestrictedAsync(communicationId, candidates, ct).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>
@@ -523,23 +584,36 @@ public class IntakeMailboxStep
     }
 
     /// <summary>
+    /// The stored emails whose message ids the email answers, nearest first, and whether that is all of them. All ids are looked up, in parts.
+    /// </summary>
+    private async Task<(IReadOnlyList<Entity> Emails, bool AreAll)> ReadAnsweredEmailsAsync(IntakeMail mail, CancellationToken ct)
+    {
+        string[] columns = [CommunicationMessageId, CommunicationRequest, CommunicationDirection, CommunicationFrom, CommunicationTo, CommunicationCc, "createdon"];
+        var ids = mail.AnsweredMessageIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+        var emails = new List<Entity>();
+        var areAll = true;
+        foreach (var part in ids.Chunk(100))
+        {
+            var read = await ReadAsync(CommunicationEntity, columns, MaxEmailsRead, ct,
+                new ConditionExpression(CommunicationMessageId, ConditionOperator.In, [.. part.Cast<object>()])).ConfigureAwait(false);
+            areAll &= read.Count < MaxEmailsRead;
+            emails.AddRange(read.Where(e => e.Id != mail.CommunicationId));
+        }
+
+        return ([.. emails.DistinctBy(e => e.Id).OrderBy(e => PlaceOf(e) is var place and >= 0 ? place : int.MaxValue)], areAll);
+
+        int PlaceOf(Entity email) => ids.IndexOf(email.GetAttributeValue<string>(CommunicationMessageId) ?? string.Empty);
+    }
+
+    /// <summary>
     /// The request the email answers. Told ONLY by the filed emails whose message ids it answers, nearest
     /// first. Never by its own filing (quoting a request number files an email on that request), by its thread (emails of several senders can
     /// share one), or by text. No known email answered: a new request.
     /// </summary>
-    private async Task<Answered?> FindAnsweredRequestAsync(IntakeMail mail, CancellationToken ct)
+    private async Task<Answered?> FindAnsweredRequestAsync(IntakeMail mail, IReadOnlyList<Entity> answeredEmails, CancellationToken ct)
     {
-        var ids = mail.AnsweredMessageIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).Take(MaxAnswered).ToArray();
-        if (ids.Length == 0)
-        {
-            return null;
-        }
-
-        string[] columns = [CommunicationMessageId, CommunicationRequest, CommunicationDirection, CommunicationFrom, CommunicationTo, CommunicationCc, "createdon"];
-        var emails = await ReadAsync(CommunicationEntity, columns, MaxEmailsRead, ct,
-            new ConditionExpression(CommunicationMessageId, ConditionOperator.In, [.. ids.Cast<object>()])).ConfigureAwait(false);
-        foreach (var email in ids.SelectMany(id => emails.Where(e =>
-            e.Id != mail.CommunicationId && string.Equals(e.GetAttributeValue<string>(CommunicationMessageId), id, StringComparison.Ordinal))))
+        foreach (var email in answeredEmails
+            .Where(e => mail.AnsweredMessageIds.Contains(e.GetAttributeValue<string>(CommunicationMessageId), StringComparer.Ordinal)).Take(MaxAnswered))
         {
             if (await FindRequestOfAsync(mail, email, ct).ConfigureAwait(false) is { } request)
             {

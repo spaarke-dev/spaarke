@@ -148,6 +148,9 @@ internal sealed class InboundMailWorld
     /// <summary>The message's own headers.</summary>
     public List<(string Name, string Value)> Headers { get; } = [];
 
+    /// <summary>The address in From; null: the message has none.</summary>
+    public string? From { get; set; } = Sender;
+
     public string ReceivedAt { get; set; } = "2026-12-20T09:00:00Z";
 
     /// <summary>The mailbox accounts cannot be read.</summary>
@@ -865,7 +868,7 @@ internal sealed class InboundMailWorld
             {
                 ["id"] = Uri.UnescapeDataString(segments[^1]),
                 ["internetMessageId"] = world.InternetMessageId,
-                ["from"] = new { emailAddress = new { name = "Counsel", address = Sender } },
+                ["from"] = new { emailAddress = new { name = "Counsel", address = world.From } },
                 ["toRecipients"] = new[] { new { emailAddress = new { name = "Intake", address = Mailbox } } },
                 ["ccRecipients"] = Array.Empty<object>(),
                 ["subject"] = Subject,

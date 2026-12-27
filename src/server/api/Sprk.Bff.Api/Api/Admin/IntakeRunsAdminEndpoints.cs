@@ -172,6 +172,12 @@ public static class IntakeRunsAdminEndpoints
     /// <summary>The run is a reply that waits for its request's open review, and that review has not ended: nothing was marked or sent.</summary>
     public const string RunReviewOpenCode = "INTAKE_RUN_REVIEW_OPEN";
 
+    /// <summary>A re-drive of a run whose request is closed, returned or inactive: it is not reopened (task 040).</summary>
+    public const string RequestEndedCode = "INTAKE_REQUEST_ENDED";
+
+    /// <summary>A re-drive of an email's run whose email may not be used for an ordinary request now (task 040).</summary>
+    public const string RunEmailRefusedCode = "INTAKE_RUN_EMAIL_REFUSED";
+
     /// <summary>The run's re-drive marker was written but its job could not be sent: nothing resumes the run yet, try again.</summary>
     public const string RunRedriveUnavailableCode = "INTAKE_RUN_REDRIVE_UNAVAILABLE";
 
@@ -366,12 +372,30 @@ public static class IntakeRunsAdminEndpoints
                 "The run is not held for an administrator, so nothing was re-driven.");
         }
 
-        // An approval acts on the request's current run only, so a waiting reply must take that place before it is sent (task 040).
-        if (held.Code == IntakeRunCodes.ReplyWaitsForOpenReview
-            && !await store.MakeCurrentRunAsync(requestId, runId, cancellationToken).ConfigureAwait(false))
+        // A run that was never sent: what its door asked is asked again (task 040).
+        if (held.Code is IntakeRunCodes.ReplyWaitsForOpenReview or IntakeRunCodes.EnqueueFailed)
         {
-            return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunReviewOpenCode,
-                "The request has another review that has not ended, so the reply was not re-driven. Try again when that review has ended.");
+            if (await store.ReadRequestAsync(requestId, cancellationToken).ConfigureAwait(false) is { IsEnded: true })
+            {
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RequestEndedCode,
+                    "The request is closed, returned or inactive, so the run was not re-driven.");
+            }
+
+            // The door is resolved only for an email's run: another door's re-drive must not depend on it.
+            if (IntakeMailboxStep.EmailOfRun(requestId, runId, run.CorrelationId) is { } email
+                && !await http.RequestServices.GetRequiredService<IntakeMailboxStep>()
+                    .MayStillRunAsync(email, requestId, cancellationToken).ConfigureAwait(false))
+            {
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunEmailRefusedCode,
+                    "The run's email may not be used for this request as it is filed now, or that cannot be told, so the run was not re-driven.");
+            }
+
+            // An approval acts on the request's current run only, so the run must take that place before it is sent.
+            if (!await store.MakeCurrentRunAsync(requestId, runId, cancellationToken, refuseEnded: true).ConfigureAwait(false))
+            {
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunReviewOpenCode,
+                    "The request has another review that has not ended, so the run was not re-driven. Try again when that review has ended.");
+            }
         }
 
         var mark = await store.RecordRedriveAsync(runId, cancellationToken, requireHeld: true).ConfigureAwait(false);

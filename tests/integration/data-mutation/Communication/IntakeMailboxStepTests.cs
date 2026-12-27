@@ -472,6 +472,33 @@ public sealed class IntakeMailboxStepTests
             ["sprk_internetmessageid"] = "<earlier@firm.example>",
             ["sprk_direction"] = new OptionSetValue(100000000),
             ["createdon"] = createdOn,
+            ["sprk_associationprovenance"] = Trail(),
+        });
+
+    /// <summary>The trail of a filing that considered these records and lost none.</summary>
+    private static string Trail(bool incomplete = false, params (string Field, string Table, Guid Id)[] candidates) =>
+        System.Text.Json.JsonSerializer.Serialize(new AssociationProvenance
+        {
+            Direction = "Incoming",
+            Incomplete = incomplete,
+            Decision = new AssociationDecisionTrace
+            {
+                Status = "Pending",
+                AutoFiled = false,
+                KillSwitchEnabled = true,
+                AutoFileThreshold = 0.9,
+                TopDeterministicConfidence = 0,
+                TopConfidence = 0,
+                AiInvolved = false,
+                Reason = "test",
+            },
+            RungsFired = [],
+            Candidates = [.. candidates.Select(c => new CandidateTrace
+            {
+                Field = c.Field, TargetEntity = c.Table, TargetId = c.Id.ToString("D"), ReinforcedConfidence = 0.6, DeterministicConfidence = 0.6,
+                Written = false, Conflict = false, Contributors = [],
+            })],
+            Signals = [],
         });
 
     [Fact]
@@ -799,6 +826,9 @@ public sealed class IntakeMailboxStepTests
     [Theory]
     [InlineData("Auto-Submitted", "auto-replied")]
     [InlineData("X-Autoreply", "yes")]
+    [InlineData("Precedence", "bulk")]
+    [InlineData("Precedence", "list")]
+    [InlineData("List-Id", "<news.firm.example>")]
     public async Task AutomaticMail_IsFiled_AndStartsNothing(string header, string value)
     {
         var world = new DoorWorld();
@@ -898,6 +928,262 @@ public sealed class IntakeMailboxStepTests
         world.Requests.Should().BeEmpty();
         world.Runs.Should().BeEmpty();
         world.Intake.Uploads.Should().BeEmpty();
+    }
+
+    // ── The emails it answers are asked the same questions ────────────────────────────────────────────────────────────
+
+    public enum Earlier
+    {
+        Ordinary,
+        FiledUnderASecureMatter,
+        MayBelongToASecureMatter,
+        FiledUnderASecureProject,
+        ItselfRestricted,
+        WithAnIncompleteFiling,
+        OnlyNamedInReferences,
+    }
+
+    [Theory]
+    [InlineData(Earlier.Ordinary, true)]
+    [InlineData(Earlier.FiledUnderASecureMatter, false)]
+    [InlineData(Earlier.MayBelongToASecureMatter, false)]
+    [InlineData(Earlier.FiledUnderASecureProject, false)]
+    [InlineData(Earlier.ItselfRestricted, false)]
+    [InlineData(Earlier.WithAnIncompleteFiling, false)]
+    [InlineData(Earlier.OnlyNamedInReferences, false)]
+    public async Task MailThatAnswersAStoredEmail_IsTaken_OnlyWhenThatEmailCouldBeTakenToo(Earlier earlier, bool taken)
+    {
+        var world = new DoorWorld();
+        SeedSecureMatter(world);
+        var project = Guid.Parse("04000000-0000-4000-8000-0000000000e1");
+        world.Intake.Registry.Setup(r => r.ClassifyEntityAsync("sprk_project", It.IsAny<CancellationToken>())).ReturnsAsync(EntitySecurability.Securable);
+        world.Intake.Bed.Dataverse.Seed(new Entity("sprk_project", project) { ["sprk_issecure"] = true, ["sprk_containerid"] = InboundMailWorld.SecureDrive });
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime - TimeSpan.FromHours(1));
+        var email = world.Mail.All("sprk_communication").Single();
+        switch (earlier)
+        {
+            case Earlier.FiledUnderASecureMatter or Earlier.OnlyNamedInReferences:
+                email["sprk_regardingmatter"] = new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
+                break;
+            case Earlier.MayBelongToASecureMatter:
+                email["sprk_associationprovenance"] = Trail(candidates: ("sprk_regardingmatter", "sprk_matter", InboundMailWorld.SecureMatter));
+                break;
+            case Earlier.FiledUnderASecureProject:
+                email["sprk_regardingproject"] = new EntityReference("sprk_project", project);
+                break;
+            case Earlier.ItselfRestricted:
+                email["sprk_accesspermission"] = new OptionSetValue(100000002);
+                break;
+            case Earlier.WithAnIncompleteFiling:
+                email["sprk_associationprovenance"] = Trail(incomplete: true);
+                break;
+        }
+
+        world.Mail.Seed(email);
+        world.Mail.InternetMessageId = "<reply-1@firm.example>";
+        world.Mail.Headers.Add(earlier == Earlier.OnlyNamedInReferences
+            ? ("References", "<earlier@firm.example> <unknown@firm.example>")
+            : ("In-Reply-To", "<earlier@firm.example>"));
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        NeedsAPerson(world).Should().Be(!taken);
+        world.Requests.Should().HaveCount(taken ? 1 : 0);
+        world.Intake.Uploads.Should().HaveCount(taken ? 3 : 0);
+    }
+
+    [Fact]
+    public async Task MailThatAnswersAnEmailWhoseFilingIsNotWritten_IsRetried_AndThenHandedToAPerson()
+    {
+        var world = new DoorWorld();
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime - TimeSpan.FromHours(1));
+        world.Mail.All("sprk_communication").Single().Attributes.Remove("sprk_associationprovenance");
+        Task<JobOutcome> Deliver(int delivery) =>
+            world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, delivery, answers: "<earlier@firm.example>");
+
+        (await Deliver(1)).Status.Should().Be(JobStatus.Failed);
+        world.Mail.Restart();
+        (await Deliver(5)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.Requests.Should().BeEmpty();
+        NeedsAPerson(world).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AReplyToAStatusEmail_IsNotTaken_WhenThatEmailIsAlsoUnderASecureMatter()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        SeedSecureMatter(world);
+        SeedSent(world, world.Requests.Single().Id);
+        world.Mail.All("sprk_communication").Single(e => e.GetAttributeValue<string>("sprk_internetmessageid") == SentId)["sprk_regardingmatter"] =
+            new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
+
+        (await world.DeliverNextAsync("reply-1", SecondThread, reply: true, answers: SentId)).Status.Should().Be(JobStatus.Completed);
+
+        world.Runs.Should().ContainSingle();
+        NeedsAPerson(world).Should().BeTrue();
+    }
+
+    // ── A run that was never sent, and a request that ends meanwhile ──────────────────────────────────────────────────
+
+    /// <summary>The run is made; its place on the request cannot be written, so it is not sent.</summary>
+    private static async Task StopBeforeTheRunIsSentAsync(DoorWorld world, Func<Task<JobOutcome>> deliver)
+    {
+        var runs = world.Runs.Count;
+        world.Intake.Bed.Dataverse.BeforeConditionalUpdate = (table, _) =>
+        {
+            if (table == IntakeRunStore.RequestEntity && world.Runs.Count > runs)
+                throw new TimeoutException("down");
+        };
+        (await deliver()).Status.Should().Be(JobStatus.Failed);
+        world.Intake.Bed.Dataverse.BeforeConditionalUpdate = null;
+        world.Runs.Should().HaveCount(runs + 1);
+        world.Mail.Restart();
+    }
+
+    private static void End(DoorWorld world, Guid request)
+    {
+        var row = world.Intake.Bed.Dataverse.Get(IntakeRunStore.RequestEntity, request);
+        row[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.Closed);
+        world.Intake.Bed.Dataverse.Seed(row);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARunThatWasNeverSent_IsAskedEverythingAgain(bool requestEnded)
+    {
+        var world = new DoorWorld();
+        SeedSecureMatter(world);
+        await StopBeforeTheRunIsSentAsync(world, () => world.Mail.DeliverAsync());
+        var request = world.Requests.Single().Id;
+        if (requestEnded)
+            End(world, request);
+        else
+            world.Filed = email => email["sprk_regardingmatter"] = new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
+
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.RunJobsSent.Should().Be(0);
+        NeedsAPerson(world).Should().BeTrue();
+        world.Mail.All("appnotification").Should().OnlyContain(n =>
+            n.GetAttributeValue<string>("body").Contains(request.ToString("D"), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARepliesRunThatWasNeverSent_IsAskedEverythingAgain()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        var request = world.Requests.Single().Id;
+        Task<JobOutcome> Reply(int delivery) => world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, delivery);
+        await StopBeforeTheRunIsSentAsync(world, () => Reply(1));
+        End(world, request);
+
+        (await Reply(2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.RunJobsSent.Should().Be(1, "only the first email's run");
+        NeedsAPerson(world).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ARequestThatEndsWhileAReplyIsCopied_StopsTheCopy_AndStaysEnded()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        var request = world.Requests.Single().Id;
+        var uploaded = world.Intake.Uploads.Count;
+        world.Intake.UploadFault = _ =>
+        {
+            End(world, request);
+            return null;
+        };
+
+        (await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true)).Status.Should().Be(JobStatus.Failed);
+        world.Mail.Restart();
+        (await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, delivery: 2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.Uploads.Should().HaveCount(uploaded + 1);
+        world.Runs.Should().ContainSingle();
+        world.Requests.Single().GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestIntakeStage).Value.Should().Be(IntakeRequestStages.Closed);
+        world.Mail.All("appnotification").Should().Contain(n =>
+            n.GetAttributeValue<string>("body").Contains(request.ToString("D"), StringComparison.Ordinal), "a part of the reply is on it");
+    }
+
+    [Fact]
+    public async Task AReplyWhoseProcessDiedWhileItWasCopied_NamesItsRequest_WhenItIsRefusedLater()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        var request = world.Requests.Single().Id;
+        var before = world.Intake.Uploads.Count;
+        world.Intake.UploadFault = _ =>
+        {
+            if (world.Intake.Uploads.Count <= before)
+                return null;
+            world.Mail.Cache.WritesDown = _ => true; // a dead process writes nothing more
+            return new OperationCanceledException("the process is gone");
+        };
+        (await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true)).Status.Should().Be(JobStatus.Failed);
+        world.Intake.UploadFault = null;
+        world.Mail.Cache.WritesDown = null;
+        End(world, request);
+
+        world.Mail.Restart();
+        await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, delivery: 2);
+
+        world.Mail.All("appnotification").Should().Contain(n =>
+            n.GetAttributeValue<string>("body").Contains(request.ToString("D"), StringComparison.Ordinal));
+    }
+
+    // ── A person is really told ───────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task WithNoAdministratorToTell_TheDoorTakesNothing_AndTheMailIsRetried()
+    {
+        var world = new DoorWorld();
+        world.Mail.Settings.OwnershipHoldAlertUserIds = [];
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Mail.Communication.Should().NotBeNull("the email is filed all the same");
+        world.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EveryRefusedEmailWithoutASender_IsTold()
+    {
+        var world = new DoorWorld { Filed = email => email["sprk_accesspermission"] = new OptionSetValue(100000002) };
+        world.Mail.From = null;
+
+        await world.DeliverNextAsync("a", InboundMailWorld.Thread, reply: false);
+        var told = world.Mail.All("appnotification").Count;
+        await world.DeliverNextAsync("b", InboundMailWorld.Thread, reply: false);
+
+        told.Should().BePositive();
+        world.Mail.All("appnotification").Should().HaveCount(2 * told);
+    }
+
+    [Fact]
+    public async Task AnEmailWhoseFilingFailed_IsStillTakenWhenItIsResubmittedDaysLater()
+    {
+        var world = new DoorWorld();
+        world.Mail.ReceivedAt = DaysAgo(world, 0);
+        world.Mail.Fault = operation => operation == "create sprk_communication" ? new TimeoutException("down") : null;
+        (await world.Mail.DeliverAsync(delivery: 5)).Status.Should().Be(JobStatus.Poisoned);
+        world.StepRuns.Should().Be(0, "the case is a failure before the door");
+
+        world.Mail.Fault = null;
+        world.Intake.Bed.Time.Advance(TimeSpan.FromDays(5));
+        world.Mail.Restart(TimeSpan.FromDays(5));
+        (await world.Mail.DeliverAsync(jobId: Guid.NewGuid())).Status.Should().Be(JobStatus.Completed);
+
+        world.Requests.Should().ContainSingle();
     }
 
     // ── The filing decides first (through the real association decision and its written trail) ─────────────────────────

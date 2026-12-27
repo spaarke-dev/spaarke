@@ -316,9 +316,14 @@ public class IntakeRequestSubmitService
     /// <summary>The request, or null.</summary>
     public virtual Task<IntakeRequestSnapshot?> FindRequestAsync(Guid requestId, CancellationToken ct) => _store.ReadRequestAsync(requestId, ct);
 
-    /// <summary>Whether the pass's run of the request exists.</summary>
-    public virtual async Task<bool> HasRunAsync(Guid requestId, IntakeRunPass pass, CancellationToken ct) =>
-        await _store.ReadRunAsync(IntakeRunStore.RunIdFor(requestId, pass.PassKey), ct).ConfigureAwait(false) is not null;
+    /// <summary>
+    /// Whether the pass's run of the request exists, and whether it is under way: sent, held, claimed or finished. A run that still awaits its
+    /// first send is not, so everything is asked again before it is sent.
+    /// </summary>
+    public virtual async Task<(bool Exists, bool UnderWay)> FindRunAsync(Guid requestId, IntakeRunPass pass, CancellationToken ct) =>
+        await _store.ReadRunAsync(IntakeRunStore.RunIdFor(requestId, pass.PassKey), ct).ConfigureAwait(false) is { } run
+            ? (true, !_starter.AwaitsItsFirstSend(pass, run, requestId))
+            : (false, false);
 
     /// <summary>
     /// The email door's submit (task 040): the order of <see cref="SubmitAsync"/>, for an email with any number of files and no signed-in
@@ -383,6 +388,11 @@ public class IntakeRequestSubmitService
         if (existing is not null && _starter.IsUnsentButClaimed(mail.Pass, existing, requestId))
         {
             return Result(IntakeSubmitOutcome.Unavailable); // the job retries: by its last delivery the run shows progress or the claim is old
+        }
+
+        if (existing is not null && _starter.AwaitsItsFirstSend(mail.Pass, existing, requestId) && !await mail.MayCopyAsync(ct).ConfigureAwait(false))
+        {
+            return Result(IntakeSubmitOutcome.ContainerRefused);
         }
 
         if (existing is not null && openReview && _starter.AwaitsItsFirstSend(mail.Pass, existing, requestId))

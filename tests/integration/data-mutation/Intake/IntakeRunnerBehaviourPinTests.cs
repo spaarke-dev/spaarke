@@ -331,6 +331,23 @@ public sealed class IntakeRunnerBehaviourPinTests
         (bed.Run(runId).State.Held?.Code).Should().Be(holdUnlessCurrent);
     }
 
+    [Fact]
+    public async Task MakeCurrentRunAsync_RefusingEndedRequests_WritesNothingOnAClosedOne()
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.CreateRunAsync("reply");
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.Closed);
+        bed.Dataverse.Seed(request);
+
+        var result = await Starter(bed).ResubmitAsync(FrontDoorPass, IntakeRunTestBed.RequestId, runId, bed.Run(runId), _ => true,
+            IntakeRunTestBed.CorrelationId, CancellationToken.None, IntakeRunCodes.ReplyWaitsForOpenReview);
+
+        result.Should().Be(IntakeRunStartResult.Accepted(runId));
+        bed.Enqueued.Should().BeEmpty();
+        bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId).Contains(IntakeRunStore.RequestCurrentRun).Should().BeFalse();
+    }
+
     // ── 6. The state column's size ──────────────────────────────────────────────────────────────────
 
     [Fact]

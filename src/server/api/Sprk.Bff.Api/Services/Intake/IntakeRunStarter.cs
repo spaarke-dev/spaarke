@@ -98,7 +98,8 @@ public class IntakeRunStarter
     /// <param name="initiatedBy">The systemuser the run records as its initiator; null for a door with no internal person.</param>
     /// <param name="isSameSubmission">The door's test of an existing run: true when it is this submission's own run (a retry or a concurrent twin).</param>
     /// <param name="holdUnlessCurrent">Task 040, a reply: the run is sent only once it IS the request's current run. When another live run is
-    /// current (two replies at the same moment), it is held with this code instead: a run that is not current can never be approved.</param>
+    /// current (two replies at the same moment), or the request has ended, it is held with this code instead: a run that is not current can
+    /// never be approved.</param>
     public virtual async Task<IntakeRunStartResult> CreateAndSendAsync(
         IntakeRunPass pass,
         Guid requestId,
@@ -150,7 +151,7 @@ public class IntakeRunStarter
             {
                 // The conditional write decides. A fault leaves the run unsent (Unavailable), and the door's retry asks again.
                 createAttempted = false;
-                return await MakeCurrentAsync(pass, requestId, runId, ct).ConfigureAwait(false)
+                return await MakeCurrentAsync(pass, requestId, runId, ct, refuseEnded: true).ConfigureAwait(false)
                     ? await SendAsync(pass, requestId, runId, correlation, ct).ConfigureAwait(false)
                     : await HoldAsync(pass, requestId, runId, holdUnlessCurrent).ConfigureAwait(false);
             }
@@ -170,7 +171,7 @@ public class IntakeRunStarter
                 pass.Label, requestId, runId, ex.GetType().Name);
             if (createAttempted && await HoldUnsentRunAsync(pass, requestId, runId, isSameSubmission).ConfigureAwait(false))
             {
-                await MakeCurrentAfterFaultAsync(pass, requestId, runId).ConfigureAwait(false);
+                await MakeCurrentAfterFaultAsync(pass, requestId, runId, refuseEnded: holdUnlessCurrent is not null).ConfigureAwait(false);
                 return IntakeRunStartResult.Accepted(runId);
             }
 
@@ -234,7 +235,7 @@ public class IntakeRunStarter
 
         // A run that ended was current when it had to be; a late repeat of it must not replace a newer run that ended too.
         var isCurrent = !IntakeRunStore.IsTerminalStatus(existing.Status)
-            && await MakeCurrentAsync(pass, requestId, runId, ct).ConfigureAwait(false);
+            && await MakeCurrentAsync(pass, requestId, runId, ct, refuseEnded: holdUnlessCurrent is not null).ConfigureAwait(false);
 
         if (!AwaitsItsFirstSend(pass, existing, requestId))
         {
@@ -247,9 +248,9 @@ public class IntakeRunStarter
             : await HoldAsync(pass, requestId, runId, holdUnlessCurrent).ConfigureAwait(false);
     }
 
-    private async Task<bool> MakeCurrentAsync(IntakeRunPass pass, Guid requestId, Guid runId, CancellationToken ct)
+    private async Task<bool> MakeCurrentAsync(IntakeRunPass pass, Guid requestId, Guid runId, CancellationToken ct, bool refuseEnded = false)
     {
-        if (await _store.MakeCurrentRunAsync(requestId, runId, ct).ConfigureAwait(false))
+        if (await _store.MakeCurrentRunAsync(requestId, runId, ct, refuseEnded).ConfigureAwait(false))
         {
             return true;
         }
@@ -280,12 +281,12 @@ public class IntakeRunStarter
     }
 
     /// <summary>After a fault, best effort and under its own budget: the held run becomes current, so the request reads as submitted.</summary>
-    private async Task MakeCurrentAfterFaultAsync(IntakeRunPass pass, Guid requestId, Guid runId)
+    private async Task MakeCurrentAfterFaultAsync(IntakeRunPass pass, Guid requestId, Guid runId, bool refuseEnded)
     {
         using var budget = new CancellationTokenSource(HoldBudget);
         try
         {
-            await _store.MakeCurrentRunAsync(requestId, runId, budget.Token).ConfigureAwait(false);
+            await _store.MakeCurrentRunAsync(requestId, runId, budget.Token, refuseEnded).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

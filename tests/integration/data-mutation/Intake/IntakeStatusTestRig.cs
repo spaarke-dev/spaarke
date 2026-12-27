@@ -34,7 +34,7 @@ internal sealed class IntakeStatusTestRig
     /// </summary>
     internal static readonly IReadOnlySet<string> RequestColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "sprk_intakestage", "sprk_requesttype", "sprk_intakechannel", "sprk_currentrun", "sprk_sendemailupdates", "sprk_correlationid",
+        "sprk_intakestage", "statecode", "sprk_requesttype", "sprk_intakechannel", "sprk_currentrun", "sprk_sendemailupdates", "sprk_correlationid",
         "sprk_requestedby", "sprk_servicerequestnumber", "sprk_assignedtointernal", "ownerid", "versionnumber", "sprk_name",
         "sprk_regardingcommunication", // task 040: an email request's thread parent; in SpaarkeMaster Entity.xml
     };
