@@ -186,6 +186,35 @@ public sealed class CommunicationProposalApplySeamTests
         result.TargetField.Should().Be(TargetField);
     }
 
+    // intake-pipeline-r1 task 041: a "Submit as request" suggestion names no record and no value; it is not a field update.
+    [Fact]
+    public async Task ApplyAsync_WhenTheRowIsASubmitAsRequestSuggestion_Refuses422AndChangesNothing()
+    {
+        var sut = BuildSut();
+        var row = ProposedRow();
+        row["sprk_targetentity"] = "sprk_servicerequest";
+        row["sprk_targetfield"] = "__submit_request__:email";
+        row["sprk_targetrecordid"] = string.Empty;
+        row["sprk_aisuggestion"] = """{"kind":"submit-as-request","requireConfirm":true}""";
+        row.Attributes.Remove("sprk_confidence");
+        _generic
+            .Setup(g => g.RetrieveAsync("sprk_emailreviewlog", ReviewLogId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+
+        // Also with a value supplied by the caller: it does not make the suggestion a field update.
+        foreach (var request in new[] { null, new ApplyProposalRequest("2026-09-20") })
+        {
+            var act = () => sut.ApplyAsync(ReviewLogId, request, new ClaimsPrincipal(), CancellationToken.None);
+
+            var refusal = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+            refusal.StatusCode.Should().Be(422);
+            refusal.Code.Should().Be("PROPOSAL_MALFORMED");
+        }
+
+        _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _generic.Verify(g => g.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // (b) NEGATIVE — allow-list: a non-allow-listed / disabled field is refused at apply time even if requested.
     [Fact]
     public async Task ApplyAsync_WhenFieldNotAllowListed_Refuses403AndNeverWrites()
