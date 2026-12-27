@@ -60,6 +60,7 @@ public class IpFilingDateWriterGuardTests
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ParseChange"] = (true, "Reads the request body into the named dates; ApplyAsync decides and writes."),
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::ParseChange"] = (false, "Reads the request body into the named key fields, without this date; ApplyAsync decides and writes."),
         ["Sprk.Bff.Api.Services.Ip.IpStageChange::ApplyAsync"] = (true, "Reads both base dates with the right, for the base-date rule; the write sets the stage."),
+        ["Sprk.Bff.Api.Services.Ip.IpUnfinishedList::ActionsAsync"] = (true, "The administrators' list: takes the creating Actions' codes from the shared map, and hands the lifecycle and stage it read to the active-right test; it writes nothing."),
     };
 
     /// <summary>The shared lists and lookups that hold the column.</summary>
