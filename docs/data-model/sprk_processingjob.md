@@ -9,7 +9,7 @@
 
 ## Purpose
 
-One row per job **run**. Two kinds of run share the table, told apart by `sprk_jobtype`:
+One row per job **run**. The kinds that share the table are told apart by `sprk_jobtype` ([Job types](#job-types) lists all of them). The first two:
 
 | Kind | `sprk_jobtype` | Written by | Read by |
 |---|---|---|---|
@@ -87,8 +87,25 @@ Created by [`Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-Onb
 | 6 | Deep Analysis | Office |
 | **7** | **Intake run** | Intake pipeline (spaarke-intake-pipeline-r1) |
 | **8** | **Onboarding stage** | Data onboarding (spaarke-data-onboarding-r1; one run of one stage of one import batch) |
+| **9** | **Rules evaluation** | Rules engine (spaarke-rules-engine-r1; one evaluation of one Action) |
+| **10** | **IP facts changed** | IP module (spaarke-ip-module-r1; one change of a right's filing date, parent or filing type). See [IP change requests](#ip-change-requests-job-type-10) |
 
 C# mirror: `Sprk.Bff.Api.Models.ProcessingJobType` (`IntakeRun = 7`; `OnboardingStage = 8` is added by data-onboarding task 036, not by the schema script). Office writes `(int)Models.Office.JobType` (0 to 4), which does not match the labels above; that mismatch pre-dates this project and is why the Office read takes the job type from the stored view (see the remark on `OfficeJobStatusService.MapDataverseJobTypeToJobType`). It never writes 7.
+
+## IP change requests (job type 10)
+
+One row per change of a right's filing date, parent or filing type, on every filing type. Created with the change or before it: a change whose row can't be stored is refused. A new right makes none. Written and read only by `IpProcessingJobStore` (`src/server/api/Sprk.Bff.Api/Services/Ip/`). The option is added by [`Set-IpFactsChangedJobType.ps1`](../../scripts/Set-IpFactsChangedJobType.ps1), before the first BFF build that writes such rows runs in the environment.
+
+| Column | Value |
+|---|---|
+| `sprk_processingjobid` | The change id, made by the server |
+| `sprk_name` | "IP facts changed" and the change id |
+| `ownerid` | The Secure Record owner team. No team or several: the change is refused |
+| `sprk_status` | Pending until the follow-up of the change is complete |
+| `sprk_payload` | JSON: `rightId`, `kinds` (`DATE`, `PARENT`, `FILING_TYPE`), `personId` (the systemuser of the request), `replacedDate` (the filing date before the change), `place` (where the follow-up goes on), `refused` (right id and code). Ids, codes and that one date; nothing else |
+
+- A row is used only when the application created it and last modified it. Any other row is left as it is and reported by code.
+- `sprk_initiatedby`, `sprk_createdbyperson`, `sprk_idempotencykey` and the lookups stay empty. Every route and job that reads another job type leaves these rows out or answers "not found".
 
 ## Writers and the BFF-only rule (ADR-002)
 

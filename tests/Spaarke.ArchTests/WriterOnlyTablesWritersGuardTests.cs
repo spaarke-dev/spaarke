@@ -114,6 +114,7 @@ public class WriterOnlyTablesWritersGuardTests
         "Sprk.Bff.Api.Services.Intake.IntakeRunStore",
         "Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator",
         "Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder",
+        "Sprk.Bff.Api.Services.Ip.IpProcessingJobStore",
         "Sprk.Bff.Api.Workers.Office.IndexingWorkerHostedService",
         "Sprk.Bff.Api.Workers.Office.ProfileSummaryWorker",
         "Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker",

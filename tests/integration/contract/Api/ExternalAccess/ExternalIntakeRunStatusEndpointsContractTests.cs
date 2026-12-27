@@ -188,6 +188,21 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
         _data.DocumentListCalls.Should().Be(0, "no run has released outputs, so the document list is not asked");
     }
 
+    [Fact]
+    public async Task GetRuns_LeavesOutAnIpChangeRequest_EvenOneThatNamesTheRequest()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var ipChange = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId);
+        ipChange.Id = Guid.NewGuid();
+        ipChange[IntakeRunStore.RunJobType] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged);
+        bed.Run.Dataverse.Seed(ipChange);
+
+        var (status, body, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["runs"]!.AsArray().Should().ContainSingle().Which!["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+    }
+
     // uac-r2 ruling item 3: the output ids are only those the requester's own GET /servicerequests/{id}/documents would list.
     [Fact]
     public async Task GetRuns_OnceApproved_GivesOnlyTheOutputIds_TheRequestersDocumentListWouldReturn()

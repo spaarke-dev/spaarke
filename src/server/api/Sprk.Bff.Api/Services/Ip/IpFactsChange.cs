@@ -1,0 +1,99 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>Which fact of a right a change request is about. The JSON name is the stored code.</summary>
+public enum IpFactsChangeKind
+{
+    /// <summary>The filing date (<c>sprk_filingdate</c>).</summary>
+    [JsonStringEnumMemberName("DATE")]
+    FilingDate,
+
+    /// <summary>The parent (<c>sprk_parentrightid</c>).</summary>
+    [JsonStringEnumMemberName("PARENT")]
+    Parent,
+
+    /// <summary>The filing type (<c>sprk_filingtypeid</c>).</summary>
+    [JsonStringEnumMemberName("FILING_TYPE")]
+    FilingType,
+}
+
+/// <summary>A right a change was refused for: its id and the code. No text.</summary>
+public sealed record IpRefusedRight(Guid RightId, string Code);
+
+/// <summary>
+/// What a row of job type <see cref="Models.ProcessingJobType.IpFactsChanged"/> holds: which right changed, what changed, who changed it, the
+/// filing date that was replaced, and how far the follow-up is. Ids, codes and that one date; no other content (ADR-015), and no list of the
+/// rights already handled.
+/// </summary>
+/// <param name="RightId">The changed right.</param>
+/// <param name="Kinds">What changed: at least one, each once. One request can change the parent, the filing type and the filing date together.</param>
+/// <param name="PersonId">The <c>systemuser</c> of the request's checked identity. Never taken from what a client sends.</param>
+/// <param name="ReplacedDate">The filing date the right had before a change of kind <see cref="IpFactsChangeKind.FilingDate"/>; null when it had none.</param>
+/// <param name="Place">The right the follow-up goes on after; null before it has started.</param>
+/// <param name="Refused">The rights refused so far; null when there are none.</param>
+public sealed record IpFactsChange(
+    [property: JsonRequired] Guid RightId,
+    [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,
+    [property: JsonRequired] Guid PersonId,
+    DateOnly? ReplacedDate = null,
+    Guid? Place = null,
+    IReadOnlyList<IpRefusedRight>? Refused = null)
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectNullableAnnotations = true,
+        Converters = { new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
+    };
+
+    /// <summary>The stored text (<c>sprk_payload</c>).</summary>
+    public string ToContent()
+    {
+        if (!IsValid(this))
+        {
+            throw new InvalidOperationException("A change request names a right, a person and each changed fact once.");
+        }
+
+        return JsonSerializer.Serialize(this, Json);
+    }
+
+    /// <summary>Reads the stored text. False when it is not exactly this shape: the row is then not used.</summary>
+    public static bool TryRead(string? content, out IpFactsChange? change)
+    {
+        change = null;
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return false;
+        }
+
+        try
+        {
+            change = JsonSerializer.Deserialize<IpFactsChange>(content, Json);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (change is null || !IsValid(change))
+        {
+            change = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsValid(IpFactsChange change) =>
+        change.RightId != Guid.Empty
+        && change.PersonId != Guid.Empty
+        && change.Kinds.Count > 0
+        && change.Kinds.All(Enum.IsDefined)
+        && change.Kinds.Distinct().Count() == change.Kinds.Count
+        && (change.ReplacedDate is null || change.Kinds.Contains(IpFactsChangeKind.FilingDate))
+        && (change.Refused is null || change.Refused.All(r => r is not null && r.RightId != Guid.Empty && !string.IsNullOrWhiteSpace(r.Code)));
+}

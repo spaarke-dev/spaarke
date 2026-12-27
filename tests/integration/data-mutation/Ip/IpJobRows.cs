@@ -1,0 +1,116 @@
+using System.ServiceModel;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Models;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+
+/// <summary>
+/// The application's <c>sprk_processingjob</c> rows and the Secure Record owner team, as the IP store meets them: a create stamps this
+/// application as creator and modifier and refuses an id that is taken (0x80040237), as Dataverse does.
+/// </summary>
+internal sealed class IpJobRows
+{
+    public const string Table = "sprk_processingjob";
+    public static readonly Guid Team = Guid.Parse("0b430000-0000-4000-8000-0000000000c1");
+    private static readonly Guid Unit = Guid.Parse("0b430000-0000-4000-8000-0000000000c2");
+    private readonly Lock _gate = new();
+
+    public IpJobRows(Mock<IGenericEntityService> app, Guid application)
+    {
+        Application = application;
+        app.Setup(a => a.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit"), It.IsAny<CancellationToken>()))
+            .Returns(() => TeamReadFault is { } fault ? Task.FromException<EntityCollection>(fault) : Task.FromResult(Rows("businessunit", Units)));
+        app.Setup(a => a.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "team"), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(Rows("team", Teams)));
+        app.Setup(a => a.CreateAsync(It.Is<Entity>(e => e.LogicalName == Table), It.IsAny<CancellationToken>()))
+            .Returns((Entity row, CancellationToken _) =>
+            {
+                if (CreateFault is { } fault)
+                    return Task.FromException<Guid>(fault);
+                Store(row);
+                Order.Add("row");
+                return Task.FromResult(row.Id);
+            });
+        app.Setup(a => a.RetrieveAsync(Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string[] _, CancellationToken _) =>
+            {
+                lock (_gate)
+                {
+                    return Stored.TryGetValue(id, out var row)
+                        ? Task.FromResult(row)
+                        : Task.FromException<Entity>(Fault(unchecked((int)0x80040217)));
+                }
+            });
+        app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => Application);
+    }
+
+    public static IConfiguration Configuration { get; } = new ConfigurationBuilder().Build();
+
+    public Guid Application { get; set; }
+
+    public List<Guid> Units { get; } = [Unit];
+
+    public List<Guid> Teams { get; } = [Team];
+
+    /// <summary>The team can't be read: thrown by its first read.</summary>
+    public Exception? TeamReadFault { get; set; }
+
+    /// <summary>Thrown by every create of a row on its own; nothing is stored.</summary>
+    public Exception? CreateFault { get; set; }
+
+    public Dictionary<Guid, Entity> Stored { get; } = [];
+
+    /// <summary>What happened, in order: "row" for a row created on its own; a test adds the change.</summary>
+    public List<string> Order { get; } = [];
+
+    /// <summary>The rows a committed transaction creates.</summary>
+    public void Commit(IEnumerable<OrganizationRequest> requests)
+    {
+        foreach (var create in requests.OfType<CreateRequest>().Where(c => c.Target.LogicalName == Table))
+            Store(create.Target);
+    }
+
+    /// <summary>A row as another request or a person left it.</summary>
+    public Entity Seed(Guid id, Action<Entity>? change = null)
+    {
+        var row = Stamped(new Entity(Table, id)
+        {
+            ["sprk_jobtype"] = new OptionSetValue((int)ProcessingJobType.IpFactsChanged),
+            ["sprk_status"] = new OptionSetValue((int)ProcessingJobStatus.Pending),
+            ["sprk_payload"] = "{}",
+        });
+        change?.Invoke(row);
+        Stored[id] = row;
+        return row;
+    }
+
+    public static FaultException<OrganizationServiceFault> Fault(int code) => new(new OrganizationServiceFault { ErrorCode = code });
+
+    private void Store(Entity row)
+    {
+        lock (_gate)
+        {
+            if (Stored.ContainsKey(row.Id))
+                throw Fault(unchecked((int)0x80040237));
+            Stored[row.Id] = Stamped(row);
+        }
+    }
+
+    private Entity Stamped(Entity source)
+    {
+        var row = new Entity(source.LogicalName, source.Id);
+        foreach (var (column, value) in source.Attributes)
+            row[column] = value;
+        row["createdby"] = new EntityReference("systemuser", Application);
+        row["modifiedby"] = new EntityReference("systemuser", Application);
+        row["versionnumber"] = 1L;
+        return row;
+    }
+
+    private static EntityCollection Rows(string table, IEnumerable<Guid> ids) => new([.. ids.Select(id => new Entity(table, id))]);
+}
