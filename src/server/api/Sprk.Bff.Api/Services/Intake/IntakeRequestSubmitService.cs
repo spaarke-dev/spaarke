@@ -325,6 +325,11 @@ public class IntakeRequestSubmitService
             ? (true, !_starter.AwaitsItsFirstSend(pass, run, requestId))
             : (false, false);
 
+    /// <summary>Holds the pass's never-sent run after the door refused its email (<see cref="IntakeRunCodes.EmailNotTaken"/>): left as it is,
+    /// nobody could re-drive it, nor a later run of the request. False when the hold was not written.</summary>
+    public virtual Task<bool> HoldRefusedRunAsync(Guid requestId, IntakeRunPass pass) =>
+        _starter.TryHoldUnsentAsync(pass, requestId, IntakeRunCodes.EmailNotTaken);
+
     /// <summary>
     /// The email door's submit (task 040): the order of <see cref="SubmitAsync"/>, for an email with any number of files and no signed-in
     /// person. A reply skips the request's create and open and starts a further run on it; while the request's current run is still open that

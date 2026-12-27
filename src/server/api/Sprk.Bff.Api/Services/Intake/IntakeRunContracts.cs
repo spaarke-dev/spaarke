@@ -111,6 +111,9 @@ public static class IntakeRunCodes
     /// </summary>
     public const string ReplyWaitsForOpenReview = "intake.reply_waits_for_open_review";
 
+    /// <summary>Task 040: the email door refused the email of a run that was made but never sent. The re-drive asks the door again.</summary>
+    public const string EmailNotTaken = "intake.email_not_taken";
+
     /// <summary>
     /// Task 021b: the Front Door's Return could not release the approved outputs (a document is not the run's approved output, its
     /// version changed since approval, the release could not be decided, or its all-or-nothing write failed). Nothing was released.

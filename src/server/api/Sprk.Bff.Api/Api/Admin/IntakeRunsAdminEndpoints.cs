@@ -222,7 +222,7 @@ public static class IntakeRunsAdminEndpoints
         group.MapPost("/runs/{runId:guid}/redrive", RedriveRunAsync)
             .WithName("AdminIntakeRunRedrive")
             .WithSummary("Resume a held intake run that has no dead-lettered message")
-            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). A reply held behind its request's open review is re-driven only once that review has ended (409 INTAKE_RUN_REVIEW_OPEN). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
+            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). A run that was never sent (a reply held behind an open review, a failed send, an email that was not taken) is re-driven only while its request is not closed, returned or inactive (409 INTAKE_REQUEST_ENDED), its email may still be used for the request (409 INTAKE_RUN_EMAIL_REFUSED) and no other review of the request is open (409 INTAKE_RUN_REVIEW_OPEN). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
             .Produces<IntakeRunRedriveResultDto>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -373,7 +373,7 @@ public static class IntakeRunsAdminEndpoints
         }
 
         // A run that was never sent: what its door asked is asked again (task 040).
-        if (held.Code is IntakeRunCodes.ReplyWaitsForOpenReview or IntakeRunCodes.EnqueueFailed)
+        if (held.Code is IntakeRunCodes.ReplyWaitsForOpenReview or IntakeRunCodes.EnqueueFailed or IntakeRunCodes.EmailNotTaken)
         {
             if (await store.ReadRequestAsync(requestId, cancellationToken).ConfigureAwait(false) is { IsEnded: true })
             {

@@ -1075,6 +1075,26 @@ public sealed class IntakeMailboxStepTests
         NeedsAPerson(world).Should().BeTrue();
         world.Mail.All("appnotification").Should().OnlyContain(n =>
             n.GetAttributeValue<string>("body").Contains(request.ToString("D"), StringComparison.Ordinal));
+        var run = world.Intake.Bed.Run(world.Runs.Single().Id);
+        run.Status.Should().Be((int)ProcessingJobStatus.Pending);
+        run.State.Held!.Code.Should().Be(IntakeRunCodes.EmailNotTaken, "only a held run can be re-driven, which asks the door again");
+    }
+
+    [Fact]
+    public async Task ARefusedRunWhoseHoldIsNotWritten_IsRetried()
+    {
+        var world = new DoorWorld();
+        await StopBeforeTheRunIsSentAsync(world, () => world.Mail.DeliverAsync());
+        End(world, world.Requests.Single().Id);
+        world.Intake.Bed.Dataverse.RunWriteHook = (_, _) => new TimeoutException("down");
+
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Failed);
+
+        world.Intake.Bed.Dataverse.RunWriteHook = null;
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 3)).Status.Should().Be(JobStatus.Completed);
+        world.Intake.Bed.Run(world.Runs.Single().Id).State.Held!.Code.Should().Be(IntakeRunCodes.EmailNotTaken);
+        world.Intake.RunJobsSent.Should().Be(0);
     }
 
     [Fact]

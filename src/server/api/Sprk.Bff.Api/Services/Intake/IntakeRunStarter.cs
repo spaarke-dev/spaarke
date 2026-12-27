@@ -204,6 +204,17 @@ public class IntakeRunStarter
         return await HoldAsync(pass, requestId, runId, code).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Task 040: holds the pass's run with <paramref name="code"/> when it still awaits its first send and will not get it. Never throws.
+    /// False when the hold was not written: ask again.
+    /// </summary>
+    public virtual Task<bool> TryHoldUnsentAsync(IntakeRunPass pass, Guid requestId, string code)
+    {
+        ArgumentNullException.ThrowIfNull(pass);
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        return HoldUnsentRunAsync(pass, requestId, IntakeRunStore.RunIdFor(requestId, pass.PassKey), code: code);
+    }
+
     private async Task<IntakeRunStartResult> HoldAsync(IntakeRunPass pass, Guid requestId, Guid runId, string code) =>
         await HoldUnsentRunAsync(pass, requestId, runId, code: code).ConfigureAwait(false)
             ? IntakeRunStartResult.Accepted(runId)

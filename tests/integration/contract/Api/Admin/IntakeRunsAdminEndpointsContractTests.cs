@@ -359,8 +359,11 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         Bus.Sent.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task RedriveRun_OfAnEmailsRun_AsksTheDoorAgain_AndIs409WhenTheEmailMayNotBeUsed()
+    [Theory]
+    [InlineData(IntakeRunCodes.ReplyWaitsForOpenReview)]
+    [InlineData(IntakeRunCodes.EnqueueFailed)]
+    [InlineData(IntakeRunCodes.EmailNotTaken)]
+    public async Task RedriveRun_OfAnEmailsRun_AsksTheDoorAgain_AndIs409WhenTheEmailMayNotBeUsed(string code)
     {
         var bed = _fixture.Arrange();
         var email = Guid.Parse("04000000-0000-4000-8000-0000000000c9");
@@ -368,7 +371,7 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         bed.Dataverse.Seed(new Entity("sprk_communication", email) { ["sprk_direction"] = new OptionSetValue(100000000) });
         var run = await bed.Store.CreateRunAsync(IntakeRunTestBed.RequestId, IntakeMailboxStep.PassFor(email).PassKey,
             [IntakeRunTestBed.DocumentId], email.ToString("D"), initiatedBy: null, CancellationToken.None);
-        await HoldAsync(bed, run, IntakeRunCodes.ReplyWaitsForOpenReview);
+        await HoldAsync(bed, run, code);
         using var client = _fixture.CreateAdminClient();
 
         var (status, body, _) = await PostAsync(client, $"{Base}/runs/{run}/redrive", new { });

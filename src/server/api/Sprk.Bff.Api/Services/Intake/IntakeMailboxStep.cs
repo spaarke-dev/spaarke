@@ -287,7 +287,7 @@ public class IntakeMailboxStep
         {
             _logger.LogWarning("Email door: {CommunicationId} is not taken on request {RequestId} ({Outcome}); filed, no run",
                 mail.CommunicationId, replyTo ?? ownRequestId, refused);
-            return new(refused, leftBefore);
+            return await RefuseAsync(refused).ConfigureAwait(false);
         }
 
         // Before a file is read or a row is written, and again before each file (SubmitMailAsync): a person can file the email meanwhile.
@@ -305,7 +305,7 @@ public class IntakeMailboxStep
         if (!ordinary)
         {
             _logger.LogWarning("Email door: {CommunicationId} may not be copied from where it is filed; filed, no run", mail.CommunicationId);
-            return new(IntakeMailOutcome.ContainerRefused, leftBefore);
+            return await RefuseAsync(IntakeMailOutcome.ContainerRefused).ConfigureAwait(false);
         }
 
         IReadOnlyList<IntakeMailFile> files;
@@ -339,6 +339,12 @@ public class IntakeMailboxStep
         _logger.LogInformation("Email door: {CommunicationId} started run {RunId} of request {RequestId} (reply: {IsReply})",
             mail.CommunicationId, result.RunId, result.RequestId, replyTo is not null);
         return replyTo is null ? IntakeMailOutcome.NewRequest : IntakeMailOutcome.ReplyRun;
+
+        // A run an earlier attempt made and did not send is held, so that it can be re-driven once the reason is gone.
+        async Task<IntakeMailResult> RefuseAsync(IntakeMailOutcome outcome) =>
+            !hasRun || isUnderWay || await _submit.HoldRefusedRunAsync(replyTo ?? ownRequestId, PassFor(mail.CommunicationId)).ConfigureAwait(false)
+                ? new(outcome, leftBefore)
+                : throw new IntakeMailUnfinishedException(mail.CommunicationId, IntakeSubmitOutcome.Unavailable) { LeftRequestId = leftBefore };
     }
 
     /// <summary>Whether we sent the email: its row says so, or its From is a mailbox of ours (any, monitored or not).</summary>
