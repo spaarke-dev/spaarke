@@ -97,7 +97,7 @@ public class UploadFinalizationAttachmentsAddOutcomeTests
         {
             ContentType = SaveContentType.Email,
             AssociationType = "matter",
-            AssociationId = Guid.Parse("14114114-0141-4141-8141-0000000000ab"),
+            AssociationId = PickedMatter,
             ContainerId = "b!drive",
             TempFileLocation = "spe://b!drive/item-eml",
             FileName = "Status.eml",
@@ -133,6 +133,9 @@ public class UploadFinalizationAttachmentsAddOutcomeTests
     };
 
     private sealed record JobUpdate(int? Status, string? Stage, string? ErrorCode, string? ErrorMessage);
+
+    /// <summary>The ordinary matter the messages are filed to; an add asks it again right before it stores (task 172).</summary>
+    private static readonly Guid PickedMatter = Guid.Parse("14114114-0141-4141-8141-0000000000ab");
 
     private sealed class Fixture
     {
@@ -219,7 +222,7 @@ public class UploadFinalizationAttachmentsAddOutcomeTests
             // Task 145 (D4): the add's already-saved check reads a repeated name's child bytes through it (as OfficeModule registers it).
             services.AddScoped(_ => new Sprk.Bff.Api.Services.Office.OfficeStorageUploader(spe.Object, NullLogger<Sprk.Bff.Api.Services.Office.OfficeStorageUploader>.Instance));
             // The real pointer check (round 72 rule): every drive is a business unit's container, so every pointer is allowed.
-            services.AddScoped(_ => TestRecordContainerResolver.ForBusinessUnitContainers(_ => true));
+            services.AddScoped(_ => TestRecordContainerResolver.ForOfficeAddFiledTo("matter", PickedMatter));
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
             var provider = services.BuildServiceProvider();
 

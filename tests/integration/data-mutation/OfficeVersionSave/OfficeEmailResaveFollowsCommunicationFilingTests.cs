@@ -369,7 +369,8 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
         // The worker's .eml converter double makes its own parts, so the add's content picks (hashes of the STORED parts) are
         // left out and the names select, as for a name that occurs once (task 145).
         node["EmailMetadata"]!.AsObject().Remove("SelectedAttachments");
-        var worker = new CarriedFilingWorker(id => host.World.EmailFiling.CommunicationRow(id));
+        var worker = new CarriedFilingWorker(
+            id => host.World.EmailFiling.CommunicationRow(id), CarriedFilingWorker.ContainersForThePickOf(payload));
         (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(JsonSerializer.SerializeToElement(node)), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
         return worker.Created.Should().ContainSingle("the add creates the one attachment it names").Subject.Request;
