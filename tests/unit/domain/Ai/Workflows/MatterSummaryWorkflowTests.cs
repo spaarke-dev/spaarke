@@ -106,7 +106,8 @@ public sealed class MatterSummaryWorkflowTests
 
         world.Paths.Should().Contain(p => p.StartsWith($"sprk_matters({MatterId:D})?$select=", StringComparison.Ordinal));
         world.Paths.Should().Contain(p => p.StartsWith("sprk_events?", StringComparison.Ordinal)
-            && p.Contains($"_sprk_regardingmatter_value eq {MatterId:D}", StringComparison.Ordinal));
+            && p.Contains($"_sprk_regardingmatter_value eq {MatterId:D} and (sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')&", StringComparison.Ordinal),
+            "a docket candidate is left out, an event without a type code stays (rules engine 500b)");
         world.Paths.Should().Contain(p => p.StartsWith("sprk_documents?", StringComparison.Ordinal)
             && p.Contains($"_sprk_matter_value eq {MatterId:D}", StringComparison.Ordinal));
         world.Paths.Should().NotContain(p => p.Contains(OtherMatterId.ToString("D"), StringComparison.OrdinalIgnoreCase));

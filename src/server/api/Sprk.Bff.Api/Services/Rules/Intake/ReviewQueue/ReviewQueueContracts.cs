@@ -11,6 +11,13 @@ internal static class ReviewQueueCodes
 
     /// <summary>A fact value is withheld from the caller, so they can neither confirm nor correct the candidate (403).</summary>
     internal const string SourceWithheld = "rules.review.source_withheld";
+
+    /// <summary>
+    /// A reason of a red candidate, as the list and the card show it: check the right and the Action type. One code for the gate's two
+    /// (<see cref="GateCodes.RightMatchWeak"/>, <see cref="GateCodes.SignalTrustRed"/>), which stay as they are in the store. A candidate from an office feed
+    /// always has it.
+    /// </summary>
+    internal const string CheckRightAndType = "rules.review.check_right_and_type";
 }
 
 /// <summary>Where a candidate stands, as the queue shows it.</summary>
@@ -38,8 +45,24 @@ internal static class ReviewQueueStatus
     internal static bool IsWaiting(DocketCandidate candidate) => Of(candidate) is Open or Finishing;
 }
 
+/// <summary>What a card says of its reviewer.</summary>
+internal static class ReviewReviewer
+{
+    /// <summary>The candidate has no reviewer who may review it now: none was named, or the named one may not. The card does not say which.</summary>
+    internal const string None = "none";
+
+    /// <summary>The reviewer the card names was checked when it was opened.</summary>
+    internal const string Assigned = "assigned";
+
+    /// <summary>A reviewer is named, and whether they may still review it could not be told: the card names nobody and does not say that one is needed.</summary>
+    internal const string Unknown = "unknown";
+}
+
 /// <summary>One row of the queue.</summary>
-/// <param name="NeedsOwner">A red candidate that waits and has no owner.</param>
+/// <param name="Band">The band as it is shown (<see cref="DocketCandidate.ShownBand"/>).</param>
+/// <param name="BandReasons">Why it is red: the gate's codes, two of them as <see cref="ReviewQueueCodes.CheckRightAndType"/>; empty for yellow.</param>
+/// <param name="OwnerId">The reviewer: in the list as stored, on the card only when they may review it now.</param>
+/// <param name="NeedsOwner">It waits and has no reviewer.</param>
 /// <param name="ReceivedOn">The day the earliest source was received.</param>
 internal sealed record ReviewQueueItem(
     Guid CandidateId,
@@ -58,7 +81,10 @@ internal sealed record ReviewQueueItem(
 /// <summary>A page of the queue. There is deliberately no total.</summary>
 /// <param name="Items">The candidates.</param>
 /// <param name="Continuation">Set when another candidate follows, or when the read stopped at its row budget (the page may then be short).</param>
-/// <param name="Incomplete">A right's read check faulted, so its candidates are not listed.</param>
+/// <param name="Incomplete">
+/// Candidates may be missing from the list: a right's read check faulted, or the store left rows out (<see cref="CandidatePage.LeftOut"/>, the same for every
+/// caller). It never says which or how many.
+/// </param>
 internal sealed record ReviewQueuePage(IReadOnlyList<ReviewQueueItem> Items, string? Continuation, bool Incomplete);
 
 /// <summary>
@@ -86,10 +112,14 @@ internal sealed record ReviewCardEvidence(string FactName, string SourceRef, int
 internal sealed record ReviewCardPlan(string Label, string? PlanHash, string ReleaseId, string PlanState, JsonElement? Plan);
 
 /// <summary>The card of one candidate.</summary>
+/// <param name="Candidate">The candidate, with its reviewer as checked now.</param>
+/// <param name="ReviewerState">One of <see cref="ReviewReviewer"/>.</param>
+/// <param name="Method">How the Action type was recognised; null, as <paramref name="Confidence"/>, for a candidate from an office feed.</param>
+/// <param name="Confidence">The interpreter's confidence, when it chose the Action type.</param>
 internal sealed record ReviewCard(
     ReviewQueueItem Candidate,
-    string RightMatch,
-    string Method,
+    string ReviewerState,
+    string? Method,
     double? Confidence,
     Guid? ActionEventId,
     Guid? SourceDocumentId,
@@ -117,6 +147,12 @@ internal sealed record LabelledExample(
 
 /// <summary>A page of labelled examples.</summary>
 internal sealed record LabelledExamplePage(IReadOnlyList<LabelledExample> Examples, string? Continuation);
+
+/// <summary>
+/// A page of what a docketing administrator has to look at (task 500b), by candidate id; the cases of one candidate are on one page. <see cref="NotAllShown"/> says, for
+/// the whole list and on every page alike, that there is something the caller cannot open: not how much, nor of which right or candidate.
+/// </summary>
+internal sealed record AttentionPage(IReadOnlyList<CandidateCase> Cases, string? Continuation, bool NotAllShown);
 
 /// <summary>The answer to a disposition that applied (or had already been applied).</summary>
 /// <param name="Outcome">"applied" or "alreadyDone".</param>

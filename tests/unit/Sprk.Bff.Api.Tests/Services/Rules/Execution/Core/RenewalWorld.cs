@@ -506,7 +506,10 @@ internal sealed class RenewalWorld : IEngineEventCreator
         foreach (var column in columns.AllColumns ? source.Attributes.Keys.ToList() : columns.Columns.ToList())
         {
             if (column == "versionnumber")
-                copy[column] = long.Parse(source.RowVersion, CultureInfo.InvariantCulture);
+            {
+                if (source.RowVersion is { } version) // a test's own row can be without one
+                    copy[column] = long.Parse(version, CultureInfo.InvariantCulture);
+            }
             else if (source.Attributes.TryGetValue(column, out var value) && value is not null)
                 copy[column] = value;
         }

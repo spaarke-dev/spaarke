@@ -55,7 +55,7 @@ public class RecordColumnSetsTests
                 "sprk_engineright", "sprk_engineseal",
                 "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
                 "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
-                "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload",
+                "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload", "sprk_candidatefinished",
             ]);
 
     [Fact(DisplayName = "Task 015 4a (uac-r2 pass 2 condition a): NeverDerivedColumns covers every engine stamp, and uac-r2's listed platform columns")]
