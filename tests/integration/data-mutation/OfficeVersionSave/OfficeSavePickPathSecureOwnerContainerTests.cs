@@ -590,19 +590,53 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         worker.JobUpdates.Last().Should().Contain("\"Status\":3", "the add is reported as failed").And.Contain(B, "naming what was not added");
     }
 
-    [Fact]
-    public async Task T171_AnOrdinaryAdd_WhereTheRecordsContainerIsAlsoTheArchive_IsStoredAsBefore_WithNoSecondCheck()
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("secure", false)]
+    [InlineData("fault", false)]
+    public async Task T172_AnOrdinaryAdd_WhereTheRecordsContainerIsAlsoTheArchive_IsCheckedAgainRightBeforeTheStore(
+        string change, bool stored)
     {
-        // The dev environment's shape. The second check would refuse this add (its record cannot be read); it is not asked.
+        // The dev environment's shape: the business unit's container is also the archive.
         using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
         using var archive = new ConfiguredArchive(Fixture, EmailFilingSaveHost.DefaultContainer);
-        var emlId = await FirstSaveAsync(host);
-        var accepted = await host.SendAsync(NamedAdd(emlId, "add-171-ordinary"));
-        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
-        host.World.SecureRecords[("sprk_matter", SecurePick)] = SecurePickContainer; // sprk_matter is securable: its row is read
-        host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
+        await ShouldBeCheckedAgainAsync(host, change, stored);
+    }
 
-        (await RunWorkerAsync(host, AddPayload(host))).ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("secure", false)]
+    [InlineData("fault", false)]
+    public async Task T172_AnOrdinaryAdd_InTheRecordsOwnBusinessUnitContainer_IsCheckedAgainRightBeforeTheStore(
+        string change, bool stored)
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        using var archive = new ConfiguredArchive(Fixture);
+        await ShouldBeCheckedAgainAsync(host, change, stored);
+    }
+
+    /// <summary>An ordinary add the save accepted, its record changed as <paramref name="change"/> says, then the worker's run.</summary>
+    private static async Task ShouldBeCheckedAgainAsync(EmailFilingSaveHost host, string change, bool stored)
+    {
+        var emlId = await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, $"add-172-{change}"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        AddPayload(host).GetRawText().Should().NotContain("BesideArchivedEml", "it is an ordinary add");
+        if (change == "secure")
+            host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+        if (change == "fault")
+            host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
+
+        if (stored)
+        {
+            (await RunWorkerAsync(host, AddPayload(host))).ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
+            return;
+        }
+
+        var worker = await RanWorkerAsync(host, AddPayload(host));
+        worker.Created.Should().BeEmpty();
+        worker.Uploads.Should().BeEmpty("no file reaches a shared container");
+        worker.JobUpdates.Last().Should().Contain("\"Status\":3", "the add is reported as failed").And.Contain(B, "naming what was not added");
     }
 
     [Theory]
