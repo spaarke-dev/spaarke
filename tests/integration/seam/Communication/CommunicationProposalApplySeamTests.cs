@@ -397,6 +397,35 @@ public sealed class CommunicationProposalApplySeamTests
         result.TargetField.Should().Be(TargetField);
     }
 
+    // intake-pipeline-r1 task 041: a "Submit as request" suggestion names no record; a person can still dismiss it.
+    [Fact]
+    public async Task DismissAsync_WhenTheRowIsASubmitAsRequestSuggestion_WritesOneDismissedRowForTheSameKey()
+    {
+        var sut = BuildSut();
+        var row = ProposedRow();
+        row["sprk_targetentity"] = "sprk_servicerequest";
+        row["sprk_targetfield"] = "__submit_request__:email";
+        row["sprk_targetrecordid"] = string.Empty;
+        row["sprk_aisuggestion"] = """{"kind":"submit-as-request","requireConfirm":true}""";
+        row.Attributes.Remove("sprk_confidence");
+        _generic
+            .Setup(g => g.RetrieveAsync("sprk_emailreviewlog", ReviewLogId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+
+        await sut.DismissAsync(ReviewLogId, new ClaimsPrincipal(), CancellationToken.None);
+
+        _generic.Verify(g => g.CreateAsync(
+            It.Is<Entity>(e =>
+                e.LogicalName == "sprk_emailreviewlog"
+                && ((OptionSetValue)e["sprk_action"]).Value == ActionDismissed
+                && (string)e["sprk_targetentity"] == "sprk_servicerequest"
+                && (string)e["sprk_targetfield"] == "__submit_request__:email"),
+            It.IsAny<CancellationToken>()),
+            Times.Once);
+        _generic.Verify(g => g.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);
+        _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // FR-E4 (task 055b) — the correctness property that distinguishes dismiss from apply: a dismiss does NOT re-gate on
     // the allow-list OR re-verify the citation. Rejecting a proposal whose field is no longer allow-listed (and whose
     // cited text is gone) STILL succeeds — indeed drift is a reason to reject. The envelope reader + allow-list queries
