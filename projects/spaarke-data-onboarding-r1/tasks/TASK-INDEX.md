@@ -29,7 +29,7 @@
 | 032 | Mapping definition schema, versioning and transforms | 2 | ✅ [done] | 030 | Group D | opus / high | FULL | done 2026-12-26 (a542bde940, 53387160e3; PR #4695) |
 | 033 | Code-list translation and load order | 2 | ✅ [done] | 032 | Group E | sonnet / high | FULL | done 2026-12-26 (PR #4731, 5c90ea8bb1) |
 | 034 | Validation stage and report | 2 | 🔲 [open] | 015, 019, 033, 040, 048 | Group F | sonnet / xhigh | FULL | startable after deps (D-ON-23: expands and validates the policy request, hash in the report) |
-| 035 | Users and owners mapping | 2 | 🔲 [open] | 032 | Group E | sonnet / high | FULL | startable after 032 |
+| 035 | Users and owners mapping | 2 | 🔄 [wip] | 032 | Group E | sonnet / high | FULL | part 1 merged 2026-12-27 (PR #4750, f69fa8b7e8); part 2, the fallback team, is open and needs one DEV column (owner's go) |
 | 036 | Batch state machine and approval endpoint | 2 | ✅ [done] | 011, 040 | Group C | opus / high | FULL | Done 2026-12-09 in three parts (notes/036-split-and-rulings.md): 036a platform, 036b state model + round 2, 036c approve route (notes/task-036c-approve.md). Two adversarial passes, ebilling-r1 OK, uac-r2 APPROVED (conditions met; K-c pinned in 042/045). Owner open: who creates batches (f); approver role on DEV + export (Read on importbatch/storedfile/processingjob; no Write on importbatch/processingjob, no Create on decisionrecord). |
 | 037 | Load stage | 2 | 🔲 [open] | 014, 034, 036, 044, 049 | Group G | sonnet / xhigh | FULL | startable after deps (D-ON-23: policy hash check, policy to the writer, flagged count) |
 | 038 | Lineage store and Correction batches | 2 | 🔲 [open] | 037 | Group H | opus / high | FULL | startable after 037 |

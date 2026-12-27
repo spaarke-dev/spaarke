@@ -117,7 +117,7 @@ function Get-OnboardingMigrationRoleRules {
     $rules[$script:ProcessingJobTable]['Assign'] = 'Deep'
     foreach ($t in $script:ReferenceTables) { $rules[$t] = [ordered]@{ Read = 'Global'; AppendTo = 'Global' } }
     foreach ($t in $script:MappingReadTables) { $rules[$t] = [ordered]@{ Read = 'Global' } }
-    $rules['systemuser'] = [ordered]@{ Read = 'Deep' }
+    $rules['systemuser'] = [ordered]@{ Read = 'Basic' }
     $rules['team'] = [ordered]@{ Read = 'Global' }
     $rules['businessunit'] = [ordered]@{ Read = 'Global' }
     return $rules
@@ -224,7 +224,7 @@ function Get-PrivilegeReason([string]$Table, [string]$Verb) {
     }
     if ($script:MappingReadTables -contains $Table) { return 'the load reads the field mappings; below Global, rows would be missing without an error' }
     switch ($Table) {
-        'systemuser' { return 'resolve source users (user_ref) inside the application user''s subtree; no AppendTo until task 035 maps a person lookup' }
+        'systemuser' { return 'the job reads its own user row only; the BFF resolves source users (task 035); no AppendTo' }
         'team' { return 'recognise the business unit default teams and the reserved teams by id' }
         'businessunit' { return 'recognise the customer unit and the reserved units by id' }
     }

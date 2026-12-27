@@ -38,7 +38,7 @@ Depth names: Deep = Parent: Child Business Units; Global = Organization.
 | `sprk_recordtype_ref` | Read | Global | The load reads the field mappings (uac-r2, 2026-12-24). At a narrower depth Dataverse leaves rows out and says nothing. Read only: no AppendTo until task 015 derives the regarding pair server-side. |
 | `sprk_fieldmappingprofile` | Read | Global | As above. |
 | `sprk_fieldmappingrule` | Read | Global | As above. |
-| `systemuser` | Read | Deep | Planned for resolving source users. Since task 035 the BFF does that (notes/035-users-owners.md, section 8) and the job reads no user for it; whether another read still needs this row is uac-r2's to decide. **No AppendTo**: person lookups point at contacts. Never Write, Assign or Share. |
+| `systemuser` | Read | Basic | The job's own user row (uac-r2, 2026-12-27). The BFF resolves source users since task 035 (notes/035-users-owners.md, section 8); the job reads no other user. If the connection works without this row on DEV, it goes. **No AppendTo**: person lookups point at contacts. Never Write, Assign or Share. |
 | `team` | Read | Global | The registry recognises the BU default teams and the reserved teams by id. |
 | `businessunit` | Read | Global | The registry recognises the customer unit and the reserved units by id. |
 
