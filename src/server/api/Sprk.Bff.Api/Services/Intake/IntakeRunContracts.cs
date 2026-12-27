@@ -337,7 +337,7 @@ public sealed class IntakeRunState
     /// <summary>
     /// The most characters one stored note takes in the state's JSON, escapes included (<see cref="StoredReasonLength"/>): three at the
     /// subject cap add under 700 characters to the state, which stays under 9 600 characters at its three-subject worst case (measured
-    /// 9 521; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
+    /// 9 581; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
     /// yet enlarged to 20 000. The submit route's input limit is this same measure (<see cref="FrontDoorIntake.MaxAssertionReasonLength"/>),
     /// so an accepted note is stored whole.
     /// </summary>
@@ -434,6 +434,16 @@ public sealed class IntakeRunState
     /// <summary>Task 043: the contact who approved, written in the same write as <see cref="ApprovedOn"/>. Null on a run approved before it
     /// was stored.</summary>
     public Guid? ApprovedByContactId { get; set; }
+
+    /// <summary>Task 043: which files were approved (<see cref="IntakeApprovalFingerprint.OfFiles"/> over the documents of
+    /// <see cref="ApprovedVersions"/>), written with <see cref="ApprovedOn"/>. Null on a run approved before it was stored.</summary>
+    [JsonPropertyName("af")]
+    public string? ApprovedFiles { get; set; }
+
+    /// <summary>Task 043: who the approved documents of an Email request go to (<see cref="IntakeApprovalFingerprint.OfRecipient"/>), written
+    /// with <see cref="ApprovedOn"/>. Null on another door's run, and when the requester could not be read at the approval.</summary>
+    [JsonPropertyName("ar")]
+    public string? ApprovedRecipient { get; set; }
 
     /// <summary>Task 017: set when the attorney rejected the run (the run then ends Cancelled, never Failed, and the request goes back
     /// to In review).</summary>
@@ -915,6 +925,8 @@ public sealed record IntakeApprovalRequestSnapshot
     public int? IntakeStage { get; init; }
     public Guid? CurrentRunId { get; init; }
     public Guid? ClaimedByContactId { get; init; }
+    public int? Channel { get; init; }
+    public Guid? RequestedByContactId { get; init; }
 
     /// <summary>The owning team, or null when the row is owned by a user (or the owner was not returned): no team, no approver.</summary>
     public Guid? OwningTeamId { get; init; }
@@ -967,6 +979,12 @@ public sealed record IntakeReturnContext
     /// <summary>Task 043: the contact who approved the run (<see cref="IntakeRunState.ApprovedByContactId"/>), or null when it is not stored.</summary>
     public Guid? ApprovedByContactId { get; init; }
 
+    /// <summary>Task 043: which files were approved (<see cref="IntakeRunState.ApprovedFiles"/>), or null when it is not stored.</summary>
+    public string? ApprovedFiles { get; init; }
+
+    /// <summary>Task 043: who the email door may return to (<see cref="IntakeRunState.ApprovedRecipient"/>), or null when it is not stored.</summary>
+    public string? ApprovedRecipient { get; init; }
+
     /// <summary>Task 021b: the run's markers as read before the door was called (marker name → key).</summary>
     public IReadOnlyDictionary<string, string> Markers { get; init; } = new Dictionary<string, string>();
 
@@ -986,12 +1004,15 @@ public sealed record IntakeDoorReturnOutcome
     /// <summary>A closed sub-code for the admin-attention text (never content).</summary>
     public string? Detail { get; private init; }
 
+    /// <summary>Task 043: a run marker the hold sets, in the hold's own state write; null for none.</summary>
+    public (string Name, string Value)? Marker { get; private init; }
+
     public static IntakeDoorReturnOutcome Returned { get; } = new();
 
-    public static IntakeDoorReturnOutcome Held(string code, string? detail = null)
+    public static IntakeDoorReturnOutcome Held(string code, string? detail = null, (string Name, string Value)? marker = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new IntakeDoorReturnOutcome { HoldCode = code, Detail = detail };
+        return new IntakeDoorReturnOutcome { HoldCode = code, Detail = detail, Marker = marker };
     }
 }
 

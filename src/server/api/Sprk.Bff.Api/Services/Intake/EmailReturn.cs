@@ -23,9 +23,12 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> Everything that can be known to fail is read BEFORE the release (requester, attorney, mailbox, message to reply
-/// to, attachment sizes, the outputs' levels, the filing), so such a hold releases and sends nothing. Then the release, the marker
+/// to, the approved files, attachment sizes, the outputs' levels, the filing), so such a hold releases and sends nothing. Then the release, the marker
 /// (<c>intake-return-email:{runId}</c>), and the send.</para>
-/// <para><b>The filing is checked again</b> on every attempt that can send, last before the release. The run's emails and the request must
+/// <para><b>The approval is for these files and this recipient.</b> The files (<see cref="IntakeReturnContext.ApprovedFiles"/>) and the
+/// requester with its address (<see cref="IntakeReturnContext.ApprovedRecipient"/>) must be the approved ones. A run whose approval stored
+/// neither is held. The email replies to an email that was received, never to one the mailbox sent.</para>
+/// <para><b>The filing is checked again</b> on every attempt that can send, last before the release. The request must not have ended. The run's emails and the request must
 /// be filed under ordinary records only (<see cref="IntakeMailboxStep.ReadOrdinaryFilingAsync"/>), every output must have the ordinary
 /// level after the release, and no No Access entry may keep the requester from the request or a record above it
 /// (<see cref="IAccessibleRecordSetService.CheckGranteeNoAccessAsync"/>). A no and a "cannot be told" each hold the run.</para>
@@ -34,7 +37,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// out (<see cref="SendProvablyDidNotGoOut"/>), so a re-drive then sends it. Otherwise the marker stays, and its value is the send's
 /// state: <see cref="EmailKey"/> (started), <see cref="SentKey"/>, or <see cref="UnknownKey"/>. A delivery that finds it started holds
 /// the run. One that finds it sent answers Returned. One that finds it unknown answers Returned only when an administrator re-drove the
-/// run since (the marker keeps the run's re-drive count of that moment); any other delivery holds the run again. None of them sends.</para>
+/// run since (the marker keeps the run's re-drive count of that moment); any other delivery holds the run again. None of them sends. The
+/// unknown state is written only with its hold (<see cref="IntakeDoorReturnOutcome.Marker"/>), so a re-drive settles the run only after an
+/// administrator could read what to check.</para>
 /// <para><b>Text and logs (ADR-015).</b> Fixed text, the request number and the attorney's name; no document or clause text. Logs carry
 /// ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - the per-door Return slot (task 013), the shared release, and <see cref="CommunicationService.SendAsync"/>.
@@ -59,6 +64,15 @@ public class EmailReturn : IntakeDoorReturnBase
         public const string NoMailbox = "mailbox_unavailable";
         public const string NoThreadParent = "thread_parent_unavailable";
 
+        /// <summary>The requester or its address is not the one the run was approved for, or the approval stored none.</summary>
+        public const string RequesterChanged = "requester_changed";
+
+        /// <summary>The approval did not store which files it was for.</summary>
+        public const string ApprovedFilesUnknown = "approved_files_unknown";
+
+        /// <summary>The request is closed, returned or inactive.</summary>
+        public const string RequestEnded = "request_ended";
+
         /// <summary>An output does not have the ordinary level after the release: a person or a parent narrowed it.</summary>
         public const string OutputKeptRestricted = "output_kept_restricted";
 
@@ -73,7 +87,7 @@ public class EmailReturn : IntakeDoorReturnBase
         public const string TooLarge = "outputs exceed the 35 MB email limit";
         public const string FileTooLargeForReply = "an output exceeds the 3 MB limit of a threaded reply attachment";
         public const string NotSent = "message_not_sent";
-        public const string OutcomeUnknown = "message_outcome_unknown";
+        public const string OutcomeUnknown = "email_outcome_unknown";
         public const string MarkerNotReleased = "marker_not_released";
     }
 
@@ -99,6 +113,7 @@ public class EmailReturn : IntakeDoorReturnBase
     };
 
     private const string ContactEntity = "contact";
+    private const string StateColumn = "statecode";
 
     private readonly IntakeRunStore _store;
     private readonly ISpeFileOperations _files;
@@ -167,27 +182,18 @@ public class EmailReturn : IntakeDoorReturnBase
         ArgumentNullException.ThrowIfNull(context);
         if (context.Markers.TryGetValue(EmailMarker, out var state))
         {
-            // Never a second send. Sent, or re-driven by an administrator after an unknown outcome: the run is returned.
-            if (state == SentKey(context.RunId)
-                || await RedrivenSinceUnknownAsync(context, state, cancellationToken).ConfigureAwait(false))
-            {
-                _logger.LogInformation("Email return of run {RunId}: the email marker is settled; nothing more to do", context.RunId);
-                return IntakeDoorReturnOutcome.Returned;
-            }
-
-            // Started: a delivery stopped before the send's answer. Unknown: a retry or a redelivery, so the count it holds stays.
-            if (!state.StartsWith(UnknownPrefix(context.RunId), StringComparison.Ordinal))
-            {
-                await MarkOutcomeUnknownAsync(context, cancellationToken).ConfigureAwait(false);
-            }
-
-            return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutcomeUnknown);
+            return await SettleAsync(context, state, cancellationToken).ConfigureAwait(false);
         }
 
         // ADR-032: the email door's switch, as the mailbox step reads it.
         if (!IntakeMailboxStep.IsSwitchedOn(_options))
         {
             return Hold(context, IntakeRunCodes.ReturnUnavailable, Holds.DoorOff);
+        }
+
+        if (string.IsNullOrEmpty(context.ApprovedFiles))
+        {
+            return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.ApprovedFilesUnknown);
         }
 
         Addressing? addressing;
@@ -239,6 +245,16 @@ public class EmailReturn : IntakeDoorReturnBase
         IReadOnlyList<(string Table, Guid Id)>? above;
         try
         {
+            if (await _store.ReadRequestAsync(context.RequestId, ct).ConfigureAwait(false) is not { } request)
+            {
+                return Holds.FilingUnknown;
+            }
+
+            if (request.IsEnded)
+            {
+                return Holds.RequestEnded;
+            }
+
             var run = await _store.ReadRunAdminAsync(context.RunId, ct).ConfigureAwait(false);
             if (IntakeMailboxStep.EmailOfRun(context.RequestId, context.RunId, run?.CorrelationId) is not { } email)
             {
@@ -284,10 +300,24 @@ public class EmailReturn : IntakeDoorReturnBase
             ],
             ct).ConfigureAwait(false);
 
-        var requester = await IntakeRequesterThread.ResolveRecipientAsync(_entities, request, ct).ConfigureAwait(false);
-        if (requester is null || request.GetAttributeValue<EntityReference>(IntakeRequesterThread.RequestedByColumn)?.Id is not { } requesterContactId)
+        if (request.GetAttributeValue<EntityReference>(IntakeRequesterThread.RequestedByColumn) is not { Id: var requesterContactId }
+            || requesterContactId == Guid.Empty)
         {
             return (null, Holds.NoRequester);
+        }
+
+        // Read once: the address that is compared with the approval is the address the email goes to.
+        var contact = await _entities.RetrieveAsync(
+            ContactEntity, requesterContactId, [IntakeRequesterThread.AddressColumn, StateColumn], ct).ConfigureAwait(false);
+        var address = contact.GetAttributeValue<string>(IntakeRequesterThread.AddressColumn);
+        if (IsInactive(contact) || IntakeRequesterThread.Usable(address) is not { } requester)
+        {
+            return (null, Holds.NoRequester);
+        }
+
+        if (!string.Equals(IntakeApprovalFingerprint.OfRecipient(requesterContactId, address), context.ApprovedRecipient, StringComparison.Ordinal))
+        {
+            return (null, Holds.RequesterChanged);
         }
 
         // The approving attorney, stored with the approval: a later change of the assignment does not change who approved.
@@ -296,10 +326,11 @@ public class EmailReturn : IntakeDoorReturnBase
             return (null, Holds.NoAttorney);
         }
 
-        var attorney = await _entities.RetrieveAsync(ContactEntity, approver, ["fullname", "emailaddress1"], ct).ConfigureAwait(false);
-        var attorneyAddress = IntakeRequesterThread.Usable(attorney.GetAttributeValue<string>("emailaddress1"));
+        var attorney = await _entities.RetrieveAsync(
+            ContactEntity, approver, ["fullname", IntakeRequesterThread.AddressColumn, StateColumn], ct).ConfigureAwait(false);
+        var attorneyAddress = IntakeRequesterThread.Usable(attorney.GetAttributeValue<string>(IntakeRequesterThread.AddressColumn));
         var attorneyName = attorney.GetAttributeValue<string>("fullname")?.Trim();
-        if (attorneyAddress is null || string.IsNullOrEmpty(attorneyName))
+        if (IsInactive(attorney) || attorneyAddress is null || string.IsNullOrEmpty(attorneyName))
         {
             return (null, Holds.NoAttorney);
         }
@@ -312,7 +343,7 @@ public class EmailReturn : IntakeDoorReturnBase
 
         var parent = await IntakeRequesterThread.ResolveThreadParentAsync(
             _entities, requestId, request.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication)?.Id,
-            mailbox, requester, ct).ConfigureAwait(false);
+            mailbox, requester, ct, receivedOnly: true).ConfigureAwait(false);
         if (parent is null)
         {
             return (null, Holds.NoThreadParent);
@@ -323,26 +354,29 @@ public class EmailReturn : IntakeDoorReturnBase
         return (new Addressing(requesterContactId, requester, attorneyAddress, attorneyName, mailbox, parent, reference), string.Empty);
     }
 
+    private static bool IsInactive(Entity contact) => contact.GetAttributeValue<OptionSetValue>(StateColumn) is { Value: not 0 };
+
     /// <summary>The approved version of each output to attach; or the sub-code of why they cannot be emailed.</summary>
     private async Task<(IReadOnlyList<CommunicationPostSendAttachment> Pins, string? Refusal)> PinOutputsAsync(
-        IntakeReturnContext context, IReadOnlyList<Guid> outputs, CancellationToken ct)
+        IntakeReturnContext context, IReadOnlyList<ApprovedOutput> outputs, CancellationToken ct)
     {
         var pins = new List<CommunicationPostSendAttachment>(outputs.Count);
         long total = 0;
         long largest = 0;
         try
         {
-            foreach (var documentId in outputs)
+            foreach (var output in outputs)
             {
-                // The selection just checked that the file is at its approved version, so its size is that version's.
-                if (await ReadOutputFileAsync(documentId, ct).ConfigureAwait(false) is not { } file)
+                // The selection just checked that this file is the approved one at its approved version, so its size is that version's.
+                if ((await _files.GetFileMetadataAsync(output.DriveId, output.ItemId, ct).ConfigureAwait(false))?.Size is not { } size)
                 {
                     return ([], Holds.SizeUnreadable);
                 }
 
-                total += file.Size;
-                largest = Math.Max(largest, file.Size);
-                pins.Add(new CommunicationPostSendAttachment(documentId.ToString("D"), context.ApprovedVersions[documentId], file.ItemId));
+                total += size;
+                largest = Math.Max(largest, size);
+                pins.Add(new CommunicationPostSendAttachment(
+                    output.DocumentId.ToString("D"), context.ApprovedVersions[output.DocumentId], output.ItemId));
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -415,8 +449,7 @@ public class EmailReturn : IntakeDoorReturnBase
             // The email may have gone out: the marker stays, and the run is held for an administrator.
             _logger.LogWarning("Email return of run {RunId}: the send faulted ({ProblemCode}, {ExceptionType}); its outcome is unknown",
                 context.RunId, (ex as SdapProblemException)?.Code ?? "none", ex.GetType().Name);
-            await MarkOutcomeUnknownAsync(context, ct).ConfigureAwait(false);
-            return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutcomeUnknown);
+            return await HoldUnknownAsync(context, ct).ConfigureAwait(false);
         }
 
         await MarkSentAsync(context).ConfigureAwait(false);
@@ -425,47 +458,53 @@ public class EmailReturn : IntakeDoorReturnBase
         return IntakeDoorReturnOutcome.Returned;
     }
 
-    /// <summary>Records the unknown outcome on the marker. A failed write leaves it as started; the run is held either way.</summary>
-    private async Task MarkOutcomeUnknownAsync(IntakeReturnContext context, CancellationToken ct)
+    /// <summary>
+    /// The answer of a delivery that finds the email marker down; it never sends. Sent, or re-driven by an administrator after an unknown
+    /// outcome was held: returned. Unknown without that (a retry or a redelivery): held again, the count on the marker unchanged. Started
+    /// (a delivery stopped before the send's answer, or its hold was not stored): held as unknown for the first time.
+    /// </summary>
+    private async Task<IntakeDoorReturnOutcome> SettleAsync(IntakeReturnContext context, string state, CancellationToken ct)
     {
-        try
+        var prefix = UnknownPrefix(context.RunId);
+        if (state != SentKey(context.RunId))
         {
-            // Without the count nothing could tell a re-drive from a retry: the marker then stays as started, and the next delivery
-            // records it.
-            if (await _store.ReadRunAdminAsync(context.RunId, ct).ConfigureAwait(false) is { } run)
+            if (!state.StartsWith(prefix, StringComparison.Ordinal))
             {
-                await context.WriteMarkerAsync(EmailMarker, UnknownKey(context.RunId, run.RedriveCount), ct).ConfigureAwait(false);
+                return await HoldUnknownAsync(context, ct).ConfigureAwait(false);
+            }
+
+            if (!int.TryParse(state.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var recorded)
+                || await ReadRedriveCountAsync(context, ct).ConfigureAwait(false) is not { } count
+                || count <= recorded)
+            {
+                return Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutcomeUnknown);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("Email return of run {RunId}: the unknown outcome could not be recorded ({ExceptionType})",
-                context.RunId, ex.GetType().Name);
-        }
+
+        _logger.LogInformation("Email return of run {RunId}: the email marker is settled; nothing more to do", context.RunId);
+        return IntakeDoorReturnOutcome.Returned;
     }
 
     /// <summary>
-    /// True when <paramref name="state"/> is an unknown outcome and an administrator re-drove the run after it was recorded. False when
-    /// that cannot be read: the run is then held again.
+    /// Holds the run for an unknown outcome; the hold sets the marker to unknown at the run's re-drive count. When the count cannot be read
+    /// the marker stays as started, because nothing could tell a re-drive from a retry, and the next delivery asks again.
     /// </summary>
-    private async Task<bool> RedrivenSinceUnknownAsync(IntakeReturnContext context, string state, CancellationToken ct)
-    {
-        var prefix = UnknownPrefix(context.RunId);
-        if (!state.StartsWith(prefix, StringComparison.Ordinal)
-            || !int.TryParse(state.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var recorded))
-        {
-            return false;
-        }
+    private async Task<IntakeDoorReturnOutcome> HoldUnknownAsync(IntakeReturnContext context, CancellationToken ct) =>
+        Hold(context, IntakeRunCodes.ReturnMessageFailed, Holds.OutcomeUnknown,
+            await ReadRedriveCountAsync(context, ct).ConfigureAwait(false) is { } count ? UnknownKey(context.RunId, count) : null);
 
+    /// <summary>The run's re-drive count, or null when it cannot be read.</summary>
+    private async Task<int?> ReadRedriveCountAsync(IntakeReturnContext context, CancellationToken ct)
+    {
         try
         {
-            return await _store.ReadRunAdminAsync(context.RunId, ct).ConfigureAwait(false) is { } run && run.RedriveCount > recorded;
+            return (await _store.ReadRunAdminAsync(context.RunId, ct).ConfigureAwait(false))?.RedriveCount;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Email return of run {RunId}: the run's re-drive count could not be read ({ExceptionType})",
                 context.RunId, ex.GetType().Name);
-            return false;
+            return null;
         }
     }
 
@@ -491,22 +530,10 @@ public class EmailReturn : IntakeDoorReturnBase
                + $"<p>Reviewed by {encoder.Encode(attorneyName)}</p>";
     }
 
-    private IntakeDoorReturnOutcome Hold(IntakeReturnContext context, string code, string detail)
+    private IntakeDoorReturnOutcome Hold(IntakeReturnContext context, string code, string detail, string? marker = null)
     {
         _logger.LogWarning("Email return of run {RunId}: no email is sent ({ReasonCode}); the run is held", context.RunId, detail);
-        return IntakeDoorReturnOutcome.Held(code, detail);
-    }
-
-    /// <summary>An output's drive item id and size, or null when either cannot be told.</summary>
-    internal virtual async Task<(string ItemId, long Size)?> ReadOutputFileAsync(Guid documentId, CancellationToken ct)
-    {
-        if (await _store.ReadDocumentLocationAsync(documentId, ct).ConfigureAwait(false) is not { } at)
-        {
-            return null;
-        }
-
-        var file = await _files.GetFileMetadataAsync(at.DriveId, at.ItemId, ct).ConfigureAwait(false);
-        return file?.Size is { } size ? (at.ItemId, size) : null;
+        return IntakeDoorReturnOutcome.Held(code, detail, marker is null ? null : (EmailMarker, marker));
     }
 
     /// <summary>The one send, app-only from the shared mailbox (a seam so the door tests can name the outcome).</summary>

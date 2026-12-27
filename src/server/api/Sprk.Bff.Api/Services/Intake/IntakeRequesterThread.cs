@@ -15,6 +15,7 @@ internal static class IntakeRequesterThread
 {
     public const string RequestedByColumn = "sprk_requestedby";
     public const string RequestNumberColumn = "sprk_servicerequestnumber";
+    public const string AddressColumn = "emailaddress1";
 
     private const string ContactEntity = "contact";
     private const string CommunicationEntity = "sprk_communication";
@@ -43,8 +44,8 @@ internal static class IntakeRequesterThread
     {
         if (request.GetAttributeValue<EntityReference>(RequestedByColumn) is { Id: var contactId } && contactId != Guid.Empty)
         {
-            var contact = await entities.RetrieveAsync(ContactEntity, contactId, ["emailaddress1"], ct).ConfigureAwait(false);
-            return Usable(contact.GetAttributeValue<string>("emailaddress1"));
+            var contact = await entities.RetrieveAsync(ContactEntity, contactId, [AddressColumn], ct).ConfigureAwait(false);
+            return Usable(contact.GetAttributeValue<string>(AddressColumn));
         }
 
         return null;
@@ -65,9 +66,12 @@ internal static class IntakeRequesterThread
     /// reply joins and its topic (an email between the mailbox and a third party is never a parent: the email would thread under it
     /// and carry its conversation topic to the requester; an earlier status email qualifies, since it went To the requester); and it has
     /// an Internet-Message-Id. The Graph id is never used: a BFF send stores its correlation id there, not a message id.
+    /// With <paramref name="receivedOnly"/> (the email door's return) the parent is also a RECEIVED email: incoming, and not from
+    /// <paramref name="mailbox"/> itself.
     /// </summary>
     public static async Task<string?> ResolveThreadParentAsync(
-        IGenericEntityService entities, Guid requestId, Guid? cameInBy, string mailbox, string recipient, CancellationToken ct)
+        IGenericEntityService entities, Guid requestId, Guid? cameInBy, string mailbox, string recipient, CancellationToken ct,
+        bool receivedOnly = false)
     {
         string[] columns =
         [
@@ -99,7 +103,8 @@ internal static class IntakeRequesterThread
                 && row.GetAttributeValue<bool?>("sprk_isinternalonly") == false
                 && !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>("sprk_internetmessageid"))
                 && IsOfMailbox(row, mailbox)
-                && InvolvesRequester(row, recipient))
+                && InvolvesRequester(row, recipient)
+                && (!receivedOnly || IsReceived(row, mailbox)))
             {
                 return row.GetAttributeValue<string>("sprk_internetmessageid")!.Trim();
             }
@@ -119,6 +124,11 @@ internal static class IntakeRequesterThread
             || Addresses(row.GetAttributeValue<string>("sprk_to")).Any(Is)
             || Addresses(row.GetAttributeValue<string>("sprk_deliveredmailboxes")).Any(Is);
     }
+
+    /// <summary>True when the row is an email that came in from someone other than <paramref name="mailbox"/>.</summary>
+    private static bool IsReceived(Entity row, string mailbox) =>
+        row.GetAttributeValue<OptionSetValue>("sprk_direction")?.Value == (int)CommunicationDirection.Incoming
+        && !Addresses(row.GetAttributeValue<string>("sprk_from")).Any(a => string.Equals(a, mailbox, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>True when <paramref name="requester"/> sent the row or received it openly (From, To or Cc).</summary>
     private static bool InvolvesRequester(Entity row, string requester)

@@ -147,6 +147,8 @@ public sealed class IntakeApprovalServiceTests
         var state = bed.Run.Run(bed.RunId).State;
         state.ApprovedOn.Should().Be(bed.Run.Time.GetUtcNow());
         state.ApprovedVersions.Should().Equal(new Dictionary<Guid, string> { [IntakeRunTestBed.OutputDocumentId] = ApprovedVersion });
+        state.ApprovedFiles.Should().Be(IntakeApprovalFingerprint.OfFiles([(IntakeRunTestBed.OutputDocumentId, DriveId, ItemId)]));
+        state.ApprovedRecipient.Should().BeNull("only the email door returns to an address");
         state.ApprovedByContactId.Should().Be(Alice.ContactId, "stored with the approval, so a later change of the claim does not change it");
         state.Markers.Should().ContainKey(IntakeApprovalService.ApprovalContinuedMarker);
         var job = bed.Run.Enqueued.Should().ContainSingle().Subject;
@@ -211,6 +213,78 @@ public sealed class IntakeApprovalServiceTests
         result.NothingWritten.Should().BeTrue("the read of the approved versions comes before the write (task 240: the commit route frees the review id)");
         bed.WritesSince(before).Should().BeEmpty();
         bed.Run.Enqueued.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("names no drive")]
+    [InlineData("names no item")]
+    [InlineData("gone")]
+    public async Task Approve_AnOutputWhoseFileCannotBeTold_IsUnavailable_AndWritesNothing(string shape)
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.SetClaimer(Alice.ContactId);
+        var output = new Entity(IntakeRunStore.DocumentEntity, IntakeRunTestBed.OutputDocumentId);
+        if (shape == "names no item")
+            output[IntakeRunStore.DocumentDriveId] = DriveId;
+        if (shape == "names no drive")
+            output[IntakeRunStore.DocumentItemId] = ItemId;
+        bed.Run.Dataverse.Seed(output);
+        var before = bed.Run.Dataverse.Writes.Count;
+
+        var result = await bed.Service().ApproveAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None);
+
+        result.Outcome.Should().Be(IntakeApprovalOutcome.Unavailable);
+        result.NothingWritten.Should().BeTrue();
+        bed.WritesSince(before).Should().BeEmpty();
+    }
+
+    /// <summary>Task 043: an Email request's approval stores who the documents go to, and never the address.</summary>
+    [Theory]
+    [InlineData("a requester")]
+    [InlineData("a requester that cannot be read")]
+    [InlineData("no requester")]
+    public async Task Approve_AnEmailRequest_StoresWhoItIsReturnedTo_AndIsNeverStoppedByTheRequester(string shape)
+    {
+        var requester = Guid.NewGuid();
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.SetClaimer(Alice.ContactId);
+        bed.SetRequestColumn(IntakeRunStore.RequestChannel, new OptionSetValue(IntakeChannels.Email));
+        if (shape != "no requester")
+            bed.SetRequestColumn(IntakeRequesterThread.RequestedByColumn, new EntityReference("contact", requester));
+        if (shape == "a requester")
+            bed.Run.Dataverse.Seed(new Entity("contact", requester) { ["emailaddress1"] = "requester@example.com" });
+
+        (await bed.Service().ApproveAsync(Http(Alice), IntakeRunTestBed.RequestId, CancellationToken.None)).Outcome.Should().Be(IntakeApprovalOutcome.Done);
+
+        var state = bed.Run.Run(bed.RunId).State;
+        state.ApprovedOn.Should().NotBeNull();
+        state.ApprovedFiles.Should().NotBeNullOrEmpty();
+        state.ApprovedRecipient.Should().Be(shape == "a requester" ? IntakeApprovalFingerprint.OfRecipient(requester, "requester@example.com") : null);
+        bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId).GetAttributeValue<string>(IntakeRunStore.RunState).Should().NotContain("example.com");
+        bed.Run.Enqueued.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void TheApprovalFingerprints_AreShort_IgnoreOrderAndCase_AndTellEveryPartApart()
+    {
+        var (a, b) = (Guid.Parse("00000000-0000-0000-0000-00000000000a"), Guid.Parse("00000000-0000-0000-0000-00000000000b"));
+        var files = IntakeApprovalFingerprint.OfFiles([(a, "d1", "i1"), (b, "d2", "i2")]);
+
+        files.Should().HaveLength(22, "128 bits in base64url").And.MatchRegex("^[A-Za-z0-9_-]+$");
+        IntakeApprovalFingerprint.OfFiles([(b, "d2", "i2"), (a, "d1", "i1")]).Should().Be(files);
+        new[]
+        {
+            files,
+            IntakeApprovalFingerprint.OfFiles([(a, "d1", "i1")]),
+            IntakeApprovalFingerprint.OfFiles([(a, "d1", "i2"), (b, "d2", "i1")]),
+            IntakeApprovalFingerprint.OfFiles([(b, "d1", "i1"), (a, "d2", "i2")]),
+            IntakeApprovalFingerprint.OfFiles([(a, "d1i", "1"), (b, "d2", "i2")]),
+            IntakeApprovalFingerprint.OfFiles([(a, "D1", "i1"), (b, "d2", "i2")]),
+            IntakeApprovalFingerprint.OfRecipient(a, "x@example.com"),
+            IntakeApprovalFingerprint.OfRecipient(b, "x@example.com"),
+            IntakeApprovalFingerprint.OfRecipient(a, null),
+        }.Should().OnlyHaveUniqueItems();
+        IntakeApprovalFingerprint.OfRecipient(a, " X@Example.com ").Should().Be(IntakeApprovalFingerprint.OfRecipient(a, "x@example.com"));
     }
 
     [Fact]

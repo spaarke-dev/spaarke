@@ -38,8 +38,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 /// <summary>
 /// spaarke-intake-pipeline-r1 task 043 (FR-20): the email door's Return (<see cref="EmailReturn"/>) over an in-memory Dataverse with the
 /// REAL release, requester, thread, filing and No Access rules. The run is a reply's: <see cref="OriginEmail"/> started the request and
-/// <see cref="ReplyEmail"/> the run, unless a test says otherwise. The door's seams are the test's: the SPE version read, the BFF-identity provenance check, the
-/// output's file (item id, size) and the send; one test runs the send through the REAL <see cref="CommunicationService"/>.
+/// <see cref="ReplyEmail"/> the run, unless a test says otherwise. The test answers for SPE (<see cref="IntakeOutputFiles"/>), the
+/// BFF-identity provenance check and the send; one test runs the send through the REAL <see cref="CommunicationService"/>.
 /// </summary>
 public class EmailReturnTests
 {
@@ -91,6 +91,15 @@ public class EmailReturnTests
     /// <summary>The fault of a marker write, chosen by the value written (null: the removal).</summary>
     private Func<string?, Exception?>? _markerFault;
 
+    /// <summary>One call of the door as the run's job makes it: the marker a hold carries is stored with the hold.</summary>
+    private async Task<IntakeDoorReturnOutcome> DeliverAsync(TestDoor door, IntakeReturnContext? context = null)
+    {
+        var outcome = await door.ReturnAsync(context ?? Context(), default);
+        if (outcome.Marker is { } marker)
+            _markers[marker.Name] = marker.Value;
+        return outcome;
+    }
+
     /// <summary>The run's re-drive count, as an administrator's re-drive leaves it.</summary>
     private void Redrive(int count) => _world.Set(IntakeRunStore.RunEntity, RunId, IntakeRunStore.RunRedriveCount, count);
 
@@ -103,6 +112,7 @@ public class EmailReturnTests
         _world.Add("contact", RequesterContact, ("emailaddress1", Requester));
         _world.Add("contact", AttorneyContact, ("emailaddress1", Attorney), ("fullname", AttorneyName));
         _world.Add(IntakeRunStore.RequestEntity, RequestId,
+            (IntakeRunStore.RequestIntakeStage, new OptionSetValue(IntakeRequestStages.AwaitingApproval)),
             ("sprk_servicerequestnumber", RequestNumber),
             ("sprk_requestedby", new EntityReference("contact", RequesterContact)),
             (IntakeRunStore.RequestClaimedBy, new EntityReference("contact", AttorneyContact)),
@@ -186,7 +196,13 @@ public class EmailReturnTests
         };
         var approved = new Dictionary<Guid, string>(context.ApprovedVersions) { [External1] = Approved, [Clean1] = Approved, [Redline1] = Approved };
 
-        var outcome = await door.ReturnAsync(context with { DocumentIdsByRole = byRole, ApprovedVersions = approved, SubjectCount = 2 }, default);
+        var outcome = await door.ReturnAsync(context with
+        {
+            DocumentIdsByRole = byRole,
+            ApprovedVersions = approved,
+            SubjectCount = 2,
+            ApprovedFiles = IntakeOutputFiles.Approved([.. approved.Keys])
+        }, default);
 
         outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
         _sent.Should().ContainSingle().Which.AttachmentDocumentIds.Should()
@@ -294,22 +310,25 @@ public class EmailReturnTests
         var door = Door();
         door.SendFault = code is null ? new TimeoutException("Test: the send timed out.") : Problem(code, sendOutcome);
 
-        var held = await door.ReturnAsync(Context(), default);
+        var held = await DeliverAsync(door);
 
         held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         held.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+        held.Marker.Should().Be((EmailReturn.EmailMarker, EmailReturn.UnknownKey(RunId, 0)));
+        _events.Should().NotContain(e => e.Contains(":unknown:"), "the hold's own write stores it, not the door");
         _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId, 0));
 
         door.SendFault = null;
         for (var retry = 0; retry < 2; retry++)
         {
-            var again = await door.ReturnAsync(Context(), default);
+            var again = await DeliverAsync(door);
             again.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed, "a retry or a redelivery is no administrator's answer");
             again.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+            again.Marker.Should().BeNull("the count the first hold stored stays");
         }
 
         Redrive(1);
-        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
         _sent.Should().BeEmpty("never a second attempt: the first may have gone out");
     }
 
@@ -343,14 +362,14 @@ public class EmailReturnTests
         await interrupted.Should().ThrowAsync<OperationCanceledException>();
         _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.EmailKey(RunId), "the marker stays as started");
 
-        var redelivered = await Door().ReturnAsync(Context(), default);
+        var redelivered = await DeliverAsync(Door());
 
         redelivered.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         redelivered.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
         _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId, 0));
 
         Redrive(1);
-        (await Door().ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(Door())).Should().Be(IntakeDoorReturnOutcome.Returned);
         _sent.Should().BeEmpty("neither the redelivery nor the re-drive sends");
     }
 
@@ -366,19 +385,30 @@ public class EmailReturnTests
         _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.EmailKey(RunId));
     }
 
-    [Fact]
-    public async Task AnUnknownOutcomeThatCannotBeRecorded_IsHeldAllTheSame()
+    [Theory]
+    [InlineData(false)] // the send's outcome is unknown
+    [InlineData(true)] // the marker is found as started
+    public async Task AnUnknownOutcome_WhenTheReDriveCountCannotBeRead_IsHeld_AndTheMarkerStaysAsStarted(bool foundStarted)
     {
-        _markerFault = value => value == EmailReturn.UnknownKey(RunId, 0) ? new TimeoutException("Test: the run write timed out.") : null;
         var door = Door();
         door.SendFault = new TimeoutException("Test: the send timed out.");
-
-        var held = await door.ReturnAsync(Context(), default);
+        // The admin read answers no run from here on.
+        door.OnSend = () => _world.Set(IntakeRunStore.RunEntity, RunId, IntakeRunStore.RunJobType, null);
+        var held = await DeliverAsync(door);
+        if (foundStarted)
+            held = await DeliverAsync(door);
 
         held.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
-        var redelivered = await Door().ReturnAsync(Context(), default);
-        redelivered.Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown, "a marker still read as started holds the run");
-        _sent.Should().BeEmpty();
+        held.Marker.Should().BeNull();
+        _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.EmailKey(RunId));
+
+        // The count can be read again: a re-drive made before is not the answer, the hold comes first.
+        _world.Set(IntakeRunStore.RunEntity, RunId, IntakeRunStore.RunJobType, new OptionSetValue((int)ProcessingJobType.IntakeRun));
+        Redrive(4);
+        (await DeliverAsync(door)).Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+        Redrive(5);
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        door.SendAttempts.Should().Be(1);
     }
 
     [Fact]
@@ -387,13 +417,13 @@ public class EmailReturnTests
         Redrive(2);
         var door = Door();
         door.SendFault = new TimeoutException("Test: the send timed out.");
-        await door.ReturnAsync(Context(), default);
+        await DeliverAsync(door);
         _markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId, 2));
 
-        (await door.ReturnAsync(Context(), default)).Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
+        (await DeliverAsync(door)).Detail.Should().Be(EmailReturn.Holds.OutcomeUnknown);
 
         Redrive(3);
-        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
         _sent.Should().BeEmpty();
     }
 
@@ -425,7 +455,9 @@ public class EmailReturnTests
     [Theory]
     [InlineData("no requester", EmailReturn.Holds.NoRequester)]
     [InlineData("a requester with no address", EmailReturn.Holds.NoRequester)]
+    [InlineData("an inactive requester", EmailReturn.Holds.NoRequester)]
     [InlineData("no stored approver", EmailReturn.Holds.NoAttorney)]
+    [InlineData("an inactive attorney", EmailReturn.Holds.NoAttorney)]
     [InlineData("an attorney with no address", EmailReturn.Holds.NoAttorney)]
     [InlineData("an attorney with no name", EmailReturn.Holds.NoAttorney)]
     [InlineData("no mailbox", EmailReturn.Holds.NoMailbox)]
@@ -444,6 +476,12 @@ public class EmailReturnTests
                 break;
             case "a requester with no address":
                 _world.Set("contact", RequesterContact, "emailaddress1", null);
+                break;
+            case "an inactive requester":
+                _world.Set("contact", RequesterContact, "statecode", new OptionSetValue(1));
+                break;
+            case "an inactive attorney":
+                _world.Set("contact", AttorneyContact, "statecode", new OptionSetValue(1));
                 break;
             case "an attorney with no address":
                 _world.Set("contact", AttorneyContact, "emailaddress1", null);
@@ -493,6 +531,208 @@ public class EmailReturnTests
         outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
         outcome.Detail.Should().Be("output_version_changed");
         NothingReleasedOrSent();
+    }
+
+    // ── The approval is for these files and this recipient ──────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("another item", false)]
+    [InlineData("another item", true)]
+    [InlineData("another drive", false)]
+    [InlineData("another drive", true)]
+    public async Task AnApprovedDocumentPointedAtAnotherFile_WithTheSameVersion_HoldsTheReDrive(string shape, bool theRedline)
+    {
+        var door = Door();
+        door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+        (await DeliverAsync(door)).Detail.Should().Be(EmailReturn.Holds.NotSent, "the files were the approved ones at the first attempt");
+        door.SendFault = null;
+        _events.Clear();
+        var (document, other) = (theRedline ? Redline : Clean, Guid.NewGuid());
+        door.Versions[other] = Approved;
+        IntakeOutputFiles.Point(_world, document,
+            shape == "another item" ? IntakeOutputFiles.Item(other) : null, shape == "another drive" ? "drive-other" : IntakeOutputFiles.Drive);
+        Redrive(1);
+
+        var held = await DeliverAsync(door);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        held.Detail.Should().Be("output_location_changed");
+        _events.Should().BeEmpty("no transaction, no marker and no send");
+
+        IntakeOutputFiles.Point(_world, document);
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned, "it names the approved file again");
+        _sent.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task ARunApprovedBeforeTheFilesWereStored_Holds(string? files)
+    {
+        var outcome = await Door().ReturnAsync(Context() with { ApprovedFiles = files }, default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        outcome.Detail.Should().Be(EmailReturn.Holds.ApprovedFilesUnknown);
+        NothingReleasedOrSent();
+    }
+
+    [Fact]
+    public async Task ThePinsAndTheSizes_AreOfTheVeryFilesThatWereCompared_ThoughTheRowsChangeMeanwhile()
+    {
+        var door = Door();
+        door.Files.OnVersionRead = document => IntakeOutputFiles.Point(_world, document, "item-of-a-later-change", "drive-other");
+
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _sent.Should().ContainSingle().Which.PinnedAttachments!.Select(p => p.DriveItemId)
+            .Should().Equal(IntakeOutputFiles.Item(External), IntakeOutputFiles.Item(Clean));
+        door.Files.SizesReadAt.Should().Equal(
+            (IntakeOutputFiles.Drive, IntakeOutputFiles.Item(External)), (IntakeOutputFiles.Drive, IntakeOutputFiles.Item(Clean)));
+    }
+
+    private const string NewAddress = "new-address@example.com";
+
+    /// <summary>Points the request at another requester, or edits the requester's address.</summary>
+    private Guid ChangeTheRequester(bool rePointed)
+    {
+        if (!rePointed)
+        {
+            _world.Set("contact", RequesterContact, "emailaddress1", NewAddress);
+            return RequesterContact;
+        }
+
+        var other = Guid.NewGuid();
+        _world.Add("contact", other, ("emailaddress1", NewAddress));
+        _world.Set(IntakeRunStore.RequestEntity, RequestId, "sprk_requestedby", new EntityReference("contact", other));
+        return other;
+    }
+
+    /// <summary>An email on the request from the mailbox to <paramref name="to"/>, older than every email that was received.</summary>
+    private void AddMailboxEmail(string to, CommunicationDirection direction = CommunicationDirection.Outgoing) =>
+        _world.Add(Communication, Guid.NewGuid(),
+            ("sprk_communicationtype", new OptionSetValue((int)CommunicationType.Email)),
+            ("sprk_isinternalonly", false),
+            ("sprk_internetmessageid", "<from-the-mailbox@mail.example.com>"),
+            ("sprk_from", Mailbox),
+            ("sprk_to", to),
+            ("sprk_direction", new OptionSetValue((int)direction)),
+            (IntakeMailboxStep.CommunicationRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId)),
+            ("createdon", new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc)));
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ARequesterChangedAfterTheApproval_Holds_ThoughAStatusEmailWentToTheNewAddress(bool rePointed, bool onTheReDrive)
+    {
+        var door = Door();
+        if (onTheReDrive)
+        {
+            door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+            await DeliverAsync(door);
+            door.SendFault = null;
+            _events.Clear();
+            Redrive(1);
+        }
+
+        ChangeTheRequester(rePointed);
+        AddMailboxEmail(NewAddress);
+
+        var held = await DeliverAsync(door);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        held.Detail.Should().Be(EmailReturn.Holds.RequesterChanged);
+        _events.Should().BeEmpty("no transaction, no marker and no send");
+        _sent.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARequesterChangedBeforeTheApproval_WhoNeverWroteToTheMailbox_Holds_ThoughAStatusEmailWentToTheNewAddress(bool rePointed)
+    {
+        var requester = ChangeTheRequester(rePointed);
+        AddMailboxEmail(NewAddress);
+
+        var held = await Door().ReturnAsync(Context() with { ApprovedRecipient = IntakeApprovalFingerprint.OfRecipient(requester, NewAddress) }, default);
+
+        held.Detail.Should().Be(EmailReturn.Holds.NoThreadParent, "only a received email is answered");
+        NothingReleasedOrSent();
+    }
+
+    [Fact]
+    public async Task ARequesterChangedBeforeTheApproval_WhoIsOnTheReceivedEmail_IsReturnedTo()
+    {
+        var requester = ChangeTheRequester(rePointed: true);
+        _world.Set(Communication, OriginEmail, "sprk_cc", NewAddress);
+
+        (await Door().ReturnAsync(Context() with { ApprovedRecipient = IntakeApprovalFingerprint.OfRecipient(requester, NewAddress) }, default))
+            .Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _sent.Should().ContainSingle().Which.To.Should().Equal(NewAddress);
+    }
+
+    [Fact]
+    public async Task ARunWhoseApprovalStoredNoRecipient_Holds()
+    {
+        (await Door().ReturnAsync(Context() with { ApprovedRecipient = null }, default)).Detail.Should().Be(EmailReturn.Holds.RequesterChanged);
+
+        NothingReleasedOrSent();
+    }
+
+    [Fact]
+    public async Task AnAddressThatDiffersOnlyInCaseOrSpaces_IsTheApprovedOne()
+    {
+        _world.Set("contact", RequesterContact, "emailaddress1", " Requester@Example.com ");
+
+        (await Door().ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _sent.Should().ContainSingle().Which.To.Should().Equal("Requester@Example.com");
+    }
+
+    [Theory]
+    [InlineData(CommunicationDirection.Outgoing)]
+    [InlineData(CommunicationDirection.Incoming)] // the mailbox's own copy of its email
+    public async Task TheReply_IsToTheReceivedEmail_NotToAnOlderOneOfTheMailbox(CommunicationDirection direction)
+    {
+        _world.Set(Communication, OriginEmail, IntakeMailboxStep.CommunicationRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
+        AddMailboxEmail(Requester, direction);
+
+        (await Door().ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _sent.Should().ContainSingle().Which.InReplyToMessageId.Should().Be(ParentMessageId);
+    }
+
+    // ── A request that has ended ────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(IntakeRequestStages.Closed, 0, false)]
+    [InlineData(IntakeRequestStages.Closed, 0, true)]
+    [InlineData(IntakeRequestStages.Returned, 0, false)]
+    [InlineData(IntakeRequestStages.AwaitingApproval, 1, false)]
+    [InlineData(IntakeRequestStages.AwaitingApproval, 1, true)]
+    public async Task ARequestThatHasEnded_Holds(int stage, int state, bool onTheReDrive)
+    {
+        var door = Door();
+        if (onTheReDrive)
+        {
+            door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+            (await DeliverAsync(door)).Detail.Should().Be(EmailReturn.Holds.NotSent);
+            door.SendFault = null;
+            _events.Clear();
+            Redrive(1);
+        }
+
+        _world.Set(IntakeRunStore.RequestEntity, RequestId, IntakeRunStore.RequestIntakeStage, new OptionSetValue(stage));
+        _world.Set(IntakeRunStore.RequestEntity, RequestId, "statecode", new OptionSetValue(state));
+
+        var held = await DeliverAsync(door);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        held.Detail.Should().Be(EmailReturn.Holds.RequestEnded);
+        _events.Should().BeEmpty("no transaction, no marker and no send");
+        _sent.Should().BeEmpty();
     }
 
     // ── The filing is checked again before the return ───────────────────────────────────────────────────────────
@@ -851,13 +1091,15 @@ public class EmailReturnTests
         state.ApprovedOn = bed.Time.GetUtcNow();
         state.ApprovedVersions = new Dictionary<Guid, string> { [Redline] = Approved, [External] = Approved, [Clean] = Approved };
         state.ApprovedByContactId = AttorneyContact;
+        state.ApprovedFiles = IntakeOutputFiles.Approved(Redline, External, Clean);
+        state.ApprovedRecipient = IntakeApprovalFingerprint.OfRecipient(RequesterContact, Requester);
         row[IntakeRunStore.RunState] = state.Serialize();
         bed.Dataverse.Seed(row);
         return bed;
     }
 
-    private static Task<JobOutcome> DeliverAsync(IntakeRunTestBed bed, TestDoor door) =>
-        bed.CreateHandler(door).ProcessAsync(IntakeRunTestBed.Job(RunId), CancellationToken.None);
+    private static Task<JobOutcome> DeliverAsync(IntakeRunTestBed bed, TestDoor door, int deliveryCount = 1, CancellationToken ct = default) =>
+        bed.CreateHandler(door).ProcessAsync(IntakeRunTestBed.Job(RunId, deliveryCount: deliveryCount), ct);
 
     private static void HeldForTheUnknownOutcome(IntakeRunTestBed bed)
     {
@@ -925,17 +1167,116 @@ public class EmailReturnTests
         _sent.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThroughTheJob_AFinalDeliveryWhoseUnknownHoldIsNotStored_IsHeldAsUnknownFirst_AndReturnedOnlyAfterThat(bool requireHeld)
+    {
+        var bed = await ApprovedBedAsync();
+        var door = Door(store: bed.Store);
+        door.SendFault = new TimeoutException("Test: the send timed out.");
+        var refused = 0;
+        bed.Dataverse.RunWriteHook = (state, _) =>
+            state.Held is { Code: IntakeRunCodes.ReturnMessageFailed } && refused++ == 0 ? new TimeoutException("Test: the hold write timed out.") : null;
+
+        (await DeliverAsync(bed, door, deliveryCount: 100)).Status.Should().Be(JobStatus.Poisoned);
+
+        var exhausted = bed.Run(RunId).State;
+        exhausted.Held!.Code.Should().Be(IntakeRunCodes.Exhausted);
+        exhausted.Markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.EmailKey(RunId), "the marker is stored only with its hold");
+
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld)).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+        HeldForTheUnknownOutcome(bed);
+        bed.Run(RunId).State.Markers[EmailReturn.EmailMarker].Should().Be(EmailReturn.UnknownKey(RunId, 1));
+        bed.RequestStage().Should().NotBe(IntakeRequestStages.Returned);
+
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld)).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Completed);
+
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        door.SendAttempts.Should().Be(1);
+        _sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ThroughTheJob_ADeadLetterReDriveAfterAStopBetweenSendAndHold_IsHeldAsUnknownFirst()
+    {
+        var bed = await ApprovedBedAsync();
+        using var stop = new CancellationTokenSource();
+        var door = Door(store: bed.Store);
+        door.OnSend = () =>
+        {
+            stop.Cancel();
+            throw new OperationCanceledException(stop.Token);
+        };
+        var stopped = () => DeliverAsync(bed, door, ct: stop.Token);
+        await stopped.Should().ThrowAsync<OperationCanceledException>();
+        bed.Run(RunId).State.Held.Should().BeNull();
+        door.OnSend = null;
+
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None)).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+        HeldForTheUnknownOutcome(bed);
+
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None)).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Completed);
+        door.SendAttempts.Should().Be(1);
+        _sent.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(IntakeRequestStages.Closed, 0)]
+    [InlineData(IntakeRequestStages.AwaitingApproval, 1)]
+    public async Task ThroughTheJob_ARequestEndedBeforeTheReDrive_IsHeld_AndKeepsItsStage(int stage, int state)
+    {
+        var bed = await ApprovedBedAsync();
+        var door = Door(store: bed.Store);
+        door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+        door.SendFault = null;
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, RequestId);
+        request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(stage);
+        request["statecode"] = new OptionSetValue(state);
+        bed.Dataverse.Seed(request);
+
+        await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+
+        bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId).GetAttributeValue<string>(IntakeRunStore.RunErrorMessage)
+            .Should().Contain(EmailReturn.Holds.RequestEnded);
+        bed.RequestStage().Should().Be(stage);
+        _sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ThroughTheJob_AReDriveOfAnUnsentEmail_OnAnOpenRequest_IsReturned()
+    {
+        var bed = await ApprovedBedAsync();
+        var door = Door(store: bed.Store);
+        door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+        door.SendFault = null;
+
+        await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Completed);
+
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        _sent.Should().ContainSingle();
+    }
+
     // ── The hold text ───────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
     public void TheHoldText_OfAnUnknownOutcome_SaysToCheckTheSentItems_AndThatAReDriveDoesNotSend()
     {
         IntakeRunJobHandler.AttentionText(RunId, IntakeRunStage.Return, IntakeRunCodes.ReturnMessageFailed, EmailReturn.Holds.OutcomeUnknown)
-            .Should().Be($"Intake run {RunId:D} stopped at Return ({IntakeRunCodes.ReturnMessageFailed}: message_outcome_unknown). "
+            .Should().Be($"Intake run {RunId:D} stopped at Return ({IntakeRunCodes.ReturnMessageFailed}: email_outcome_unknown). "
                 + "The email may have been sent: check the mailbox's Sent Items first. A re-drive closes the run without sending an email.");
     }
 
     [Theory]
+    [InlineData("message_outcome_unknown", ": message_outcome_unknown")] // the Front Door's
     [InlineData(EmailReturn.Holds.NotSent, ": message_not_sent")]
     [InlineData(EmailReturn.Holds.FilingNotOrdinary, ": filing_not_ordinary")]
     [InlineData(null, "")]
@@ -1197,6 +1538,7 @@ public class EmailReturnTests
             RunId = runId,
             DocumentIdsByRole = byRole,
             ApprovedVersions = byRole.Values.ToDictionary(id => id, _ => Approved),
+            ApprovedFiles = IntakeOutputFiles.Approved([.. byRole.Values]),
         });
     }
 
@@ -1217,7 +1559,7 @@ public class EmailReturnTests
                 return Task.CompletedTask;
             });
         var release = new CoreAncestorResolver(entities.Object, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>());
-        return new TestDoor(this, release, senders ?? Senders(Mailbox), entities.Object, store);
+        return new TestDoor(this, release, senders ?? Senders(Mailbox), entities.Object, store, new IntakeOutputFiles(Approved, External, Clean, Redline));
     }
 
     private IntakeReturnContext Context() => new()
@@ -1234,6 +1576,8 @@ public class EmailReturnTests
         ReturnDocumentRoles = NdaIntakeHarness.ReturnRoles,
         ApprovedVersions = new Dictionary<Guid, string> { [Redline] = Approved, [External] = Approved, [Clean] = Approved },
         ApprovedByContactId = AttorneyContact,
+        ApprovedFiles = IntakeOutputFiles.Approved(Redline, External, Clean),
+        ApprovedRecipient = IntakeApprovalFingerprint.OfRecipient(RequesterContact, Requester),
         Markers = new Dictionary<string, string>(_markers, StringComparer.Ordinal),
         WriteMarkerAsync = (name, key, _) =>
         {
@@ -1258,6 +1602,7 @@ public class EmailReturnTests
             _world.Set(Document, id, InheritedAccessPermission.Column, new OptionSetValue(level));
         _world.Set(Document, id, AccessInheritance.Column, create.AccessInheritanceRecord);
         _world.Set(Document, id, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, requestId ?? RequestId));
+        IntakeOutputFiles.Point(_world, id);
     }
 
     private int? StoredLevel(Guid document) => _world.ValueOf<OptionSetValue>(Document, document, InheritedAccessPermission.Column)?.Value;
@@ -1271,8 +1616,9 @@ public class EmailReturnTests
     }
 
     private sealed class TestDoor(
-        EmailReturnTests test, CoreAncestorResolver release, ApprovedSenderValidator senders, IGenericEntityService entities, IntakeRunStore? store)
-        : EmailReturn(store ?? Store(entities), null!, release, null!, null!, senders, entities, test.Step(entities),
+        EmailReturnTests test, CoreAncestorResolver release, ApprovedSenderValidator senders, IGenericEntityService entities, IntakeRunStore? store,
+        IntakeOutputFiles files)
+        : EmailReturn(store is null ? Store(entities) : new SplitStore(entities, store), files.Object, release, null!, null!, senders, entities, test.Step(entities),
             GrantPolicyTestDoubles.RealDenyList(test._participations, test._noAccess), test._options, test._logs.CreateLogger<EmailReturn>())
     {
         public CoreAncestorResolver Release { get; } = release;
@@ -1286,10 +1632,21 @@ public class EmailReturnTests
             return new IntakeRunStore(entities, bed.Ownership.Object, bed.Signals.Object, bed.Status.Notifier, TimeProvider.System, NullLogger<IntakeRunStore>.Instance);
         }
 
-        public Dictionary<Guid, string?> Versions { get; } = new() { [External] = Approved, [Clean] = Approved, [Redline] = Approved };
+        /// <summary>The bed's run and request, and this world's documents.</summary>
+        private sealed class SplitStore(IGenericEntityService entities, IntakeRunStore bed) : IntakeRunStore(
+            entities, new IntakeRunTestBed().Ownership.Object, new IntakeRunTestBed().Signals.Object, new IntakeRunTestBed().Status.Notifier,
+            TimeProvider.System, NullLogger<IntakeRunStore>.Instance)
+        {
+            public override Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct) => bed.ReadRunAdminAsync(runId, ct);
 
-        /// <summary>An output's reported size where the test sets one (null: unknown); otherwise a small file.</summary>
-        public Dictionary<Guid, long?> Sizes { get; } = new();
+            public override Task<IntakeRequestSnapshot?> ReadRequestAsync(Guid requestId, CancellationToken ct) => bed.ReadRequestAsync(requestId, ct);
+        }
+
+        public IntakeOutputFiles Files { get; } = files;
+
+        public Dictionary<Guid, string?> Versions => Files.Versions;
+
+        public Dictionary<Guid, long?> Sizes => Files.Sizes;
 
         public Exception? SendFault { get; set; }
 
@@ -1299,16 +1656,7 @@ public class EmailReturnTests
         /// <summary>When set, the door's send runs through it instead of being recorded.</summary>
         public CommunicationService? RealSend { get; set; }
 
-        internal override Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct) =>
-            Task.FromResult(Versions.TryGetValue(documentId, out var version) ? version : null);
-
         internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) => Task.FromResult(true);
-
-        internal override Task<(string ItemId, long Size)?> ReadOutputFileAsync(Guid documentId, CancellationToken ct)
-        {
-            var size = Sizes.TryGetValue(documentId, out var set) ? set : 1024;
-            return Task.FromResult(size is { } known ? ($"item-{documentId:N}", known) : ((string, long)?)null);
-        }
 
         internal override Task SendEmailAsync(SendCommunicationRequest email, CancellationToken ct)
         {

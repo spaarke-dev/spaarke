@@ -3,10 +3,10 @@
 Worktree `C:\code_files\wt-intake-043`, branch `work/intake-043-email-return`, from master 91e4733d8b.
 
 1. New `EmailReturn : IntakeDoorReturnBase`, channel Email, one `AddScoped<IIntakeDoorReturn, EmailReturn>` line in `JobProcessingModule`. Copy the marker rules of `FrontDoorReturn.PostMessageOnceAsync`: marker before the send, taken back only when the email provably did not go out, kept and held when the outcome is unknown.
-2. Order: marker present -> its state decides (below). Door switch off -> held, nothing released or sent. Resolve requester, attorney, parent message, mailbox, total size (35 MB), the outputs' levels and the filing BEFORE the release, so a hold releases nothing. Then `ReleaseOutputsAsync`. Then marker, send.
+2. Order: marker present -> its state decides (below). Door switch off -> held, nothing released or sent. Resolve requester, attorney, parent message, mailbox, the approved files, total size (35 MB), the outputs' levels and the filing BEFORE the release, so a hold releases nothing. Then `ReleaseOutputsAsync`. Then marker, send.
 3. The switch is `IntakePipeline:Doors:Email` (as built in 040), not the POML's `Intake:Doors:Email:Enabled`.
 4. Attachments are the approved versions. `SendAsync` attaches the newest version today; the pinned read exists for the post-send job (`DownloadAndBuildAttachmentsAsync(pinned:)`, version id and drive item id per document). Add one server-only, `JsonIgnore` option on `SendCommunicationRequest` that passes pins; the 35 MB cap must still apply to it.
-5. Reply: `InReplyToMessageId` with `ReplyParentSetByServer = true`, `SendMode.SharedMailbox`, `httpContext: null`. Take recipient, mailbox and thread parent as `IntakeStatusNotifier` does; share, do not copy.
+5. Reply: `InReplyToMessageId` with `ReplyParentSetByServer = true`, `SendMode.SharedMailbox`, `httpContext: null`. Take recipient, mailbox and thread parent by the rules of `IntakeStatusNotifier`; share, do not copy. The return's parent is also a received email (below).
 6. Outputs: only `NdaIntakeHarness.ReturnRoles`, every subject, through the base class. Never the internal redline.
 7. The change to `CommunicationService` goes to uac-r2 with the diff.
 
@@ -15,8 +15,9 @@ Worktree `C:\code_files\wt-intake-043`, branch `work/intake-043-email-return`, f
 - `EmailReturn` (channel Email): marker, door switch, addressing, release, then one app-only threaded reply to the requester, Cc the attorney who approved, with the approved versions.
 - `SendCommunicationRequest.PinnedAttachments` (server-only): the send reads exactly those versions and holds the 35 MB total on the bytes read.
 - `IntakeRequesterThread`: the recipient, mailbox and thread-parent rules, shared with the status emails.
-- The marker's value is the state of the send: `intake-return-email:{runId}` (started), `...:sent`, `...:unknown:{re-drive count}`. Started on entry: the run is marked unknown and held. Sent on entry: Returned. Unknown on entry: Returned only when the run's re-drive count is higher than the one recorded (an administrator re-drove it since); a retry or a redelivery holds it again. Nothing is sent in any of these.
-- The hold for an unknown outcome tells the administrator to check the mailbox's Sent Items first, and that a re-drive closes the run without sending.
+- The marker's value is the state of the send: `intake-return-email:{runId}` (started), `...:sent`, `...:unknown:{re-drive count}`. Started on entry: the run is held as unknown for the first time. Sent on entry: Returned. Unknown on entry: Returned only when the run's re-drive count is higher than the one recorded (an administrator re-drove it since); a retry or a redelivery holds it again. Nothing is sent in any of these.
+- The unknown state is stored in the same write as its hold (`IntakeDoorReturnOutcome.Held` carries the marker, `IntakeRunJobHandler.HoldAsync` applies it). When that write fails, the marker is still started, so the next delivery or re-drive holds the run with the right text first, and only a re-drive after that closes it. When the re-drive count cannot be read, the run is held and the marker stays started.
+- The hold for an unknown outcome (`email_outcome_unknown`, this door's own code) tells the administrator to check the mailbox's Sent Items first, and that a re-drive closes the run without sending.
 - On the Email channel the Returned stage change sends no status email; the return email says it.
 
 ## The filing is checked again before the return
@@ -31,8 +32,25 @@ The records the request is filed under are checked again before the return: on e
 
 - Emails: the door's own question (`IntakeMailboxStep.AreOrdinaryAsync`), over the same emails as the waiting run's question. An email filed on exactly this request is ordinary by that link, because the request is asked itself. The run's email comes from the run's correlation id; a run whose email cannot be told is `filing_unknown`.
 - Request: the container rules (`RecordContainerResolver`), then the lineage walk (`ParentLineageWalk`) over the links those rules follow for a request, the filing lookups of a work assignment and a project's regarding pair. Every record on the way is ranked (`InheritedAccessPermission.RanksAsRestricted`).
-- Whether the request has ended is not asked: at Return the request waits in Awaiting approval, and Returned is written only after the return.
+- A request that has ended (`IntakeRunStore.HasEnded`: closed, returned or inactive) holds with `request_ended`, asked first; its stage is not written. The normal path does not see it: the approval is conditional on Awaiting approval, Returned is written only after the return, a reply starts no run on an ended request, and another run becomes the request's current one only when the run before it is finished.
 - No Access: `IAccessibleRecordSetService.CheckGranteeNoAccessAsync`, once for the request and once for each record above it. An entry that names a record is answered for every table. An entry that names an organization as its object is answered for matters, projects and work assignments, the tables whose organization links the check reads.
+
+## The approval is for these files and this recipient
+
+The approval write stores two short values on the run (`IntakeApprovalFingerprint`, the first 128 bits of a SHA-256, base64url), and the return compares them with the rows as they are then:
+
+| State property | Over | Checked by | Different | Not stored |
+|---|---|---|---|---|
+| `af` (`ApprovedFiles`) | every approved document: document id, drive id, item id, in document id order | every door (`IntakeDoorReturnBase`) | `intake.return_release_failed`, `output_location_changed` | Front Door and Console: not compared. Email: held, `approved_files_unknown` |
+| `ar` (`ApprovedRecipient`), Email requests only | the requester contact's id and its `emailaddress1`, trimmed, without regard to case | the email door | `requester_changed` | held, `requester_changed` |
+
+- The locations are read in the pass that captures the versions. A document whose location cannot be read refuses the approval, as an unreadable version does.
+- The comparison covers every approved document, so also the internal redline, which is not returned. An approved document that names no file any more is a different one; one whose row cannot be read holds with `output_unreadable`.
+- The email's pins and sizes are of the locations that were compared; the rows are not read again for them.
+- The address itself is never stored. A requester that cannot be read at the approval does not stop the approval; nothing is stored and the return holds.
+- The return replies only to a received email: incoming, and not from the intake mailbox itself. The status emails keep their rule.
+- An inactive requester holds with `requester_unavailable`, an inactive approver with `attorney_unavailable`.
+- State size: the three-subject worst case with both values is 9 581 characters, under the pin of 9 600.
 
 ## The approver
 
@@ -41,6 +59,8 @@ The approval write stores the approving contact on the run (`ApprovedByContactId
 ## Component justification
 
 - `IntakeMailboxStep.ReadOrdinaryFilingAsync`. Existing: `MayStillRunAsync` asks about the emails. Extension: it also stops for an ended request, folds "cannot be told" into "no" and does not ask about the request row, so the shared parts are called and the request is added beside them. Without it, the return cannot check the filing again.
+- `IntakeApprovalFingerprint`, `IntakeRunState.ApprovedFiles` and `ApprovedRecipient`. Existing: `ApprovedVersions` names a version, not the file or the recipient. Extension: the locations in clear do not fit the state's size. Without them, the return cannot tell that a file or the recipient is not the approved one.
+- `IntakeDoorReturnOutcome.Marker`. Existing: the door's own marker write. Extension: that write and the hold are two. Without it, a run can be marked unknown with no hold that says so.
 - `IntakeRunState.ApprovedByContactId`. Existing: the request's claimer. Extension: the claimer can change after the approval. Without it, the email can name an attorney who did not approve.
 
 ## Refusals raised before the send
@@ -81,14 +101,17 @@ The post-send steps of this send catch their own failures, so none of these code
 
 - The door switch is `IntakePipeline:Doors:Email`.
 - `InReplyToMessageId` is the Internet-Message-Id chosen by the status emails' parent rules, not a Graph message id.
-- To is the `sprk_requestedby` contact; Cc is the contact who approved.
+- To is the `sprk_requestedby` contact as approved; Cc is the contact who approved.
 - The marker is the run's own state (fenced write), with the send's state as its value.
 - Added a server-only send option, so the attachments are the approved versions.
-- Extra holds before the release: an output over 3 MB, an output that is not at the ordinary level, the filing, and the requester's No Access entries.
+- Extra holds before the release: an output over 3 MB, an output that is not at the ordinary level, a file or recipient that is not the approved one, a request that has ended, the filing, and the requester's No Access entries.
 - An administrator's re-drive after an unknown outcome returns the run without sending.
 - No Returned status email on the Email channel.
 
 ## Before the door is switched on
 
+- When the outcome of the send is unknown, or something fails before the send without a typed code (the marker cannot tell the two apart), a re-drive closes the run without sending. An administrator checks the mailbox's Sent Items and, when the email is not there, sends the documents by hand.
+- A requester or an address changed after the approval needs a manual return. The code allows no new approval: a recorded approval is not written again and cannot be rejected, and a new run cannot become the request's current one while this run is held. Only when the approved requester and address are put back does a re-drive return the run.
+- A run approved before the files, the recipient and the approver were stored is held for the same reason, and is returned by hand.
 - The intake mailbox must be the default approved sender; otherwise the return holds with `thread_parent_unavailable`.
 - A file over 3 MB holds the run, because a threaded reply attaches only smaller files. FR-20 names 35 MB in total; a larger file needs a Graph upload session (owner decides).

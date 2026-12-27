@@ -410,7 +410,7 @@ public class IntakeMailboxStep
     /// run, and the same question over the request as it is filed now. Null when one of them is under a secure record, or is restricted
     /// itself or through a record above it; otherwise the records the request is filed under, at any depth.
     /// </summary>
-    /// <remarks>Whether the request has ended is not asked: at Return it is a person's decision about the request, not about its filing. An
+    /// <remarks>Whether the request has ended is not asked here: it is not about the filing, and the door asks it itself. An
     /// email filed on exactly this request is ordinary by that link, because the request is asked itself.</remarks>
     /// <exception cref="IntakeMailUnfinishedException">It cannot be told now. Any other fault means the same.</exception>
     public virtual async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadOrdinaryFilingAsync(Guid communicationId, Guid requestId, CancellationToken ct)
