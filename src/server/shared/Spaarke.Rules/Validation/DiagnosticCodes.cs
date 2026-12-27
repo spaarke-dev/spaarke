@@ -17,7 +17,8 @@ public sealed record DiagnosticCodeInfo(string Code, string Name, ContentSeverit
 /// <remarks>
 /// Ranges: <c>RV00x</c> shape of the document; <c>RV01x</c> reserved and open sets; <c>RV02x</c> header and rule-type parts;
 /// <c>RV03x</c> date formulas; <c>RV04x</c> match tests; <c>RV05x</c> references to catalog, parameters, calendars and fields;
-/// <c>RV06x</c> members and closure groups; <c>RV07x</c> outcomes; <c>RV11x</c> content-release checks (catalog and signal map).
+/// <c>RV06x</c> members and closure groups; <c>RV07x</c> outcomes; <c>RV08x</c> rules for a closed right; <c>RV11x</c> content-release
+/// checks (catalog and signal map).
 /// </remarks>
 public static class DiagnosticCodes
 {
@@ -218,6 +219,23 @@ public static class DiagnosticCodes
     /// <summary>A Notify or Email outcome's recipientRole is not a task assignee role code (task 421: assignedAttorney1, assignedAttorney2, assignedParalegal1, assignedParalegal2, assignedToInternal, assignedToExternal). A label such as RESPONSIBLE_ATTORNEY or a free-text team name does not resolve to a person, so content may not use it (owner decision 2026-12-13). A Notify may also name one of the closed notice team role codes (RuleNoticeTeamRole: ANNUITY_TEAM, DOCKETING_TEAM; task 407c); an Email may not.</summary>
     public const string NoticeRecipientRoleInvalid = "RV074";
 
+    // ── RV08x: rules for a closed right (task 405ah) ─────────────────────────────────────────────────────────────────────
+
+    /// <summary>A rule marked <c>closedRight</c> is not a DeadlineFamily: it may only plan Tasks.</summary>
+    public const string ClosedRightRuleType = "RV080";
+
+    /// <summary>A rule marked <c>closedRight</c> declares an outcome. No outcome type is allowed: its members plan its Tasks and nothing else happens.</summary>
+    public const string ClosedRightOutcome = "RV081";
+
+    /// <summary>A rule marked <c>closedRight</c> has block-closing Actions. It has members and closure groups only.</summary>
+    public const string ClosedRightBlockClosing = "RV082";
+
+    /// <summary>A rule marked <c>closedRight</c> is triggered by a code outside <see cref="ClosedRightTriggers.All"/>.</summary>
+    public const string ClosedRightTrigger = "RV083";
+
+    /// <summary>A rule without the <c>closedRight</c> marker is triggered by a <c>SYS.RIGHT.</c> code.</summary>
+    public const string ClosingTriggerWithoutMarker = "RV084";
+
     // ── RV11x: content-release checks (catalog, signal map) ──────────────────────────────────────────────────────────────
 
     /// <summary>A signal-map entry maps to an Action type no catalog of the release defines (SV-24).</summary>
@@ -293,6 +311,11 @@ public static class DiagnosticCodes
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),
         Info(SelfReferentialDerivation, nameof(SelfReferentialDerivation), ContentSeverity.Warning, "A date UpdateField reads the field it writes, so it is not idempotent across re-evaluation."),
         Info(NoticeRecipientRoleInvalid, nameof(NoticeRecipientRoleInvalid), ContentSeverity.Error, "A Notify or Email recipientRole is not a task assignee role code (or, for Notify, a notice team role code)."),
+        Info(ClosedRightRuleType, nameof(ClosedRightRuleType), ContentSeverity.Error, "A rule for a closed right is a DeadlineFamily."),
+        Info(ClosedRightOutcome, nameof(ClosedRightOutcome), ContentSeverity.Error, "A rule for a closed right declares no outcome; it plans Tasks only."),
+        Info(ClosedRightBlockClosing, nameof(ClosedRightBlockClosing), ContentSeverity.Error, "A rule for a closed right has no block-closing Action."),
+        Info(ClosedRightTrigger, nameof(ClosedRightTrigger), ContentSeverity.Error, "A rule for a closed right is triggered only by a closing code a rule may name."),
+        Info(ClosingTriggerWithoutMarker, nameof(ClosingTriggerWithoutMarker), ContentSeverity.Error, "Only a rule for a closed right is triggered by a SYS.RIGHT code."),
         Info(SignalMapUnknownActionType, nameof(SignalMapUnknownActionType), ContentSeverity.Error, "A signal-map entry maps to an unknown Action type."),
         Info(SignalMapUndeclaredFact, nameof(SignalMapUndeclaredFact), ContentSeverity.Error, "A signal-map entry extracts an undeclared fact."),
         Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "Two signal-map entries tie on every resolver rule and differ in an effect: the resolver would return red."),

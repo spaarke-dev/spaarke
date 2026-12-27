@@ -215,6 +215,123 @@ public sealed class RightNoticeTests
         NothingMade();
     }
 
+    [Theory(DisplayName = "405ad must-fire: a caller that stops waiting once the Task is written leaves no two Tasks: the look whether it is alone, and the taking back, are on a token of their own")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelledRequest_LeavesNoTwoTasks(bool another)
+    {
+        using var request = new CancellationTokenSource();
+        _world.Creator.AfterCreate = () =>
+        {
+            if (another)
+                _world.AddNotice(Due, source: OtherAction);
+            request.Cancel();
+        };
+
+        var result = await _world.Notice().MakeAsync(Route, Request(), request.Token);
+
+        result.Should().Match<RightNoticeResult>(r => another ? r.Code == RightNotice.MadeTwiceCode && r.Outcome == RightNoticeOutcome.Retry : r.Outcome == RightNoticeOutcome.Made);
+        _world.Rows.Values.Where(r => r.GetAttributeValue<string>(EngineEventColumns.MemberKey) == Member(Open)).Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405ad must-fire: a caller that stopped waiting before the create makes nothing")]
+    public async Task ACancelledRequest_BeforeTheCreate_MakesNothing()
+    {
+        using var request = new CancellationTokenSource();
+        var wanted = Request() with { StillWanted = _ => { request.Cancel(); return Task.FromResult(true); } };
+
+        await FluentActions.Awaiting(() => _world.Notice().MakeAsync(Route, wanted, request.Token)).Should().ThrowAsync<OperationCanceledException>();
+        NothingMade();
+    }
+
+    [Fact(DisplayName = "405ad must-fire: a look that ends without an answer takes the Task back too, on a token of its own: nobody can say that it is alone")]
+    public async Task ALookWithoutAnAnswer_TakesTheTaskBack()
+    {
+        _world.Creator.AfterCreate = () => _world.OnQuery = _ => throw new OperationCanceledException();
+
+        (await MakeAsync()).Should().Be(new RightNoticeResult(RightNoticeOutcome.Retry, Code: RightNotice.TasksUnreadableCode));
+
+        _world.Rows.Values.Should().NotContain(r => r.Contains(EngineEventColumns.MemberKey));
+    }
+
+    // ── What the correction Task brought: the period in the name, a last day, dates that are over, and the look-up ──
+
+    private static readonly RightNoticeKind OfAPeriod = Open with { RuleKey = "SYS.NOTICE.SAMPLE-D", Kind = "sample-d", Name = "Look at period {N}" };
+
+    [Theory(DisplayName = "405ad: the period number is there exactly when the kind's name has a place for it; it stands in the name and nowhere else")]
+    [InlineData(true, 3, true)]
+    [InlineData(true, null, false)]
+    [InlineData(true, 0, false)]
+    [InlineData(false, 3, false)]
+    [InlineData(false, null, true)]
+    public async Task ThePeriodNumber_StandsInTheName(bool placed, int? period, bool made)
+    {
+        var kind = placed ? OfAPeriod : Open;
+
+        var result = await _world.Notice(kinds: new RightNoticeKinds(OfAPeriod, Open)).MakeAsync(Route, Request(kind) with { PeriodNumber = period }, CancellationToken.None);
+
+        result.Outcome.Should().Be(made ? RightNoticeOutcome.Made : RightNoticeOutcome.Refused);
+        if (made)
+            _world.Creator.Creates.Single().Columns[CreateTaskHandler.NameColumn].Should().Be(placed ? "Look at period 3" : Open.Name);
+    }
+
+    [Fact(DisplayName = "405ad: a last day is the Task's final due date; each date that is over is one line under the description, the earlier first; at most two, and a description leaves room for them")]
+    public async Task DatesThatAreOver_AreLinesUnderTheDescription()
+    {
+        await MakeAsync(Request() with { FinalDate = new DateOnly(2027, 11, 14), PassedDates = [new DateOnly(2027, 11, 14), Due] });
+
+        var columns = _world.Creator.Creates.Single().Columns;
+        columns[EngineEventColumns.FinalDueDate].Should().Be("2027-11-14");
+        columns[PlanExecutor.DescriptionColumn].Should().Be(string.Join(Environment.NewLine, Open.Description, "Date passed: 14 May 2027.", "Date passed: 14 November 2027."));
+        (await MakeAsync(Request(subject: "s9") with { PassedDates = [Due, Due.AddDays(1), Due.AddDays(2)] })).Code.Should().Be(RightNotice.InvalidRequestCode);
+        FluentActions.Invoking(() => new RightNoticeKinds(Open with { Description = new string('a', PlanExecutor.DescriptionMaxLength - 99) })).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => new RightNoticeKinds(Open with { Description = "Period {N}" })).Should().Throw<ArgumentException>();
+    }
+
+    [Fact(DisplayName = "405ad: the look-up of a right's notices gives each one's subject, attempt, state and version, of one kind and one right; one that is not verified is left out and said, a fault is not none")]
+    public async Task TheLookUp()
+    {
+        var first = _world.AddNotice(Due, status: EventStatusCode.Closed);
+        var second = _world.AddNotice(Due, attempt: 2);
+        var other = _world.AddNotice(Due, subject: "s2");
+        _world.AddNotice(Due, kind: Never);
+        _world.AddNotice(Due, right: Guid.NewGuid(), source: OtherAction);
+        Task<RightNoticeTasks> OfAsync(string? subject) => _world.Notice().TasksOfAsync(MissWorld.Right, Open, subject, CancellationToken.None);
+
+        (await OfAsync(Subject)).Tasks.Should().BeEquivalentTo([new RightNoticeTask(first.Id, Subject, 1, false, 1), new RightNoticeTask(second.Id, Subject, 2, true, 1)]);
+        (await OfAsync(null)).Tasks.Select(t => t.TaskId).Should().BeEquivalentTo([first.Id, second.Id, other.Id]);
+
+        second[EngineEventColumns.EngineSeal] = null;
+        (await OfAsync(Subject)).Should().Match<RightNoticeTasks>(t => t.Code == RightNotice.TaskNotVerifiedCode && !t.IsFault && t.Tasks.Count == 1);
+        _world.OnQuery = _ => throw new TimeoutException("down");
+        (await OfAsync(Subject)).Should().Match<RightNoticeTasks>(t => t.Code == RightNotice.TasksUnreadableCode && t.IsFault && t.Tasks.Count == 0);
+    }
+
+    [Theory(DisplayName = "405ad: what a notice is about is read from its exact member key only")]
+    [InlineData("notice:sample-a:7", "7")]
+    [InlineData("notice:sample-a:7#2", "7")]
+    [InlineData("notice:sample-a:7#1", null)]
+    [InlineData("notice:sample-a:7#02", null)]
+    [InlineData("notice:sample-a:7#", null)]
+    [InlineData("notice:sample-a:", null)]
+    [InlineData("notice:sample-b:7", null)]
+    [InlineData("period:3/due", null)]
+    [InlineData(null, null)]
+    public void SubjectOf_IsExact(string? key, string? subject) => RightNotice.SubjectOf(Open, key).Should().Be(subject);
+
+    [Fact(DisplayName = "405ad rule 9: the correction Task's key is the statement's Decision Record under the kind's own rule, and fits with a high attempt number")]
+    public void TheCorrectionTasksKey()
+    {
+        var record = Guid.Parse("405ad000-0000-4000-8000-0000000005d1").ToString("D");
+        var kind = RightNoticeKinds.ClosedByMistake;
+
+        kind.RuleKey.Should().Be("SYS.NOTICE.RENEWAL-CLOSED-BY-MISTAKE");
+        RightNotice.MemberKeyOf(kind, record).Should().Be("notice:closed-by-mistake:405ad000-0000-4000-8000-0000000005d1");
+        RightNotice.MemberKeyOf(kind, record, 99999)!.Length.Should().BeLessThan(200);
+        RightNotice.SubjectOf(kind, RightNotice.MemberKeyOf(kind, record, 2)).Should().Be(record);
+        kind.Close.WaitsForItsStatement.Should().BeTrue();
+    }
+
     // ── When nothing is made ──
 
     [Fact(DisplayName = "405d must-fire: a notice that is no longer wanted is not made")]

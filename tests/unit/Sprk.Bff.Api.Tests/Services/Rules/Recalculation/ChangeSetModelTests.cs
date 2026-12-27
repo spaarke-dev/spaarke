@@ -185,7 +185,8 @@ public class ChangeSetModelTests
         typeof(ChangeSetItem).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(p => p.Name).Where(n => n != "EqualityContract")
             .Should().BeEquivalentTo("Kind", "Key", "TaskId", "Column", "Before", "After", "NewIntentId", "NewRuleVersion", "NewContentHash", "NewEngineVersion",
-                "NewCalendarVersion", "BeforeStamp", "ActionRightId");
+                "NewCalendarVersion", "BeforeStamp", "ActionRightId",
+                "AnsweringActionId", "PlannedByActionId"); // task 405ad: the id of the Action whose plan gives the date; never one held as secure
         typeof(ChangeSetStamp).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(p => p.Name).Where(n => n != "EqualityContract")
             .Should().BeEquivalentTo(["RuleVersion", "ReleaseId", "ContentHash", "EngineVersion", "CalendarVersion"], "D8: the earlier stamp is ids and hashes only");

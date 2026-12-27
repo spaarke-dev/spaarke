@@ -81,6 +81,13 @@ public sealed class ClosureReleaseTests
             release.FindLoneMember(rule.RuleKey, rule.Version, "period:3/instruction")
                 .Should().Be(cycle.InstructionTaskType is not null ? new ClosureLoneRule(cycle.InstructionCloseMode!.Value, cycle.Class) : null);
             release.FindLoneMember(rule.RuleKey, rule.Version + 1000, "period:3/due").Should().BeNull("only the Task's own version answers");
+            foreach (var part in new[] { "/due", "/grace", "/instruction" }) // task 405ah: a period with a mark takes the same
+            {
+                release.FindLoneMember(rule.RuleKey, rule.Version, "period:3~4051ee00aaaa4000800000000000c105" + part)
+                    .Should().Be(release.FindLoneMember(rule.RuleKey, rule.Version, "period:3" + part));
+            }
+
+            release.FindLoneMember(rule.RuleKey, rule.Version, "period:3~4051EE00AAAA4000800000000000C105/due").Should().BeNull("its mark is not one");
             release.FindLoneMember(rule.RuleKey, rule.Version, "period:x/due").Should().BeNull();
             release.FindLoneMember(rule.RuleKey, rule.Version, "period:3/other").Should().BeNull();
             release.FindLoneMember(rule.RuleKey, rule.Version, "due").Should().BeNull();

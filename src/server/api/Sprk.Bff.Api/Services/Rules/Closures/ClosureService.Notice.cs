@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Services.Rules.Closures;
 
@@ -15,7 +16,8 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// <remarks>
 /// <para><b>Which Task.</b> A verified row that is a notice of a listed kind (<see cref="RightNoticeKinds.KindOf"/>), after the close's own seal, origin,
 /// access and right checks, which are the same for it. Every other Task goes on as before, one with a member no release knows included.</para>
-/// <para><b>Order.</b> (1) The kind's close rule: an outcome it does not allow is refused with the kind's own code and fixed text. (2) A Task that is closed:
+/// <para><b>Order.</b> (1) The kind's close rule: a kind that waits for its statement (task 405ad) is asked whether the statement is still in force, and then
+/// refuses every outcome; an outcome the kind does not allow is refused with its own code and fixed text. (2) A Task that is closed:
 /// the same close again is answered as done, from its closure record. (3) The closure record is opened, or the open one taken over. (4) The Task and the
 /// record are written in ONE transaction. Nothing is written on a refusal. The renewal switch is not asked: the record is made in both of its positions.
 /// No completion Action is recorded, and the enqueuer is never called.</para>
@@ -30,6 +32,9 @@ internal sealed partial class ClosureService
         ClosureCaller caller, CancellationToken ct)
     {
         var taskId = own.EventId;
+        if (kind.Close.WaitsForItsStatement && await WaitsAsync(kind, own, rightId, ct).ConfigureAwait(false) is { } waits)
+            return waits;
+
         if (!kind.Close.Allowed.Contains(outcome))
         {
             _logger.LogInformation("[RULES-CLOSE] Task {TaskId}: a notice {RuleKey} is not closed as {Outcome} here ({Code}); nothing written.",
@@ -96,6 +101,25 @@ internal sealed partial class ClosureService
                 return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused,
                     written.ReasonCode == ExecutorCodes.SealRefused ? CloseNotVerifiedText : "The Task cannot be closed.", written.ReasonCode);
         }
+    }
+
+    /// <summary>
+    /// Task 405ad (rule 11): the refusal of a Task whose statement is in force, for every outcome, first close and repeat; the 503 of an unreadable renewal when
+    /// that cannot be told; null when the statement has ended.
+    /// </summary>
+    private async Task<ClosureResult?> WaitsAsync(RightNoticeKind kind, VerifiedEngineRow own, Guid rightId, CancellationToken ct)
+    {
+        var state = Guid.TryParseExact(RightNotice.SubjectOf(kind, own.MemberKey), "D", out var statement)
+            ? await Statements().OfStatementAsync(rightId, statement, ct).ConfigureAwait(false)
+            : RenewalMistake.CannotTell;
+        if (state == RenewalMistake.CannotTell)
+            return StateUnavailable(own.EventId).Refusal;
+        if (state == RenewalMistake.NotStated)
+            return null;
+
+        _logger.LogInformation("[RULES-CLOSE] Task {TaskId}: a notice {RuleKey} whose statement is in force ({Code}); nothing written.",
+            own.EventId, kind.RuleKey, kind.Close.RefusalCode);
+        return ClosureResult.Refused(StatusCodes.Status409Conflict, kind.Close.RefusalCode, kind.Close.RefusalText);
     }
 
     /// <summary>The answer for a notice that is closed: done again when <paramref name="record"/> is of this very close, else already closed.</summary>

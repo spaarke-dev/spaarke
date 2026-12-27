@@ -369,6 +369,18 @@ internal static class ValidatorCases
         cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "a Notify to assignedToExternal", Notice, Set("/outcomes/0/recipientRole", "assignedToExternal")));
         cases.Add(Quiet(DiagnosticCodes.NoticeRecipientRoleInvalid, "an Email to assignedToExternal", Notice, Set("/outcomes/1/recipientRole", "assignedToExternal")));
 
+        // ── RV08x: rules for a closed right (task 405ah) ─────────────────────────────────────────────────────────────────
+        cases.Add(Fire(DiagnosticCodes.ClosedRightRuleType, "a marked cycle rule", Cycle, All2(Set("/closedRight", true), Set("/match/trigger", ClosedRightTriggers.LapsedFee)), "/closedRight"));
+        cases.Add(Quiet(DiagnosticCodes.ClosedRightRuleType, "a marked deadline family", DeadlineFamily, r => ClosedRightFixture.Mark(r)));
+        cases.Add(Fire(DiagnosticCodes.ClosedRightOutcome, "a marked rule that closes Tasks by an outcome", DeadlineFamily, All2(r => ClosedRightFixture.Mark(r), Set("/outcomes", Step("""[{ "type": "CloseEvent", "gate": "Auto", "taskTypes": ["PAT.RESP.OA"], "closeOutcome": "NotApplicable" }]"""))), "/outcomes/0/type"));
+        cases.Add(Quiet(DiagnosticCodes.ClosedRightOutcome, "a marked rule without outcomes", DeadlineFamily, r => ClosedRightFixture.Mark(r)));
+        cases.Add(Fire(DiagnosticCodes.ClosedRightBlockClosing, "a marked rule with a block-closing Action", DeadlineFamily, All2(Set("/closedRight", true), Set("/match/trigger", ClosedRightTriggers.GivenUp)), "/blockClosingActions"));
+        cases.Add(Quiet(DiagnosticCodes.ClosedRightBlockClosing, "a marked rule with closing Actions in its group only", DeadlineFamily, r => ClosedRightFixture.Mark(r)));
+        cases.Add(Fire(DiagnosticCodes.ClosedRightTrigger, "a marked rule on another Action", DeadlineFamily, r => ClosedRightFixture.Mark(r, TriggerAction), "/match/trigger"));
+        cases.Add(Quiet(DiagnosticCodes.ClosedRightTrigger, "a marked rule on the lapse for a missed answer", DeadlineFamily, r => ClosedRightFixture.Mark(r, ClosedRightTriggers.LapsedAnswer)));
+        cases.Add(Fire(DiagnosticCodes.ClosingTriggerWithoutMarker, "an unmarked rule on a closing code", DeadlineFamily, Set("/match/trigger", ClosedRightTriggers.LapsedFee), "/match/trigger"));
+        cases.Add(Quiet(DiagnosticCodes.ClosingTriggerWithoutMarker, "an unmarked rule on another system code", DeadlineFamily, Set("/match/trigger", "SYS.TASK.MISSED")));
+
         cases.AddRange(ReleaseCases.Build());
         return cases;
     }

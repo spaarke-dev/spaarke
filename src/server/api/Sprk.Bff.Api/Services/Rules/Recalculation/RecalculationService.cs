@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 
 namespace Sprk.Bff.Api.Services.Rules.Recalculation;
@@ -110,6 +111,22 @@ internal static class RecalculationCodes
     /// <summary>A matched Task whose stamps, or the plan's, cannot be written down in an item of a change set. Counted in the error count, never written.</summary>
     internal const string TaskStampsUnusable = "rules.recalc.task_stamps_unusable";
 
+    /// <summary>
+    /// Task 405ad: the next period's Task of a corrected completion Action, for which the plan of the Action that answers instead has no Task of the same rule and
+    /// member. It is neither superseded nor made again: a person looks. Counted in the error count, never written.
+    /// </summary>
+    internal const string AnsweringPlanDiffers = "rules.recalc.answering_plan_differs";
+
+    /// <summary>
+    /// Task 405ad: the Action a renewal date was planned by does not answer for its Task any more (or not yet: the Task's source Action was corrected since). The date
+    /// is left as it is, by an apply and a rollback alike.
+    /// </summary>
+    internal const string AnsweringActionChanged = "rules.recalc.answering_action_changed";
+
+    /// <summary>What a person reads beside a change set, and beside its result, when it leaves Actions out (<see cref="RecalculationChangeSet.Omitted"/>).</summary>
+    internal const string IncompleteText =
+        "This recalculation is incomplete: for some renewal periods it could not be checked which outcome holds, so their Tasks are not in it.";
+
     /// <summary>What a person reads for <see cref="CalculateAgain"/>.</summary>
     internal const string CalculateAgainText = "This recalculation cannot be used any more, so nothing was changed. Calculate it again.";
 
@@ -119,7 +136,7 @@ internal static class RecalculationCodes
     internal static readonly IReadOnlyList<string> All =
         [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied, ActionUnevaluated,
             TaskEngineRightUntrusted, TaskNotFound, TaskEngineRightMismatch, RollbackReleaseInForce, RollbackCorrectedDate, CalculateAgain,
-            DuplicateTasks, TaskOtherType, TaskOfLaterVersion, TaskStampsUnusable];
+            DuplicateTasks, TaskOtherType, TaskOfLaterVersion, TaskStampsUnusable, AnsweringPlanDiffers, AnsweringActionChanged];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -215,6 +232,12 @@ internal sealed record RecalculationWriteResult(
 {
     internal static RecalculationWriteResult Refused(string code) => new(code, [], []);
 
+    /// <summary>Task 405ad: the Actions the change set left out (<see cref="RecalculationChangeSet.Omitted"/>). This result says nothing about them: they stay open.</summary>
+    internal IReadOnlyList<OmittedAction> Omitted { get; init; } = [];
+
+    /// <summary>The text a person reads when the change set left Actions out; null when it did not.</summary>
+    internal string? IncompleteText => Omitted.Count > 0 ? RecalculationCodes.IncompleteText : null;
+
     /// <summary>The text a person reads for <see cref="RefusedCode"/>, for the code that has one.</summary>
     internal string? RefusedText => RefusedCode == RecalculationCodes.CalculateAgain ? RecalculationCodes.CalculateAgainText : null;
 
@@ -271,6 +294,13 @@ internal sealed record RecalculationWriteResult(
 /// now: <see cref="RecalculationItemState.Unavailable"/>, and the other items go on. An apply that decided such a date and holds nothing for it (it wrote the date,
 /// the date stands, or the proposal's own held change is closed) closes the open held changes of that date, under the same lease; one that did not decide it closes
 /// none. For a date that stands compute lists an Unchanged item when a held change of it is open. Nothing here creates a Task or writes a renewal row.</para>
+/// <para><b>Corrected completion Actions (task 405ad, <see cref="RecalculationCorrections"/>).</b> Such an Action is not evaluated. The renewal Tasks it made for later
+/// periods take their dates from the plan of the Action that answers for its period now (<see cref="ChangeSetItem.AnsweringActionId"/>), by rule, member and Task type,
+/// and that Action's own diff does not list them as Tasks to come. The Task keeps its source Action, key and seal. A plan without the Task is an error for a person
+/// (<see cref="RecalculationCodes.AnsweringPlanDiffers"/>), and the Action's other Tasks are counted as not evaluated. The secure check asks both Actions, at compute
+/// and at each write, and each write asks again whether the same Action answers (<see cref="AnsweringPair"/>). Actions it cannot be told for are left out with their
+/// period (<see cref="RecalculationChangeSet.Omitted"/>). A right with a record that is not trusted and does not say its period has no renewal date, Task to come or
+/// superseded Task in the set, whichever Actions it is calculated for; those Actions are named among the omitted ones, and their other Tasks go on.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the evaluation job and the interactive commit (they create through
 /// the executor, never move an existing Task), <see cref="UpdateFieldHandler.WriteFieldAsync"/> (the field write, reused as-is),
 /// <see cref="ChangeSetStore"/> (storage). (2) Extension: the executor only claims and creates; moving a stamped Task's dates with an expected
@@ -286,11 +316,16 @@ internal sealed class RecalculationService
     private readonly UpdateFieldHandler _fields;
     private readonly IEngineEventCreator _claims;
     private readonly RenewalRightGuard _renewals;
+    private readonly CorrectedCompletionActions _corrected;
+    private readonly AnsweringPair _pair;
     private readonly ILogger<RecalculationService> _logger;
 
     public RecalculationService(
-        IGenericEntityService dataverse, UpdateFieldHandler fields, IEngineEventCreator claims, RenewalRightGuard renewals, ILogger<RecalculationService> logger)
+        IGenericEntityService dataverse, UpdateFieldHandler fields, IEngineEventCreator claims, RenewalRightGuard renewals, CorrectedCompletionActions corrected,
+        ILogger<RecalculationService> logger)
     {
+        _corrected = corrected ?? throw new ArgumentNullException(nameof(corrected));
+        _pair = new AnsweringPair(dataverse, corrected);
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _fields = fields ?? throw new ArgumentNullException(nameof(fields));
         _claims = claims ?? throw new ArgumentNullException(nameof(claims));
@@ -303,17 +338,22 @@ internal sealed class RecalculationService
     /// job could not evaluate (<paramref name="unevaluated"/>, task 413a-4), each K3-checked: a secure one is counted only as waiting, any
     /// other in the error count under <see cref="RecalculationCodes.ActionUnevaluated"/>. Either list may be empty, not both.
     /// <paramref name="origin"/> says why it is computed; the set keeps it. Writes nothing.
+    /// Task 405ad: <paramref name="corrections"/> says which Actions were corrected or left out; neither are inputs, and the Actions that answer are.
     /// </summary>
     internal async Task<RecalculationChangeSet> ComputeAsync(
-        Guid runId, string release, ChangeSetOrigin origin, IReadOnlyList<RecalculationInput> inputs, IReadOnlyList<Guid> unevaluated, CancellationToken ct)
+        Guid runId, string release, ChangeSetOrigin origin, IReadOnlyList<RecalculationInput> inputs, IReadOnlyList<Guid> unevaluated, CancellationToken ct,
+        RecalculationCorrections? corrections = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(unevaluated);
         if (runId == Guid.Empty)
             throw new ArgumentException("A change set names its run.", nameof(runId));
-        if ((inputs.Count == 0 && unevaluated.Count == 0) || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null || i.ActionRightId == Guid.Empty))
+        corrections ??= RecalculationCorrections.None;
+        if ((inputs.Count == 0 && unevaluated.Count == 0 && corrections.Omitted.Count == 0 && corrections.Corrected.Count == 0)
+            || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null || i.ActionRightId == Guid.Empty))
             throw new ArgumentException("Each input names its Action, its plan and the right of its trusted run.", nameof(inputs));
-        var actionIds = inputs.Select(i => i.ActionId).Concat(unevaluated).ToList();
+        var actionIds = inputs.Select(i => i.ActionId).Concat(unevaluated).Concat(corrections.Omitted.Select(o => o.ActionId))
+            .Concat(corrections.Corrected.Select(c => c.ActionId)).ToList();
         if (actionIds.Contains(Guid.Empty) || actionIds.Distinct().Count() != actionIds.Count)
             throw new ArgumentException("An Action is recalculated once per change set.", nameof(inputs));
         if (string.IsNullOrWhiteSpace(release) || inputs.Any(i => !string.Equals(i.ReleaseId, release, StringComparison.Ordinal)))
@@ -328,24 +368,36 @@ internal sealed class RecalculationService
         var notSelected = 0;
         var partitions = new HashSet<(string Table, Guid Id)>();
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        foreach (var input in inputs.OrderBy(i => i.ActionId))
+        var rows = new Dictionary<Guid, IReadOnlyList<Entity>>();
+        foreach (var id in inputs.Select(i => i.ActionId).Concat(corrections.Corrected.Select(c => c.ActionId)))
+            rows[id] = await ReadTasksAsync(id, ct).ConfigureAwait(false);
+
+        // Task 405ad: for every Action whose plan or Tasks have to do with a renewal period, also when none of them is a completion Action.
+        corrections = await corrections.WithoutRightsAsync(_corrected, inputs.Where(i => HasRenewalPeriod(i, rows[i.ActionId], app))
+            .Select(i => (i.ActionId, i.ActionRightId)).ToList(), ct).ConfigureAwait(false);
+        foreach (var (actionId, asked, action) in Diffs(inputs, rows, corrections, app))
         {
-            var action = await ComputeActionAsync(input, app, ct).ConfigureAwait(false);
             if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0 && action.Unselected.Count == 0
                 && action.RightMismatch.Count == 0)
                 continue;
 
-            // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting.
-            var actionAnswer = await _fields.HeldSecureAsync(input.ActionId, ct).ConfigureAwait(false);
-            if (actionAnswer.Reason is not null)
+            // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting. Task 405ad: so are those whose dates
+            // another Action's plan gives, when either Action is secure.
+            var secureAction = false;
+            var count = action.Items.Count(action.Waits) + action.ErrorTasks.Count + action.Unselected.Count + action.RightMismatch.Count;
+            foreach (var one in asked)
             {
-                var count = action.Items.Count(action.Waits) + action.ErrorTasks.Count + action.Unselected.Count + action.RightMismatch.Count;
+                var actionAnswer = await _fields.HeldSecureAsync(one, ct).ConfigureAwait(false);
+                if (actionAnswer.Reason is null)
+                    continue;
+                secureAction = true;
                 if (count > 0)
-                {
-                    secureItems += count;
-                    AddPartitions(partitions, actionAnswer, input.ActionId);
-                }
+                    AddPartitions(partitions, actionAnswer, one);
+            }
 
+            if (secureAction)
+            {
+                secureItems += count;
                 continue;
             }
 
@@ -363,7 +415,7 @@ internal sealed class RecalculationService
                     if (answer.Reason is not null)
                     {
                         secure = true;
-                        AddPartitions(partitions, answer, input.ActionId);
+                        AddPartitions(partitions, answer, actionId);
                     }
                 }
 
@@ -375,7 +427,7 @@ internal sealed class RecalculationService
 
                 errors++;
                 _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId}: Task(s) {TaskIds} need a person ({Code}); counted, never written.",
-                    runId, input.ActionId, string.Join(", ", errored.Tasks.Order()), errored.Code);
+                    runId, actionId, string.Join(", ", errored.Tasks.Order()), errored.Code);
             }
 
             // uac-r2 K3 ruling: a row that is not selected is counted under rules.recalc.row_not_selected (in the stored error count, with the
@@ -387,7 +439,7 @@ internal sealed class RecalculationService
                 if (answer.Reason is not null)
                 {
                     secureItems++;
-                    AddPartitions(partitions, answer, input.ActionId);
+                    AddPartitions(partitions, answer, actionId);
                     continue;
                 }
 
@@ -402,7 +454,7 @@ internal sealed class RecalculationService
             if (unselectedHere > 0)
             {
                 _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} has engine Task rows that are not selected ({Code}); counted, never written.",
-                    runId, input.ActionId, RecalculationCodes.RowNotSelected);
+                    runId, actionId, RecalculationCodes.RowNotSelected);
             }
 
             // Task 411c S2 (uac-r2 F2 of ruling C): a Task whose own engine right is not its Action's trusted run right is counted in the error count
@@ -414,7 +466,7 @@ internal sealed class RecalculationService
                 if (answer.Reason is not null)
                 {
                     secureItems++;
-                    AddPartitions(partitions, answer, input.ActionId);
+                    AddPartitions(partitions, answer, actionId);
                     continue;
                 }
 
@@ -425,7 +477,7 @@ internal sealed class RecalculationService
             if (mismatchedHere > 0)
             {
                 _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} has {Count} Task(s) whose engine right is not the Action's ({Code}); counted, never written.",
-                    runId, input.ActionId, mismatchedHere, RecalculationCodes.TaskEngineRightMismatch);
+                    runId, actionId, mismatchedHere, RecalculationCodes.TaskEngineRightMismatch);
             }
 
             items.AddRange(action.Items.Where(i => i.Kind == ChangeSetItemKind.Created));
@@ -438,7 +490,7 @@ internal sealed class RecalculationService
                     if (mine.Any(action.Waits))
                     {
                         secureItems += mine.Count(action.Waits);
-                        AddPartitions(partitions, answer, input.ActionId);
+                        AddPartitions(partitions, answer, actionId);
                     }
 
                     continue;
@@ -473,6 +525,23 @@ internal sealed class RecalculationService
                 runId, unevaluatedCount, RecalculationCodes.ActionUnevaluated);
         }
 
+        // Task 405ad: an Action left out is listed with its code, in the error count; a secure one is counted as waiting only (F4-1 again).
+        var omitted = new List<OmittedAction>();
+        foreach (var left in corrections.Omitted.OrderBy(o => o.ActionId))
+        {
+            var answer = await _fields.HeldSecureAsync(left.ActionId, ct).ConfigureAwait(false);
+            if (answer.Reason is not null)
+            {
+                secureItems++;
+                AddPartitions(partitions, answer, left.ActionId);
+                continue;
+            }
+
+            errors++;
+            omitted.Add(left);
+            _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} and its renewal period are left out ({Code}).", runId, left.ActionId, left.Code);
+        }
+
         var ordered = items
             .OrderBy(i => i.Kind)
             .ThenBy(i => i.Key.SourceActionId)
@@ -489,6 +558,7 @@ internal sealed class RecalculationService
             SecureWaiting = secureItems == 0 ? SecureWaiting.None : new SecureWaiting(partitions.Count, secureItems),
             Origin = origin,
             Renewals = RenewalsOf(ordered, inputs),
+            Omitted = omitted,
         };
 
         _logger.LogInformation(
@@ -504,7 +574,7 @@ internal sealed class RecalculationService
     private static List<ActionRenewalInputs> RenewalsOf(IReadOnlyList<ChangeSetItem> items, IReadOnlyList<RecalculationInput> inputs)
     {
         var periods = items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.Unchanged && RenewalTaskMember.AnyPeriodOf(i.Key.MemberKey) is not null)
-            .Select(i => (i.Key.SourceActionId, i.Key.RuleKey, Period: RenewalTaskMember.AnyPeriodOf(i.Key.MemberKey)!.Value)).ToHashSet();
+            .Select(i => (i.PlannedByActionId, i.Key.RuleKey, Period: RenewalTaskMember.AnyPeriodOf(i.Key.MemberKey)!.Value)).ToHashSet();
         return inputs.OrderBy(i => i.ActionId).Select(i => i.Renewal).OfType<ActionRenewalInputs>()
             .Select(r => r with { Inputs = r.Inputs with { Periods = r.Inputs.Periods.Where(p => periods.Contains((r.ActionId, p.RuleKey, p.Period))).ToList() } })
             .Where(r => r.Inputs.Periods.Count > 0).ToList();
@@ -534,7 +604,7 @@ internal sealed class RecalculationService
         {
             // uac-r2 pass 2 K1: an Action that became secure since compute (compute asks the Action, so apply asks it again): its Tasks are
             // written nothing and claimed nothing, every item waiting for 413c.
-            if (secureActions.Contains(task.First().Key.SourceActionId))
+            if (IsOfASecureAction(secureActions, task.First()))
             {
                 outcomes.AddRange(Waiting(task));
                 continue;
@@ -557,7 +627,7 @@ internal sealed class RecalculationService
                 continue;
             }
 
-            await using var renewal = RenewalTaskWrites.Begin(_renewals, changeSet, route, task.First(), right.RightId, caller, correlationId, rollback: null, _logger);
+            await using var renewal = RenewalTaskWrites.Begin(_renewals, _pair, changeSet, route, task.First(), right.RightId, caller, correlationId, rollback: null, _logger);
             var mine = new List<RecalculationItemOutcome>();
             foreach (var item in task.OrderBy(i => i.Kind))
             {
@@ -603,7 +673,7 @@ internal sealed class RecalculationService
             outcomes.Count(o => o.State == RecalculationItemState.HeldChangeClosed),
             outcomes.Count(o => o.State is RecalculationItemState.NotFound or RecalculationItemState.Refused or RecalculationItemState.Conflict or RecalculationItemState.Unavailable),
             claims.Count);
-        return new RecalculationWriteResult(null, outcomes, claims);
+        return new RecalculationWriteResult(null, outcomes, claims) { Omitted = changeSet.Omitted };
     }
 
     /// <summary>
@@ -680,13 +750,13 @@ internal sealed class RecalculationService
             .ToList();
 
     /// <summary>
-    /// uac-r2 pass 2 K1, shared by apply and rollback: the source Actions of <paramref name="items"/> that the K3 check
+    /// uac-r2 pass 2 K1, shared by apply and rollback: the source Actions of <paramref name="items"/>, and the Actions that answer for them (task 405ad), that the K3 check
     /// (<see cref="UpdateFieldHandler.HeldSecureAsync"/>) now finds secure, Restricted or undecidable, asked once per Action, as compute asks it.
     /// </summary>
     internal static async Task<IReadOnlySet<Guid>> SecureSourceActionsAsync(UpdateFieldHandler fields, IEnumerable<ChangeSetItem> items, CancellationToken ct)
     {
         var secure = new HashSet<Guid>();
-        foreach (var actionId in items.Select(i => i.Key.SourceActionId).Distinct())
+        foreach (var actionId in items.SelectMany(i => new[] { i.Key.SourceActionId, i.PlannedByActionId }).Distinct())
         {
             if ((await fields.HeldSecureAsync(actionId, ct).ConfigureAwait(false)).Reason is not null)
                 secure.Add(actionId);
@@ -694,6 +764,10 @@ internal sealed class RecalculationService
 
         return secure;
     }
+
+    /// <summary>Whether the source Action of <paramref name="item"/>, or the Action whose plan gives its date, is among <paramref name="secureActions"/>.</summary>
+    internal static bool IsOfASecureAction(IReadOnlySet<Guid> secureActions, ChangeSetItem item) =>
+        secureActions.Contains(item.Key.SourceActionId) || secureActions.Contains(item.PlannedByActionId);
 
     /// <summary>
     /// One field write through the engine field-write path, retried while the row changed between its read and its update. Shared by apply
@@ -849,11 +923,83 @@ internal sealed class RecalculationService
     /// <summary>One error about the Tasks it names. <see cref="Code"/> is one of <see cref="RecalculationCodes"/>.</summary>
     private readonly record struct TaskError(IReadOnlyList<Guid> Tasks, string Code);
 
-    private async Task<ActionDiff> ComputeActionAsync(RecalculationInput input, Guid app, CancellationToken ct)
+    /// <summary>
+    /// What one diff is of (task 405ad): the source Action whose rows are looked at, and what the corrections say of it. For a corrected Action the plan is the
+    /// answering Action's, and it is asked about the Tasks of later periods only.
+    /// </summary>
+    /// <param name="ActionId">The source Action.</param>
+    /// <param name="Rows">Its rows.</param>
+    /// <param name="Corrected">Set for a corrected Action.</param>
+    /// <param name="Corrections">What is left out.</param>
+    /// <param name="AnsweredElsewhere">The renewal Tasks a corrected Action made and this one answers for, each by its own rule and member: THE one place that keeps this
+    /// Action's own diff from listing them as Tasks to come. Another Task of the same period that no Action has made is one to come.</param>
+    /// <param name="Duplicates">The keys for which more than one of the Actions concerned has a Task.</param>
+    private sealed record DiffScope(
+        Guid ActionId, IReadOnlyList<Entity> Rows, CorrectedSource? Corrected, RecalculationCorrections Corrections, IReadOnlySet<(string RuleKey, string MemberKey)> AnsweredElsewhere,
+        IReadOnlySet<(string RuleKey, string MemberKey)> Duplicates);
+
+    /// <summary>The diff of every input and of every corrected Action, in the order of the source Actions, with the Actions its secure check asks about.</summary>
+    private IReadOnlyList<(Guid ActionId, IReadOnlyList<Guid> Asked, ActionDiff Diff)> Diffs(
+        IReadOnlyList<RecalculationInput> inputs, IReadOnlyDictionary<Guid, IReadOnlyList<Entity>> rows, RecalculationCorrections corrections, Guid app)
+    {
+        var plans = inputs.ToDictionary(i => i.ActionId);
+
+        // What each answering Action answers for under other Actions, and where two Actions have the same member.
+        var answered = new Dictionary<Guid, HashSet<(string RuleKey, string MemberKey)>>();
+        var keys = new Dictionary<Guid, List<(string RuleKey, string MemberKey)>>();
+        foreach (var source in corrections.Corrected.Where(c => c.AnsweringActionId is { } a && plans.ContainsKey(a)))
+        {
+            var answering = source.AnsweringActionId!.Value;
+            var members = PeriodMembersOf(source.ActionId, rows[source.ActionId], app).Where(m => m.Period > source.Period).Select(m => m.Key).Distinct().ToList();
+            (answered.TryGetValue(answering, out var others) ? others : answered[answering] = []).UnionWith(members);
+            (keys.TryGetValue(answering, out var ofAnswering) ? ofAnswering : keys[answering] = [.. PeriodMembersOf(answering, rows[answering], app).Select(m => m.Key).Distinct()])
+                .AddRange(members);
+        }
+
+        var duplicates = keys.ToDictionary(k => k.Key, k => k.Value.GroupBy(m => m).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet());
+        var diffs = new List<(Guid, IReadOnlyList<Guid>, ActionDiff)>();
+        foreach (var id in rows.Keys.Order())
+        {
+            var source = corrections.Corrected.FirstOrDefault(c => c.ActionId == id);
+            var planned = source is null ? plans[id] : source.AnsweringActionId is { } a ? plans.GetValueOrDefault(a) : null;
+            var scope = new DiffScope(id, rows[id], source, corrections, answered.GetValueOrDefault(id) ?? [],
+                planned is null ? new HashSet<(string, string)>() : duplicates.GetValueOrDefault(planned.ActionId) ?? []);
+            if (source is not null && planned is null)
+            {
+                _logger.LogInformation("[RULES-RECALC] a corrected Action of period {Period} has no plan that answers for it now ({Code}); its next period's Tasks are left as they are.",
+                    source.Period, ActionCorrectionCodes.NoAnswer);
+            }
+
+            diffs.Add((id, planned is null || planned.ActionId == id ? [id] : [id, planned.ActionId], ComputeAction(planned, scope, app)));
+        }
+
+        return diffs;
+    }
+
+    /// <summary>Whether <paramref name="input"/>'s plan, or a Task its Action made, is about a renewal period.</summary>
+    private static bool HasRenewalPeriod(RecalculationInput input, IReadOnlyList<Entity> rows, Guid app) =>
+        input.Plan.Intents.OfType<CreateTaskIntent>().Any(i => RenewalTaskMember.AnyPeriodOf(i.MemberKey) is not null)
+        || PeriodMembersOf(input.ActionId, rows, app).Any();
+
+    /// <summary>The renewal Tasks' members that <paramref name="rows"/> name as <paramref name="actionId"/>'s own, a row not verified included (its columns only leave out).</summary>
+    private static IEnumerable<((string RuleKey, string MemberKey) Key, int Period)> PeriodMembersOf(Guid actionId, IReadOnlyList<Entity> rows, Guid app)
+    {
+        foreach (var row in rows)
+        {
+            var verdict = EngineRowSeal.Verify(row, app);
+            var key = verdict.Verified is { } own ? EngineTaskRow.IsCreateTaskRowOf(own, actionId) ? (own.RuleKey, own.MemberKey!) : null
+                : verdict.IsSealReason ? NamedMemberOf(row, actionId) : ((string, string)?)null;
+            if (key is { } named && RenewalTaskMember.GuardedTaskPeriodOf(named.Item2) is { } period)
+                yield return (named, period);
+        }
+    }
+
+    /// <summary>One source Action's diff against <paramref name="input"/>'s plan: its own, or the answering Action's (null: no plan answers).</summary>
+    private static ActionDiff ComputeAction(RecalculationInput? input, DiffScope scope, Guid app)
     {
         var diff = new ActionDiff([], [], 0, [], [], []);
         var errors = 0;
-        var rows = await ReadTasksAsync(input.ActionId, ct).ConfigureAwait(false);
+        var (sourceId, rows) = (scope.ActionId, scope.Rows);
         if (rows.Count > RecalculationChangeSet.MaxItems)
             return diff with { Errors = 1 };
 
@@ -868,14 +1014,14 @@ internal sealed class RecalculationService
         // closes the held changes it no longer needs.
         var heldOpen = verified.Where(r => r.Row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)).Select(r => HeldFieldChange.TryParseKey(r.IntentKey)).OfType<HeldFieldChangeKey>()
             .Select(k => (k.TargetId, k.Column)).ToHashSet();
-        var (engineVersion, calendarVersion) = (input.Plan.EngineVersion, PlanExecutor.CalendarStampOf(input.Plan.CalendarVersions));
+        var (engineVersion, calendarVersion) = input is null ? (null, null) : (input.Plan.EngineVersion, PlanExecutor.CalendarStampOf(input.Plan.CalendarVersions));
 
         // D10 / D12: whether a matched Task whose dates are left alone needs the plan's intent id claimed, or the next evaluate creates a duplicate; and the
         // ClaimOnly item for it. False: the plan's stamps cannot be carried in an item. Dates and status are never touched.
         bool NeedsClaim(CreateTaskIntent intent) => RenewalTaskMember.PeriodOf(intent) is null && !claimed.Contains(intent.IntentId);
         bool ListClaim(VerifiedEngineRow row, ChangeSetMatchKey key, CreateTaskIntent intent)
         {
-            var claim = ChangeSetItem.ClaimOnly(row.EventId, key, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion, input.ActionRightId);
+            var claim = ChangeSetItem.ClaimOnly(row.EventId, key, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion, input!.ActionRightId);
             if (claim.Problem() is not null)
                 return false;
             diff.Items.Add(claim);
@@ -887,13 +1033,15 @@ internal sealed class RecalculationService
         // here through sprk_sourceaction, a person's row with copied stamps) is never selected or written, and is counted, never dropped silently.
         // Task 405h: a row whose seal is missing or different is never selected either, and is always counted.
         // Task 405d: a notice on a right comes from code, not from the plan, so it is neither the plan's nor counted here.
-        bool Selected(VerifiedEngineRow r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId) && !RightNoticeKinds.IsNotice(r);
+        bool Selected(VerifiedEngineRow r) => EngineTaskRow.IsCreateTaskRowOf(r, sourceId) && !RightNoticeKinds.IsNotice(r);
         diff.Unselected.AddRange(verdicts
             .Where(v => v.Verdict.IsSealReason || IsTypedEngineRow(v.Row) && !(v.Verdict.Verified is { } own && (Selected(own) || RightNoticeKinds.IsNotice(own))))
             .Select(v => (v.Row.Id, v.Verdict.IsSealReason ? v.Verdict.Reason : null)));
         var matched = verified.Where(Selected).GroupBy(r => (r.RuleKey, MemberKey: r.MemberKey!)).ToDictionary(g => g.Key, g => g.ToList());
 
-        var planned = input.Plan.Intents.OfType<CreateTaskIntent>().Where(i => i.Kind == IntentKind.CreateTask).ToList();
+        // Task 405ad: of the answering Action's plan a corrected Action's Tasks are given the renewal Tasks of later periods, and nothing else.
+        var planned = (input?.Plan.Intents ?? []).OfType<CreateTaskIntent>().Where(i => i.Kind == IntentKind.CreateTask)
+            .Where(i => scope.Corrected is not { } corrected || RenewalTaskMember.PeriodOf(i) > corrected.Period).ToList();
         var byKey = new Dictionary<(string RuleKey, string MemberKey), CreateTaskIntent>();
         foreach (var intent in planned)
         {
@@ -904,8 +1052,25 @@ internal sealed class RecalculationService
         var planVersions = planned.GroupBy(i => i.Rule.RuleKey, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Max(i => i.Rule.Version), StringComparer.Ordinal);
         foreach (var (key, group) in matched.OrderBy(m => m.Key.RuleKey, StringComparer.Ordinal).ThenBy(m => m.Key.MemberKey, StringComparer.Ordinal))
         {
-            var matchKey = new ChangeSetMatchKey(input.ActionId, key.RuleKey, key.MemberKey);
-            if (group.Count > 1)
+            if (input is not null && scope.Corrections.LeavesOut(input.ActionRightId, key.MemberKey))
+                continue;
+
+            // Task 405ad: a corrected Action's other Tasks have no plan: neither superseded nor unchanged, but counted as not evaluated. Its next period's Tasks
+            // are left as they are while no plan answers for them.
+            if (scope.Corrected is { } source)
+            {
+                if (RenewalTaskMember.GuardedTaskPeriodOf(key.MemberKey) is not { } period || period <= source.Period)
+                {
+                    diff.ErrorTasks.AddRange(group.Where(r => IsMovable(r, sourceId)).Select(r => new TaskError([r.EventId], RecalculationCodes.ActionUnevaluated)));
+                    continue;
+                }
+
+                if (input is null)
+                    continue;
+            }
+
+            var matchKey = new ChangeSetMatchKey(sourceId, key.RuleKey, key.MemberKey);
+            if (group.Count > 1 || scope.Duplicates.Contains(key))
             {
                 // Two Tasks under one matching key: the docket is not what the engine made, so nothing is decided for the key.
                 diff.ErrorTasks.Add(new TaskError(group.Select(r => r.EventId).ToList(), RecalculationCodes.DuplicateTasks));
@@ -918,7 +1083,7 @@ internal sealed class RecalculationService
             // Task 411c S2 (uac-r2 F2 of ruling C): the Task's own K3-checked engine right must be the right of its Action's trusted run. A
             // Task with another (a person changed it natively) is left out of every item, and its intent is not planned Created under it either.
             // A Task with no trusted right is not decided here: apply refuses it with its own code (TaskEngineRightUntrusted).
-            if (row.RightId is { } taskRight && taskRight != input.ActionRightId)
+            if (row.RightId is { } taskRight && taskRight != input!.ActionRightId)
             {
                 diff.RightMismatch.Add(row.EventId);
                 byKey.Remove(key);
@@ -937,7 +1102,7 @@ internal sealed class RecalculationService
             // Slice 2h: a later version of the rule made the Task than the one this plan holds (an earlier release is in force again). The version is the one its
             // intent key binds, not its stamp: a recalculation writes the stamp, never the key. For every Task; its intent is not planned Created either. Slice 2i: the
             // intent id is claimed as for a Task whose dates stand. A claim that cannot be carried adds no second error for the Task.
-            if (planVersions.TryGetValue(key.RuleKey, out var planVersion) && EngineTaskRow.CreatingVersionOf(row, input.ActionId) > planVersion)
+            if (planVersions.TryGetValue(key.RuleKey, out var planVersion) && EngineTaskRow.CreatingVersionOf(row, sourceId) > planVersion)
             {
                 diff.ErrorTasks.Add(new TaskError([row.EventId], RecalculationCodes.TaskOfLaterVersion));
                 if (byKey.Remove(key, out var unclaimed) && NeedsClaim(unclaimed))
@@ -947,8 +1112,12 @@ internal sealed class RecalculationService
 
             if (!byKey.Remove(key, out var intent))
             {
-                if (IsMovable(row, input.ActionId))
+                if (!IsMovable(row, sourceId))
+                    continue;
+                if (scope.Corrected is null)
                     diff.Items.Add(ChangeSetItem.Superseded(row.EventId, matchKey));
+                else
+                    diff.ErrorTasks.Add(new TaskError([row.EventId], RecalculationCodes.AnsweringPlanDiffers));
                 continue;
             }
 
@@ -962,7 +1131,8 @@ internal sealed class RecalculationService
 
             // D12: a closed, completed or Pending Task is never moved, but its new-version intent id is still claimed, so a rule version change
             // never brings back an obligation already completed, closed or awaiting confirmation.
-            var changes = IsMovable(row, input.ActionId) ? Changes(row, intent, matchKey, engineVersion, calendarVersion, input.ActionRightId) : [];
+            Guid? answeredBy = scope.Corrected is null ? null : input!.ActionId;
+            var changes = IsMovable(row, sourceId) ? Changes(row, intent, matchKey, engineVersion, calendarVersion, input!.ActionRightId, answeredBy) : [];
             if (changes is null)
             {
                 diff.ErrorTasks.Add(new TaskError([row.EventId], RecalculationCodes.TaskStampsUnusable));
@@ -982,36 +1152,50 @@ internal sealed class RecalculationService
                 diff.Unchanged.Add(row.EventId);
             }
 
-            if (changes is not null && IsMovable(row, input.ActionId) && RenewalTaskMember.AnyPeriodOf(key.MemberKey) is not null)
+            if (changes is not null && IsMovable(row, sourceId) && RenewalTaskMember.AnyPeriodOf(key.MemberKey) is not null)
             {
                 diff.Items.AddRange(PlannedDates(intent)
                     .Where(d => heldOpen.Contains((row.EventId, d.Column)) && DateOf(row, d.Column) == d.Date)
                     .Select(d => ChangeSetItem.Unchanged(
-                        row.EventId, d.Column, d.Date, matchKey, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion, input.ActionRightId))
+                        row.EventId, d.Column, d.Date, matchKey, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion, input!.ActionRightId)
+                        .AnsweredBy(answeredBy))
                     .Where(i => i.Problem() is null));
             }
         }
+
+        // What the answering Action plans and no Task has is its own diff's to list, and so are its errors.
+        if (input is null || scope.Corrected is not null)
+            return diff;
 
         // Task 405h: nothing is decided for the member of a refused row that still has this Action's key for it: it is counted, and its intent is not
         // listed as a Task the plan would create. The row's own columns are used only to leave an item out.
         foreach (var (row, verdict) in verdicts)
         {
-            if (verdict.IsSealReason && NamedMemberOf(row, input.ActionId) is { } named)
+            if (verdict.IsSealReason && NamedMemberOf(row, sourceId) is { } named)
                 byKey.Remove(named);
         }
 
+        // Task 405ad: a member that a corrected Action's Task has is that Task's. So is the same part of the period under another key while the plan has none for
+        // the Task under its own: the Task is then listed for a person, and the plan's is not one to come beside it.
+        var plannedKeys = planned.Select(i => (i.Rule.RuleKey, i.MemberKey)).ToHashSet();
+        bool AnsweredElsewhere(string rule, string member) => scope.AnsweredElsewhere.Contains((rule, member))
+            || scope.AnsweredElsewhere.Any(t => RenewalTaskMember.IsSamePart(t.MemberKey, member) && !plannedKeys.Contains(t));
+
         foreach (var ((ruleKey, memberKey), intent) in byKey)
         {
+            if (scope.Corrections.LeavesOut(input.ActionRightId, memberKey) || AnsweredElsewhere(ruleKey, memberKey))
+                continue;
+
             // Task 405c: a do-not-renew period plans two alternatives and a run creates one. Once a Task of one side exists, the other side is not
             // a Task that is missing. With neither, both possibilities are listed (apply creates none of them).
             if (intent.Alternative is { } side && planned.Any(o => o.Alternative is { } other && other != side
                     && string.Equals(o.Rule.RuleKey, ruleKey, StringComparison.Ordinal) && PlanExecutor.SamePeriod(o.MemberKey, memberKey)
-                    && matched.ContainsKey((ruleKey, o.MemberKey))))
+                    && (matched.ContainsKey((ruleKey, o.MemberKey)) || scope.AnsweredElsewhere.Contains((ruleKey, o.MemberKey)))))
             {
                 continue;
             }
 
-            var key = new ChangeSetMatchKey(input.ActionId, ruleKey, memberKey);
+            var key = new ChangeSetMatchKey(sourceId, ruleKey, memberKey);
             if (key.Problem() is not null || !Spaarke.Rules.Canonical.ContentHash.IsWellFormed(intent.IntentId))
             {
                 errors++;
@@ -1041,7 +1225,7 @@ internal sealed class RecalculationService
 
     /// <summary>The Changed items of a matched Task (one per moved column), or <see langword="null"/> when its stamps cannot be carried.</summary>
     private static List<ChangeSetItem>? Changes(
-        VerifiedEngineRow row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion, Guid actionRightId)
+        VerifiedEngineRow row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion, Guid actionRightId, Guid? answeredBy)
     {
         var before = new ChangeSetStamp(row.RuleVersion, row.ReleaseId, row.ContentHash)
         {
@@ -1057,7 +1241,7 @@ internal sealed class RecalculationService
                 continue;
 
             var item = ChangeSetItem.Changed(
-                row.EventId, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion, actionRightId);
+                row.EventId, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion, actionRightId).AnsweredBy(answeredBy);
             if (item.Problem() is not null)
                 return null;
             items.Add(item);

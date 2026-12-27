@@ -42,7 +42,8 @@ public sealed record ActualEvent(
     string? MemberKey,
     string? BlockId,
     Guid? SourceActionId,
-    string? IntentKey = null);
+    string? IntentKey = null,
+    string? ReleaseId = null);
 
 /// <summary>How an actual-events read ended.</summary>
 public enum ActualEventsOutcome
@@ -322,7 +323,7 @@ public sealed class ActualEventReader
             eventId, rightId, kind, TextOf(row, TypeCodeColumn), TextOf(row, NameColumn), IntOf(row, StatusColumn),
             DateOf(row, "sprk_basedate"), DateOf(row, EventStateColumns.DueDate), DateOf(row, EngineEventColumns.FinalDueDate), DateOf(row, EventStateColumns.CompletedDate),
             stamped, ruleKey, ruleVersion, TextOf(row, EngineEventColumns.MemberKey), TextOf(row, EngineEventColumns.BlockId), GuidOf(row, SourceActionValueColumn),
-            TextOf(row, EngineEventColumns.IntentKey));
+            TextOf(row, EngineEventColumns.IntentKey), TextOf(row, EngineEventColumns.ReleaseId));
     }
 
     /// <summary>

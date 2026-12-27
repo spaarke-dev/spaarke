@@ -1,6 +1,7 @@
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -11,7 +12,9 @@ namespace Spaarke.ArchTests;
 /// the notice is still wanted, and gives the kind its texts and its close rule.
 /// </summary>
 /// <remarks>
-/// <para><b>Closed lists.</b> No caller and no kind yet. The slice that adds one adds it here, with its reason.</para>
+/// <para><b>Closed lists.</b> The slice that adds a caller or a kind adds it here, with its reason. Task 405ad: the correction Task of a renewal period that is
+/// stated as closed by mistake. <see cref="IpRenewalCorrectionIntake"/> makes it and ends it; its right is the raise's, whose renewal id must be IP's own id of
+/// that right and period, and whose statement IP's reader has in force. <see cref="IpRenewalCompletionIntake"/> ends it at a lapse that IP's row shows.</para>
 /// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same detector over the <c>RightNoticeControl*</c> fixtures; that the scan
 /// reaches the server's own code is shown by the entries that must be found.</para>
 /// <para>Enforced by: this guard (ArchTests in CI and the Stop hook); the behaviour is in <c>RightNoticeTests</c>.</para>
@@ -21,10 +24,10 @@ public class RightNoticeGuardTests
     /// <summary>What is pinned: the member, and the only outermost types that may reference it.</summary>
     private static readonly (Type Target, string Member, Type[] Allowed)[] Pinned =
     [
-        (typeof(RightNotice), nameof(RightNotice.MakeAsync), []),
-        (typeof(RightNotice), nameof(RightNotice.EndAsync), []),
+        (typeof(RightNotice), nameof(RightNotice.MakeAsync), [typeof(IpRenewalCorrectionIntake)]),
+        (typeof(RightNotice), nameof(RightNotice.EndAsync), [typeof(IpRenewalCorrectionIntake), typeof(IpRenewalCompletionIntake)]),
         // Who names the right of a notice.
-        (typeof(RightNoticeRequest), ".ctor", []),
+        (typeof(RightNoticeRequest), ".ctor", [typeof(IpRenewalCorrectionIntake)]),
         (typeof(RightNoticeRequest), "set_" + nameof(RightNoticeRequest.RightId), []),
         // The writer's end without a person is this class's alone.
         (typeof(EngineEventWriter), nameof(EngineEventWriter.EndNoticeAsync), [typeof(RightNotice)]),
@@ -32,20 +35,21 @@ public class RightNoticeGuardTests
         // People whose access to the right was checked replace the engine's normal order: only this class checks it.
         (typeof(EngineEventCreate), "set_" + nameof(EngineEventCreate.Assignees), [typeof(RightNotice)]),
         // A kind is declared in the list and nowhere else.
-        (typeof(RightNoticeKind), ".ctor", []),
+        (typeof(RightNoticeKind), ".ctor", [typeof(RightNoticeKinds)]),
         (typeof(RightNoticeKinds), ".ctor", [typeof(RightNoticeKinds)]),
         // The seams of the tests: production has the declared kinds and the release in force.
         (typeof(RightNotice), "set_" + nameof(RightNotice.Kinds), []),
         (typeof(RightNotice), "set_" + nameof(RightNotice.ReleaseSource), []),
+        (typeof(RightNotice), "set_" + nameof(RightNotice.AfterWriteLimit), []),
         (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), "set_" + nameof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService.NoticeKinds), []),
     ];
 
     /// <summary>The rule keys production declares.</summary>
-    private static readonly string[] DeclaredRuleKeys = [];
+    private static readonly string[] DeclaredRuleKeys = ["SYS.NOTICE.RENEWAL-CLOSED-BY-MISTAKE"];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
-    [Fact(DisplayName = "405d: a notice on a right is made and ended by its named callers only (none yet), and only RightNotice ends one through the writer or gives a create its people")]
+    [Fact(DisplayName = "405d: a notice on a right is made and ended by its named callers only, and only RightNotice ends one through the writer or gives a create its people")]
     public void OnlyNamedCallers()
     {
         var found = Found(BffTypes.Value);
@@ -63,7 +67,7 @@ public class RightNoticeGuardTests
         }
     }
 
-    [Fact(DisplayName = "405d: the declared kinds of notice are exactly the reviewed ones (none yet)")]
+    [Fact(DisplayName = "405d: the declared kinds of notice are exactly the reviewed ones")]
     public void TheDeclaredKinds() => Assert.Equal(DeclaredRuleKeys, RightNoticeKinds.Declared.RuleKeys.Order(StringComparer.Ordinal));
 
     [Fact(DisplayName = "405d guard controls: each pinned member fires from any other class, a lambda and a method group included; naming one does not")]
@@ -106,7 +110,7 @@ internal static class RightNoticeControlOutsider
             await writer.EndNoticeAsync(route,
                 new EngineEventNoticeEnd(Guid.NewGuid(), kind, Guid.NewGuid(), ContentCompletionOutcome.Completed, "r", default, 1), new RightNoticeKinds(kind), CancellationToken.None),
             create with { Assignees = new Dictionary<TaskAssigneeSlot, Guid>() },
-            new RightNotice(null!, null!, writer, null!, null!, null!, null!) { Kinds = new RightNoticeKinds(), ReleaseSource = null },
+            new RightNotice(null!, null!, writer, null!, null!, null!, null!) { Kinds = new RightNoticeKinds(), ReleaseSource = null, AfterWriteLimit = default },
             new Sprk.Bff.Api.Services.Rules.Closures.ClosureService(null!, writer, null!, null!, services, null!) { NoticeKinds = new RightNoticeKinds() },
             another,
         ];

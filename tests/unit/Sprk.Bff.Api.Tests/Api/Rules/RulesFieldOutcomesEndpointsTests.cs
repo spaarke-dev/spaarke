@@ -170,6 +170,7 @@ public sealed class RulesFieldOutcomesEndpointsTests
     [Theory(DisplayName = "405d: a renewal date that is out of date, or whose right was reinstated after its period, is a 409 with its own code and text, and names the item with its version now")]
     [InlineData("rules.renewal.item_out_of_date", "enter the date by hand")]
     [InlineData("rules.renewal.held_item_not_needed", "was reinstated after this renewal period")]
+    [InlineData("rules.renewal.outcome_cannot_tell", "Ask an administrator to check the renewal's records.")]
     public async Task RenewalNotTaken_Is409(string code, string says)
     {
         var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, code, "sprk_duedate")
@@ -180,7 +181,8 @@ public sealed class RulesFieldOutcomesEndpointsTests
         answer.Status.Should().Be(StatusCodes.Status409Conflict);
         var body = JsonNode.Parse(answer.Body)!;
         body["errorCode"]!.GetValue<string>().Should().Be(code);
-        body["detail"]!.GetValue<string>().Should().Contain(says).And.NotContain("settled");
+        body["detail"]!.GetValue<string>().Should().Contain(says).And.NotContain("settled").And.NotContainEquivalentOf("missed");
+        body["detail"]!.GetValue<string>().Contains("The next calculation", StringComparison.Ordinal).Should().Be(code == "rules.renewal.item_out_of_date");
         answer.Body.Should().Contain("Annuity 4").And.Contain(HeldChange.ToString("D"));
     }
 
@@ -195,6 +197,18 @@ public sealed class RulesFieldOutcomesEndpointsTests
         body["detail"]!.GetValue<string>().Should().Be(
             "This held change cannot be applied: the rules engine cannot use the Task, because its record is not verified. Ask the rules administrator.");
         answer.Body.Should().NotContain("sprk_finalduedate").And.NotContain("mismatch").And.NotContainEquivalentOf("missed");
+    }
+
+    [Fact(DisplayName = "405ad: a held date that waits because of a record it is about is a 422 with its code and the general text; it names no record")]
+    public async Task HeldSecureWaiting_Is422_AndNamesNothing()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, "rules.field.held_secure_waiting", "sprk_duedate"));
+
+        answer.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("rules.field.held_secure_waiting");
+        body["detail"]!.GetValue<string>().Should().Be("This held change cannot be applied to the record.");
+        body.AsObject().Select(p => p.Key).Should().BeSubsetOf(["type", "title", "status", "detail", "errorCode", "traceId"]);
     }
 
     private void Resolves(Guid systemUserId) =>

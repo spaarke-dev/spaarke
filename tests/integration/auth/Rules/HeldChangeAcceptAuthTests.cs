@@ -123,6 +123,8 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
             .Returns<QueryExpression, CancellationToken>((query, _) =>
             {
                 DataverseReads++;
+                if (query.EntityName == "businessunit")
+                    return Task.FromResult(new EntityCollection()); // task 405ad: the check of a renewal date's records; no Secure Record business unit here
                 var id = (Guid)query.Criteria.Conditions.Single().Values.Single();
                 return Task.FromResult(Rows.TryGetValue(id, out var row) ? new EntityCollection([row]) : new EntityCollection());
             });
@@ -176,6 +178,7 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
                     new ConfigurationBuilder().Build(), NullLogger<SecureChildShareSynchronizer>.Instance),
                 NullLogger<UpdateFieldHandler>.Instance);
             return new AcceptHeldChangeService(dataverse.Object, handler, RenewalGuards.Guard(Versions(), _inputs, _lease), _changeSets.Store,
+                new Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip.SettledMistakes().Judge(Mock.Of<IEngineEventCreator>(MockBehavior.Strict)),
                 NullLogger<AcceptHeldChangeService>.Instance);
         });
         if (handlerRegistered)
@@ -407,6 +410,7 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
             Rows[id][EngineEventColumns.RunId] = RecalculationRun.ToString("D");
         }
 
+        Rows[RenewalAction] = new Entity(EngineEventColumns.Table, RenewalAction);
         Rows[TargetId][EngineEventColumns.MemberKey] = "period:4/due";
         Rows[TargetId].Sealed();
         Rows[HeldId].Sealed();
@@ -481,6 +485,22 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
         Value(TargetId).Should().Be(Proposed);
         _inputs.Reads.Should().Be(1);
         _lease.Calls.Should().NotBeEmpty();
+    }
+
+    [Fact(DisplayName = "405ad must-fire: over the route a renewal date whose source Action is Restricted waits: 422 with its code, no record named, nothing written")]
+    public async Task ARenewalDate_OfARestrictedAction_Waits()
+    {
+        Allow();
+        MakeRenewal();
+        await StoreItsChangeSetAsync();
+        Rows[RenewalAction][InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted);
+
+        var response = await AcceptAsync(TargetId, HeldId, body: "{\"version\":\"42\"}");
+
+        (response.StatusCode, await ErrorCode(response)).Should().Be((HttpStatusCode.UnprocessableEntity, "rules.field.held_secure_waiting"));
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(RenewalAction.ToString("D"));
+        Value(TargetId).Should().Be(Stored);
+        Updates.Should().BeEmpty();
     }
 
     /// <summary>The change set of the run that raised the held change: this Task's date, and what it was made from.</summary>

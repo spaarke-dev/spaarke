@@ -512,7 +512,7 @@ public sealed class TaskWriteToolsTests
         VerifyWrites(host, id, Times.Never());
     }
 
-    [Fact(DisplayName = "405b switch off: the MCP tool completes a renewal due Task as before, and its stamps are never read")]
+    [Fact(DisplayName = "405b switch off: the MCP tool completes a renewal due Task as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]
     public async Task Complete_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
     {
         await using var host = await EventsAuthHost.StartAsync();
@@ -525,7 +525,7 @@ public sealed class TaskWriteToolsTests
 
         result.IsError.Should().NotBe(true, result.StructuredContent?.ToString());
         VerifyWrites(host, id, Times.Once());
-        host.RenewalStamps.Asked.Should().BeEmpty();
+        host.RenewalStamps.Asked.Should().ContainSingle();
     }
 
     [Fact]

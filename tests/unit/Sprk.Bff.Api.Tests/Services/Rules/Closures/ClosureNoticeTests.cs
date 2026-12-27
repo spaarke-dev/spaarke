@@ -110,7 +110,7 @@ public sealed class ClosureNoticeTests
         switch (how)
         {
             case "no kind is listed":
-                Rig.NoticeKinds = RightNoticeKinds.Declared;
+                Rig.NoticeKinds = new RightNoticeKinds();
                 break;
             case "another type":
                 row[CreateTaskHandler.TypeCodeColumn] = "SYS.HELD_FIELD_CHANGE";

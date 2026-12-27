@@ -207,7 +207,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
     public IpReinstatementReader ReinstatementReader() => RenewalGuards.Reinstatements(() => ReinstatementsFault is { } fault ? throw fault : Reinstatements);
 
     public RaiseRenewalHandler Raise(bool switchedOn = true) => new(
-        Entities.Object, Writer(), Completions(),
+        Entities.Object, Writer(), Completions(), MistakeRecords.None(),
         Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
 
     public IpRenewalPeriodWriter Writer() => new(
@@ -274,16 +274,16 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     /// <summary>
     /// The plan for period 4 made from the world as it is now: the raise, its instruction, due and grace Tasks (all dates follow from the grant), and,
-    /// with <paramref name="other"/>, a Task of another rule that belongs to no period.
+    /// with <paramref name="other"/>, a Task of another rule that belongs to no period. With <paramref name="mark"/>, as a plan of a right with a closing has it.
     /// </summary>
-    public MadePlan Make(int version = 3, Guid? action = null, bool other = false, LocalDate? grant = null, int period = Period)
+    public MadePlan Make(int version = 3, Guid? action = null, bool other = false, LocalDate? grant = null, int period = Period, string? mark = null)
     {
         var from = grant ?? Grant;
         var source = action ?? ActionId;
         var rule = RuleOf(RuleKey, version);
         var due = from.PlusYears(period);
         var trace = new DerivationTrace { Rule = rule, EffectiveDate = from, Steps = [new TraceStep { Operator = "anchor", Value = due }], Facts = [], Authorities = [] };
-        var key = $"period:{period}";
+        var key = Spaarke.Rules.Evaluation.Cycles.CycleMemberKeys.Of(period, mark: mark);
         var intents = new List<PlanIntent>
         {
             new RaiseRenewalIntent

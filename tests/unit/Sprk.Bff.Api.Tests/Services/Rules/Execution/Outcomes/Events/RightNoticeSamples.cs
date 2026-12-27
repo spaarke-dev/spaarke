@@ -17,7 +17,7 @@ using Sprk.Bff.Api.Tests.TestInfrastructure;
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 405d: kinds of notice for tests (production declares none yet), a release that has the notice's Task type, and
+/// spaarke-rules-engine-r1 task 405d: kinds of notice for tests (production's own are <see cref="RightNoticeKinds.Declared"/>), a release that has the notice's Task type, and
 /// <see cref="RightNotice"/> over the in-memory docket of <see cref="MissWorld"/>.
 /// </summary>
 internal static class RightNoticeSamples
@@ -93,7 +93,8 @@ internal static class RightNoticeSamples
 
     /// <summary>The real class over <paramref name="world"/>.</summary>
     internal static RightNotice Notice(
-        this MissWorld world, Func<CancellationToken, Task<ReleaseContentRead>>? release = null, IEngineEventCreator? creator = null, ILogger<RightNotice>? logger = null)
+        this MissWorld world, Func<CancellationToken, Task<ReleaseContentRead>>? release = null, IEngineEventCreator? creator = null, ILogger<RightNotice>? logger = null,
+        RightNoticeKinds? kinds = null, TimeSpan? afterWriteLimit = null)
     {
         var access = world.Access();
         var scopes = new ServiceCollection().AddScoped<NotificationRecipientAccess>(_ => access).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
@@ -101,8 +102,15 @@ internal static class RightNoticeSamples
             world.Dataverse.Object, creator ?? world.Creator, world.Writer(), new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
             AssignedAccessTestDoubles.Representation(world.Links, world.ContactStore.Object), scopes, logger ?? NullLogger<RightNotice>.Instance)
         {
-            Kinds = Kinds,
+            Kinds = kinds ?? Kinds,
             ReleaseSource = release ?? (_ => Task.FromResult(InForce.Value)),
+            AfterWriteLimit = afterWriteLimit ?? TimeSpan.FromSeconds(60),
         };
     }
+
+    /// <summary>The real class with production's kinds over another rig's rows, for a test that looks for notices and ends them and makes none.</summary>
+    internal static RightNotice EndsOnly(IGenericEntityService dataverse, EngineEventWriter writer) => new(
+        dataverse, Mock.Of<IEngineEventCreator>(MockBehavior.Strict), writer, new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
+        AssignedAccessTestDoubles.Representation(new AssignedAccessTestDoubles.FakeAssignedAccessStore(), Mock.Of<Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore>()),
+        new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), NullLogger<RightNotice>.Instance);
 }

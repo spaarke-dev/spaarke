@@ -63,6 +63,9 @@ internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own, SourceActi
 /// <para><b>What counts</b> (uac-r2 K3; task 405h). A verified row (<see cref="EngineRowSeal.Verify"/>) of this right, Task type and member, whose intent key is
 /// the CreateTask id of the member under its source Action (<see cref="EngineTaskRow.CreatingVersionOf(VerifiedEngineRow, Guid)"/>). The right is the one in the
 /// row's seal, whatever its source Action names now (task 405ag; uac-r2, 2026-12-25).</para>
+/// <para><b>With a mark, and without</b> (task 405ah, D6). A period that was planned after a closing of its right has a mark in its keys, and its Task from before
+/// keeps its own key. A Task of the same part of the period under another mark, or under none, is the period's as long as it is open work, so there are never two
+/// open ones. One that is finished is of the time before the closing and stands in nobody's way.</para>
 /// <para><b>What its source Action says now</b> (task 405ag). About another right, or without a right: the row is still the period's Task, and it is among
 /// <see cref="PeriodTaskLookup.ToShow"/> so that every run shows it. An Action that cannot be read is thrown, so it is retried and never taken for one of the two. A Task
 /// whose Action is about this right answers before one whose Action is not.</para>
@@ -103,7 +106,7 @@ internal sealed class RenewalPeriodTaskGuard
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(task);
-        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineRowSeal.ReadColumns) };
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineRowSeal.With(EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode)) };
         query.Criteria.AddCondition(EngineEventColumns.EngineRight, ConditionOperator.Equal, request.RightId);
         var answer = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
                      ?? throw new InvalidOperationException("The period's Tasks read answered no result.");
@@ -125,7 +128,7 @@ internal sealed class RenewalPeriodTaskGuard
             var verdict = EngineRowSeal.Verify(row, app);
             if (verdict.Verified is { } own)
             {
-                if (own.RightId != request.RightId || !string.Equals(own.MemberKey, task.MemberKey, StringComparison.Ordinal))
+                if (own.RightId != request.RightId || !IsOfMember(own.MemberKey, row, task))
                     continue;
 
                 if (!string.Equals(own.TypeCode, task.TypeCode, StringComparison.Ordinal))
@@ -231,21 +234,31 @@ internal sealed class RenewalPeriodTaskGuard
     /// <summary>Whether an unverified row says it is <paramref name="task"/>'s: its Task type and its member.</summary>
     private static bool Names(Entity row, CreateTaskIntent task) =>
         string.Equals(row.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn), task.TypeCode, StringComparison.Ordinal)
-        && string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), task.MemberKey, StringComparison.Ordinal);
+        && IsOfMember(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), row, task);
+
+    /// <summary>
+    /// Whether <paramref name="memberKey"/>, the one of <paramref name="row"/>, is <paramref name="task"/>'s: the same key, whatever the row's state is; or the same part of
+    /// the same period under another mark, or none, when the row is open work (task 405ah, D6).
+    /// </summary>
+    private static bool IsOfMember(string? memberKey, Entity row, CreateTaskIntent task) =>
+        string.Equals(memberKey, task.MemberKey, StringComparison.Ordinal)
+        || (EngineTaskRow.IsOpenWork(row) && RenewalTaskMember.IsSamePart(memberKey, task.MemberKey));
 
     /// <summary>
     /// Whether an unverified row this application created may be <paramref name="task"/>'s, so that a person looks: it names the member, under any Task type, or
-    /// its intent key is the member's under the Action it names or <paramref name="action"/>, the run's own. It never says that the row is the period's Task.
+    /// its intent key is the member's under the Action it names or <paramref name="action"/>, the run's own; for open work also the key of the period without its mark
+    /// (task 405ah). It never says that the row is the period's Task.
     /// </summary>
     private static bool MayConcern(Entity row, CreateTaskIntent task, Guid action)
     {
-        if (string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), task.MemberKey, StringComparison.Ordinal))
+        if (IsOfMember(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), row, task))
             return true;
         if (!int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var version))
             return false;
         Guid?[] actions = [row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id, action];
-        return actions.Any(a => a is { } id && EngineTaskRow.CreatingVersionOf(row.GetAttributeValue<string>(EngineEventColumns.IntentKey), id,
-            row.GetAttributeValue<string>(EngineEventColumns.RuleKey), version, task.MemberKey) is not null);
+        IReadOnlyList<string> members = EngineTaskRow.IsOpenWork(row) ? RenewalTaskMember.BothForms(task.MemberKey) : [task.MemberKey];
+        return actions.Any(a => a is { } id && members.Any(member => EngineTaskRow.CreatingVersionOf(row.GetAttributeValue<string>(EngineEventColumns.IntentKey), id,
+            row.GetAttributeValue<string>(EngineEventColumns.RuleKey), version, member) is not null));
     }
 
     /// <summary>

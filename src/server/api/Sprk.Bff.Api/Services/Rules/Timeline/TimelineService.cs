@@ -11,6 +11,7 @@ using Spaarke.Rules.Timeline;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -50,6 +51,7 @@ public sealed class TimelineService
     private readonly ActualEventReader _actual;
     private readonly DocketingSettingsStore _settings;
     private readonly IFamilyMemberSource _families;
+    private readonly CorrectedCompletionActions _corrected;
     private readonly TimeProvider _time;
     private readonly ILogger<TimelineService> _logger;
 
@@ -60,6 +62,7 @@ public sealed class TimelineService
         ActualEventReader actual,
         DocketingSettingsStore settings,
         IFamilyMemberSource families,
+        CorrectedCompletionActions corrected,
         TimeProvider time,
         ILogger<TimelineService> logger)
     {
@@ -68,6 +71,7 @@ public sealed class TimelineService
         _actual = actual ?? throw new ArgumentNullException(nameof(actual));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _families = families ?? throw new ArgumentNullException(nameof(families));
+        _corrected = corrected ?? throw new ArgumentNullException(nameof(corrected));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -99,7 +103,7 @@ public sealed class TimelineService
         var member = built.Value!.Members[0];
         _logger.LogInformation("[RULES-TIMELINE] right {RightId}: {Entries} entr(ies), projected={IncludeProjected}, {ElapsedMs} ms", rightId, member.Entries.Count, includeProjected, clock.ElapsedMilliseconds);
         return TimelineResult<RightTimelineResponse>.Ok(new RightTimelineResponse(
-            rightId, built.Value.AsOfText, includeProjected, member.Entries, member.Suppressed, member.View, TimelineDiagnostic.For(includeProjected)));
+            rightId, built.Value.AsOfText, includeProjected, member.Entries, member.Suppressed, member.View, TimelineDiagnostic.For(includeProjected, built.Value.NextDatesNotChecked)));
     }
 
     /// <summary>The timeline of a family as the caller: its members' timelines merged in date order.</summary>
@@ -151,14 +155,14 @@ public sealed class TimelineService
             familyId, members.Count, entries.Count, includeProjected, clock.ElapsedMilliseconds);
         return TimelineResult<FamilyTimelineResponse>.Ok(new FamilyTimelineResponse(
             familyId, built.Value.AsOfText, includeProjected,
-            members.Select(m => new FamilyTimelineMember(m.RightId, m.Suppressed, m.View)).ToList(), entries, TimelineDiagnostic.For(includeProjected)));
+            members.Select(m => new FamilyTimelineMember(m.RightId, m.Suppressed, m.View)).ToList(), entries, TimelineDiagnostic.For(includeProjected, built.Value.NextDatesNotChecked)));
     }
 
     private sealed record ResolvedRight(Guid RightId, Spaarke.Rules.Evaluation.FactSnapshot Facts);
 
     private sealed record MemberTimeline(Guid RightId, IReadOnlyList<TimelineEntry> Entries, int Suppressed, TimelineProjectionView? View);
 
-    private sealed record Built(string AsOfText, IReadOnlyList<MemberTimeline> Members);
+    private sealed record Built(string AsOfText, IReadOnlyList<MemberTimeline> Members, bool NextDatesNotChecked);
 
     /// <summary>
     /// Step one: each right's facts, as the caller. A right that is not found (absent, or not readable by the caller) is left out with no count and no
@@ -209,6 +213,10 @@ public sealed class TimelineService
             return (null, ActualRefusal(read.Outcome));
         }
 
+        // The rights were read as the caller (step one), so what IP recorded about their periods may be asked. A fault of that read marks the Actions; the rest
+        // of the timeline is still shown.
+        var corrections = await CorrectionsOfAsync(read.Events, ct).ConfigureAwait(false);
+
         ReleaseBundleContent? content = null;
         ProjectionSettings? settings = null;
         string? releaseKeyForLog = null;
@@ -246,7 +254,7 @@ public sealed class TimelineService
             var actual = byRight.TryGetValue(right.RightId, out var events) ? events : [];
             if (!includeProjected)
             {
-                members.Add(new MemberTimeline(right.RightId, TimelineMerger.Merge(right.RightId, actual, null, [], out _), 0, null));
+                members.Add(new MemberTimeline(right.RightId, TimelineMerger.Merge(right.RightId, actual, null, [], out _, corrections), 0, null));
                 continue;
             }
 
@@ -264,7 +272,7 @@ public sealed class TimelineService
                     AsOf = asOf,
                     CalendarKnownAt = now,
                     OpenBlocks = OpenBlocksOf(actual),
-                    RecordedActions = RecordedActionsOf(actual),
+                    RecordedActions = RecordedActionsOf(actual.Where(e => !corrections.ContainsKey(e.EventId)).ToList()),
                 }, settings!);
             }
             catch (ArgumentException ex)
@@ -291,11 +299,29 @@ public sealed class TimelineService
                 return (null, new TimelineRefusal(StatusCodes.Status500InternalServerError, TimelineCodes.EngineFault, "The timeline could not be computed."));
             }
 
-            var entries = TimelineMerger.Merge(right.RightId, actual, projection, items, out var suppressed);
+            var entries = TimelineMerger.Merge(right.RightId, actual, projection, items, out var suppressed, corrections);
             members.Add(new MemberTimeline(right.RightId, entries, suppressed, view));
         }
 
-        return (new Built(LocalDatePattern.Iso.Format(asOf), members), null);
+        var nextDatesNotChecked = corrections.Values.Any(c => c != TimelineDiagnostic.ActionCorrected);
+        return (new Built(LocalDatePattern.Iso.Format(asOf), members, nextDatesNotChecked), null);
+    }
+
+    /// <summary>
+    /// Task 405ad (rules 21 and 22b): the Actions whose outcome was corrected afterwards, and those where that could not be checked, each with the text its
+    /// entry shows. The projection starts from none of them.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, TimelineDiagnostic>> CorrectionsOfAsync(IReadOnlyList<ActualEvent> events, CancellationToken ct)
+    {
+        var judged = await _corrected.JudgeAsync(
+            events.Where(e => e is { EngineStamped: true, Kind: ActualEventKind.Action })
+                .Select(e => new RecordedAction(e.EventId, e.RightId, e.TypeCode, e.IntentKey, e.RuleKey, e.RuleVersion, e.ReleaseId)).ToList(), ct).ConfigureAwait(false);
+        return judged.Where(j => j.Value.State != ActionCorrectionState.NotCorrected).ToDictionary(j => j.Key, j => j.Value.State switch
+        {
+            ActionCorrectionState.Corrected => TimelineDiagnostic.ActionCorrected,
+            ActionCorrectionState.NotRead => TimelineDiagnostic.CorrectionNotRead,
+            _ => TimelineDiagnostic.CorrectionNotKnown,
+        });
     }
 
     /// <summary>

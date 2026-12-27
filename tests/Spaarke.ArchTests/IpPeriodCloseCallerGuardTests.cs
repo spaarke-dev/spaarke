@@ -18,7 +18,9 @@ namespace Spaarke.ArchTests;
 /// <c>IpRenewalByHand.TrueOutcomeAsync</c> for the true outcome; the same checks came first.</item>
 /// <item><b>The statements in force</b> (<c>IpClosedByMistakeReader.ReadInForceAsync</c>, <c>ReadAsync</c>): read as the application, so a caller has decided
 /// who may ask. W5 reads them under the right's lease, for the true outcome; <c>IpRenewalByHand.StatementsAsync</c> after the caller's access was checked, and
-/// <c>IpStageChange.LapsedPeriodAsync</c>, for a reinstatement and its preview, after the caller's Write on the right was.</item>
+/// <c>IpStageChange.LapsedPeriodAsync</c>, for a reinstatement and its preview, after the caller's Write on the right was. The rules engine asks in one place,
+/// <c>RenewalMistakeStatements.ReadAsync</c>, for its own decisions about a period's Tasks and Actions; its callers are pinned in
+/// <c>IpRenewalCorrectionIntakeCallerGuardTests</c>.</item>
 /// <item><b>The raises to the rules engine</b> (<c>IIpRulesEngineGateway</c>'s <c>RaisePeriodCompletedAsync</c>, <c>RaisePeriodNotPayableAsync</c> and
 /// <c>RaiseClosedByMistakeAsync</c>): one caller each, <c>IpPeriodCloseRaise</c>, through the interface only. Its step after a close is called by
 /// the method that has just written the row (<c>IpRenewalByHand.CloseRecordedAsync</c>), as is the step after a true outcome
@@ -99,13 +101,15 @@ public class IpPeriodCloseCallerGuardTests
             Sig("Sprk.Bff.Api.Services.Ip.IpStageChange", "LapsedPeriodAsync", "System.Guid", "System.DateOnly", "Spaarke.Dataverse.IGenericEntityService", Reader,
                 Logger, "System.String", Ct),
         }),
-        // The reader's own short form, W5's judgement of a true outcome, and the routes' one read of a right's statements.
+        // The reader's own short form, W5's judgement of a true outcome, the routes' one read of a right's statements, and the rules engine's one read (task 405ad).
         "statements and clashes" => (Sig(Reader, "ReadAsync", RightIds, Ct), new HashSet<MemberSig>
         {
             Sig(Reader, "ReadInForceAsync", RightIds, Ct),
             Sig(IpRenewalDecisionWriterCallerGuardTests.Writer, "JudgeByHandAsync", IpRenewalDecisionWriterCallerGuardTests.Input, Renewals + "IpRenewalDecisionRow",
                 "System.Int32", Renewals + "IpRenewalRightStatus", "System.Guid", "System.Guid", Ct),
             Sig(ByHand, "StatementsAsync", ByHand + "/Caller", Ct),
+            Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.RenewalMistakeStatements", "ReadAsync", "System.Guid", Ct),
+            Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.CorrectedCompletionActions", "StatementsOf", Reader),
         }),
         "completed raise" or "not payable raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { AfterClose }),
         "mistake raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { RaiseMistake }),

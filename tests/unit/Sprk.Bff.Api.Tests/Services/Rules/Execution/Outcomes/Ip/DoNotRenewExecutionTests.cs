@@ -648,7 +648,7 @@ public sealed partial class DoNotRenewExecutionTests
 
     /// <summary>The real handler; the switch (<c>Rules:IpRenewals:Enabled</c>) is on unless the test says otherwise.</summary>
     private static RaiseRenewalHandler Handler(World world, bool switchedOn = true) =>
-        new(world.Entities.Object, world.Writer(), Actions(world), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }),
+        new(world.Entities.Object, world.Writer(), Actions(world), MistakeRecords.None(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }),
             NullLogger<RaiseRenewalHandler>.Instance);
 
     /// <summary>The completion Actions of a period paid by another channel; no plan here has one, so every collaborator is unused.</summary>

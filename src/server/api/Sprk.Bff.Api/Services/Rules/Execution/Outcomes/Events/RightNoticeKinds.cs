@@ -8,14 +8,21 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// spaarke-rules-engine-r1 task 405d: how a person may close a notice of one kind (<see cref="RightNoticeKind"/>). An outcome outside
 /// <paramref name="Allowed"/> is refused with the kind's own code and fixed text, and nothing is written. No outcome allowed: a person never closes it here.
 /// </summary>
-internal sealed record RightNoticeCloseRule(IReadOnlySet<ContentCompletionOutcome> Allowed, string RefusalCode, string RefusalText);
+internal sealed record RightNoticeCloseRule(IReadOnlySet<ContentCompletionOutcome> Allowed, string RefusalCode, string RefusalText)
+{
+    /// <summary>
+    /// Task 405ad (rule 11): the subject is the statement that a renewal period was closed by mistake. While it is in force every outcome is refused with
+    /// <see cref="RefusalCode"/>; whether it is, is asked first (<c>RenewalMistakeStatements</c>), and when that cannot be told nothing is closed.
+    /// </summary>
+    public bool WaitsForItsStatement { get; init; }
+}
 
 /// <summary>
 /// Task 405d: one kind of notice on a right. Everything a person reads is fixed here, so no name, reference or reason can reach a Task of the kind.
 /// </summary>
 /// <param name="RuleKey">The engine's own rule key of the kind: <see cref="RightNoticeKinds.RuleKeyPrefix"/> and capital letters, digits, dots or hyphens.</param>
 /// <param name="Kind">The kind's part of the member key (<c>notice:{kind}:{subject}</c>).</param>
-/// <param name="Name">The Task's name.</param>
+/// <param name="Name">The Task's name. <see cref="RightNoticeKinds.PeriodMark"/> in it is replaced with the request's period number, and with nothing else.</param>
 /// <param name="Description">The Task's description.</param>
 /// <param name="Close">How a person may close it.</param>
 internal sealed record RightNoticeKind(string RuleKey, string Kind, string Name, string Description, RightNoticeCloseRule Close);
@@ -44,7 +51,30 @@ internal sealed partial class RightNoticeKinds
     /// <summary>The catalog Task type of every notice (<c>content/docketing/catalog/GENERIC.json</c>, label "Notice on a right").</summary>
     internal const string TypeCode = "SYS.RIGHT_NOTICE";
 
+    /// <summary>Stands in a kind's name for the number of the renewal period a notice is about.</summary>
+    internal const string PeriodMark = "{N}";
+
     private const int KindMaxLength = 40;
+
+    /// <summary>The room a description leaves for the lines about dates that are over (<see cref="RightNotice.DatePassedLine"/>).</summary>
+    private const int DateLinesRoom = 100;
+
+    /// <summary>
+    /// Task 405ad: a renewal period was closed by mistake, and its true outcome is still to be recorded. The subject is the statement's Decision Record. It ends
+    /// with the statement (<c>IpRenewalCorrectionIntake</c>); a person closes it only when the statement has ended and the Task was left open, and as Completed or Not
+    /// applicable, as the Task type lists them: Abandoned is an outcome only the engine gives it.
+    /// </summary>
+    internal static RightNoticeKind ClosedByMistake { get; } = new(
+        RuleKeyPrefix + "RENEWAL-CLOSED-BY-MISTAKE", "closed-by-mistake",
+        "Renewal period " + PeriodMark + ": closed by mistake, record the true outcome",
+        "This renewal period was closed by mistake. The fee may still be owed. Arrange the payment outside the payment steps and record its date afterwards. "
+        + "To finish this Task, record the true outcome on the renewal. If the close was right after all, record the same outcome again. "
+        + "If this Task is deleted, it comes back the next day.",
+        new RightNoticeCloseRule(
+            new HashSet<ContentCompletionOutcome> { ContentCompletionOutcome.Completed, ContentCompletionOutcome.NotApplicable },
+            Closures.ClosureCodes.ClosedByMistake,
+            "This Task ends when the true outcome is recorded on the renewal. Record it there. Nothing was closed.")
+        { WaitsForItsStatement = true });
 
     private readonly Dictionary<string, RightNoticeKind> _byRuleKey;
 
@@ -64,9 +94,9 @@ internal sealed partial class RightNoticeKinds
     }
 
     /// <summary>
-    /// The kinds production has. None yet: each comes with the slice that makes its Tasks (ArchTest <c>RightNoticeGuardTests</c> pins the list).
+    /// The kinds production has. Each comes with the slice that makes its Tasks (ArchTest <c>RightNoticeGuardTests</c> pins the list).
     /// </summary>
-    internal static RightNoticeKinds Declared { get; } = new();
+    internal static RightNoticeKinds Declared { get; } = new(ClosedByMistake);
 
     /// <summary>Whether the list holds no kind.</summary>
     internal bool IsEmpty => _byRuleKey.Count == 0;
@@ -105,7 +135,7 @@ internal sealed partial class RightNoticeKinds
         : kind.RuleKey is null || kind.RuleKey.Length > EngineEventColumns.RuleKeyMaxLength || !RuleKeyForm().IsMatch(kind.RuleKey) ? "the rule key"
         : kind.Kind is null || kind.Kind.Length > KindMaxLength || !KindForm().IsMatch(kind.Kind) ? "the kind"
         : !IsText(kind.Name, CreateTaskHandler.NameMaxLength) ? "the name"
-        : !IsText(kind.Description, PlanExecutor.DescriptionMaxLength) ? "the description"
+        : !IsText(kind.Description, PlanExecutor.DescriptionMaxLength - DateLinesRoom) || kind.Description.Contains(PeriodMark, StringComparison.Ordinal) ? "the description"
         : kind.Close?.Allowed is null || string.IsNullOrWhiteSpace(kind.Close.RefusalCode) || !IsText(kind.Close.RefusalText, PlanExecutor.DescriptionMaxLength) ? "the close rule"
         : null;
 
