@@ -3597,3 +3597,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: Onboarding PR 4750: AGREE stands at decda9661e00880c9e9e4284a5f3e8fa798e35f4 (secret-scan entry only).
 - 2026-12-27: Filed emails in the record's container (word-add-in 172): the owner chose to build it (relayed). Design at 56bd1ce8bc AGREED with conditions; slice 0 one pass, slices 1 and 2 two passes each.
 - 2026-12-27: Default reviewer (rules 408b): a named but unusable person gives "needs a reviewer"; the family's matter is asked only when the right's matter names nobody.
+- 2026-12-27: Onboarding PR 4750 merged (f69fa8b7e8). PR 4763 (migration role reads its own user row only): AGREE at 383443d05bcd124e18fe7d4f3b2f4c03f24dfaf0. Next: merged SHA and dry-run list, then the owner's go for the step on dev.
