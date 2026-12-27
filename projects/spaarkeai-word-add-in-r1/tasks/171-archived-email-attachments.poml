@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="171" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Attachments can be added to an email Spaarke stored itself</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-26)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <deps>141, 161</deps>
+    <tags>bff-api, api, security</tags>
+  </metadata>
+  <prompt>Owner go 2026-12-26 ("Yes, build it"). Adding a missing attachment to an email sent from Spaarke or captured from a mailbox is refused (OFFICE_009): its .eml is in Communication:ArchiveContainerId, the record's documents in the business unit's container. The pane also offers a document that was already in Spaarke when the email was sent.</prompt>
+  <goal>The add is accepted and the attachment is stored beside its .eml; an attachment whose source document is already in Spaarke is shown as saved.</goal>
+  <context>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs (AttachmentAddExpectedContainerAsync)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Filters/DocumentEmailIdentityFilter.cs (ReadSavedAttachmentsAsync)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Documents/DocumentUrlIdentityResolution.cs</file>
+      <file role="reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/RecordContainerResolver.DocumentPointer.cs (DeriveCommunicationContainersAsync)</file>
+    </relevant-files>
+  </context>
+  <constraints>
+    <constraint source="uac-r2">Fail closed: a secure pick, a secure communication, children that may be secure-owned, an undecided read or another drive keeps the refusal. uac-r2 agrees at the exact head before the merge.</constraint>
+    <constraint source="ADR-008 A1">A document is named only after the caller's own read check.</constraint>
+    <constraint source="CLAUDE.md §11">Reuse the archiver's container rule; no new service, setting or endpoint.</constraint>
+    <constraint source="ADR-029">Measure publish size against a fresh master build.</constraint>
+  </constraints>
+  <knowledge><files><file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file><file>projects/spaarkeai-word-add-in-r1/notes/161-notes.md</file></files></knowledge>
+  <steps mode="directional">
+    <step order="1">Tests, then the change.</step>
+    <step order="2">Independent review, test run, publish size, PR.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">A named add and a re-save add to an archived .eml of an ordinary record are accepted; the child is stored in the archive under its .eml.</criterion>
+    <criterion testable="true">Each refusal case in the uac-r2 constraint is still refused and writes nothing.</criterion>
+    <criterion testable="true">resolve-email-identity lists a document the email was sent with, under the attachment's name and the document's size, only when the caller may read it; one with no recorded size is left out; a failed read omits both lists.</criterion>
+  </acceptance-criteria>
+  <escalation><trigger>The change would store any secure-owned document in a shared container.</trigger></escalation>
+  <notes>Not in scope: storing filed emails in the record's container (owner 2026-12-26: "Yes we need to make this change"); design question sent to uac-r2.</notes>
+</task>
