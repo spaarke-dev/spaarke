@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — PCF CommunicationMessageActions 1.0.16 at master `3ab7fba67a` (#4770, for #4767): LIVE
+
+- **Asked by:** messaging. **Contents:** on a record that is not a Message, the control shows nothing instead of a "Message actions are unavailable" box. No server change.
+- **Checks before:** clean worktree build equal to the committed bundle (without CR); dev had 1.0.15.
+- **Import (scoped publish):** job 21:48:08Z to 21:48:22Z, 100%, no failure; solution 1.0.16; live bundle 21:48:39Z identical to the build (762,720 bytes, `4b9cb191dd58df97`).
+- **Browser, look only:** an email (Timesheet 12312026): the box is gone, timeline and reply box show. Message record: see the line below.
+- **Rollback:** solution 1.0.15 from `3ab7fba67a^1`; live files in `C:\code_files\spaarke-restore-points\dev\pcf\CommunicationMessageActions-20261227T214035Z`.
+
 ## 2026-12-27 — System alerts table, views, form and menu entry on dev (admin-monitoring task 004, part A): LIVE
 
 - **Asked by:** admin monitoring. **Owner's go:** in that session, 21:09Z ("Yes both"), dev only, for commit `c0c97731af`, run by the coordinator. The commit is NOT on master (draft #4688): an exception the owner approved, no server code. Part B (role) waits for uac-r2.
