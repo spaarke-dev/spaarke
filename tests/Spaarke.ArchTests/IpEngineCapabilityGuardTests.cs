@@ -16,6 +16,8 @@ namespace Spaarke.ArchTests;
 /// <c>RaiseClosedByMistakeAsync</c> and <c>RaisePeriodCompletedAsync</c>, to call the engine (a method of <c>Services.Rules</c>, in the raise's own body) and to
 /// name no answer that ends in <c>_not_taken</c>. <c>TakesReinstatement</c> needs the same of <c>RaiseReinstatementAsync</c>; the change that sets it is the one that
 /// completes rules-engine task 405d.</item>
+/// <item><b>By its own entry.</b> <c>TakesClosedByMistake</c> also needs <c>RaiseClosedByMistakeAsync</c> to call
+/// <see cref="IpRenewalCorrectionIntake.RaiseAsync"/>; another entry of the engine is not enough.</item>
 /// <item><b>The gateway without an engine</b> takes nothing.</item>
 /// <item><b>Nothing else says so.</b> The server has these two gateways and no third, and no other code makes or changes an answer, so no setting, environment
 /// value or hook in the product can turn one on. A test's own gateway lives in the test assembly.</item>
@@ -58,6 +60,12 @@ public sealed class IpEngineCapabilityGuardTests
                && !IlCallScan.StringLoads(types).Any(s => Mine(s.Caller, s.CallerMethod) && s.Value.EndsWith(NotTaken, StringComparison.Ordinal));
     }
 
+    /// <summary>Whether <paramref name="raise"/> of <paramref name="gateway"/> calls the engine's entry for a period that was closed by mistake.</summary>
+    private static bool CallsTheCorrectionIntake(Type gateway, string raise) =>
+        IlCallScan.MethodReferences(IlCallScan.WithNested(gateway).ToArray()).Any(r =>
+            IlCallScan.SourceMethodName(r.Caller, r.CallerMethod) == raise
+            && r.Target.DeclaringType == typeof(IpRenewalCorrectionIntake) && r.Target.Name == nameof(IpRenewalCorrectionIntake.RaiseAsync));
+
     private static List<string> Problems(Type gateway, IpRulesEngineCapabilities says)
     {
         var problems = new List<string>();
@@ -67,6 +75,12 @@ public sealed class IpEngineCapabilityGuardTests
         Needs(says.TakesNotPayable, nameof(says.TakesNotPayable), nameof(IIpRulesEngineGateway.RaisePeriodNotPayableAsync));
         Needs(says.TakesClosedByMistake, nameof(says.TakesClosedByMistake),
             nameof(IIpRulesEngineGateway.RaiseClosedByMistakeAsync), nameof(IIpRulesEngineGateway.RaisePeriodCompletedAsync));
+        if (says.TakesClosedByMistake && !CallsTheCorrectionIntake(gateway, nameof(IIpRulesEngineGateway.RaiseClosedByMistakeAsync)))
+        {
+            problems.Add($"{gateway.Name} says {nameof(says.TakesClosedByMistake)}, and {nameof(IIpRulesEngineGateway.RaiseClosedByMistakeAsync)} does not call "
+                         + $"{nameof(IpRenewalCorrectionIntake)}.{nameof(IpRenewalCorrectionIntake.RaiseAsync)}");
+        }
+
         Needs(says.TakesReinstatement, nameof(says.TakesReinstatement), nameof(IIpRulesEngineGateway.RaiseReinstatementAsync));
         return problems;
     }
@@ -122,13 +136,15 @@ public sealed class IpEngineCapabilityGuardTests
         Assert.True(problems.Count == 0, "A capability is set in the change that makes the gateway take the raise:\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP engine capabilities control (must fire): a raise that is answered as not taken, one that never reaches the engine, an answer that is not a constant")]
+    [Fact(DisplayName = "IP engine capabilities control (must fire): a raise that is answered as not taken, one that never reaches the engine, a mistake handed to another entry, an answer that is not a constant")]
     public void Fires()
     {
         var none = new IpRulesEngineCapabilities(false, false);
 
         Assert.Single(Problems(typeof(IpCapabilityControlNotTaking), none with { TakesNotPayable = true }));
-        Assert.Equal(2, Problems(typeof(IpCapabilityControlNotTaking), none with { TakesClosedByMistake = true }).Count);
+        Assert.Equal(3, Problems(typeof(IpCapabilityControlNotTaking), none with { TakesClosedByMistake = true }).Count);
+        Assert.Contains($"{nameof(IpRenewalCorrectionIntake)}.{nameof(IpRenewalCorrectionIntake.RaiseAsync)}",
+            Assert.Single(Problems(typeof(IpCapabilityControlOtherEntry), Of(typeof(IpCapabilityControlOtherEntry)))), StringComparison.Ordinal);
         Assert.Single(Problems(typeof(IpCapabilityControlNotTaking), none with { TakesReinstatement = true }));
         Assert.NotEmpty(NotConstant(typeof(IpCapabilityControlNotTaking)));
     }
@@ -138,6 +154,7 @@ public sealed class IpEngineCapabilityGuardTests
     {
         Assert.Empty(Problems(typeof(IpCapabilityControlTaking), new IpRulesEngineCapabilities(true, true, true)));
         Assert.Empty(Problems(typeof(IpCapabilityControlNotTaking), default));
+        Assert.Empty(Problems(typeof(IpCapabilityControlOtherEntry), default));
         Assert.Empty(NotConstant(typeof(IpCapabilityControlTaking)));
         Assert.Equal(new IpRulesEngineCapabilities(true, true, true), Of(typeof(IpCapabilityControlTaking)));
     }
@@ -181,8 +198,25 @@ internal static class IpCapabilityControlHooks
     internal static IpRulesEngineCapabilities Changed(IIpRulesEngineGateway gateway) => gateway.Capabilities with { TakesNotPayable = true };
 }
 
-/// <summary>MUST NOT FIRE: every raise reaches the engine.</summary>
-internal sealed class IpCapabilityControlTaking(IpRenewalCompletionIntake intake) : IpCapabilityControlBase, IIpRulesEngineGateway
+/// <summary>MUST FIRE: every raise reaches the engine, and a mistake is handed to the entry for a completed period.</summary>
+internal sealed class IpCapabilityControlOtherEntry(IpRenewalCompletionIntake intake) : IpCapabilityControlBase, IIpRulesEngineGateway
+{
+    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: true, TakesNotPayable: false);
+
+    public override Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) => Hand(intake.RaiseAsync(null!, "c", ct));
+
+    public Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) => Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) => Hand(intake.RaiseAsync(null!, "c", ct));
+
+    private static async Task<IpRaiseOutcome> Hand(Task<IpRenewalCompletionResult> raised) => new(IpRaiseOutcomeKind.Enqueued, (await raised).Code ?? "taken");
+}
+
+/// <summary>MUST NOT FIRE: every raise reaches the engine, a mistake by its own entry.</summary>
+internal sealed class IpCapabilityControlTaking(IpRenewalCompletionIntake intake, IpRenewalCorrectionIntake corrections) : IpCapabilityControlBase, IIpRulesEngineGateway
 {
     public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: true, TakesNotPayable: true, TakesReinstatement: true);
 
@@ -195,7 +229,7 @@ internal sealed class IpCapabilityControlTaking(IpRenewalCompletionIntake intake
         await Hand(intake.RaiseAsync(null!, "c", ct));
 
     public async Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
-        await Hand(intake.RaiseAsync(null!, "c", ct));
+        new(IpRaiseOutcomeKind.Enqueued, (await corrections.RaiseAsync(raise, "c", ct)).Code ?? "taken");
 
     private static async Task<IpRaiseOutcome> Hand(Task<IpRenewalCompletionResult> raised) => new(IpRaiseOutcomeKind.Enqueued, (await raised).Code ?? "taken");
 }
