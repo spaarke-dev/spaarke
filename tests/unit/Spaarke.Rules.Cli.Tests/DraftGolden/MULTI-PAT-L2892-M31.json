@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "MULTI-PAT-L2892-M31",
+  "description": "Draft - not counsel-verified. Translation at EP and UA. Synthetic facts; dates computed by hand (no roll: a rule over two offices).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "UA",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "no-final-date",
+      "title": "31 months from the priority date; no source for a final date of 33 months",
+      "source": "the question is in phase-date-classes.json",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-10-15",
+            "due": "2025-10-15"
+          }
+        ]
+      }
+    }
+  ]
+}

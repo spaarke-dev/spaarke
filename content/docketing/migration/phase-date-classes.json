@@ -1,0 +1,974 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Draft - not counsel-verified. Task 203b: every rule that matches a right in the national or regional phase of a PCT application and reads its filing, entry or priority date, with the date its period counts from. filing: asset.dates.filing, the international filing date of such a right (owner, 26 December 2026). entry: asset.dates.nationalPhaseEntry. priority: asset.dates.earliestPriority, else the filing date. notAfter, notBefore: the date is held to the earlier reading by a second date. none: the rule matches no such right, or reads none of the three dates, and is here for its doubt only. doubt: a question for a patent attorney; it stops a release. PhaseDateClassesTests fails on a rule that is missing here or reads another date than its class.",
+  "rules": [
+    {
+      "ruleKey": "AE-PAT-L2890-M30",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation 90 days from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter AE (valid from 7 May 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of 90 days from the entry?"
+    },
+    {
+      "ruleKey": "AE-PAT-L3759",
+      "class": "entry",
+      "reason": "A step at the office after the entry.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "AM-PAT-L1922-PCT",
+      "class": "priority",
+      "reason": "A divisional application within a short period from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "ANY-PAT-L2867",
+      "class": "entry",
+      "reason": "A step at the office after the entry.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "AO-PAT-L3641",
+      "class": "priority",
+      "reason": "Power of attorney two months from the end of the time limit for the entry (32 months from the priority date).",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter AO (valid from 4 December 2025), AO.04"
+    },
+    {
+      "ruleKey": "AO-PAT-L3643",
+      "class": "filing",
+      "reason": "Examination within three years from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter AO (valid from 4 December 2025)"
+    },
+    {
+      "ruleKey": "AO-PAT-L3644",
+      "class": "entry",
+      "notAfter": "filing",
+      "notAfterPeriod": "P60D",
+      "reason": "Conversion to a utility model within 60 days from the entry (the chapter), but no later than 60 days from the international filing date (the legacy source): the earlier of the two readings.",
+      "source": "legacy anchor \"Filing Date\"; WIPO PCT Applicant's Guide, national chapter AO (valid from 4 December 2025), AO.12",
+      "doubt": "60 days from the entry, as the chapter says, or from the international filing date, as the legacy source says? The earlier date lies before a normal entry."
+    },
+    {
+      "ruleKey": "AP-PAT-L1812-PCT-M36",
+      "class": "filing",
+      "notAfter": "priority",
+      "notAfterPeriod": "P3Y",
+      "reason": "Examination within three years from the international filing date or the priority date, whichever is earlier.",
+      "source": "legacy anchor \"Filing Date\"; WIPO PCT Applicant's Guide, national chapter AP (valid from 27 February 2026), AP.03"
+    },
+    {
+      "ruleKey": "AU-PAT-L1456",
+      "class": "filing",
+      "reason": "Dated from the acceptance; the filing date only chooses the regime (before 16 April 2013).",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026"
+    },
+    {
+      "ruleKey": "AW-PAT-L2006-PCT",
+      "class": "priority",
+      "reason": "A divisional application within a short period from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "AZ-PAT-L2009-PCT",
+      "class": "priority",
+      "reason": "A divisional application within a short period from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "AZ-PAT-L2030-PCT",
+      "class": "filing",
+      "reason": "Formal requirements 90 days from the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "BA-PAT-L1795",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "BA-PAT-L2901",
+      "class": "priority",
+      "reason": "The time limit for the entry itself.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "BE-PAT-L2487-PCT",
+      "class": "priority",
+      "reason": "Kept as the legacy rule has it. The state has closed its national route for PCT applications, so there is no phase right at this office.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, PCT contracting states for which a regional patent can be obtained (1 June 2026)"
+    },
+    {
+      "ruleKey": "BG-PAT-L2499-PCT",
+      "class": "filing",
+      "reason": "Examination requested with the application.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "For a phase right this is on or after the entry: from which date does the office count? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "BG-PAT-L2503",
+      "class": "priority",
+      "reason": "A paper or fee due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "BG-PAT-L2504",
+      "class": "priority",
+      "reason": "A paper or fee due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "BG-PAT-L2505",
+      "class": "priority",
+      "reason": "A paper or fee due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "BG-PAT-L2507",
+      "class": "priority",
+      "reason": "A paper or fee due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "BN-PAT-L1882-PCT",
+      "class": "filing",
+      "reason": "Search and examination, 21 days in the legacy rule.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The legacy unit looks wrong: its note and the Patents Rules say 21 months, and the PCT chapter gives a phase right 42 months from the international filing date. The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "BN-PAT-L1883-PCT",
+      "class": "filing",
+      "reason": "42 months from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter BN (valid from 7 March 2025)"
+    },
+    {
+      "ruleKey": "BR-PAT-L1890-PCT",
+      "class": "filing",
+      "reason": "Voluntary amendments until the examination is requested, 36 months from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter BR (valid from 1 October 2026)"
+    },
+    {
+      "ruleKey": "BR-PAT-L3344",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Designation of the inventor 60 days from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter BR (valid from 1 October 2026)",
+      "doubt": "The chapter asks for the name of the inventor within the time limit for the entry, the legacy rule within 60 days from the entry: which one counts?"
+    },
+    {
+      "ruleKey": "CA-PAT-L2900",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "The time limit for the entry itself. The legacy rule's final date of 42 months is left out: it is the end of a request to reinstate the rights, with a statement that the failure was unintentional (since 30 October 2019; the older rule, late entry for a fee, ended for every application by 30 April 2023).",
+      "source": "legacy anchor \"Priority Else Filing Date\"; Patent Rules, SOR/2019-251, s. 154(1) and (3) (Canada Gazette, Part II, 10 July 2019); WIPO PCT Applicant's Guide, national chapter CA (valid from 31 August 2026)",
+      "doubt": "Is a Task wanted for the last day to ask for reinstatement, 42 months from the priority date, and with which wording?"
+    },
+    {
+      "ruleKey": "CA-PAT-L2956",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "The translation is due with the entry. The legacy rule's final date of 42 months is left out: see CA-PAT-L2900.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; Patent Rules, SOR/2019-251, s. 154(1) and (3) (Canada Gazette, Part II, 10 July 2019); WIPO PCT Applicant's Guide, national chapter CA (valid from 31 August 2026)",
+      "doubt": "As CA-PAT-L2900."
+    },
+    {
+      "ruleKey": "CA-PAT-L3114-PCT",
+      "class": "priority",
+      "reason": "A priority claim or correction within 16 months from the priority date, the period of the international phase.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Rule 26bis.1"
+    },
+    {
+      "ruleKey": "CA-PAT-L3389",
+      "class": "entry",
+      "reason": "A step at the office after the entry.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "CG-PAT-L2015-PCT",
+      "class": "priority",
+      "reason": "Kept as the legacy rule has it. The state has closed its national route for PCT applications, so there is no phase right at this office.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, PCT contracting states for which a regional patent can be obtained (1 June 2026)"
+    },
+    {
+      "ruleKey": "CN-PAT-L2392",
+      "class": "priority",
+      "reason": "The translation is due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026: 30 months, 32 months for an additional fee"
+    },
+    {
+      "ruleKey": "CN-PAT-L2396",
+      "class": "entry",
+      "reason": "A step at the office after the entry.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "CN-PAT-L2958",
+      "class": "priority",
+      "reason": "The time limit for the entry itself.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026: 30 months, 32 months for an additional fee"
+    },
+    {
+      "ruleKey": "CN-PAT-L624-PCT",
+      "class": "priority",
+      "reason": "Examination within three years from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter CN (valid from 1 October 2026)"
+    },
+    {
+      "ruleKey": "DE-PAT-L189-PCT",
+      "class": "priority",
+      "reason": "The declaration of inventorship counts from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter DE (valid from 10 April 2026)",
+      "doubt": "The chapter asks a phase right for the inventor within the time limit for the entry (31 months), not 15 months from the priority date: the draft is early."
+    },
+    {
+      "ruleKey": "DE-PAT-L44-PCT",
+      "class": "filing",
+      "reason": "Examination within seven years from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter DE (valid from 10 April 2026)"
+    },
+    {
+      "ruleKey": "DO-PAT-L1859-PCT",
+      "class": "filing",
+      "reason": "Examination one year from the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "DZ-PAT-L2005-PCT",
+      "class": "filing",
+      "reason": "A divisional application six months from the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "DZ-PAT-L2889-M31",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "Translation 60 days from the entry, but no later than the time limit for the entry (31 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter DZ (valid from 1 January 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of 60 days from the entry?"
+    },
+    {
+      "ruleKey": "EA-PAT-L1777-PCT",
+      "class": "priority",
+      "reason": "Withdrawal before the publication, 18 months from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "A phase right was already published by the International Bureau: does the rule apply to it at all?"
+    },
+    {
+      "ruleKey": "EA-PAT-L1818-PCT",
+      "class": "filing",
+      "reason": "A priority claim a short time after the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "For a phase right priority is claimed in the international phase (PCT Rule 26bis): does the rule apply to it at all? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "EA-PAT-L1820",
+      "class": "filing",
+      "reason": "Filing fees two months from the filing date, for a right whose parent is a Eurasian application.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "A regional phase right has a PCT parent, never a Eurasian one, so the rule gives no date. The office's chapter counts the fee from the time limit for the entry."
+    },
+    {
+      "ruleKey": "EA-PAT-L2955",
+      "class": "priority",
+      "notAfter": "entry",
+      "notAfterPeriod": "P2M, P4M",
+      "reason": "Translation two months from the end of the time limit for the entry (33 months), four for a fee (35 months), but no later than two (four) months from the entry when that is early.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter EA (valid from 1 November 2026)",
+      "doubt": "The chapter counts from the request for an early entry. Does an entry shortly before the end of the time limit count as an early one?"
+    },
+    {
+      "ruleKey": "EP-PAT-L1385",
+      "class": "priority",
+      "reason": "Examination within the time limit for the entry (31 months), or six months from the publication of the search report if later.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter EP (valid from 1 December 2026); Rule 159(1) EPC"
+    },
+    {
+      "ruleKey": "EP-PAT-L1805-PCT",
+      "class": "priority",
+      "reason": "Claims fees within the time limit for the entry, 31 months from the priority date.",
+      "source": "legacy rule for direct filings (one month from the filing date), which leaves a PCT parent out; WIPO PCT Applicant's Guide, national chapter EP (valid from 1 December 2026), EP.08"
+    },
+    {
+      "ruleKey": "EP-PAT-L1807-PCT",
+      "class": "priority",
+      "reason": "Filing fee, and search fee where a supplementary European search is made (none when the European Patent Office was the International Searching Authority), within the time limit for the entry, 31 months from the priority date.",
+      "source": "legacy rule for direct filings (one month from the filing date), which leaves a PCT parent out; WIPO PCT Applicant's Guide, national chapter EP (valid from 1 December 2026), EP.05 and the paragraphs on the supplementary search"
+    },
+    {
+      "ruleKey": "EP-PAT-L1807-PCT-DES",
+      "class": "priority",
+      "reason": "Designation fee within the time limit for the entry, 31 months from the priority date. The later of the two dates in the chapter is left out: no fact has the publication of the international search report.",
+      "source": "legacy rule for direct filings (one month from the filing date), which leaves a PCT parent out; WIPO PCT Applicant's Guide, national chapter EP (valid from 1 December 2026), EP.06",
+      "doubt": "The fee is due six months after the publication of the international search report when that is later than the 31 months. Is a later date wanted for a late search report, and who records its publication?"
+    },
+    {
+      "ruleKey": "EP-PAT-L2944",
+      "class": "priority",
+      "reason": "The period of the notice counts from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "16 months from the priority date is over before a Euro-PCT right enters: which period does the notice set for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "EP-PAT-L3606",
+      "class": "none",
+      "reason": "The office sets the period for the observations in its notice, and a rule cannot read it. So the draft gives no reply date, only a check on the day of the notice. The 32 months from the priority date of the legacy rule have no source.",
+      "source": "PCT Regulations, Rules 49ter.1(d) and 49ter.2(e): a time limit \"reasonable under the circumstances\"",
+      "doubt": "Which period does the European Patent Office set in this invitation, and does a fixed one stand in its Guidelines? Until then a person takes the date from the notice."
+    },
+    {
+      "ruleKey": "EP-PAT-L3613",
+      "class": "priority",
+      "reason": "The period of the notice counts from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "16 months from the priority date is over before a Euro-PCT right enters: which period does the notice set for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "EP-PAT-L3620",
+      "class": "priority",
+      "reason": "The period of the notice counts from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "16 months from the priority date is over before a Euro-PCT right enters: which period does the notice set for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "EP-PAT-L890",
+      "class": "priority",
+      "reason": "The period of the notice counts from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "16 months from the priority date is over before a Euro-PCT right enters: which period does the notice set for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "GB-PAT-L2909-PCT",
+      "class": "priority",
+      "reason": "The compliance period of four years and six months from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\""
+    },
+    {
+      "ruleKey": "GB-PAT-L54-PCT",
+      "class": "priority",
+      "reason": "The statement of inventorship counts from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter GB (valid from 1 April 2026)",
+      "doubt": "The chapter gives a phase right 33 months from the priority date, not 16: the draft is 17 months early."
+    },
+    {
+      "ruleKey": "ID-PAT-L3956",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "Translation 30 days from the entry, but no later than the time limit for the entry (31 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter ID (valid from 12 November 2024)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of 30 days from the entry?"
+    },
+    {
+      "ruleKey": "IN-PAT-L2624-PCT",
+      "class": "entry",
+      "reason": "Statement and undertaking (Form 3) within six months from the entry (not converted before: its local filing date had two meanings).",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter IN (valid from 1 July 2026)"
+    },
+    {
+      "ruleKey": "IN-PAT-L3797",
+      "class": "filing",
+      "reason": "Dated from the examination report; the filing date only chooses the regime (after 15 March 2024).",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026",
+      "doubt": "Does the 2024 regime depend on the international filing date or on the day of entry in India? With the filing date a right filed before and entered after 15 March 2024 stays outside this rule."
+    },
+    {
+      "ruleKey": "IQ-PAT-L2887-M31",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "Translation six months from the entry, but no later than the time limit for the entry (31 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter IQ (valid from 1 January 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of six months from the entry?"
+    },
+    {
+      "ruleKey": "JP-PAT-L1394",
+      "class": "entry",
+      "reason": "Translation due a short time after the entry.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter JP (valid from 1 November 2026)"
+    },
+    {
+      "ruleKey": "JP-PAT-L162-PCT",
+      "class": "filing",
+      "reason": "Examination within three years from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter JP (valid from 1 November 2026)"
+    },
+    {
+      "ruleKey": "JP-PAT-L2422-PCT",
+      "class": "filing",
+      "reason": "A priority claim a short time after the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "For a phase right priority is claimed in the international phase (PCT Rule 26bis): does the rule apply to it at all? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "KP-PAT-L2953",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation 33 months from the priority date, final date 36, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter KP (valid from 13 March 2025)",
+      "doubt": "The chapter gives two (summary) or three (text) more months only for an additional fee. Is a later final date wanted?"
+    },
+    {
+      "ruleKey": "KR-PAT-L2951",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "The translation is due with the entry; the legacy rule's final date of 32 months has no source, so the time limit for the entry (31 months) is the last one.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter KR (valid from 1 December 2026)",
+      "doubt": "Can the time for the translation be extended by one month on request (legacy final date of 32 months)? The chapter in force does not say so. Secondary sources, the European Patent Office's page on Korea among them, describe one month on a request made within the 31 months, for international filings since 1 January 2015; the statute (Patent Act, Article 201) was not confirmed."
+    },
+    {
+      "ruleKey": "KR-PAT-L3957",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "Translation 14 months from the entry, but no later than the time limit for the entry (31 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter KR (valid from 1 December 2026)",
+      "doubt": "The chapter has no period of 14 months: the translation is due 31 months from the priority date, which KR-PAT-L2951 already gives. Is this rule needed? Another draft gives this right its translation date; choose one: KR-PAT-L2951 (the same date)."
+    },
+    {
+      "ruleKey": "KZ-PAT-L2882",
+      "class": "entry",
+      "reason": "Translation two months from the entry: the chapter gives this period from the end of the time limit, which is no earlier, and two more for a fee.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter KZ (valid from 1 October 2026)"
+    },
+    {
+      "ruleKey": "LA-PAT-L2890",
+      "class": "entry",
+      "reason": "Translation 90 days from the entry: the chapter gives this period.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter LA (valid from 1 April 2025)"
+    },
+    {
+      "ruleKey": "LA-PAT-L3415-PCT",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Examination 32 months from the priority date, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter LA (valid from 1 April 2025)",
+      "doubt": "The chapter gives no period for the request for examination: is it 32 months from the priority date?"
+    },
+    {
+      "ruleKey": "LU-PAT-L2506-M20",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P1Y8M",
+      "reason": "Translation 31 months from the priority date, but no later than the time limit for the entry (20 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter LU (valid from 24 April 2026)",
+      "doubt": "The limit is 20 months, or 30 after a demand; the chapter gives one more month for the translation. Does the translation have its own later date?"
+    },
+    {
+      "ruleKey": "LU-PAT-L2881",
+      "class": "entry",
+      "reason": "Translation one month from the entry: the chapter gives this period from the end of the time limit, which is no earlier.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter LU (valid from 24 April 2026)",
+      "doubt": "Another draft gives this right its translation date; choose one: LU-PAT-L2506-M20 (20 months from the priority date, earlier)."
+    },
+    {
+      "ruleKey": "LU-PAT-L2903-M20",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P1Y8M",
+      "reason": "The time limit for the entry itself: 20 months without a demand, 30 after one; the legacy rule has 30.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026; WIPO PCT Applicant's Guide, national chapter LU (valid from 24 April 2026)",
+      "doubt": "Is the limit 20 months from the priority date, or 30 because a demand for preliminary examination was filed?"
+    },
+    {
+      "ruleKey": "MA-PAT-L2954-M31",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "Translation three months from the entry, but no later than the time limit for the entry (31 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter MA (valid from 25 April 2024)",
+      "doubt": "The chapter names two periods for the translation, the time limit for the entry and three months from the entry: which one counts?"
+    },
+    {
+      "ruleKey": "MC-PAT-L2025-PCT",
+      "class": "priority",
+      "reason": "Kept as the legacy rule has it. The state has closed its national route for PCT applications, so there is no phase right at this office.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, PCT contracting states for which a regional patent can be obtained (1 June 2026)"
+    },
+    {
+      "ruleKey": "MD-PAT-L2884",
+      "class": "entry",
+      "reason": "Translation three months from the entry: the chapter gives this period from the end of the time limit, which is no earlier.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter MD (valid from 1 June 2026)"
+    },
+    {
+      "ruleKey": "MD-PAT-L4023",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "ME-PAT-L1788",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "MG-PAT-L2888",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation five months from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter MG (valid from 7 May 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of five months from the entry?"
+    },
+    {
+      "ruleKey": "MK-PAT-L1781",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "MN-PAT-L2026-PCT",
+      "class": "priority",
+      "reason": "A divisional application within a short period from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1462-PCT",
+      "class": "filing",
+      "reason": "Examination within five years from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter AU (valid from 20 August 2026) and NZ (valid from 1 January 2026)"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1780",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1785",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1789",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1812-PCT",
+      "class": "filing",
+      "reason": "Examination within three years from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapters BR, BY (valid from 15 May 2026), CZ, ID, RU, SK (valid from 11 June 2026), UA; no period in the chapters GE, KE, TJ, UZ; KZ: three months from the result of the formal examination",
+      "doubt": "GE, KE, TJ, UZ: is there a period of three years, and does it run from the international filing date or from the entry? KZ: the chapter gives three months from the notice of the result of the formal examination, which can end earlier."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1814-PCT",
+      "class": "filing",
+      "reason": "Power of attorney two months from the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date. The chapters found ask for it with the entry or on invitation."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1827",
+      "class": "priority",
+      "reason": "The translation is due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L1860-PCT",
+      "class": "filing",
+      "reason": "Examination six months from the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2506",
+      "class": "priority",
+      "reason": "The translation is due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2506-M30",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation 31 months from the priority date, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026; not read in the chapters",
+      "doubt": "Is the translation due 30 months from the priority date at GM, LR, LS, NG, TJ, TT and UG, or 31 (after a demand)?"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2606-PCT",
+      "class": "filing",
+      "reason": "Filing fees two months from the filing date.",
+      "source": "legacy anchor \"Filing Date\"; WIPO PCT Applicant's Guide, national chapter FI, HU, KZ",
+      "doubt": "For FI and HU the national fee is due within the time limit for the entry (31 months from the priority date), for KZ within two months from the entry or that limit: split the rule? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2881-M30",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation one month from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters DJ (valid from 1 January 2026), SM (valid from 8 June 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of one month from the entry? SM has closed its national route."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2883",
+      "class": "entry",
+      "reason": "Translation two months from the entry: the chapter gives this period from the entry, or from the end of the time limit, which is no earlier.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters BY (valid from 15 May 2026), EA (valid from 1 November 2026), GE (valid from 7 May 2026), IT (valid from 1 January 2026), JP (valid from 1 November 2026), KZ (valid from 1 October 2026), MX (valid from 17 December 2026), TR (valid from 10 April 2026)",
+      "doubt": "Another draft gives this right its translation date; choose one: BY MULTI-PAT-L2506 (31 months from the priority date, earlier), TR MULTI-PAT-L1827 (30 months, earlier), EA EA-PAT-L2955, JP JP-PAT-L1394, KZ KZ-PAT-L2882 (the same date)."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2883-M30",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation two months from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters AZ (valid from 2 July 2026), BN (valid from 7 March 2025), ES (valid from 1 April 2026), FR (valid from 1 January 2026), HN (valid from 11 June 2026), PA (valid from 1 January 2026), RO (valid from 1 January 2026), TN (valid from 19 March 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of two months from the entry? ES gives two months after an invitation. FR has closed its national route. Another draft gives this right its translation date; choose one: ES, TN MULTI-PAT-L1827, RO RO-PAT-L2891 (the same date)."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2883-M31",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "Translation two months from the entry, but no later than the time limit for the entry (31 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters AL (valid from 12 December 2025), CZ (valid from 1 July 2026), IS (valid from 19 November 2026), MN (valid from 15 May 2026), UA (valid from 1 January 2026), UZ (valid from 1 January 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of two months from the entry? IS and UA give more time for a fee, MN after an invitation. Another draft gives this right its translation date; choose one: AL, CZ MULTI-PAT-L2506, UA MULTI-PAT-L2892-M31 (the same date)."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2884-M30",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation three months from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters KE (valid from 1 January 2026), KW (valid from 13 March 2025), LT (valid from 2 November 2026), LV (valid from 8 May 2026), ME (valid from 30 October 2025), OM (valid from 1 January 2026), SD (valid from 20 March 2025), TH (valid from 15 August 2024), TJ (valid from 1 January 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of three months from the entry? LT, LV and ME have closed their national route. Another draft gives this right its translation date; choose one: TJ MULTI-PAT-L2506-M30 (the same date)."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2884-M31",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "Translation three months from the entry, but no later than the time limit for the entry (31 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters AM (valid from 1 January 2026), BG (valid from 26 June 2026), BW (valid from 1 August 2026), DE (valid from 10 April 2026), KG (valid from 28 May 2026), SY (valid from 15 October 2026), TM (valid from 30 July 2026), ZA (valid from 1 September 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of three months from the entry? BG gives three months after an invitation. Another draft gives this right its translation date; choose one: DE MULTI-PAT-L1827 (30 months from the priority date, earlier), BG MULTI-PAT-L2506, TM MULTI-PAT-L2893-M31 (the same date)."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2887-M30",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation six months from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters EG (valid from 1 September 2026), ZW (valid from 1 January 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of six months from the entry?"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2889-M30",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation 60 days from the entry, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapters CL (valid from 19 August 2026), MT (valid from 4 June 2026), SA (valid from 1 February 2026)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of 60 days from the entry? MT has closed its national route."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2892",
+      "class": "priority",
+      "reason": "Translation with the entry, 31 months from the priority date; final date two months later for a fee. Conditions: DK, EE and SE the national fee within the 31 months and the late fee within the two months; FI both fees within the 31 months; NO the late fee within 30 days of an invitation.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapters DK (valid from 26 March 2026), DK.03; EE (1 January 2026), EE.01; FI (1 December 2026), FI.03; NO (1 August 2026), NO.03; SE (1 December 2026), SE.03"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2892-M31",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "The translation is due with the entry; for EP and UA the legacy rule's final date of 33 months has no source, so the time limit for the entry (31 months) is the last one.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapters EP (valid from 1 December 2026), EP.03, and UA (valid from 1 January 2026)",
+      "doubt": "Is there a final date of 33 months for the translation? EP: the chapter gives none, only further processing after a notice; UA: an extension on request, for a fee."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2893-M31",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y7M",
+      "reason": "The translation is due with the entry; the legacy rule's final date of 34 months is left out.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapters HU (valid from 1 July 2026), MZ (valid from 29 October 2024), TM (valid from 30 July 2026)",
+      "doubt": "Is there a final date after the 31 months? The chapter of MZ gives 90 days more, those of HU and TM none."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2902",
+      "class": "priority",
+      "reason": "The time limit for the entry itself.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2902-M30",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "The time limit for the entry itself: 30 months without a demand, 31 after one; the legacy rule has 31.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026",
+      "doubt": "Do AZ, GM, LR, LS, TT, UG and ZW still give 31 months after a demand for preliminary examination, and does the office record hold the demand? SM has closed its national route."
+    },
+    {
+      "ruleKey": "MULTI-PAT-L2903",
+      "class": "priority",
+      "reason": "The time limit for the entry itself.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026"
+    },
+    {
+      "ruleKey": "MULTI-PAT-L3384-PCT",
+      "class": "filing",
+      "reason": "Examination within 30 months from the filing date. The later date the chapters give is not used until a patent attorney has confirmed it.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter KG (valid from 28 May 2026) and MD (valid from 1 June 2026)",
+      "doubt": "The chapters KG and MD count the 30 months of a phase right from the entry: is that right? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "MULTI-UM-L2797-PCT",
+      "class": "filing",
+      "reason": "Examination within three years from the international filing date. KR has a filing type for a utility model from the PCT; BR and VN have none, so the rule gives no date there.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter KR (valid from 1 August 2026)"
+    },
+    {
+      "ruleKey": "MY-PAT-L3463",
+      "class": "filing",
+      "reason": "Examination within four years from the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026; WIPO PCT Applicant's Guide, national chapter MY (valid from 14 March 2025)"
+    },
+    {
+      "ruleKey": "NZ-PAT-L2954",
+      "class": "entry",
+      "reason": "Translation three months from the entry: the chapter gives this period and two more on request.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter NZ (valid from 1 January 2026)"
+    },
+    {
+      "ruleKey": "OA-PAT-L1824-PCT",
+      "class": "filing",
+      "notBefore": "entry",
+      "reason": "Assignment of the priority right six months from the filing date, but no day before the entry.",
+      "source": "legacy anchor \"Filing Date\"; WIPO PCT Applicant's Guide, national chapter OA (valid from 3 July 2026)",
+      "doubt": "The chapter in force asks for the assignment without a period; the version of 20 March 2025 gave six months from the entry. By when is it due? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "OA-PAT-L1825",
+      "class": "priority",
+      "reason": "A paper or fee due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "OA-PAT-L1826",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Publication and acceptance fees 36 months from the priority date, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter OA (valid from 3 July 2026)",
+      "doubt": "The chapter asks for the publication fee on the day of the entry. What does the legacy rule date six months later: a surcharge period?"
+    },
+    {
+      "ruleKey": "OA-PAT-L1828",
+      "class": "priority",
+      "reason": "Amendments until six months from the time limit for the entry (36 months from the priority date), or until the decision to grant if later.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter OA (valid from 3 July 2026)"
+    },
+    {
+      "ruleKey": "OA-PAT-L1829",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Translation of the priority document 36 months from the priority date, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter OA (valid from 3 July 2026)",
+      "doubt": "The chapter gives no period for the translation of the priority document: when is it due?"
+    },
+    {
+      "ruleKey": "OA-PAT-L1830",
+      "class": "priority",
+      "reason": "A paper or fee due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Articles 22 and 39"
+    },
+    {
+      "ruleKey": "OA-UM-L2742-PCT",
+      "class": "filing",
+      "notBefore": "entry",
+      "reason": "Assignment of the priority right six months from the filing date, but no day before the entry.",
+      "source": "legacy anchor \"Filing Date\"; WIPO PCT Applicant's Guide, national chapter OA (valid from 3 July 2026)",
+      "doubt": "The chapter in force asks for the assignment without a period; the version of 20 March 2025 gave six months from the entry. By when is it due? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "PH-PAT-L2952",
+      "class": "priority",
+      "reason": "The translation is due with the entry, so the time limit for the entry.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026: 30 months, 31 months for an additional fee"
+    },
+    {
+      "ruleKey": "PH-PAT-L2964",
+      "class": "priority",
+      "reason": "The time limit for the entry itself.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026: 30 months, 31 months for an additional fee"
+    },
+    {
+      "ruleKey": "PH-PAT-L3458",
+      "class": "entry",
+      "reason": "A step at the office after the entry.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "QA-PAT-L2887",
+      "class": "entry",
+      "reason": "Translation six months from the entry: the chapter gives this period from the end of the time limit, which is no earlier.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter QA (valid from 26 June 2026)"
+    },
+    {
+      "ruleKey": "RO-PAT-L1769",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "RO-PAT-L1888-PCT",
+      "class": "filing",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "Designation of the inventor 18 months from the filing date, but no later than the time limit for the entry (30 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Filing Date\"; WIPO PCT Applicant's Guide, national chapter RO (valid from 1 January 2026)",
+      "doubt": "The chapter asks for the inventor within the time limit for the entry, the legacy rule 18 months from the filing date: which one counts?"
+    },
+    {
+      "ruleKey": "RO-PAT-L2891",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "The translation is due with the entry; the legacy rule's final date of 32 months has no source, so the time limit for the entry (30 months) is the last one.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter RO (valid from 1 January 2026)",
+      "doubt": "Is there a final date of 32 months for the translation?"
+    },
+    {
+      "ruleKey": "RS-PAT-L1793",
+      "class": "entry",
+      "reason": "Power of attorney after the national filing of a right with a European parent.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "RS-PAT-L3099",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P2Y6M",
+      "reason": "The time limit for the entry itself. The legacy rule's final date of 48 months has no source and is left out.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter RS (valid from 13 July 2026); WIPO, time limits for entering the national or regional phase, read on 26 December 2026",
+      "doubt": "The office gives 30 more days for a fee (30 months and 30 days). Where does the legacy final date of 48 months come from?"
+    },
+    {
+      "ruleKey": "SG-PAT-L2353-PCT",
+      "class": "priority",
+      "reason": "A priority claim or correction within 16 months from the priority date, the period of the international phase.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; PCT Rule 26bis.1"
+    },
+    {
+      "ruleKey": "SG-PAT-L2356-PCT",
+      "class": "filing",
+      "reason": "A form or withdrawal three months from the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "SG-PAT-L2357-PCT",
+      "class": "filing",
+      "reason": "A form or withdrawal three months from the filing date.",
+      "source": "legacy anchor \"Filing Date\"",
+      "doubt": "The period ends before a phase right can enter: from which date does the office count for it? The draft keeps the earlier date."
+    },
+    {
+      "ruleKey": "SG-PAT-L3100",
+      "class": "priority",
+      "reason": "The time limit for the entry itself.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026: 30 months, longer for a fee"
+    },
+    {
+      "ruleKey": "SM-PAT-L1966-PCT",
+      "class": "filing",
+      "reason": "A statement nine years from the filing date, which for a phase right is the international filing date.",
+      "source": "legacy anchor \"Filing Date\"; owner's rule of 26 December 2026"
+    },
+    {
+      "ruleKey": "TR-PAT-L2898",
+      "class": "priority",
+      "reason": "The time limit for the entry itself.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026: 30 months, 33 months for an additional fee"
+    },
+    {
+      "ruleKey": "TZ-PAT-L2884-M21",
+      "class": "entry",
+      "notAfter": "priority",
+      "notAfterPeriod": "P1Y9M",
+      "reason": "Translation three months from the entry, but no later than the time limit for the entry (21 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Local Filing Date\"; WIPO PCT Applicant's Guide, national chapter TZ (valid from 20 March 2025)",
+      "doubt": "The chapter asks for the translation within the time limit for the entry, or gives no later period: is there one of three months from the entry? The limit is 21 months, or 31 after a demand for preliminary examination. Another draft gives this right its translation date; choose one: TZ-PAT-L2893-M21 (the same date)."
+    },
+    {
+      "ruleKey": "TZ-PAT-L2893-M21",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P1Y9M",
+      "reason": "Translation 31 months from the priority date, final date 34, but no later than the time limit for the entry (21 months from the priority date): the earlier of the two readings.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter TZ (valid from 20 March 2025)",
+      "doubt": "The limit is 21 months, or 31 after a demand for preliminary examination: which one counts for the translation?"
+    },
+    {
+      "ruleKey": "TZ-PAT-L2902-M21",
+      "class": "priority",
+      "notAfter": "priority",
+      "notAfterPeriod": "P1Y9M",
+      "reason": "The time limit for the entry itself: 21 months without a demand, 31 after one; the legacy rule has 31.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 26 December 2026; WIPO PCT Applicant's Guide, national chapter TZ (valid from 20 March 2025)",
+      "doubt": "Is the limit 21 months from the priority date, or 31 because a demand for preliminary examination was filed?"
+    },
+    {
+      "ruleKey": "US-PAT-IDS-NATIONAL-STAGE",
+      "class": "entry",
+      "reason": "Three months from the entry into the national stage.",
+      "source": "37 CFR 1.97(b)(2); legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "US-PAT-L3307",
+      "class": "entry",
+      "reason": "Three months from the entry into the national stage.",
+      "source": "37 CFR 1.97(b)(2); legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "US-PAT-L3308",
+      "class": "entry",
+      "reason": "A reminder one month after the entry.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "US-PAT-L3309",
+      "class": "entry",
+      "reason": "A reminder one month after the entry.",
+      "source": "legacy anchor \"Local Filing Date\""
+    },
+    {
+      "ruleKey": "VN-PAT-L3313-PCT",
+      "class": "priority",
+      "reason": "Examination within 42 months from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO PCT Applicant's Guide, national chapter VN (valid from 28 May 2026)"
+    },
+    {
+      "ruleKey": "WO-PAT-L1482",
+      "class": "none",
+      "reason": "National stage applications for \"42-month countries\", counted on the international application itself. No office has 42 months: the longest limit in the table is 34 months (BA). The draft is held to 30 months from the priority date.",
+      "source": "legacy anchor \"Priority Else Filing Date\"; WIPO, time limits for entering the national or regional phase, read on 27 December 2026",
+      "doubt": "For which offices were the 42 months meant? In Canada they are the end of a request for reinstatement, not of the entry. If for none, the draft can go: the rules for 20, 21, 30 and 31 months stay."
+    }
+  ]
+}

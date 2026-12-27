@@ -3,7 +3,7 @@
   "domain": "Docketing",
   "ruleKey": "MULTI-UM-L3044",
   "version": 1,
-  "title": "File Office Action Response - 4 Mo. Due Date (migrated legacy rule 3044)",
+  "title": "File Office Action Response - 3 Mo. Due Date (migrated legacy rule 3044)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
   "stage": "PROSECUTION",
@@ -156,7 +156,7 @@
   "members": [
     {
       "key": "due",
-      "taskType": "TASK.FILE_OFFICE_ACTION_RESPONSE_4_MO_DUE_DATE",
+      "taskType": "TASK.FILE_OFFICE_ACTION_RESPONSE_3_MO_DUE_DATE",
       "class": "Recommended",
       "closureGroup": "MAIN",
       "closeMode": "confirm",
