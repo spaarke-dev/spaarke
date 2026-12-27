@@ -771,6 +771,18 @@ public sealed partial class RecordContainerResolver
         }
     }
 
+    /// <summary>
+    /// Task 171 (word-add-in-r1; uac-r2's condition 2026-12-26): whether attachments may still be stored beside
+    /// <paramref name="emlDocumentId"/> in <paramref name="driveId"/>, the shared email archive, asked right before the write of an
+    /// add the save accepted for that reason (<c>UploadFinalizationPayload.BesideArchivedEml</c>). The <c>.eml</c>'s records, read
+    /// now, must allow it and none may be secure; undecided, or a fault, is <see langword="false"/>.
+    /// </summary>
+    internal async Task<bool> MayStillStoreBesideEmlAsync(Guid emlDocumentId, string driveId, CancellationToken ct = default)
+    {
+        var derived = await DeriveDocumentContainersAsync(emlDocumentId, ct).ConfigureAwait(false);
+        return !derived.IsSecure && derived.Allows(driveId);
+    }
+
     private async Task<DocumentContainerDerivation> DeriveCoreAsync(Guid documentId, int depth, CancellationToken ct)
     {
         var columns = DocumentLinkFields.LogicalNames
