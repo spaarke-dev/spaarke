@@ -196,9 +196,9 @@ inactive contact do not count, while here both do; the rules need sight of every
 
 **Pull requests:** 1. Part A with this route: two Opus passes and uac-r2's read. 2. The fallback team (section 5, conditions in section 7).
 
-## 9. Part B: the design (2026-12-27; proposed to uac-r2, not built)
+## 9. Part B: the design (2026-12-27; agreed by uac-r2 the same day, with the points of section 10)
 
-Sections 5 and 7 hold. This section says how, and where the code asks for more than they say.
+Sections 5 and 7 hold; section 10 wins over this one. This section says how, and where the code asks for more than they say.
 
 **Three columns on `sprk_importbatch`, not one.** All three are written by the BFF only, secured as `sprk_loadedby` is, and checked by `-Verify`.
 
@@ -221,8 +221,8 @@ or none. The report's hash is what is approved, so no new input to the approval 
 
 **When the fallback answers.** All of these:
 1. The question names no parent and no pair.
-2. The refusal is positively "no owner source": a mark of its own on the resolver's one answer for "no parent and no acting user", or "acting user refused", or
-   "would keep its creator" when the question names no acting user. Never the code `record_owner_no_source` alone: it is also the default of other refusals.
+2. The refusal is positively "no owner source": a mark of its own on the resolver's one answer for "no parent and no acting user", or the positive
+   "acting user refused". Never the fault code, never a row of a table that keeps its creator, and never the code `record_owner_no_source` alone: it is also the default of other refusals.
 3. The chosen team is the approved one (while Loading), and it passes the check below in this call.
 
 **Rows without an acting user are asked about.** Today `OwnerJudgment.Ask` makes no question for a new row with no parent, no pair and no creator, and the row is
@@ -232,7 +232,7 @@ refused in the job. With part 2 it asks. The BFF then answers with the fallback 
 - `ConfiguredOwnerTeam.ResolveInCustomerUnitAsync` by id: an owner team, no unit's default team, in the customer's units, not in or below the Secure Record unit.
 - New: the team's unit and every unit above it are enabled.
 - `SecureChildShareSynchronizer.IsSecureOwnerTeamAsync` is false. "Not known" is a fault.
-- The other reserved unit, the ontology writer's, is known to provisioning only. See question 3.
+- The reserved units and the Direct message owner team: section 10.
 - A team that fails the check: the refusal stands. A check that could not finish: `FaultCode`.
 
 **The marker is a state of its own,** `owned_by_fallback`, with the team, the reason (`no_owner_source`, `acting_user_refused`) and no parents. The contract reads a
@@ -249,8 +249,28 @@ owner yet; the rules engine is asked.
 the approval are extended; the choice needs a route because no existing one writes a batch field of this kind. Without it: rows with no parent and no usable
 creator cannot be loaded at all.
 
-**Questions to uac-r2**
-1. Three columns instead of one?
-2. Rows of a table that keeps its creator, with no acting user named: fallback (proposed), or does the refusal stand?
-3. The ontology writer's unit: may the BFF refuse it by the name that provisioning uses, from one shared constant?
-4. The columns come to DEV after the merge. Until then the approval and the owner route answer 503 there. Nothing on DEV uses them yet. Acceptable?
+## 10. uac-r2's points on section 9 (2026-12-27; they win over section 9)
+
+**The columns**
+- Clearing the team is a choice too: `sprk_fallbackteamby` then holds who cleared it, and four-eyes applies to that person.
+- The route's update is conditional on the row version and on Staged, so a choice cannot land beside an approval. Tested.
+
+**Which rows**
+- A table that keeps its creator (`RecordTableRules.OwnershipException`): the refusal stands, for both reasons. The report counts these rows by reason. The way out
+  is a parent, or an acting user who may act. Another rule is a question for the owner, through uac-r2.
+- "Acting user refused" is the positive "may not act" only, never the fault code. A test for each.
+- The mark for "no parent and no acting user" is on the resolver's own answer. uac-r2 gets that change with its callers listed.
+
+**The team**
+- Three reserved units, refused in the unit or below it: Secure Record, ontology writer, External Collaborators (`ExternalCollaboratorPlacement.BusinessUnitName`).
+  A unit that does not exist refuses nothing; two units with one name are a fault. The Secure Record unit keeps the rule of `ConfiguredOwnerTeam`.
+- The ontology writer's name is one shared constant, pinned by a test to `SecureRecordSetupProcedure.OntologyWriterBusinessUnitName` and to
+  `scripts/common/OntologyWriterUnit.ps1`.
+- The Direct message owner team is refused, by the existing resolution of that team. Not known is a fault.
+- No enabled person in the team: the approval is refused, as for "not known".
+
+**Before the columns exist** the approval, the claim for loading and the owner route answer a coded 503, and nothing is approved, claimed or answered. Tested with
+the column absent. The PR says that approvals on DEV wait for the columns. In every other environment the columns come before that build.
+
+**Order:** `RequireOwner` after the rules engine's answer. Own PR, two passes, uac-r2's read at a full SHA. After the merge the dry-run list of the three columns with
+their field security; uac-r2 then asks the owner.
