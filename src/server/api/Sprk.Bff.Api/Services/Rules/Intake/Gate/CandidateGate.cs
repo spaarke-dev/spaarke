@@ -36,6 +36,9 @@ internal static class GateCodes
     /// <summary>The candidate was already confirmed or corrected: it cannot be dismissed, corrected again or reassigned.</summary>
     internal const string AlreadyConfirmed = "rules.candidate.already_confirmed";
 
+    /// <summary>Another correction was stored before this one: it stands, and the values of this call were not applied.</summary>
+    internal const string EarlierCorrection = "rules.candidate.earlier_correction";
+
     /// <summary>The candidate changed while the disposition ran; nothing was applied twice. Retry.</summary>
     internal const string Conflict = "rules.candidate.conflict";
 
@@ -85,7 +88,7 @@ internal static class GateCodes
     internal static readonly IReadOnlyList<string> All =
     [
         RightMatchWeak, SignalTrustRed, AiBelowThreshold, AiConfidenceUnusable, PostCheckFailed, FactsConflict,
-        NotFound, Dismissed, AlreadyConfirmed, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Finishing, Unavailable, RecordRefused,
+        NotFound, Dismissed, AlreadyConfirmed, EarlierCorrection, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Finishing, Unavailable, RecordRefused,
         NotPermitted, ActionExists, ActionIdHeld, DateOnRight,
     ];
 }

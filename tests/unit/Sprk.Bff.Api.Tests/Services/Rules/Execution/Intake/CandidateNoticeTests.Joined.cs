@@ -80,7 +80,7 @@ public sealed partial class CandidateNoticeTests
 
         var run = await PollAsync();
 
-        (run.Merged, run.DecidedForEarlierNumber).Should().Be((2, 1));
+        (run.Merged, run.DecidedForEarlierNumber, run.NobodyTold).Should().Be((2, 1, 0));
         _world.Told.Should().Equal(Cand.Person, Cand.Reviewer);
         OnlyRightAndKind("candidate-event-joined");
         (await SeenAsync()).Should().BeEquivalentTo(Joining.Key, Another.Key);
@@ -105,12 +105,12 @@ public sealed partial class CandidateNoticeTests
         _world.EntryOf(candidate.Id)!.EventNotTold.Should().BeFalse("a fault is no answer");
 
         var again = await PollAsync();
-        (again.Unchanged, again.DecidedForEarlierNumber, again.Success).Should().Be((1, 1, false));
+        (again.Unchanged, again.DecidedForEarlierNumber, again.NobodyTold, again.Success).Should().Be((1, 1, 1, false));
 
         _world.OutboxFaults.Clear();
         _world.Clock.Advance(TimeSpan.FromDays(3));
         var told = await PollAsync();
-        (told.Unchanged, told.DecidedForEarlierNumber, told.Success).Should().Be((1, 0, true));
+        (told.Unchanged, told.DecidedForEarlierNumber, told.NobodyTold, told.Success).Should().Be((1, 0, 0, true));
         _world.Told.Should().Equal(Cand.Person, Cand.Reviewer);
         (await SeenAsync()).Should().BeEquivalentTo(Joining.Key, Another.Key);
 

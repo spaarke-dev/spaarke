@@ -633,6 +633,7 @@ internal sealed class ConnectorPoller
             return true;
 
         summary.DecidedForEarlierNumber += joinedNow ? 0 : 1;
+        summary.NobodyTold++;
         _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: nobody was told yet of an event that joined candidate {CandidateId}; the next poll tries again.",
             connectorId, candidate.RightId, candidate.Id);
         return false;
