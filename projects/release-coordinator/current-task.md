@@ -1,13 +1,13 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~11:53Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~13:09Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 105 `bc95e5efb4` is live on dev since 2026-12-27 12:28:42Z; watch until 12:58:42Z**, then END notices to intake (wants the live time), rules-engine, uac-r2. Rollback: 104, snapshot `wwwroot-20261227T120323Z`. Below: the state of 104. Build 104 `2671a192d2` is live on dev since 2026-12-27 06:00:11Z, watch passed, END notices sent. Sealing on since 01:58:50Z. Control plane `2b99622153` is live |
+| **Active** | No deploy or watch running. Build 105 `bc95e5efb4` is live on dev since 2026-12-27 12:28:42Z, watch passed, END notices sent; inbound mail not seen yet (intake checks the next email read-only). Sealing on since 01:58:50Z. Control plane `2b99622153` is live. The Console part of #4753 (two timeline titles) is not published: next Console round |
 | **Next action** | (1) IP pages: steps 1 and 4 and the event form script are live. On the owner's yes to the two extra hides: check that nobody changed IpRibbons on dev since 2026-12-26 (IP asks), import the ribbon file, word to IP, then `Deploy-IpMatterManagementUi.ps1 -Apply` and `-Verify`, result to IP. If the owner says no: ask IP for a file without them. (2) Owner questions open HERE: the ACME rehearsal on a sandbox copy; the two extra hides (recommend yes to both). (3) Then the Console, add-ins and PCF round, notices to field-mapping, intake, mcp-r3; remove `C:\wtbffe-2b99622153` at the end. (4) Two-hourly session check (this session's schedule only, CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
@@ -32,7 +32,7 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 104 `2671a192d2` (master), since 2026-12-27 06:00:11Z, 245 settings | Build 103, `deploy/rollback/wwwroot-20261227T053323Z` (it seals; empty `office-upload-finalization` first; tell uac-r2). Never 102 or older |
+| BFF | Build 105 `bc95e5efb4` (master), since 2026-12-27 12:28:42Z, 245 settings | Build 104, `deploy/rollback/wwwroot-20261227T120323Z` (it seals; tell uac-r2, intake, rules-engine). After a rules release with the new renewal conditions: never below 105 (rules-engine announces it first). Never 102 or older |
 | Console `sprk_spaarkeai` | `6dfc10772c`, 2026-12-26 03:36:43Z, sha `8fc146f1…` | `sprk_spaarkeai-20261225T161629Z.html` |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
@@ -68,8 +68,8 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `2671a192d2` | `bc95e5efb4`: rules-engine #4752, #4753 and intake #4746 (email door off; `IntakePipeline:Doors:Email` must stay absent until `scripts/Add-IntakeMailboxColumns.ps1` has run and the owner decides). New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: data onboarding #4750 |
-| BFF, **stop condition** | `2671a192d2` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
+| BFF | `bc95e5efb4` | Nothing. `IntakePipeline:Doors:Email` stays absent until `scripts/Add-IntakeMailboxColumns.ps1` has run and the owner decides. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: data onboarding #4750 |
+| BFF, **stop condition** | `bc95e5efb4` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
