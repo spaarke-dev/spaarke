@@ -8,14 +8,14 @@
     "rules"
   ],
   "counts": {
-    "rules": 1514,
-    "set": 1469,
+    "rules": 1578,
+    "set": 1533,
     "conflict": 28,
     "none": 17
   },
   "setByStage": {
-    "FILING": 442,
-    "PROSECUTION": 560,
+    "FILING": 489,
+    "PROSECUTION": 577,
     "GRANT": 110,
     "MAINTENANCE": 330,
     "APPEALS": 26,

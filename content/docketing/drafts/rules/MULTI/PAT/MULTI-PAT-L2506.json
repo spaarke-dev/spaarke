@@ -19,34 +19,11 @@
     "fact": "asset.dates.filing"
   },
   "scope": {
-    "offices": [
-      "AL",
-      "AP",
-      "AU",
-      "BG",
-      "BY",
-      "CO",
-      "CR",
-      "CZ",
-      "EC",
-      "GM",
-      "IN",
-      "LR",
-      "LS",
-      "LU",
-      "MK",
-      "NG",
-      "PG",
-      "RU",
-      "TJ",
-      "TT",
-      "UG",
-      "VN"
-    ],
+    "offices": ["AL", "AP", "AU", "BG", "BY", "CO", "CR", "CZ", "EC", "IN", "MK", "PG", "RU", "VN"],
     "ipTypes": ["PATENT", "UTILITY_MODEL"]
   },
   "match": {
-    "trigger": "ASSET.FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.routeCode",

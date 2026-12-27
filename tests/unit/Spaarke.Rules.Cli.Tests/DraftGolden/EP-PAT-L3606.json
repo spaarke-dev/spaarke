@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EP-PAT-L3606",
+  "description": "Draft - not counsel-verified. Observations under Rule 49ter PCT. Synthetic facts.",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "EP",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "EP-PAT-EPCT",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "check-on-the-day-of-the-notice",
+      "title": "No reply date: the office sets the period in the notice; 32 months from the priority date (17 November 2025, after the roll) lie before this notice",
+      "source": "PCT Regulations, Rules 49ter.1(d) and 49ter.2(e)",
+      "action": {
+        "typeCode": "ACTION.INVITATION_TO_FILE_OBSERVATIONS_PURSUANT_TO_RULE_49TER_1_D_AND_E_PCT",
+        "baseDate": "2025-12-02"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.CHECK_THE_NOTICE_AND_DOCKET_THE_PERIOD_IT_SETS_OBSERVATIONS_UNDER_RULE_49TER_PCT",
+            "class": "Mandatory",
+            "computed": "2025-12-02",
+            "due": "2025-12-02"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -86,7 +86,32 @@ public static class FullMigration
         private readonly HashSet<string> _actionNames = new(StringComparer.Ordinal);
         private readonly Dictionary<long, RuleContext> _contexts = [];
 
-        private sealed record RuleContext(NormalisedRule Rule, RuleAnalysis Analysis, IReadOnlyList<string> Offices, IReadOnlyList<string> NonSt3, IReadOnlyList<string> IpTypes, bool U14, Translation Translation, string? LocalFiling);
+        private sealed record RuleContext(NormalisedRule Rule, RuleAnalysis Analysis, IReadOnlyList<string> Offices, IReadOnlyList<string> NonSt3, IReadOnlyList<string> IpTypes, bool U14, Translation Translation, string? LocalFiling)
+        {
+            /// <summary>The part of the rule a draft covers: the whole rule, or its direct filings or PCT phase rights (task 203b).</summary>
+            public RulePart Part { get; init; } = RulePart.Whole;
+        }
+
+        /// <summary>One part of a legacy rule that means different dates on direct filings and on PCT phase rights (task 203b).</summary>
+        /// <param name="KeySuffix">Added to the rule key.</param>
+        /// <param name="Codes">The filing types the draft is limited to; null: as the legacy rule says.</param>
+        /// <param name="FromEntry">True when the period counts from the phase entry although the legacy base is "Filing Date".</param>
+        private sealed record RulePart(string KeySuffix, IReadOnlySet<string>? Codes, bool FromEntry)
+        {
+            /// <summary>True when the draft starts on the recorded phase entry, although its dates count from the filing or priority date.</summary>
+            public bool StartsOnEntry { get; init; }
+
+            /// <summary>The time limit for the entry at the part's offices, in months from the priority date, when the dates are held to it.</summary>
+            public int? EntryLimit { get; init; }
+
+            /// <summary>True for a part for direct filings that is held to <see cref="EntryLimit"/>.</summary>
+            public bool Direct { get; init; }
+
+            /// <summary>A fee of a phase right, due within the time limit for the entry, that the legacy rule itself leaves out; or null.</summary>
+            public PhaseDateTaxonomy.EntryFee? Fee { get; init; }
+
+            public static readonly RulePart Whole = new(string.Empty, null, false);
+        }
 
         public FullMigrationOutput Execute()
         {
@@ -590,7 +615,299 @@ public static class FullMigration
             }
         }
 
+        /// <summary>
+        /// Drafts the block, once per part (<see cref="PhaseParts"/>, <see cref="StartParts"/>, <see cref="OfficeParts"/>); null, or why not. The parts differ in
+        /// filing types, offices and dates only, so what cannot be drafted fails at the first part, before any draft exists.
+        /// </summary>
         private string? HeadFailure(RuleContext context)
+        {
+            var parts = PhaseParts(context).SelectMany(StartParts).SelectMany(OfficeParts).ToArray();
+            return parts.Length == 0 ? NoPhaseOffice : parts.Select(PartFailure).FirstOrDefault(f => f is not null);
+        }
+
+        /// <summary>
+        /// The parts of a legacy rule by the date it means on a right in the national or regional phase of a PCT application (task 203b,
+        /// <see cref="PhaseDateTaxonomy"/>). One part, the rule itself, unless the rule is listed there, or is dated from the local filing
+        /// date and covers both phase rights (their entry) and direct filings (their own filing date).
+        /// </summary>
+        private IReadOnlyList<RuleContext> PhaseParts(RuleContext context)
+        {
+            var id = context.Rule.Id;
+            var notForPhase = PhaseDateTaxonomy.NotForPhaseRights.ContainsKey(id);
+            var fromEntry = PhaseDateTaxonomy.CountsFromEntry.ContainsKey(id);
+            if (!notForPhase && !fromEntry && (context.LocalFiling is not null || !ReadsLocalFiling(context.Rule)))
+            {
+                return [context];
+            }
+
+            Translation Translated(string fact) => ConditionTranslator.Translate(context.Rule, context.Offices, context.IpTypes, _actionNames, fact);
+            var tests = Translated(FactTaxonomy.Filing).Tests.ToList();
+            if (SubtypeTest(context.Rule, context.Offices, context.IpTypes).Test is { } subtypes)
+            {
+                tests.Add(subtypes);
+            }
+
+            var admitted = FactTaxonomy.Admitted(tests, context.Offices, context.IpTypes, out var limited);
+            var phase = admitted.Where(PhaseDateTaxonomy.IsPhase).ToHashSet(StringComparer.Ordinal);
+            var direct = admitted.Where(c => !PhaseDateTaxonomy.IsPhase(c)).ToHashSet(StringComparer.Ordinal);
+            if (notForPhase)
+            {
+                return direct.Count == 0 || phase.Count == 0
+                    ? [context]
+                    : [context with { Part = new RulePart(string.Empty, direct, false) }, .. PhaseDateTaxonomy.DueWithEntry.GetValueOrDefault(id, []).Select(EntryFeePart)];
+            }
+
+            // The legacy test that shuts a parent PCT application out is the reason the rule has no phase right: its fee draft is for these only.
+            RuleContext EntryFeePart(PhaseDateTaxonomy.EntryFee fee)
+            {
+                var translation = Translated(FactTaxonomy.Filing);
+                translation.Tests.RemoveAll(t => t["attr"]!.GetValue<string>() == ConditionTranslator.ParentOffice && t["test"]!.GetValue<string>() == "notIn");
+                translation.Gaps.Remove(FullGaps.NullTolerantNotIn);
+                return context with { Translation = translation, Part = new RulePart(fee.KeySuffix, phase, false) { StartsOnEntry = true, Fee = fee } };
+            }
+
+            if (phase.Count == 0 || (!fromEntry && !limited))
+            {
+                return [context];
+            }
+
+            // A right whose parent is a PCT application is in the phase: a rule that asks for one has no direct part.
+            var parts = new List<RuleContext>();
+            if (direct.Count > 0 && !FactTaxonomy.AsksForPctParent(tests))
+            {
+                var fact = fromEntry ? FactTaxonomy.Filing : FactTaxonomy.LocalFilingFact([ConditionTranslator.In(ConditionTranslator.FilingTypeCode, direct)]);
+                if (fact is null)
+                {
+                    return [context];
+                }
+
+                parts.Add(context with { Translation = Translated(fact), LocalFiling = fact, Part = new RulePart(string.Empty, direct, false) });
+            }
+
+            var entry = Translated(FactTaxonomy.NationalPhaseEntry);
+            if (fromEntry)
+            {
+                CountFromEntry(entry);
+            }
+
+            parts.Add(context with
+            {
+                Translation = entry,
+                LocalFiling = FactTaxonomy.NationalPhaseEntry,
+                Part = new RulePart(parts.Count == 0 ? string.Empty : PhaseDateTaxonomy.PhaseKeySuffix, phase, fromEntry),
+            });
+            return parts;
+        }
+
+        /// <summary>
+        /// One draft per start (task 203b). A right in the national or regional phase records its entry when it is created, any other right
+        /// its filing, and a deadline block has one trigger. So a rule that starts on the recorded filing and covers phase rights only
+        /// starts on the entry instead; one that covers both becomes two drafts with the same dates.
+        /// </summary>
+        private IReadOnlyList<RuleContext> StartParts(RuleContext context)
+        {
+            var translation = context.Translation;
+            if (translation.Failure is not null || translation.Documents.Count > 0 || translation.TriggerActions.Count > 0 || translation.SetFacts is not [FactTaxonomy.Filing, ..])
+            {
+                return [context];
+            }
+
+            var tests = translation.Tests.ToList();
+            if (SubtypeTest(context.Rule, context.Offices, context.IpTypes).Test is { } subtypes)
+            {
+                tests.Add(subtypes);
+            }
+
+            if (context.Part.Codes is { } codes)
+            {
+                tests = LimitTo(codes, tests);
+            }
+
+            var admitted = FactTaxonomy.Admitted(tests, context.Offices, context.IpTypes, out var limited);
+            var phase = admitted.Where(c => PhaseDateTaxonomy.IsPhase(c) && !FactTaxonomy.ShutsOut(tests, c)).ToHashSet(StringComparer.Ordinal);
+            var direct = admitted.Where(c => !PhaseDateTaxonomy.IsPhase(c) && !FactTaxonomy.ShutsOut(tests, c)).ToHashSet(StringComparer.Ordinal);
+            if (!limited || phase.Count == 0)
+            {
+                return [context];
+            }
+
+            return direct.Count == 0
+                ? [context with { Part = context.Part with { StartsOnEntry = true } }]
+                :
+                [
+                    context with { Part = new RulePart(string.Empty, direct, false) },
+                    context with { Part = new RulePart(PhaseDateTaxonomy.PhaseKeySuffix, phase, false) { StartsOnEntry = true } },
+                ];
+        }
+
+        private const string NoPhaseOffice = "covers PCT phase rights only, and none of its offices has a national phase";
+
+        /// <summary>
+        /// The offices of a part for phase rights only (task 203b). An office without a national phase is left out; no part is left when there is no
+        /// other. A rule held to the time limit for the entry becomes one draft per limit; the offices whose own law gives the legacy period, or
+        /// whose limit no date of the rule passes, keep the rule's key and dates. A part for direct filings is split only where an office counts
+        /// the period from the priority date (<see cref="PhaseDateTaxonomy.NotAfterPriority"/>).
+        /// </summary>
+        private IReadOnlyList<RuleContext> OfficeParts(RuleContext context)
+        {
+            if (Folder(context.Offices) == "ANY")
+            {
+                return [context];
+            }
+
+            if (!PhaseRightsOnly(context))
+            {
+                if (!context.Offices.Any(o => PhaseDateTaxonomy.NotAfterPriority.ContainsKey((context.Rule.Id, o))))
+                {
+                    return [context];
+                }
+
+                context = context with { Part = context.Part with { Direct = true } };
+            }
+
+            var offices = context.Part.Direct ? context.Offices.ToArray() : context.Offices.Where(PctOffices.HasPhase).ToArray();
+            var groups = offices.GroupBy(o => EntryLimit(context, o)).OrderByDescending(g => g.Key ?? int.MaxValue).ToArray();
+            return groups.Select(g => AtOffices(context, g.ToArray(), g.Key, groups.Length > 1 && g.Key is { } months ? PhaseDateTaxonomy.LimitKeySuffix + months.ToString(CultureInfo.InvariantCulture) : string.Empty)).ToArray();
+        }
+
+        private bool PhaseRightsOnly(RuleContext context)
+        {
+            var tests = context.Translation.Tests.ToList();
+            if (tests.Any(t => t["attr"]!.GetValue<string>() == ConditionTranslator.ParentOffice && t["test"]!.GetValue<string>() == "in" && t["values"]!.AsArray().All(v => v!.GetValue<string>() != "WO")))
+            {
+                return false; // It asks for another parent than a PCT application: the validation of a European patent, for one.
+            }
+
+            if (context.Part.StartsOnEntry || context.LocalFiling == FactTaxonomy.NationalPhaseEntry)
+            {
+                return true;
+            }
+
+            if (SubtypeTest(context.Rule, context.Offices, context.IpTypes).Test is { } subtypes)
+            {
+                tests.Add(subtypes);
+            }
+
+            var admitted = FactTaxonomy.Admitted(context.Part.Codes is { } codes ? LimitTo(codes, tests) : tests, context.Offices, context.IpTypes, out var limited);
+            return limited && admitted.Count > 0 && admitted.All(PhaseDateTaxonomy.IsPhase);
+        }
+
+        /// <summary>The months from the priority date the rule's dates are held to at the office (the time limit for the entry, or the office's own period), or null.</summary>
+        private static int? EntryLimit(RuleContext context, string office)
+        {
+            var rule = context.Rule;
+            if (PhaseDateTaxonomy.NotAfterPriority.TryGetValue((rule.Id, office), out var months))
+            {
+                return months;
+            }
+
+            if (context.Part.Direct || !PhaseDateTaxonomy.NotAfterEntryLimit.Contains(rule.Id) || PhaseDateTaxonomy.PeriodInChapter.ContainsKey((rule.Id, office)))
+            {
+                return null;
+            }
+
+            var limit = PctOffices.EntryLimitMonths[office];
+            return new[] { rule.Due, rule.Final }.OfType<Offset>().Select(d => Resolve(rule, d, context).Offset).All(d => d is { BaseField: FactTaxonomy.PriorityElseFiling, Unit: 'M' } && d.Amount <= limit) ? null : limit;
+        }
+
+        private RuleContext AtOffices(RuleContext context, IReadOnlyList<string> offices, int? limit, string keySuffix)
+        {
+            var part = context.Part with { EntryLimit = limit, KeySuffix = context.Part.KeySuffix + keySuffix };
+            if (offices.Count == context.Offices.Count)
+            {
+                return context with { Part = part };
+            }
+
+            var translation = ConditionTranslator.Translate(context.Rule, offices, context.IpTypes, _actionNames, context.LocalFiling);
+            if (part.FromEntry)
+            {
+                CountFromEntry(translation);
+            }
+
+            return context with { Offices = offices, Translation = translation, Part = part };
+        }
+
+        private static void CountFromEntry(Translation translation)
+        {
+            for (var i = 0; i < translation.SetFacts.Count; i++)
+            {
+                translation.SetFacts[i] = translation.SetFacts[i] == FactTaxonomy.Filing ? FactTaxonomy.NationalPhaseEntry : translation.SetFacts[i];
+            }
+        }
+
+        /// <summary>
+        /// The step that keeps a phase right on the earlier of two readings (<see cref="PhaseDateTaxonomy.NotAfterEntryLimit"/>,
+        /// <see cref="PhaseDateTaxonomy.NotAfterDate"/>, <see cref="PhaseDateTaxonomy.NotBeforeEntry"/>), or null. When the date it reads is missing,
+        /// the plan stops with a message. The time limit for the entry is different: without a priority date it counts from the filing date, and
+        /// no message says so. That is right only when no priority is claimed; one that is claimed but not recorded makes the date too late.
+        /// </summary>
+        private static JsonObject? PhaseBound(RuleContext context, bool final)
+        {
+            var unknownLimit = PhaseDateTaxonomy.NoOfficeHasLimit.GetValueOrDefault(context.Rule.Id);
+            if (unknownLimit == 0 && !context.Part.Direct && !context.Part.StartsOnEntry && context.LocalFiling != FactTaxonomy.NationalPhaseEntry)
+            {
+                return null;
+            }
+
+            if ((unknownLimit > 0 ? unknownLimit : context.Part.EntryLimit) is { } months)
+            {
+                return new JsonObject
+                {
+                    ["op"] = "earliestOf",
+                    ["kind"] = "firstNonEmpty",
+                    ["fact"] = FactTaxonomy.EarliestPriority,
+                    ["orElse"] = FactTaxonomy.Filing,
+                    ["period"] = DraftJson.Period(new Offset(null, 'M', months)),
+                    ["sign"] = "plus",
+                    ["whenNull"] = "cannotEvaluate",
+                };
+            }
+
+            if (PhaseDateTaxonomy.NotAfterDate.TryGetValue(context.Rule.Id, out var second))
+            {
+                return new JsonObject
+                {
+                    ["op"] = "earliestOf",
+                    ["kind"] = "assetDate",
+                    ["fact"] = second.Fact,
+                    ["period"] = DraftJson.Period(new Offset(null, second.Unit, final ? second.Final : second.Due)),
+                    ["sign"] = "plus",
+                    ["whenNull"] = "cannotEvaluate",
+                };
+            }
+
+            return PhaseDateTaxonomy.NotBeforeEntry.Contains(context.Rule.Id)
+                ? new JsonObject { ["op"] = "latestOf", ["kind"] = "assetDate", ["fact"] = FactTaxonomy.NationalPhaseEntry, ["whenNull"] = "cannotEvaluate" }
+                : null;
+        }
+
+        private static bool ReadsLocalFiling(NormalisedRule rule) =>
+            rule.Conditions.Any(c => FactTaxonomy.IsLocalFiling(c.Field))
+            || FactTaxonomy.IsLocalFiling(rule.Due?.BaseField) || FactTaxonomy.IsLocalFiling(rule.Final?.BaseField) || FactTaxonomy.IsLocalFiling(rule.Base?.BaseField);
+
+        /// <summary>The tests with every filing-type list cut to the part's filing types (equal lists once).</summary>
+        private static List<JsonObject> LimitTo(IReadOnlySet<string> codes, IEnumerable<JsonObject> tests)
+        {
+            var result = new List<JsonObject>();
+            foreach (var test in tests)
+            {
+                var filingType = test["attr"]!.GetValue<string>() == ConditionTranslator.FilingTypeCode && test["test"]!.GetValue<string>() == "in";
+                var limited = filingType ? ConditionTranslator.In(ConditionTranslator.FilingTypeCode, test["values"]!.AsArray().Select(v => v!.GetValue<string>()).Where(codes.Contains)) : test;
+                if (!result.Any(t => JsonNode.DeepEquals(t, limited)))
+                {
+                    result.Add(limited);
+                }
+            }
+
+            if (!result.Any(t => t["attr"]!.GetValue<string>() == ConditionTranslator.FilingTypeCode && t["test"]!.GetValue<string>() == "in"))
+            {
+                result.Add(ConditionTranslator.In(ConditionTranslator.FilingTypeCode, codes));
+            }
+
+            return result;
+        }
+
+        private string? PartFailure(RuleContext context)
         {
             var rule = context.Rule;
             var translation = context.Translation;
@@ -614,7 +931,7 @@ public static class FullMigration
                 return "no due date offset";
             }
 
-            var (dueAnchor, dueOffset, dueFailure) = Resolve(rule, due, context.IpTypes, context.LocalFiling);
+            var (dueAnchor, dueOffset, dueFailure) = Resolve(rule, due, context);
             if (dueFailure is not null)
             {
                 return dueFailure;
@@ -632,6 +949,18 @@ public static class FullMigration
             if (subtypeTest is not null)
             {
                 tests.Add(subtypeTest);
+            }
+
+            if (context.Part.Codes is { } partCodes)
+            {
+                tests = LimitTo(partCodes, tests);
+            }
+
+            // Here and not in the translation: the chains of a series compare the translated tests of rules with other offices.
+            if (Folder(context.Offices) != "ANY" && FilingTypeTaxonomy.FilesOnRegionalRoute(context.Offices, context.IpTypes))
+            {
+                var national = ConditionTranslator.In(ConditionTranslator.RouteCode, ["NATIONAL"]);
+                tests = tests.ConvertAll(t => JsonNode.DeepEquals(t, national) ? ConditionTranslator.In(ConditionTranslator.RouteCode, ["NATIONAL", "REGIONAL"]) : t);
             }
 
             // The trigger: Action types, document signals, or the first asset date that must be set (a milestone).
@@ -667,7 +996,7 @@ public static class FullMigration
             else if (translation.SetFacts.Count > 0)
             {
                 var fact = translation.SetFacts[0];
-                triggers.Add((Milestone(context, fact, gaps), context.Offices));
+                triggers.Add((Milestone(context, context.Part.StartsOnEntry ? FactTaxonomy.NationalPhaseEntry : fact, gaps), context.Offices));
                 tests.AddRange(translation.SetFacts.Skip(1).Select(f => ConditionTranslator.IsNull(f, false)));
                 gaps.Add(FullGaps.AssetDateTrigger);
                 gaps.Add(FullGaps.MilestoneProposed);
@@ -683,9 +1012,11 @@ public static class FullMigration
                 gaps.Add(FullGaps.TriggerSplit);
             }
 
-            var label = Text.Clean(rule.CreatedLabels.First());
-            var labelKey = Text.Key(label);
-            var taskCode = CodeTaxonomy.TaskCode(labelKey);
+            // The legacy label stays the key of its tiers and closings, whatever the Task is called; a fee with its own label has none.
+            var legacyLabel = context.Part.Fee?.Label ?? Text.Clean(rule.CreatedLabels.First());
+            var labelKey = Text.Key(legacyLabel);
+            var label = PhaseDateTaxonomy.PeriodInNotice.GetValueOrDefault(rule.Id) ?? PhaseDateTaxonomy.CorrectedLabels.GetValueOrDefault(rule.Id) ?? legacyLabel;
+            var taskCode = CodeTaxonomy.TaskCode(Text.Key(label));
             _registry.Task(taskCode, label, CodeTaxonomy.TaskCategory(label), OfficeTaxonomy.Area(context.IpTypes[0]), [rule.Id]);
             var headClass = rule.Rule.IsStatutory == false ? "Recommended" : "Mandatory";
             if (headClass == "Recommended")
@@ -698,7 +1029,7 @@ public static class FullMigration
             var baseFields = new List<string?> { dueOffset!.BaseField };
             if (rule.Final is { } final)
             {
-                var (finalAnchor, finalOffset, finalFailure) = Resolve(rule, final, context.IpTypes, context.LocalFiling);
+                var (finalAnchor, finalOffset, finalFailure) = Resolve(rule, final, context);
                 if (finalFailure is not null)
                 {
                     return "final due date: " + finalFailure;
@@ -713,14 +1044,38 @@ public static class FullMigration
                     {
                         gaps.Add(FullGaps.FinalBeforeDue);
                     }
-                    else
+                    else if (!(context.Part.EntryLimit is { } limit && dueOffset!.BaseField == FactTaxonomy.PriorityElseFiling && dueOffset.Unit == 'M' && dueOffset.Amount >= limit))
                     {
+                        // A due date that always reaches the time limit for the entry leaves no later final date.
                         bar = (finalAnchor!, finalOffset!);
                     }
                 }
             }
 
-            FilingDateMayBeDeemed(context, baseFields, tests, gaps);
+            if (context.Part.Fee is not null)
+            {
+                gaps.Add(FullGaps.EntryFeeAdded);
+            }
+
+            if (PhaseDateTaxonomy.PeriodInNotice.ContainsKey(rule.Id))
+            {
+                gaps.Add(FullGaps.PeriodOnAction);
+            }
+
+            if (context.Part.FromEntry)
+            {
+                gaps.Add(FullGaps.CountsFromPhaseEntry);
+            }
+            else
+            {
+                FilingDateMayBeDeemed(context, baseFields, tests, gaps);
+            }
+
+            var bound = PhaseBound(context, final: false);
+            if (bound is not null)
+            {
+                gaps.Add(FullGaps.EarlierReading);
+            }
 
             var split = triggers.Count > 1;
             for (var i = 0; i < triggers.Count; i++)
@@ -728,7 +1083,7 @@ public static class FullMigration
                 var (trigger, offices) = triggers[i];
                 var folder = Folder(offices);
                 var area = OfficeTaxonomy.Area(context.IpTypes[0]);
-                var key = folder + "-" + area + "-L" + rule.Id.ToString(CultureInfo.InvariantCulture) + (split ? "-T" + (i + 1).ToString(CultureInfo.InvariantCulture) : string.Empty);
+                var key = folder + "-" + area + "-L" + rule.Id.ToString(CultureInfo.InvariantCulture) + context.Part.KeySuffix + (split ? "-T" + (i + 1).ToString(CultureInfo.InvariantCulture) : string.Empty);
                 var familyGaps = new SortedSet<string>(gaps, StringComparer.Ordinal);
                 if (offices.Count != context.Offices.Count)
                 {
@@ -750,7 +1105,7 @@ public static class FullMigration
                     EffectiveFrom = translation.EffectiveFrom is { } effectiveFrom ? ConditionTranslator.Iso(effectiveFrom) : null,
                     EffectiveTo = translation.EffectiveTo is { } effectiveTo ? ConditionTranslator.Iso(effectiveTo) : null,
                     Calendar = OfficeTaxonomy.CalendarOf(offices),
-                    Title = CodeTaxonomy.Label(label + " (migrated legacy rule " + rule.Id.ToString(CultureInfo.InvariantCulture) + ")"),
+                    Title = CodeTaxonomy.Label(label + " (migrated legacy rule " + rule.Id.ToString(CultureInfo.InvariantCulture) + (context.Part.KeySuffix.Length > 0 && !context.Part.Direct ? ", PCT phase" : string.Empty) + ")"),
                 };
                 family.Gaps.UnionWith(familyGaps);
                 family.From.Add(rule.Id);
@@ -764,6 +1119,7 @@ public static class FullMigration
                     Activation = new JsonObject { ["on"] = "trigger" },
                     Anchor = dueAnchor!,
                     Offset = dueOffset!,
+                    Bound = bound,
                     Terminal = bar is null,
                     FinalDue = bar is null ? null : "bar",
                 });
@@ -778,6 +1134,7 @@ public static class FullMigration
                         Activation = new JsonObject { ["on"] = "trigger" },
                         Anchor = b.Anchor,
                         Offset = b.Offset,
+                        Bound = PhaseBound(context, final: true),
                         Terminal = true,
                     });
                     family.BarKey = "bar";
@@ -791,8 +1148,19 @@ public static class FullMigration
         }
 
         /// <summary>The anchor and the single offset of a due or final date: a "Task base date" base is resolved through the rule's base offset.</summary>
-        private static (JsonObject? Anchor, Offset? Offset, string? Failure) Resolve(NormalisedRule rule, Offset offset, IReadOnlyList<string> ipTypes, string? localFiling)
+        private static (JsonObject? Anchor, Offset? Offset, string? Failure) Resolve(NormalisedRule rule, Offset offset, RuleContext context)
         {
+            // Due and final date are the same here, so the block has one Task: the day of the notice, or the time limit for the entry.
+            if (PhaseDateTaxonomy.PeriodInNotice.ContainsKey(rule.Id))
+            {
+                return (new JsonObject { ["op"] = "anchor", ["kind"] = "actionBaseDate" }, new Offset(LegacyRead.ActionDate, 'D', 0), null);
+            }
+
+            if (context.Part.Fee is not null)
+            {
+                return (FactTaxonomy.Anchor(FactTaxonomy.PriorityElseFiling, context.IpTypes, null), new Offset(FactTaxonomy.PriorityElseFiling, 'M', context.Offices.Min(o => PctOffices.EntryLimitMonths[o])), null);
+            }
+
             var baseField = offset.BaseField;
             var amount = offset.Amount;
             if (baseField == LegacyRead.TaskBaseDate && rule.Base is { } moved && moved.BaseField != LegacyRead.TaskBaseDate)
@@ -806,7 +1174,12 @@ public static class FullMigration
                 amount += moved.Amount;
             }
 
-            var anchor = FactTaxonomy.Anchor(baseField, ipTypes, localFiling);
+            if (context.Part.FromEntry && baseField == FactTaxonomy.LegacyFilingDate)
+            {
+                return (new JsonObject { ["op"] = "anchor", ["kind"] = "assetDate", ["fact"] = FactTaxonomy.NationalPhaseEntry }, new Offset(baseField, offset.Unit, amount), null);
+            }
+
+            var anchor = FactTaxonomy.Anchor(baseField, context.IpTypes, context.LocalFiling);
             return anchor is null
                 ? (null, null, FactTaxonomy.IsLocalFiling(baseField) ? FactTaxonomy.LocalFilingUndecided + ": " + baseField : "dated from an unsupported base: " + (baseField ?? "none"))
                 : (anchor, new Offset(baseField, offset.Unit, amount), null);
@@ -1306,6 +1679,11 @@ public static class FullMigration
                     formula.Add(new JsonObject { ["op"] = member.Offset.Amount < 0 ? "minus" : "plus", ["period"] = period });
                 }
 
+                if (member.Bound is not null)
+                {
+                    formula.Add(member.Bound.DeepClone());
+                }
+
                 formula.Add(family.Calendar is null
                     ? new JsonObject { ["op"] = "roll", ["mode"] = "none" }
                     : new JsonObject { ["op"] = "roll", ["mode"] = member.Offset.Amount < 0 ? "backward" : "forward", ["calendar"] = family.Calendar });
@@ -1569,7 +1947,8 @@ public static class FullMigration
 
         /// <summary>
         /// R4a-8: a rule that reads the legacy "Filing Date" or "Priority Else Filing Date" (a condition, or the base of a date it computes) on rights that can have
-        /// a parent carries MG-17. The anchor is not changed: which ancestor's date applies is a legal reading.
+        /// a parent carries MG-17. The anchor is not changed: which ancestor's date applies is a legal reading. On a PCT phase right there is
+        /// no such question: its filing date is the international filing date (owner, 2026-12-26; task 203b).
         /// </summary>
         private static void FilingDateMayBeDeemed(RuleContext context, IEnumerable<string?> baseFields, IEnumerable<JsonObject> tests, ISet<string> gaps)
         {
@@ -1597,6 +1976,11 @@ public static class FullMigration
             {
                 var final = context.U14 && disposition is Dispositions.Rule or Dispositions.Tier or Dispositions.Closing or Dispositions.Recurrence ? Dispositions.Deferred : disposition;
                 Record(context.Rule.Id, context.Analysis, final, path, context.Offices, context.U14);
+            }
+            else if (_contexts.TryGetValue(context.Rule.Id, out var rule) && _ledger[context.Rule.Id] is var entry && entry.Offices.Count < rule.Offices.Count)
+            {
+                // A further draft of the same rule for other offices (OfficeParts).
+                _ledger[context.Rule.Id] = entry with { Offices = rule.Offices.Where(o => entry.Offices.Contains(o, StringComparer.Ordinal) || context.Offices.Contains(o, StringComparer.Ordinal)).ToArray() };
             }
         }
 
