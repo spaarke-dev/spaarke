@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "synthetic": true,
   "channel": "email",
-  "purpose": "How the task 012 corpus Action types read against the release catalogs (task 209). The corpus codes are task 012 proposals and are not renamed (tests/eval/docketing-extraction reads them); this table translates them. A null catalogCode means the catalog has no such Action: the item must stay unresolved, and the test fails as soon as a catalog defines the code, so the map is not forgotten.",
+  "purpose": "How the task 012 corpus Action types read against the release catalogs (task 209). The corpus codes are task 012 proposals and are not renamed (tests/eval/docketing-extraction reads them); this table translates them. A null catalogCode means the catalog has no such Action: the item must stay unresolved, and the test fails as soon as a catalog defines the code, so the map is not forgotten. noSignal: the catalog has the Action, but no signal map entry names it, for the stated reason: the item must stay unresolved, and the test fails as soon as a map names the code.",
   "actionTypes": [
     { "corpusCode": "US.PAT.ABANDONED.NOTICE", "catalogCode": "US.PAT.ABANDONED.NOTICE" },
     {
@@ -24,8 +24,8 @@
     { "corpusCode": "US.PAT.NOA.MAILED", "catalogCode": "US.PAT.NOA.MAILED" },
     {
       "corpusCode": "US.PAT.OA.ADVISORY.MAILED",
-      "catalogCode": null,
-      "reason": "no catalog Action for the advisory action (G209-08); the corpus code ADVS is probably CTAV"
+      "catalogCode": "US.PAT.OA.ADVISORY.MAILED",
+      "noSignal": "in the catalog for US-PAT-ADVISORY-CHECK, but no signal map entry yet: it would also start the unconfirmed draft US-PAT-L91 (issue 4704); the corpus code ADVS is probably CTAV"
     },
     { "corpusCode": "US.PAT.OA.FINAL.MAILED", "catalogCode": "US.PAT.OA.FINAL.MAILED" },
     { "corpusCode": "US.PAT.OA.NONFINAL.MAILED", "catalogCode": "US.PAT.OA.NONFINAL.MAILED" },
