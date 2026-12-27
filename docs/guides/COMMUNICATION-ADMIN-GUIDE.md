@@ -292,10 +292,9 @@ When the alert names a request, a part of the email may have been copied to it b
 All emails that need a person, whether or not somebody was alerted (Log Analytics of the BFF; the ids open the emails):
 
 ```kusto
-union AppTraces, AppExceptions
-| extend Text = coalesce(column_ifexists("Message", ""), column_ifexists("OuterMessage", ""))
-| where Text has "the email door does not take it" or (Text has "dead-lettered unfinished" and Text has "Intake")
-| project TimeGenerated, Text
+AppTraces
+| where Message has "the email door does not take it" or Message contains "unfinished (IntakeRefused"
+| project TimeGenerated, Message
 | order by TimeGenerated desc
 ```
 
