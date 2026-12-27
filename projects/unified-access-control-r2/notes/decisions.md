@@ -3588,3 +3588,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: IP PCT slice 3, parts C and D: early answer given by message on four points, two changes asked; no verdict yet. Private note.
 - 2026-12-27: PR 4762: AGREE moves to 5fe4147ca9d729f4a0abb4a1406c961d4484fc63 (comparison of repeated corrections fixed).
 - 2026-12-27: Rules 405an (deleting an Action, engine part): content read at d376c08786be99de8594df633f2997451addf72b, no blocking point. The verdict comes on the head joined with master.
+- 2026-12-27: OWNER: "If an action is deleted versus closed/inactivated , it should not be blocked from being recreated; e.g., of an action is entered with the wrong date and deleted, and then user re-enters with the correct date". Condition for the delete route: it is offered only when a re-entered Action is evaluated and gets its Tasks.
