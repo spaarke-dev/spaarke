@@ -3577,3 +3577,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: Intake PR 4759 (switch-on items m and n): AGREE at d680cb5be1f93f7671a4761e4a74f4283990fe0d, door off, on green checks. Still open before the door goes on: g, h, i, l, the semantic-rung measurement, the owner's go.
 - 2026-12-27: Rules 405an, fixes after both reviews: three points ruled (by message and private note); a kept Action is filed under its own right only. The fix diff is checked by a reviewer again; full SHA and complete runs to uac-r2.
 - 2026-12-27: DEV build 105 (bc95e5efb4) live since 12:28:42Z, watch passed (Release coordinator); inbound email not seen in the watch, still to be looked at with the first one.
+- 2026-12-27: Rules 500b (docket candidate store): AGREE at ded68f635c4d903da09ef5fcba7888d0f608b4e8, setting off, on clean runs and CI; both full reviews done. The follow-up PR comes to uac-r2 and is a condition for switching on.
