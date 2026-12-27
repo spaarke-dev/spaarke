@@ -620,6 +620,7 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         OfficeVersionSaveWorld.PayloadValue(AddPayload(host), "ContainerId").Should().Be(Archive);
+        AddPayload(host).GetRawText().Should().Contain("\"BesideArchivedEml\":true", "the worker asks the archive decision again");
     }
 
     [Fact]
