@@ -1,6 +1,6 @@
 # Task 509: interpreter calibration and eval gate
 
-**State (2026-12-26): built and measured once with the real model, not calibrated. Every Action type stays red-only. The task stays open.**
+**State (2026-12-27): built and measured with the real model, again after the examples were corrected (#4736); not calibrated. Every Action type stays red-only. The task stays open.**
 
 ## What is built
 
@@ -48,9 +48,9 @@ Same 88 notices of offered types, right answers that quote the shortest label te
 - **The 22 that stay red** have the title (17) or document code (5) in the subject and in the email's own body. A reply can quote an older message there. Deferred: #4706.
 - The model may quote a longer passage than the label does, so a live run can give another number.
 
-## Live run (2026-12-26)
+## Live run (2026-12-26), before the examples were corrected
 
-Approved by the owner, once for all 184 made-up items and again for the last 14. The answers are in `tests/eval/docketing-interpreter/recording.jsonl`; scoring them needs no further call.
+Approved by the owner, once for all 184 made-up items and again for the last 14. Its answers were replaced by those of the second run (below); they are in the history of `tests/eval/docketing-interpreter/recording.jsonl`.
 
 - **Model:** the deployment is named gpt-4o-mini but runs gpt-4.1-mini (2025-04-14). The recording and the thresholds file hold the deployment's name, so a changed model behind the same name is not noticed there.
 - **Cost:** about $0.49 at list price (184 answers, about 1.23 million input and 16,000 output tokens). The first estimate, $0.13, counted too little text per item and a cheaper model. Take about 6,700 tokens per item.
@@ -96,6 +96,49 @@ Not offered: filing receipt, issue notification, maintenance fee reminder and su
 
 The tables above use the corrected labels. The reason does not depend on the answers: the signal map and `corpus-expectations.json` (task 209) already gave these notices this code before the run.
 
+## Second live run (2026-12-27), with the corrected examples
+
+The examples now use only facts that the catalog declares, today none, and the instruction says to return an empty list when the candidate has none (#4736). `EveryShippedExample_ReturnsOnlyFactsTheCatalogDeclares` keeps it so. Same 184 made-up items, same labels. The answers are in `recording.jsonl`; scoring them needs no further call.
+
+| | First run | Second run |
+|---|---|---|
+| Right | 172 of 184 | 171 of 184 |
+| Would be shown as yellow | 25, all right | 54, all right |
+| Answers with an undeclared fact | 61 | 1 |
+| Right at or above 0.999 | 88 | **72** |
+| Wrong at or above 0.999 | 1 | 0 |
+
+- **Better:** the refusals for undeclared facts are gone but for one, so more than twice as many answers pass every check.
+- **Not better:** the number of right answers.
+- **Worse: the scores.** 16 right answers fell below 0.999, to between 0.9950 and 0.9990; none rose above it. All 16 still name the right type. The baseline of the ratchet is therefore lower than before for these types. The threshold was not changed. Whether the shorter examples cause the lower scores is not known: each version ran once.
+- **Consequence for U-11:** 72 right of the 299 needed. The larger corpus needs more notices than planned below: 72 of the 96 notices of offered types reached 0.999, so 299 need about 400, and more for types with low scores.
+
+| Offered type | Right of 8 | At or above 0.999, first run | Second run |
+|---|---|---|---|
+| US.PAT.ABANDONED.NOTICE | 8 | 8 | 4 |
+| US.PAT.MISSINGPARTS.MAILED | 6 | 6 | 6 |
+| US.PAT.NOA.MAILED | 8 | 8 | 8 |
+| US.PAT.OA.FINAL.MAILED | 8 | 8 | 5 |
+| US.PAT.OA.NONFINAL.MAILED | 8 | 8 | 7 |
+| US.PAT.OA.RESTRICTION.MAILED | 8 | 7 | 3 |
+| US.TM.ABANDONED.NOTICE | 8 | 8 | 6 |
+| US.TM.NOA.ISSUED | 7 | 6 | 6 |
+| US.TM.OA.FINAL.ISSUED | 8 | 8 | 7 |
+| US.TM.OA.ISSUED | 8 | 7 | 7 |
+| US.TM.PUBLISHED | 8 | 8 | 7 |
+| ASSET.REGISTRATION.RECORDED | 8 | 6 | 6 |
+
+| Changed | Items |
+|---|---|
+| Right before, wrong now | NTC-PAT-ISSUE-003 (issue notification, answered US.PAT.ISSUE_FEE.PAID); NTC-TM-NOA-008 (notice of allowance, answered NONE); NTC-TM-POSTREG-006 (post-registration action, answered US.TM.OA.ISSUED) |
+| Wrong before, right now | NTC-PAT-ADVS-004, NTC-TM-OA-007 |
+
+- **What stays red:** of the 94 right answers for offered types, 22 are below 0.999 and 18 are at or above it but fail a check, 17 of them because a quote is found in several parts (#4706).
+- **The one undeclared fact left:** NTC-TM-ABN-007. The check refused it, as it should; it also has a quote in several parts.
+- **Two items were asked later.** The run got 182 answers. The first two items, NTC-PAT-ABN-001 and -002, got none, most likely because other DEV traffic held the shared deployment at its rate limit. They were asked half an hour later, once, when the deployment was quiet. No answered item was asked again. Approval: the owner's yes of 2026-12-27 to one repeat for at most $0.60; the coordinator read finishing the two items as part of it.
+- **Model:** gpt-4.1-mini (2025-04-14) before and after both parts, read in Azure.
+- **Cost:** about $0.48 at list price: 14,539 output tokens counted from the answers, and about 1.15 million input tokens, estimated from the minutes in which only this run used the deployment (about 6,230 per item).
+
 ## Options for a larger corpus (no work started)
 
 Needed for U-11: at least 299 right notices at or above 0.999 with no error, at least 30 for each type, and no non-notice above it. Today the 12 offered types have 8 each (96). 30 each is 360, so at least 264 more; plan about 40 each (480), because some right answers score below 0.999.
@@ -112,6 +155,5 @@ Needed for U-11: at least 299 right notices at or above 0.999 with no error, at 
 ## What is missing before the task can close
 
 - **The model that really answered, with its version, in the recording and the thresholds file,** compared by the runtime too (condition of uac-r2, before any type may become yellow). Today both hold the deployment's name, so another model behind the same name would keep an old calibration.
-- Issue #4736: the Action's examples declare facts for real Action types that the catalog does not declare, and the model copies them. The fix needs a new recording (184 calls, about $0.50, owner's go).
 - A corpus that meets U-11: 299 or more notices, 30 per type (options above; the owner chooses).
 - The BFF reading its thresholds from the content file (finding 4). There is nothing to read until a type is calibrated.
