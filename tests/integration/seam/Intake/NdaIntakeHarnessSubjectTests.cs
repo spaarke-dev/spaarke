@@ -256,7 +256,7 @@ public sealed class NdaIntakeHarnessSubjectTests
 
     /// <summary>
     /// What every write of the worst case must fit: the legacy column less a 400-character margin. Measured 2026-12-03 at the full
-    /// structural worst case (three subjects and three listed documents): the heaviest write, the record with the hold kept, is about 9 460 (9 480 before the state was written without HTML-safe escaping).
+    /// structural worst case (three subjects and three listed documents): the heaviest write, the record with the hold kept, is about 9 580 (9 480 before the state was written without HTML-safe escaping).
     /// </summary>
     private const int LegacyColumnBudget = LegacyColumnLength - 400;
 
@@ -336,12 +336,20 @@ public sealed class NdaIntakeHarnessSubjectTests
             };
         });
 
-        // 1. The approval (every output's version), then the approval's continuation marker.
+        // 1. The approval (every output's version and the approver), then the approval's continuation marker.
         var mark = bed.Run.Dataverse.Writes.Count;
         var run = bed.Run.Run(runId);
-        var request = (await store.ReadApprovalRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!;
+        var request = (await store.ReadApprovalRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))! with
+        {
+            ClaimedByContactId = Guid.Parse("01500000-0000-4000-8000-0000000000c1"),
+            // Counted too, though only an Email request's approval stores who it goes to: no door's state is heavier than this one.
+            Channel = IntakeChannels.Email,
+            RequestedByContactId = Guid.Parse("01500000-0000-4000-8000-0000000000c2"),
+        };
+        bed.Run.Dataverse.Seed(new Microsoft.Xrm.Sdk.Entity("contact", request.RequestedByContactId!.Value) { ["emailaddress1"] = "requester@example.com" });
         var versions = run.State.Outputs!.DocumentIdsByRole.Values.ToDictionary(id => id, _ => "123.0");
-        (await store.RecordApprovalAsync(run, request, versions, CancellationToken.None)).Should().Be(IntakeApprovalWriteResult.Written);
+        (await store.RecordApprovalAsync(
+            run, request, versions, IntakeApprovalFingerprint.OfFiles(versions.Keys.Select(id => (id, "drive", "item"))), CancellationToken.None)).Should().Be(IntakeApprovalWriteResult.Written);
         await store.MarkContinuationEnqueuedAsync(runId, IntakeApprovalService.ApprovalContinuedMarker, IntakeApprovalService.ReturnKey(runId), CancellationToken.None);
         var approval = StateWrites(bed, runId, ref mark);
 

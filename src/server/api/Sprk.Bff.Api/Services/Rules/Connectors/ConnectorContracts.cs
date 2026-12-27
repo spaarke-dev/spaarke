@@ -127,6 +127,9 @@ internal sealed class ConnectorPollSummary
     /// earlier number's account. Counted in the run in which they joined, and in each later one in which nobody could be told of them yet.</summary>
     public int DecidedForEarlierNumber { get; set; }
 
+    /// <summary>Those of <see cref="DecidedForEarlierNumber"/> of which nobody was told, and which no docketing administrator sees either. The next run offers them again.</summary>
+    public int NobodyTold { get; set; }
+
     public int Refused { get; set; }
 
     public int Malformed { get; set; }

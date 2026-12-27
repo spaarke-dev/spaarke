@@ -527,7 +527,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         //     Action that is not the engine's is IP's (IpActionEntry.CheckBaseDateAsync). A resumed plan (above) was checked when evaluated.
         //     Task 500b: but for a confirmed docket candidate's, which is compared with its candidate (EvaluateActionJobHandler.CandidateAction.cs).
         var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(entities, payload.ActionEventId, action.Row, action.TypeCode, rightId, baseDate, ct,
-                ActionColumns, Execution.Intake.CandidateActionCheck.ReaderOver(entities))
+                ActionColumns, Execution.Intake.CandidateActionCheck.ReaderOver(entities, _logger))
             .ConfigureAwait(false);
         if (baseDateCheck.Candidate is not null)
             return await CandidateActionRefusedAsync(job, recorder, state, baseDateCheck, stopwatch, ct).ConfigureAwait(false);

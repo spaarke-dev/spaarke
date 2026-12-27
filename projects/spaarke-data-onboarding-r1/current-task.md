@@ -1,21 +1,22 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-26
+> **Last Updated**: 2026-12-27
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`, fast-forwarded to master 2b99622153 |
-| **Active** | Task 033, FULL: built, reviewed (one Opus pass) and fixed; notes/033-code-lists-load-order.md. No access rule, batch store or guard is touched, so uac-r2 need not agree. The branch also holds the SQL Server container step for the image workflow (owner accepted the licence terms 2026-12-26). |
-| **Next action** | (a) Complete run (`run-049.ps1` in the scratchpad, output folder `tpr049`), PR, its image build must show 0 skipped SQL tests (12 before), then merge under the standing go when every check is clean. Then close 033 (POML, index, drift check); 035, 034. (b) Owner, asked 2026-12-26, not blocking: `sprk_projecttype_ref` has a name and no code column (POML trigger). Match project types by name (recommended: a renamed type stops the check before any row) or add a code column? (c) SpaarkeMaster 1.6.0.0 is published with the onboarding columns (build 2026.12.26-572), imported nowhere yet; provisioning-r1 says when it is imported. A BFF build with #4695 goes to a stamp only after that import. |
+| **Branch** | `work/spaarke-data-onboarding-r1`, on master 5d2bb252cb plus the local commits of 035 (nothing pushed since 033 merged) |
+| **Active** | Task 035 (users and owners), FULL. Design: notes/035-users-owners.md, section 8 wins. PR 1 (route person-answers, users map, loader rules) is built: 6206718a42, fix round 6738524306. The second and last full Opus review of 6738524306 is running. |
+| **Next action** | (a) Fix the second review's findings, re-check the fix diff only. (b) Merge origin/master if it moved, complete run (scratchpad `run-049.ps1`; update the master pin in `size-049.ps1`), size, packing, doubled entries. (c) Send uac-r2 the exact head; ask it also whether the migration role still needs Read on `systemuser`. (d) PR, merge under the standing go. (e) PR 2: fallback team; the DEV column on the owner's go. (f) Then 034. SpaarkeMaster 1.6.0.0 (build 2026.12.26-572) is imported nowhere yet; a BFF build with #4695 goes to a stamp only after that import. DEV has run it since 2026-12-27. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup, and the owner's renewal answer. |
 | **Open owner questions** | (1) Migrated IP rights carry renewal instruction, from-period, scope and service start: yes when the source has them (recommended; uac-r2 must also approve) / no. (2) Before the first load: the import identity's extra Read, its field security profile, and CREATE only on the communication's access record. None blocks work now. |
 
 ## State
 
-- **Complete run at 6692b9cbc1 (PR head):** 0 failed; ArchTests 4920, BFF 85196, job 581, Spe 431, BFF integration 428, control plane 5655; package 45.182 MB on master f23bfd2983, 45.443 MB there.
+- **035 at 6738524306, before the complete run:** job tests 1068 passed, 67 skipped, 0 failed (mapping tests again after the last loader rule: 413 passed); BFF filters 2770 passed; ArchTests filtered: one guard failed, fixed, passed again; role script tests 220 passed.
+- **Complete run at 6692b9cbc1 (an earlier PR):** 0 failed; ArchTests 4920, BFF 85196, job 581, Spe 431, BFF integration 428, control plane 5655; package 45.182 MB on master f23bfd2983, 45.443 MB there.
 - **Before the first load:** the gates in POML 037 (origin rules, filing under an IP right, Restrict on delete, secured batch lookup). Each live DEV step goes to uac-r2 first with the merged SHA, the dry-run list and the exact members; uac-r2 asks the owner.
 - **Slice 4f:** send uac-r2 the email-document shape first; `DocumentLinkFields` must gain the two IP links; the IP tables' batch lookup is `sprk_importbatchid`, elsewhere `sprk_importbatch`. Judge every `not-a-consumer` line that names slice 4f again (`IpWizardRunCompletionJobHandler`, `OdpPollerJob`: it watches rights by office and type, so migrated ones too).
 - **Schema in an environment:** nothing may rely on the new columns until SpaarkeMaster 1.6.0.0 is imported there (release owner: provisioning-r1).
