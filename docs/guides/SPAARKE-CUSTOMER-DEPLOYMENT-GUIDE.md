@@ -2122,7 +2122,8 @@ undecided in the same way.
 
 The import report's section `unresolvedUsers` names each person of the users map that is undecided, with the cause: `read-failed` (run the
 stage again), `read-unproven` (grant the Read above), `configuration` (correct the setting or the schema) or `record-incomplete` (repair
-the user or contact record). In a mapping, a person is named in the section `users`, or found by the source key of the contact. A mapping
+the user or contact record). `cause-unknown` means the call itself gave no usable answer: the job's log line of the failed call has the
+status, and a 403 means the app role is not assigned yet. In a mapping, a person is named in the section `users`, or found by the source key of the contact. A mapping
 cannot find a person by email or another column.
 
 **Release order for the control plane's own API and Worker.** The new API is in production before, or together with, the new

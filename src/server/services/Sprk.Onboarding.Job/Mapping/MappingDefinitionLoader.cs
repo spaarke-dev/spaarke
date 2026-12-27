@@ -164,6 +164,10 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                     Error(at, $"The column '{column}' of the table '{descriptor.Table}' points at a record the job loads. Under 'fields' only 'user_ref' fills"
                         + " one, for a person; every other parent stands under 'relationships'.");
                 }
+                else if (descriptor?.ParentLookups.Any(lookup => lookup.Column == column && IsPrincipal(lookup.TargetTable)) == true)
+                {
+                    Error(at, $"The column '{column}' of the table '{descriptor.Table}' points at a user or a team, and no mapping fills one. {UseTheUsersMap}");
+                }
             }
         }
 

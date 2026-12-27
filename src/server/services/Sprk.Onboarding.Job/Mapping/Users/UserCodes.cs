@@ -32,21 +32,22 @@ public static class UserCodes
 
     // Why an entry was not told, beside the causes of the BFF (PersonAnswersContract).
 
-    /// <summary>The BFF gave the entry no answer, or no cause this job knows.</summary>
+    /// <summary>The BFF gave the entry no answer, or no cause this job knows. A call the BFF refuses for good, such as one without the app
+    /// role, ends here too, so it is not said to pass by itself.</summary>
     public const string CauseUnknown = "cause-unknown";
 
     /// <summary>The name under which a placeholder that was not told stands among the source users: no source user names it.</summary>
     public const string PlaceholderEntry = "departedPolicy";
 
     /// <summary>Whether the same question may be answered next time though nobody repaired anything.</summary>
-    internal static bool IsPassing(string cause) => cause is PersonAnswersContract.CauseReadFailed or CauseUnknown;
+    internal static bool IsPassing(string cause) => cause is PersonAnswersContract.CauseReadFailed;
 
-    /// <summary>A code or a cause in words, for the report.</summary>
+    /// <summary>Why a row that names a source user fails, in words.</summary>
     internal static string Reason(string code) => code switch
     {
         Unmapped => "The source user is not in the users map.",
         PersonAnswersContract.UserNotUsable =>
-            "The user principal name gives no user who can be taken: none, more than one, an application, or one outside the customer's business units.",
+            "The user principal name gives no user who can be taken: none, more than one, not a person (an application or a service account), or one outside the customer's business units.",
         PersonAnswersContract.UserDisabled => "The user is disabled; mark the person departed.",
         PersonAnswersContract.UserWithoutContact => "The user is linked to no contact.",
         PersonAnswersContract.UserContactShared => "Another user has the user's contact.",
@@ -54,14 +55,6 @@ public static class UserCodes
         PersonAnswersContract.UserContactDiffers => "The user's link and the user's sign-in name different contacts.",
         PersonAnswersContract.ContactLinked => "The entry names the contact of an enabled user.",
         PersonAnswersContract.ContactInactive => "The entry names a contact that is not active.",
-        PersonAnswersContract.CauseReadFailed => "A read failed, so the person is not known. Run the stage again.",
-        PersonAnswersContract.CauseReadUnproven =>
-            "The server may not read a protected column this answer needs. An administrator grants the read, then the stage runs again.",
-        PersonAnswersContract.CauseConfiguration =>
-            "A setting, a column or the batch's source system is missing in this environment. An administrator repairs it, then the stage runs again.",
-        PersonAnswersContract.CauseRecordIncomplete =>
-            "The user's or the contact's record does not say what is asked, or two records say it. Repair the record, then run the stage again.",
-        CauseUnknown => "The server gave no answer for this entry. Run the stage again.",
         _ => "The source user cannot be used.",
     };
 }

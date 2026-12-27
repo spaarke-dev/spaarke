@@ -365,7 +365,7 @@ public sealed class UsersMapTests : IDisposable
             && !line.Contains(contact.ToString(), StringComparison.OrdinalIgnoreCase)
             && !line.Contains(user.ToString(), StringComparison.OrdinalIgnoreCase));
         _fixture.Logs.Lines.Should().Contain("Users resolved: 3 source user(s); not usable: user-without-contact=1.")
-            .And.Contain("Users not resolved: 1 of 1 undecided (ONBOARDING_USERS_UNDECIDED): cause-unknown=1. Run the stage again.");
+            .And.Contain("Users not resolved: 1 of 1 undecided (ONBOARDING_USERS_UNDECIDED): cause-unknown=1. The server gave no usable answer: when a call failed, its log line above says why. Correct that before the stage runs again.");
     }
 
     [Fact]
@@ -408,7 +408,7 @@ public sealed class UsersMapTests : IDisposable
     }
 
     [Fact]
-    public async Task PrepareAsync_NoAnswerAtAll_NamesEveryEntryAndSaysToRunAgain()
+    public async Task PrepareAsync_NoAnswerAtAll_NamesEveryEntryAndPointsToTheFailedCall()
     {
         _route.Failures.Enqueue(HttpStatusCode.NotFound);
 
@@ -416,20 +416,16 @@ public sealed class UsersMapTests : IDisposable
             .Should().ThrowAsync<StageRefusedException>();
 
         (await CheckAsync()).Content.ToJsonString().Should().Be("""{"cause-unknown":[{"user":"ABLE"},{"user":"AOLD"}]}""");
-        _fixture.Logs.Lines.Should().Contain(line => line.EndsWith("cause-unknown=2. Run the stage again.", StringComparison.Ordinal));
+        _fixture.Logs.Lines.Should().Contain(line => line.Contains("cause-unknown=2. The server gave no usable answer", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData("read-failed", "Run the stage again.", true)]
-    [InlineData("cause-unknown", "Run the stage again.", true)]
-    [InlineData("read-unproven", "administrator", false)]
-    [InlineData("configuration", "administrator", false)]
-    [InlineData("record-incomplete", "Repair the record", false)]
-    public void ACauseInWords_SaysWhatToDo(string cause, string words, bool isPassing)
-    {
-        UserCodes.Reason(cause).Should().Contain(words).And.NotBe(UserCodes.Reason("another-word"));
-        UserCodes.IsPassing(cause).Should().Be(isPassing);
-    }
+    [InlineData("read-failed", true)]
+    [InlineData("cause-unknown", false)]
+    [InlineData("read-unproven", false)]
+    [InlineData("configuration", false)]
+    [InlineData("record-incomplete", false)]
+    public void OnlyAFailedRead_MayPassByItself(string cause, bool isPassing) => UserCodes.IsPassing(cause).Should().Be(isPassing);
 
     [Theory]
     [InlineData(true)]

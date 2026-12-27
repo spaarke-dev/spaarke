@@ -131,7 +131,7 @@ of `Infrastructure/ExternalAccess` (`ContactBindingDecision.ReadBinding`, `Decid
 | none given | the object id as `azureactivedirectoryobjectid`. When no user has it: undecided (`record-incomplete`), because it may be a home binding whose plane was lost |
 
 - A second contact that carries the object id of the user's home pair without a plane, or on the home plane without a directory, is undecided as well.
-- Half a home pair, or one that is no id, is not a pair and not none: undecided.
+- Half a home pair, or one that is no id, is not a pair and not none: undecided. So is a contact on the home plane whose object id stands in a pair without a directory.
 
 **Reads are sets, complete or undecided.** One `In` read per question, every page to its end; a page that fails, or more pages than the cap, is a failed
 read and never a shorter answer. Never one call per entry, never the key mirrors. Each entry needs only its own reads: the others stand.
@@ -149,7 +149,7 @@ read and never a shorter answer. Never one call per entry, never the key mirrors
 
 | Cause | When | What to do |
 |---|---|---|
-| `read-failed` | A read or a proof failed | Run again |
+| `read-failed` | A read or a proof failed | Run again. When it comes back, the BFF log names the read and its fault |
 | `read-unproven` | A secured column is not proven readable | Grant the BFF's user Read on it |
 | `configuration` | The customer's unit is not configured, the batch has no usable source system, or a home column is missing | Repair the setting or the schema |
 | `record-incomplete` | A state, unit or access mode is not given; two contacts with one key; a binding without what its plane needs | Repair the record |
@@ -167,7 +167,8 @@ report counts true and not known on lines of their own (034).
 - One undecided entry: no outcome is kept and the stage stops with `ONBOARDING_USERS_UNDECIDED`. Before it stops it writes the undecided entries, each with its
   cause, to the staging table of `UserMapCounts`. The report section `unresolvedUsers` lists them by cause and blocks the batch. `departedPolicy` is the line of
   the placeholder account; `cause-unknown` is an entry without an answer or a known cause. The next run that maps its rows replaces them.
-- The log line says "run the stage again" only when every cause may pass by itself (`read-failed`, `cause-unknown`); else it points to the section.
+- The log line says "run the stage again" only when every cause is `read-failed`. When the rest is `cause-unknown` it points to the log line of the failed call (a missing
+  app role ends there); else to the section.
 - A departed person under policy `placeholder` gets the placeholder unless the entry's own contact is `contact-linked`. A `contact` entry gives the key, resolved
   or not found, so the row binds it as any parent.
 

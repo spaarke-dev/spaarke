@@ -233,7 +233,10 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("team", "relationship: matchOn")]
     [InlineData("systemuser", "code list")]
     [InlineData("team", "code list")]
-    public void Load_LookupToAUserOrATeam_IsFilledByNoRelationshipAndNoCodeList(string principal, string rule)
+    [InlineData("systemuser", "field")]
+    [InlineData("systemuser", "columns")]
+    [InlineData("team", "field")]
+    public void Load_LookupToAUserOrATeam_IsFilledByNoRule(string principal, string rule)
     {
         var files = TableDescriptorFile.Embedded().Select(file => file.Name != "sprk_matter.json" ? file : file with
         {
@@ -256,6 +259,13 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
                 ? $$"""
                   codeLists:
                     lawyers: { target: { kind: reference, table: {{principal}}, matchColumn: domainname }, values: { A: a@example.test }, unmapped: reject }
+                """
+                : rule is "field" or "columns"
+                ? $$"""
+                    more:
+                      { table: sprk_matter, source: M, order: 1, {{(rule == "field"
+                            ? "fields: { sprk_sourceid: { fn: source_key, args: [ID] }, sprk_leadlawyer: { fn: copy, args: [LAWYER] } }"
+                            : "fields: { sprk_sourceid: { fn: source_key, args: [ID] } }, columns: { LAWYER: sprk_leadlawyer }")}} }
                 """
                 : $$"""
                   relationships:

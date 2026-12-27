@@ -302,7 +302,9 @@ internal sealed class PersonAnswersService
         var binding = (contact with { IdentityColumnsUnproven = facts.Binding is not null }).Binding;
         if (binding.Kind == BindingKind.Unreadable)
         {
-            return ([], contact.RawPlane is null && facts.Binding is { } unproven ? unproven : PersonAnswersContract.CauseRecordIncomplete);
+            // A half that is missing may be there and hidden: the grant is to be repaired, not the record.
+            var isHalf = contact.RawPlane is null || string.IsNullOrWhiteSpace(contact.RawOid);
+            return ([], isHalf && facts.Binding is { } unproven ? unproven : PersonAnswersContract.CauseRecordIncomplete);
         }
 
         if (binding.Oid is not { } oid)
@@ -321,6 +323,12 @@ internal sealed class PersonAnswersService
         if ((facts.PairHolders.Cause ?? cause) is { } undecided)
         {
             return ([], undecided);
+        }
+
+        // A user with this object id and no directory that can be read may hold the pair.
+        if (facts.PairHolders.Found.Any(user => IdOf(user.RawHomeObjectId) == oid && IdOf(user.RawHomeTenantId) is null))
+        {
+            return ([], PersonAnswersContract.CauseRecordIncomplete);
         }
 
         // One row at a time: the decision counts an absent state as disabled and does not name a disabled holder, and here both matter.

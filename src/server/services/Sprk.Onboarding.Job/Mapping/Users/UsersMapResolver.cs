@@ -68,7 +68,9 @@ public sealed class UsersMapResolver(PersonAnswersClient people, IStagingStore s
             logger.LogWarning("Users not resolved: {Undecided} of {Asked} undecided ({Code}): {Causes}. {Next}",
                 undecided.Count, answers.Count, UserCodes.Undecided, CountsOf(undecided),
                 undecided.TrueForAll(UserCodes.IsPassing)
-                    ? "Run the stage again."
+                    ? "Run the stage again. If it comes back, the server's log names the read and its fault."
+                    : undecided.TrueForAll(cause => UserCodes.IsPassing(cause) || cause == UserCodes.CauseUnknown)
+                    ? "The server gave no usable answer: when a call failed, its log line above says why. Correct that before the stage runs again."
                     : "The report's section unresolvedUsers names what to repair before the stage runs again.");
             throw new StageRefusedException(UserCodes.Undecided);
         }

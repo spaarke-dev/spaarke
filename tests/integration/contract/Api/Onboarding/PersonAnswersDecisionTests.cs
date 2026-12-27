@@ -261,6 +261,17 @@ public sealed class PersonAnswersDecisionTests
             Expected(Unproven, "user-without-contact", "user-disabled", "user-not-usable", Unproven, "contact-not-found"));
     }
 
+    [Theory]
+    [InlineData("sprk_externalobjectid")]
+    [InlineData("sprk_identityplane")]
+    public async Task HalfABindingThatMayBeHidden_IsTheMissingRead_NotADamagedRecord(string column)
+    {
+        _world.Base.ReadGrants.Remove(("contact", column));
+        _world.Contact("P-1", boundTo: Guid.NewGuid());
+
+        (await _world.AskKeyAsync("P-1")).Should().Be(Undecided(Unproven));
+    }
+
     [Fact]
     public async Task TheProofs_AreMadeForEveryCall()
     {
@@ -628,6 +639,20 @@ public sealed class PersonAnswersDecisionTests
         user[column] = value;
 
         (await _world.AskUserAsync(Able)).Should().Be(Undecided(Incomplete));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("text")]
+    public async Task AUserWithTheObjectIdAndNoDirectory_MayHoldTheHomeContact(string? directory)
+    {
+        var oid = Guid.NewGuid();
+        _world.User(Able, _world.HomeContact(Home, oid, "P-1"), home: (Home, oid));
+        _world.User("second@example.test", contact: null, home: (Home, oid))["sprk_hometenantid"] = directory;
+
+        var answers = await _world.AskAsync([Able], ["P-1"]);
+
+        answers.Values.Should().OnlyContain(answer => answer == Undecided(Incomplete));
     }
 
     [Theory]
