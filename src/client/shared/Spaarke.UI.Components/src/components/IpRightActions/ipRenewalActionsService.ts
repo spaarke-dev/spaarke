@@ -68,6 +68,11 @@ function isOutcome(value: unknown): value is IpRenewalOutcome {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(IP_RENEWAL_OUTCOME_LABELS, value);
 }
 
+/** Whether a period with this result can be reported as closed by mistake: the server takes that only for these two. */
+export function canBeReported(outcome: IpRenewalOutcome): boolean {
+  return outcome === 'PAID_OTHER_CHANNEL' || outcome === 'NOT_PAYABLE';
+}
+
 /** How the period stands now, in words. */
 export function renewalStateLabel(outcome: string): string {
   if (isOutcome(outcome)) return IP_RENEWAL_OUTCOME_LABELS[outcome];
