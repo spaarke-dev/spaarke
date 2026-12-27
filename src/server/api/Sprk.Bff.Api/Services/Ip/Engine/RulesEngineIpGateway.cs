@@ -88,7 +88,7 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
         Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ClosedByMistakeNotTakenCode));
 
     /// <inheritdoc />
-    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) =>
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
         Task.FromResult(IpFactsChangedOutcome.Unavailable);
 
     /// <summary>IP's trigger as the engine's (same two members; an undefined value throws, and the raiser logs a fault code).</summary>

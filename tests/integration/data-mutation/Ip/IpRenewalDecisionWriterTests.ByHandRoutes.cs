@@ -887,7 +887,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) => Take(raise);
 
-        public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
             Guid actionEventId, Guid rightId, Guid? familyId, IpCreatingTrigger trigger, Guid actingUserId, CancellationToken ct) => throw new NotSupportedException();

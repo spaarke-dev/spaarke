@@ -392,6 +392,62 @@ public sealed partial class IpFactsChangedJobTests
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
+    /// <summary>The start of a pass, down to the whole second, goes to the engine with every right: the same value from memory and from the stored row, however
+    /// many runs the pass takes, and another one for the next pass.</summary>
+    [Fact]
+    public async Task TheEngineIsToldWhenThePassStarted_TheSameForTheWholePass_AndAnotherForTheNext()
+    {
+        foreach (var n in Enumerable.Range(1, 3))
+            Right(N(n), Pct, DirectType, Old);
+        _time.Advance(TimeSpan.FromMilliseconds(987));
+        Changed();
+        _engine.FactsAnswer = right => right == N(2) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        await Run();
+        Content().Place!.StartedOn.Should().Be(Start, "the stored start is the one that was handed over");
+        ((string)_rows.Stored[ChangeId]["sprk_payload"]).Should().Contain("2026-12-01T09:00:00+00:00");
+
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Run();
+        Told().Should().Equal(Pct, N(1), N(2), N(2), N(3));
+        _engine.FactsPassStarts.Should().OnlyContain(s => s == Start && s.Offset == TimeSpan.Zero);
+
+        _engine.FactsCalls.Clear();
+        _engine.FactsPassStarts.Clear();
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Run();
+        Told().Should().Equal(Pct, N(1), N(2), N(3));
+        _engine.FactsPassStarts.Should().OnlyContain(s => s == Start.AddMinutes(10));
+    }
+
+    /// <summary>A row that was created within a second: the rounded start lets it close later, never earlier.</summary>
+    [Fact]
+    public async Task ARoundedStart_NeverClosesARowEarlier()
+    {
+        _time.Advance(TimeSpan.FromMilliseconds(500));
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Pending, "rounded down, that pass started half a second too early");
+
+        _time.Advance(TimeSpan.FromMilliseconds(500));
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    [Theory]
+    [InlineData("2026-12-01T09:00:00.0000000+00:00", "2026-12-01T09:00:00+00:00")]
+    [InlineData("2026-12-01T09:00:59.9999999+00:00", "2026-12-01T09:00:59+00:00")]
+    [InlineData("2026-12-01T11:00:01.5000000+02:00", "2026-12-01T09:00:01+00:00")]
+    public void TheStartOfAPass_IsUtc_RoundedDownToTheSecond_AndReadBackAsItWasWritten(string now, string expected)
+    {
+        var place = IpFactsPlace.StartingAt(DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture));
+
+        place.StartedOn.EqualsExact(DateTimeOffset.Parse(expected, System.Globalization.CultureInfo.InvariantCulture)).Should().BeTrue();
+        IpFactsChange.TryRead(new IpFactsChange(Pct, [IpFactsChangeKind.Parent], Person, Place: place).ToContent(), out var read).Should().BeTrue();
+        read!.Place!.StartedOn.EqualsExact(place.StartedOn).Should().BeTrue();
+    }
+
     [Fact]
     public async Task APassThatStartedEarly_IsFollowedByAnother_HoweverLateItEnds()
     {

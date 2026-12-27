@@ -44,6 +44,6 @@ internal sealed class NoEngineGateway : IIpRulesEngineGateway
         Task.FromResult(IpRaiseOutcome.NoEngine);
 
     /// <inheritdoc />
-    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) =>
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
         Task.FromResult(IpFactsChangedOutcome.Unavailable);
 }

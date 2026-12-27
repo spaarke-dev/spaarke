@@ -140,8 +140,13 @@ internal interface IIpRulesEngineGateway
     /// <summary>
     /// Says that the filing date, the parent or the filing type of right <paramref name="rightId"/> changed, or that the right follows one that did.
     /// <paramref name="changeId"/> is the change request (<see cref="IpProcessingJobStore"/>), the same for every right of one change and on every repeat.
+    /// <paramref name="passStartedOn"/> is when the pass started that tells of the right: UTC, a whole second, the same value on every repeat in that pass.
     /// <paramref name="actingUserId"/> is the person who made the change, for the engine's record only. An implementation reads the right itself. Neither
     /// implementation takes a change yet. The one caller is <see cref="IpFactsChangedJob"/>.
     /// </summary>
-    Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct);
+    /// <remarks>
+    /// The same right, change and pass start is the same request. A later pass has another start, and an implementation reads the right's facts again for it.
+    /// <see cref="IpFactsChangedOutcome.Accepted"/> means that the request is stored durably, and that a read of the facts that starts after it will follow.
+    /// </remarks>
+    Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct);
 }

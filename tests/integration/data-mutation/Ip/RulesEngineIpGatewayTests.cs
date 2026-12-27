@@ -248,7 +248,7 @@ public sealed class RulesEngineIpGatewayTests
     {
         var entry = Entry(IpActionEntryResult.Enqueued(RunId));
         foreach (var gateway in new IIpRulesEngineGateway[] { new RulesEngineIpGateway(entry.Object), new NoEngineGateway(NullLogger<NoEngineGateway>.Instance) })
-            (await gateway.FactsChangedAsync(RightId, Guid.NewGuid(), ActingUser, CancellationToken.None)).Should().Be(IpFactsChangedOutcome.Unavailable);
+            (await gateway.FactsChangedAsync(RightId, Guid.NewGuid(), DateTimeOffset.UnixEpoch, ActingUser, CancellationToken.None)).Should().Be(IpFactsChangedOutcome.Unavailable);
 
         entry.Invocations.Should().BeEmpty("the creating Action's entry takes none of them");
         default(IpFactsChangedOutcome).Kind.Should().Be(IpFactsChangedOutcomeKind.Unavailable);
@@ -280,7 +280,7 @@ public sealed class RulesEngineIpGatewayTests
         public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
             Task.FromResult(IpRaiseOutcome.NoEngine);
 
-        public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) =>
+        public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
             Task.FromResult(IpFactsChangedOutcome.Unavailable);
     }
 }

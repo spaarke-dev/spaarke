@@ -31,10 +31,15 @@ public enum IpFactsChangeKind
 public sealed record IpRefusedRight(Guid RightId, string Code);
 
 /// <summary>Where the follow-up of a change is: the pass it is in and how far that pass has come.</summary>
-/// <param name="StartedOn">When the pass started, before it read anything.</param>
+/// <param name="StartedOn">When the pass started, before it read anything: UTC, rounded down to the whole second (<see cref="StartingAt"/>).</param>
 /// <param name="After">The last right the pass came to; null before the first one.</param>
 /// <param name="NotAllCopied">True when the pass left a right without the corrected date; null otherwise.</param>
-public sealed record IpFactsPlace([property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null);
+public sealed record IpFactsPlace([property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null)
+{
+    /// <summary>The place of a pass that starts now. Rounded before its first use, so the engine gets the same start from memory and from the stored row. Down, so
+    /// a pass never counts as started later than it did, and no row closes earlier for it.</summary>
+    internal static IpFactsPlace StartingAt(DateTimeOffset now) => new(new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero));
+}
 
 /// <summary>
 /// What a row of job type <see cref="Models.ProcessingJobType.IpFactsChanged"/> holds: which right changed, what changed, who changed it, the

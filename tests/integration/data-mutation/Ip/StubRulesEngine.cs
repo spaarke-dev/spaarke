@@ -91,12 +91,16 @@ internal sealed class StubRulesEngine : IIpRulesEngineGateway
     /// <summary>Every changed right the stub was told about, in order.</summary>
     internal List<(Guid RightId, Guid ChangeId, Guid? PersonId)> FactsCalls { get; } = [];
 
+    /// <summary>The start of the pass each of <see cref="FactsCalls"/> named, in the same order.</summary>
+    internal List<DateTimeOffset> FactsPassStarts { get; } = [];
+
     /// <summary>The answer for a changed right. Not set: unavailable.</summary>
     internal Func<Guid, IpFactsChangedOutcome>? FactsAnswer { get; set; }
 
-    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct)
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct)
     {
         FactsCalls.Add((rightId, changeId, actingUserId));
+        FactsPassStarts.Add(passStartedOn);
         return Task.FromResult(FactsAnswer?.Invoke(rightId) ?? IpFactsChangedOutcome.Unavailable);
     }
 

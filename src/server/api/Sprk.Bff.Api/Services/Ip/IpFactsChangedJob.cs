@@ -23,7 +23,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// Then <see cref="IIpRulesEngineGateway.FactsChangedAsync"/> is called for the changed right first and its descendants after it, in the order of their ids,
 /// whatever the rights hold; for the changed right alone when no kind of the row reaches further (<see cref="IpFactsChange.ReachesDescendants"/>). The place is kept in the row after every <see cref="ChunkSize"/> rights and whenever the row is left, on the row's own version.</para>
 /// <para><b>The answers.</b> Unavailable, or a call that faults: the row is left at its place until the next run. Refused: the right and the code are noted
-/// (<see cref="IpFactsChange.WithRefused"/>) and the pass goes on. A right signalled again has the same change id.</para>
+/// (<see cref="IpFactsChange.WithRefused"/>) and the pass goes on.</para>
+/// <para><b>What names a request</b> to the engine: the right, the change id and the start of the pass. All three are the same when a run goes on with a pass from
+/// the stored row. A later pass has another start, and the engine reads the facts again for it. Accepted means that the engine has stored the request durably and
+/// reads the facts after that.</para>
 /// <para><b>Closing.</b> A row is closed only by a complete pass that started at least <see cref="LateAfter"/> after the row was created and whose copy left
 /// nothing over. Any other complete pass is followed by a new one. The replaced date and the place are removed on closing. A closed row with a refused right
 /// has the status Failed, any other Completed. A row whose change did not happen, or whose outcome is not known, is closed by the same rule.</para>
@@ -181,7 +184,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
         var change = stored!;
         if (change.Place is null)
         {
-            change = change with { Place = new IpFactsPlace(_time.GetUtcNow()), Refused = null, MoreRefused = null };
+            change = change with { Place = IpFactsPlace.StartingAt(_time.GetUtcNow()), Refused = null, MoreRefused = null };
             switch (await CopyAsync(change, run, ct).ConfigureAwait(false))
             {
                 case CopyStep.LimitReached:
@@ -236,7 +239,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
         var outcome = IpFactsChangedOutcome.Unavailable;
         try
         {
-            outcome = await run.Engine.FactsChangedAsync(rightId, pass.Row.Id, pass.Change.PersonId, ct).ConfigureAwait(false);
+            outcome = await run.Engine.FactsChangedAsync(rightId, pass.Row.Id, pass.Change.Place!.StartedOn, pass.Change.PersonId, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
