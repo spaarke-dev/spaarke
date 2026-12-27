@@ -134,7 +134,7 @@
       {
         "attr": "asset.filingType.routeCode",
         "test": "in",
-        "values": ["NATIONAL"]
+        "values": ["NATIONAL", "REGIONAL"]
       },
       {
         "attr": "asset.filingType.code",

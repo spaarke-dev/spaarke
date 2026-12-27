@@ -47,6 +47,10 @@
 | MG-14 | Final due before due date: not drafted |
 | MG-15 | Conflicting signal entries removed |
 | MG-16 | Procedure/relationship with no filing-type code tested on `filingType.routeCode` / `filingKindCode` (review Q6.2 values); "National or Divisional" read as the national route |
+| MG-17 | Legacy "Filing Date" may be a deemed date (wave 4a, below); settled for PCT phase rights: the international filing date (task 203b) |
+| MG-18 | Legacy "Filing Date", but on a PCT phase right the period counts from the entry: a draft for those rights only (task 203b, `task-203b-international-filing-date.md`) |
+| MG-19 | Two readings of the period, mostly on a PCT phase right: the draft gives the earlier date until a patent attorney has answered (task 203b, same note) |
+| MG-20 | A fee due with the entry that the legacy rule leaves out for a PCT phase right: a new draft for those rights (task 203b, same note) |
 
 ## Wave 3b review fixes (done in this task)
 

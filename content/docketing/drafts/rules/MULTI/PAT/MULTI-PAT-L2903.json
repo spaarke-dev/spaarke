@@ -53,7 +53,6 @@
       "LA",
       "LC",
       "LK",
-      "LU",
       "LY",
       "ME",
       "MG",
@@ -62,7 +61,6 @@
       "MY",
       "NG",
       "NI",
-      "NR",
       "OA",
       "OM",
       "PA",
@@ -84,7 +82,7 @@
     "ipTypes": ["PATENT", "UTILITY_MODEL"]
   },
   "match": {
-    "trigger": "ASSET.FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.parent.officeSt3Code",

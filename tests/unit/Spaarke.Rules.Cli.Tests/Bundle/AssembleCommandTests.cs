@@ -319,6 +319,179 @@ public sealed class AssembleCommandTests
         Directory.Exists(Path.Combine(content.Root, "assembled")).Should().BeFalse();
     }
 
+    // ---- open doubts ----------------------------------------------------------------------------------------------------
+
+    private static void WriteDoubts(TempContent content, params string[] keys) => content.Write(OpenDoubts.ListFile, new JsonObject
+    {
+        ["rules"] = new JsonArray([.. keys.Select(k => new JsonObject { ["ruleKey"] = k, ["doubt"] = "Which date of " + k + " counts?" }), new JsonObject { ["ruleKey"] = "US-PAT-DRAFT-WIDE" }]),
+    }.ToJsonString());
+
+    [Fact(DisplayName = "203b: a draft with an open question for a patent attorney stops assemble, which names it and leaves no tree to build from")]
+    public void Assemble_StopsOnAnOpenDoubt()
+    {
+        using var content = TempContent.WithValidRule();
+        WriteDoubts(content, "US-PAT-DRAFT-A", "US-PAT-DRAFT-OLD");
+        using var drafts = Drafts();
+        using var output = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree, "--label", "test-full");
+
+        run.Exit.Should().Be(ExitCodes.Errors, run.Out + run.Err);
+        run.Out.Should().Contain("1 rule(s) with an open question").And.Contain("US-PAT-DRAFT-A: Which date of US-PAT-DRAFT-A counts?");
+        run.Out.Should().NotContain("US-PAT-DRAFT-OLD", "a draft that is left out asks nothing").And.NotContain("US-PAT-DRAFT-WIDE");
+        Directory.Exists(tree).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "203b: --accept-doubt takes the draft by its key, and the coverage report names it with its question")]
+    public void Assemble_TakesADoubtByName()
+    {
+        using var content = TempContent.WithValidRule();
+        WriteDoubts(content, "US-PAT-DRAFT-A");
+        using var drafts = Drafts();
+        using var output = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree, "--label", "test-full", OpenDoubts.Option, "US-PAT-DRAFT-A");
+
+        run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
+        File.ReadAllText(Path.Combine(tree, "coverage.md")).Should()
+            .Contain("## Rules with an open question for a patent attorney (1)").And.Contain("- `US-PAT-DRAFT-A`: Which date of US-PAT-DRAFT-A counts?");
+        JsonNode.Parse(File.ReadAllText(Path.Combine(tree, "coverage.json")))!["openDoubts"]!["US-PAT-DRAFT-A"]!.GetValue<string>().Should().Contain("counts?");
+    }
+
+    [Fact(DisplayName = "203b (negative): --accept-doubt with a key that has no open question stops the run; a list of keys is not a general permission")]
+    public void Assemble_RefusesAKeyWithoutADoubt()
+    {
+        using var content = TempContent.WithValidRule();
+        WriteDoubts(content, "US-PAT-DRAFT-A");
+        using var drafts = Drafts();
+        using var output = new TempFolder();
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", Path.Combine(output.Path, "tree"), OpenDoubts.Option, "US-PAT-DRAFT-A", OpenDoubts.Option, "US-PAT-DRAFT-WIDE");
+
+        run.Exit.Should().Be(ExitCodes.Errors, run.Out + run.Err);
+        run.Out.Should().Contain("--accept-doubt US-PAT-DRAFT-WIDE: no rule of this release");
+    }
+
+    [Fact(DisplayName = "203b: build-bundle refuses a rule with an open question too, also with --allow-uncited-drafts, and builds it by its key")]
+    public void BuildBundle_AsksForTheDoubt()
+    {
+        using var content = TempContent.WithValidRule();
+        WriteDoubts(content, "US-PAT-OA-NONFINAL");
+        using var refused = new TempFolder();
+        using var built = new TempFolder();
+
+        var without = Build(content.Root, refused.Path, UncitedDraftPolicy.Flag);
+        var with = Build(content.Root, built.Path, OpenDoubts.Option, "US-PAT-OA-NONFINAL");
+
+        without.Exit.Should().Be(ExitCodes.Errors, without.Out);
+        without.Out.Should().Contain("US-PAT-OA-NONFINAL: Which date");
+        File.Exists(Path.Combine(refused.Path, BuildBundleCommand.BundleFileName)).Should().BeFalse();
+        with.Exit.Should().Be(ExitCodes.Ok, with.Out + with.Err);
+        with.Out.Should().Contain("Taken with an open question, by --accept-doubt: US-PAT-OA-NONFINAL.");
+    }
+
+    [Fact(DisplayName = "203b: without the list of open questions, assemble stops when it includes a migrated draft and leaves no tree")]
+    public void Assemble_StopsWithoutTheList()
+    {
+        using var content = TempContent.WithValidRule();
+        File.Delete(Path.Combine(content.Root, "migration", "phase-date-classes.json"));
+        using var drafts = Drafts();
+        using var none = TempContent.Empty();
+        using var output = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree);
+        var without = Cli.Run("assemble", content.Root, "--drafts", none.Root, "--out", Path.Combine(output.Path, "curated"));
+
+        run.Exit.Should().Be(ExitCodes.Errors, run.Out + run.Err);
+        run.Out.Should().Contain(OpenDoubts.ListFile + ") is missing");
+        Directory.Exists(tree).Should().BeFalse();
+        without.Exit.Should().Be(ExitCodes.Ok, "it includes no migrated draft: " + without.Out + without.Err);
+    }
+
+    [Theory(DisplayName = "203b: without the list of open questions, one included migrated or Helios draft stops assemble; drafts written new do not")]
+    [InlineData("migrated-draft", ExitCodes.Errors)]
+    [InlineData("helios-draft", ExitCodes.Errors)]
+    [InlineData("authored-draft", ExitCodes.Ok)]
+    public void Assemble_WithoutTheList_AsksTheAssurance(string assurance, int exit)
+    {
+        using var content = TempContent.WithValidRule();
+        var rule = JsonNode.Parse(File.ReadAllText(Path.Combine(content.Root, "rules", "US", "PAT", "US-PAT-OA-NONFINAL.json")))!.AsObject();
+        File.Delete(Path.Combine(content.Root, "rules", "US", "PAT", "US-PAT-OA-NONFINAL.json"));
+        File.Delete(Path.Combine(content.Root, "migration", "phase-date-classes.json"));
+        rule["assurance"] = assurance;
+        if (assurance != "migrated-draft")
+        {
+            rule.Remove("migratedFrom");
+            rule.Remove("migrationConfidence");
+        }
+
+        if (assurance == "helios-draft")
+        {
+            rule["heliosFrom"] = new JsonArray("rule:test-1");
+        }
+
+        using var drafts = TempContent.Empty();
+        drafts.Write("rules/US/PAT/US-PAT-OA-NONFINAL.json", rule.ToJsonString());
+        using var output = new TempFolder();
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", Path.Combine(output.Path, "tree"));
+
+        run.Exit.Should().Be(exit, run.Out + run.Err);
+        run.Out.Contains(OpenDoubts.ListFile + ") is missing", StringComparison.Ordinal).Should().Be(exit == ExitCodes.Errors);
+        run.Out.Contains("1 of 1 draft(s) included", StringComparison.Ordinal).Should().Be(exit == ExitCodes.Ok);
+    }
+
+    [Theory(DisplayName = "203b: without the list of open questions, build-bundle stops on a migrated or Helios draft and builds a tree that has none")]
+    [InlineData("migrated-draft", ExitCodes.Errors)]
+    [InlineData("helios-draft", ExitCodes.Errors)]
+    [InlineData("authored-draft", ExitCodes.Ok)]
+    public void BuildBundle_WithoutTheList(string assurance, int exit)
+    {
+        using var content = TempContent.WithValidRule();
+        File.Delete(Path.Combine(content.Root, "migration", "phase-date-classes.json"));
+        content.Edit("rules/US/PAT/US-PAT-OA-NONFINAL.json", r =>
+        {
+            r["assurance"] = assurance;
+            if (assurance == "authored-draft")
+            {
+                r.Remove("migratedFrom");
+                r.Remove("migrationConfidence");
+            }
+        });
+        using var output = new TempFolder();
+
+        var run = Build(content.Root, output.Path);
+
+        run.Exit.Should().Be(exit, run.Out + run.Err);
+        run.Out.Contains(OpenDoubts.ListFile + ") is missing", StringComparison.Ordinal).Should().Be(exit == ExitCodes.Errors);
+        File.Exists(Path.Combine(output.Path, BuildBundleCommand.BundleFileName)).Should().Be(exit == ExitCodes.Ok);
+    }
+
+    [Fact(DisplayName = "203b: the assembled tree has the list; a question taken in assemble is not asked again, one of a curated rule still is")]
+    public void AssembledTree_KeepsTheList()
+    {
+        using var content = TempContent.WithValidRule();
+        WriteDoubts(content, "US-PAT-DRAFT-A", "US-PAT-OA-NONFINAL");
+        using var drafts = Drafts();
+        using var output = new TempFolder();
+        using var refused = new TempFolder();
+        using var built = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+        var assembled = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree, OpenDoubts.Option, "US-PAT-DRAFT-A");
+        assembled.Exit.Should().Be(ExitCodes.Ok, assembled.Out + assembled.Err);
+
+        var without = Build(tree, refused.Path, UncitedDraftPolicy.Flag);
+        var with = Build(tree, built.Path, UncitedDraftPolicy.Flag, OpenDoubts.Option, "US-PAT-OA-NONFINAL");
+
+        without.Exit.Should().Be(ExitCodes.Errors, without.Out);
+        without.Out.Should().Contain("US-PAT-OA-NONFINAL: Which date").And.NotContain("US-PAT-DRAFT-A: Which date");
+        with.Exit.Should().Be(ExitCodes.Ok, with.Out + with.Err);
+        JsonNode.Parse(File.ReadAllText(Path.Combine(tree, "migration", "phase-date-classes.json")))!["rules"]![0]!["acceptedDoubt"]!.GetValue<string>().Should().Contain("US-PAT-DRAFT-A");
+    }
+
     // ---- helpers -------------------------------------------------------------------------------------------------------
 
     private static CliRun Build(string contentRoot, string outFolder, params string[] extra) =>

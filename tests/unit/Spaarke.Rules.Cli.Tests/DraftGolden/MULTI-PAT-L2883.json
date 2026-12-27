@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "MULTI-PAT-L2883",
+  "description": "Draft - not counsel-verified. Translation two months from the entry, at an office whose chapter gives this period. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "JP",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "period-in-the-chapter",
+      "title": "JP: two months from the entry, after the time limit for the entry (30 months, 15 September 2025)",
+      "source": "WIPO PCT Applicant's Guide, national chapter JP (valid from 1 November 2026)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-08-15"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2025-08-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_PHASE_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-10-15",
+            "due": "2025-10-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "an-office-held-to-the-limit",
+      "title": "Must not fire: AL has its own draft, MULTI-PAT-L2883-T31",
+      "source": "WIPO PCT Applicant's Guide, national chapter AL (valid from 12 December 2025)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "facts": {
+        "asset.office.st3Code": "AL"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

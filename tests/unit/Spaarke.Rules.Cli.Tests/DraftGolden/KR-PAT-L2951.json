@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "KR-PAT-L2951",
+  "description": "Draft - not counsel-verified. Translation in the national phase; the draft covers phase rights only and keeps its key. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "KR",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "phase-right-starts-on-the-entry",
+      "title": "31 months from the priority date; the chapter gives no further month on request (15 November 2025)",
+      "source": "WIPO PCT Applicant's Guide, national chapter KR (valid from 1 December 2026)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-10-15",
+            "due": "2025-10-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "phase-right-not-on-the-filing",
+      "title": "Must not fire: a phase right never records its filing",
+      "source": "scripts/seed-data/reference/sprk_ipfilingtype_ref.json: the Action a right records when it is created",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

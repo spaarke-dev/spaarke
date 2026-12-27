@@ -48,12 +48,15 @@ internal sealed class FamilyMember
 
     public required Offset Offset { get; init; }
 
+    /// <summary>A step between the period and the roll that bounds the date (task 203b), or null.</summary>
+    public JsonObject? Bound { get; init; }
+
     public bool Terminal { get; set; }
 
     public string? FinalDue { get; set; }
 
     /// <summary>The formula as text, for spotting a tier that repeats a member.</summary>
-    public string FormulaKey => Anchor.ToJsonString() + "|" + Offset.Unit + Offset.Amount;
+    public string FormulaKey => Anchor.ToJsonString() + "|" + Offset.Unit + Offset.Amount + Bound?.ToJsonString();
 }
 
 /// <summary>One migrated DeadlineFamily before rendering: a head rule, its members, its closings and every rule merged into it.</summary>
