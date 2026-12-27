@@ -2,6 +2,16 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — Dev BFF build 105: `bc95e5efb4` (master): LIVE, watch running
+
+- **Contents since 104:** intake #4746 (email door, off), rules-engine #4752 (tests) and #4753 (European renewals; planner number 4 to 5). Not in it: #4756, and IP's change to the id of a right's creating Action.
+- **Decision:** the coordinator's. intake, rules-engine and uac-r2 agreed at this commit.
+- **Checks before:** `master-full-unit-tests` success on the commit (run 52101342876, 15 result lines, 0 failed), Router and complete ArchTests green; both schema verifies exit 0; 245 settings; every must-be-off switch absent, now also `IntakePipeline:Doors:Email`; work queues empty, no engine job, no open rules job.
+- **Deploy:** started 12:06:00Z (build included), finished 12:29:40Z; application started 12:28:42Z.
+- **Read-back 12:30:48Z:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings, names unchanged; document-modifier verify exit 0.
+- **Watch:** 12:28:42Z to 12:58:42Z, running.
+- **Rollback target:** build 104, `deploy/rollback/wwwroot-20261227T120323Z`. It reads what 105 writes (code reading by intake and rules-engine, not tried) as long as no rules release with the new renewal conditions is applied on dev; after such a release never below 105.
+
 ## 2026-12-27 — Dev BFF build 104: `2671a192d2` (master): LIVE, watch PASSED
 
 - **Asked by:** word-add-in (#4747, attachments on emails Spaarke stored itself). **Also since 103:** uac-r2 #4748 (one record rule for sends into a conversation), rules-engine #4729 and #4740 (the two USPTO pollers, off), #4733, #4737; data onboarding #4731 and the IP script #4749 are not in the server. Not in it: IP's change to the id of a right's creating Action.
