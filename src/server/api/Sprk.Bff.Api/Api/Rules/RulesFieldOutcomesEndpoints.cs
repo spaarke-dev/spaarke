@@ -271,7 +271,7 @@ public static partial class RulesEndpoints
                     ["field"] = result.Field,
                     ["proposedDate"] = result.Now?.ProposedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 }),
-            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.OutOfDate or RenewalItemCodes.NotNeeded or RenewalItemCodes.CannotTell =>
+            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.OutOfDate or RenewalItemCodes.NotNeeded or RenewalItemCodes.CannotTell or RenewalItemCodes.SourceActionDeleted =>
                 HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, RenewalItemCodes.RefusalTextOf(result.Code, heldDate: true), http, new Dictionary<string, object?>
                 {
                     ["heldChangeId"] = result.Now?.Id,

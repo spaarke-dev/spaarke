@@ -21,7 +21,7 @@ internal enum IpRenewalCorrectionState
     /// <summary>It was done before; nothing new.</summary>
     AlreadyTaken,
 
-    /// <summary>Not taken as things are now (<see cref="IpRenewalCorrectionResult.Code"/>). Never final for IP: the daily check finds the period.</summary>
+    /// <summary>Not taken as things are now (<see cref="IpRenewalCorrectionResult.Code"/>). Never final for IP: the raise can come again.</summary>
     Refused,
 
     /// <summary>Something could not be read or written now: raise it again later.</summary>
@@ -81,6 +81,9 @@ internal static class IpRenewalCorrectionCodes
     /// <summary>The right has more renewal rows than one read takes.</summary>
     internal const string TooManyRows = "rules.ip_correction.too_many_rows";
 
+    /// <summary>Answered with AlreadyTaken: the statement is in force and its Task is closed. No other Task is made.</summary>
+    internal const string TaskClosed = "rules.ip_correction.task_closed";
+
     /// <summary>The correction Task changed while it was being ended: raise it again.</summary>
     internal const string TaskChanged = "rules.ip_correction.task_changed";
 
@@ -97,7 +100,7 @@ internal static class IpRenewalCorrectionCodes
     internal static readonly IReadOnlyList<string> All =
     [
         InvalidRequest, ContractUnsupported, DesignItemUnsupported, RenewalMismatch, StatementsUnavailable, StatementNotTrusted, NotInForce, PeriodSkipped, RightClosed,
-        RightUnavailable, StillInForce, OutcomeNotKnown, NoSourceAction, TooManyRows, TaskChanged, Unavailable, MistakeSettled, RightLapsed,
+        RightUnavailable, StillInForce, OutcomeNotKnown, NoSourceAction, TooManyRows, TaskClosed, TaskChanged, Unavailable, MistakeSettled, RightLapsed,
     ];
 }
 
@@ -110,17 +113,19 @@ internal static class IpRenewalCorrectionCodes
 /// reinstatement leaves the period behind all come from IP's reader (<see cref="RenewalMistakeStatements"/>), so the order in which the raises arrive does not matter: a
 /// true outcome before its statement ends nothing and is taken, and the statement that comes later finds none in force.</para>
 /// <para><b>Stated</b> (rules 9 and 10). The Task is <see cref="RightNoticeKinds.ClosedByMistake"/> of <see cref="RightNotice"/>, keyed by the statement's Decision Record,
-/// so another mistake on the same row is another Task. Once it is there IP is asked again: an answer that arrived in between ends it. Its dates are the row's, also when they are over. It goes to the people of the period's own Tasks, else to those
+/// so another mistake on the same row is another Task. When that Task is there and is closed, the
+/// answer says so (<see cref="IpRenewalCorrectionCodes.TaskClosed"/>). Once it is there IP is asked again: an answer that arrived in between ends it. Its dates are the row's, also when they are over. It goes to the people of the period's own Tasks, else to those
 /// of the engine's normal order for the right's Action, else to nobody, and the result says so. No Task when the statement is not in force or the period was skipped, or while the
 /// right is Closed; when a record is not trusted, no Task is made or ended because of it. A trusted true outcome counts
 /// also when only the statement it answers is not trusted: the Task ends with it, and nothing of the statement is used (<see cref="RenewalMistakeStatements.IsAnswered"/>).
 /// The period is not opened again and no other period is touched.</para>
 /// <para><b>Settled</b> (rules 12 and 13). (1) The statement has ended with a true outcome, as the reader says. (2) The open Task of that statement ends with the outcome that
 /// belongs to it (<see cref="TaskOutcomeOf"/>); by itself this records nothing. (3) With <see cref="IpRenewalsOptions"/> on, <see cref="IpRenewalCompletionIntake"/> records the
-/// completion Action, with all of its own checks; one Action per right, type and period, so an Action that is there keeps its date. Off: nothing more; the daily check records it
-/// later. Each step can be repeated.</para>
+/// completion Action, with all of its own checks; one Action per right, type and period, so an Action that is there keeps its date. Off: the Task ends, no Action is recorded, and
+/// the answer is taken with <see cref="IpRenewalCompletionCodes.SwitchedOff"/>, so IP still has a step open: the same raise records the Action once the switch is on. Each step can
+/// be repeated.</para>
 /// <para><b>The switch.</b> Both raises are taken in both positions; only step 3 asks it.</para>
-/// <para><b>Made again</b> (rule 11). <see cref="MakeAgainAsync"/> is for the daily check: with the first key when no row holds it, else with the next attempt number.</para>
+/// <para><b>Made again</b> (rule 11). <see cref="MakeAgainAsync"/> makes the Task with the first key when no row holds it, else with the next attempt number. Nothing calls it yet; a later slice adds the check that does.</para>
 /// <para><b>Callers.</b> IP's gateway, after IP's own access check (ArchTest <c>IpRenewalCorrectionIntakeCallerGuardTests</c>). Logs carry ids, period numbers and codes.</para>
 /// <para><b>Placement (CLAUDE.md section 10).</b> In the BFF, beside the completion intake it uses, called in-process by IP: no endpoint, no package, no background work.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="IpRenewalCompletionIntake"/> takes the outcome of a period and stops while the switch
@@ -176,7 +181,7 @@ internal sealed class IpRenewalCorrectionIntake
     }
 
     /// <summary>
-    /// Rule 11: the correction Task of a statement that is in force and has no open one, for the daily check. The first key when no row holds it, else the
+    /// Rule 11: the correction Task of a statement that is in force and has no open one, for the check a later slice adds. The first key when no row holds it, else the
     /// statement with the next attempt number. A Task that is open is the answer; every condition of a first Task is asked again.
     /// </summary>
     internal Task<IpRenewalCorrectionResult> MakeAgainAsync(Guid rightId, int period, Guid statementId, string correlationId, CancellationToken ct)
@@ -268,7 +273,7 @@ internal sealed class IpRenewalCorrectionIntake
         return made.Outcome switch
         {
             RightNoticeOutcome.Made => new(IpRenewalCorrectionState.Taken, null, made.TaskId) { IsUnassigned = made.IsUnassigned },
-            RightNoticeOutcome.AlreadyThere => new(IpRenewalCorrectionState.AlreadyTaken, null, made.TaskId),
+            RightNoticeOutcome.AlreadyThere => new(IpRenewalCorrectionState.AlreadyTaken, made.IsOpen ? null : IpRenewalCorrectionCodes.TaskClosed, made.TaskId),
             RightNoticeOutcome.NotWanted => new(IpRenewalCorrectionState.Taken, IpRenewalCorrectionCodes.NotInForce),
             RightNoticeOutcome.Refused => new(IpRenewalCorrectionState.Refused, made.Code),
             _ => new(IpRenewalCorrectionState.Unavailable, made.Code),
@@ -401,7 +406,7 @@ internal sealed class IpRenewalCorrectionIntake
         if (stopped is not null)
             return stopped;
         if (!_options.Value.Enabled)
-            return new(endedTask is null ? IpRenewalCorrectionState.AlreadyTaken : IpRenewalCorrectionState.Taken, null, endedTask);
+            return new(endedTask is null ? IpRenewalCorrectionState.AlreadyTaken : IpRenewalCorrectionState.Taken, IpRenewalCompletionCodes.SwitchedOff, endedTask);
 
         // The Task's own end records nothing; the period's completion Action is recorded here, under all of the completion intake's checks. It dates it from IP's row.
         var recorded = await _completions.RaiseAsync(

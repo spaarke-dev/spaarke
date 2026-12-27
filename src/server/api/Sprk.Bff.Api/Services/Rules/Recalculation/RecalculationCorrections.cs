@@ -20,6 +20,48 @@ internal sealed record OmittedAction(Guid ActionId, string Code)
         ActionId == Guid.Empty || string.IsNullOrWhiteSpace(Code) || Code.Length > CodeMaxLength ? "an omitted Action has its id and a code" : null;
 }
 
+/// <summary>An Action the job could not evaluate, for good.</summary>
+/// <param name="ActionId">The Action.</param>
+/// <param name="Code">Why (<see cref="ActionEvaluationCodes.Final"/>).</param>
+internal sealed record UnevaluatedAction(Guid ActionId, string Code);
+
+/// <summary>
+/// How many Actions the engine recorded a change set does not calculate, for one reason (task 405ad). Either it cannot be told which right they are about: that
+/// does not end by itself, and somebody has to look. Or their right is known and their source Action was deleted
+/// (<see cref="RecalculationCodes.SourceActionDeleted"/>): nobody has to look, and the dates of their Tasks stay. No error of the run, never waiting, and never "nothing to change". A count and a code only: no reader of the change
+/// set has been asked whether he can read the Action.
+/// </summary>
+/// <param name="Code">One of <see cref="Codes"/>, or <see cref="RecalculationCodes.SourceActionDeleted"/>.</param>
+/// <param name="Count">How many, at least one.</param>
+internal sealed record NotCalculatedActions(string Code, int Count)
+{
+    /// <summary>The four reasons why the right cannot be told, each with what a person reads before the number.</summary>
+    private static IReadOnlyDictionary<string, string> Reasons => EvaluateActionJobHandler.RightNotToldReasons;
+
+    internal static IReadOnlyCollection<string> Codes => [.. Reasons.Keys];
+
+    internal string? Problem() =>
+        Code is null || (Code != RecalculationCodes.SourceActionDeleted && !Reasons.ContainsKey(Code)) || Count < 1 ? "the Actions that are not calculated are counted by one of the known reasons" : null;
+
+    /// <summary>What a person reads beside a change set, and beside its result, for <paramref name="counts"/>; null when there are none.</summary>
+    internal static string? TextOf(IReadOnlyList<NotCalculatedActions> counts)
+    {
+        ArgumentNullException.ThrowIfNull(counts);
+        static string Number(NotCalculatedActions count) => count.Count.ToString(CultureInfo.InvariantCulture);
+        var texts = new List<string>();
+        var cannotTell = counts.Where(c => c.Code != RecalculationCodes.SourceActionDeleted).ToList();
+        if (cannotTell.Count > 0)
+        {
+            texts.Add("Some Actions were not calculated, because it could not be checked which right they are about. Somebody has to look at them. "
+                      + string.Join("; ", cannotTell.Select(c => $"{Reasons[c.Code]}: {Number(c)}")) + ".");
+        }
+
+        texts.AddRange(counts.Where(c => c.Code == RecalculationCodes.SourceActionDeleted)
+            .Select(c => $"Actions not calculated, because the Action they came from was deleted: {Number(c)}. The dates of their Tasks stay as they are."));
+        return texts.Count == 0 ? null : string.Join(" ", texts);
+    }
+}
+
 /// <summary>A corrected completion Action of a renewal period.</summary>
 /// <param name="ActionId">The Action.</param>
 /// <param name="Period">The renewal period it completed; its plan's renewal Tasks are of a later one.</param>

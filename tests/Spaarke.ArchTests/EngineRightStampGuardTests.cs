@@ -247,6 +247,7 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs", // task 405b part 2: reads by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
+        "Services/Rules/Timeline/ActualEventReader.cs", // task 405ad (uac-r2 2026-12-26): in the one method TimelineFilter names: finds rows by the stamp for rights the caller was resolved for; the check follows; never writes
     ];
 
     /// <summary>
@@ -529,6 +530,54 @@ public class EngineRightStampGuardTests
         Assert.All(new[] { "::RecordedAsync(", "::Another(", "::Asks(" }, name => Assert.Contains(found, f => f.Contains(name, StringComparison.Ordinal)));
     }
 
+    private const string TimelineReader = "Sprk.Bff.Api.Services.Rules.Timeline.ActualEventReader";
+
+    /// <summary>
+    /// The one method of the timeline's reader that names the engine's right as a column (task 405ad, uac-r2 2026-12-26). Reason: the read as the signed-in person
+    /// finds rows by it, for rights that person was resolved for. <see cref="TimelineAnswer"/> takes its value from the answer, <see cref="TimelineCheck"/> follows,
+    /// and nothing is written.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig TimelineFilter = IpCloseWriterCallSiteGuardTests.Sig(TimelineReader, "FetchXmlOf",
+        "System.Collections.Generic.IReadOnlyList`1<System.Guid>");
+
+    /// <summary>The one method that takes the value of the column from the caller's answer: it only says that the row is one to ask about.</summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig TimelineAnswer = IpCloseWriterCallSiteGuardTests.Sig(TimelineReader, "EventOf",
+        "System.Text.Json.JsonElement", "System.Collections.Generic.IReadOnlySet`1<System.Guid>");
+
+    /// <summary>The one method that asks, as the application, which rows are verified and of which right (<see cref="EvaluateActionJobHandler.VerifiedRightsAsync"/>).</summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig TimelineCheck = IpCloseWriterCallSiteGuardTests.Sig(TimelineReader, "ShownAsync",
+        $"System.Collections.Generic.List`1<{TimelineReader}/ReadRow>", "System.Collections.Generic.HashSet`1<System.Guid>", "System.Threading.CancellationToken");
+
+    /// <summary>
+    /// The methods of <paramref name="type"/>, with its nested and generated types, whose code has a text that names the engine's right:
+    /// <paramref name="asColumn"/>, the column itself; otherwise in any other form.
+    /// </summary>
+    private static List<string> NamersOf(Mono.Cecil.ModuleDefinition module, string type, bool asColumn)
+    {
+        static IEnumerable<Mono.Cecil.TypeDefinition> WithNested(Mono.Cecil.TypeDefinition t) => t.NestedTypes.SelectMany(WithNested).Prepend(t);
+        return WithNested(module.GetType(type)).SelectMany(t => t.Methods).Where(m => m.HasBody
+                && m.Body.Instructions.Any(i => i.Operand is string text && text.Contains("engineright", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(text, Column, StringComparison.OrdinalIgnoreCase) == asColumn))
+            .Select(m => $"{m.DeclaringType.FullName}::{m.Name}({string.Join(",", m.Parameters.Select(p => p.ParameterType.FullName))})").Order(StringComparer.Ordinal).ToList();
+    }
+
+    [Fact(DisplayName = "405ad (uac-r2 2026-12-26): of the timeline's reader one method finds rows by the engine's right, one takes its value from the answer and one asks the check, which nobody else asks, pinned by full signature; another method of a type fires")]
+    public void TheTimelinesStamp_IsOneMethod_AndTheCheckFollows()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        Assert.Equal([TimelineFilter.ToString()], NamersOf(module, TimelineReader, asColumn: true));
+        Assert.Equal([TimelineAnswer.ToString()], NamersOf(module, TimelineReader, asColumn: false));
+        Assert.Equal([TimelineCheck.ToString()], IpCloseWriterCallSiteGuardTests.References(module)
+            .Where(r => r.TargetType == typeof(EvaluateActionJobHandler).FullName && r.TargetName == nameof(EvaluateActionJobHandler.VerifiedRightsAsync))
+            .Select(r => r.Source).Distinct().ToList());
+
+        using var controls = Mono.Cecil.ModuleDefinition.ReadModule(typeof(StampNameControl).Assembly.Location);
+        var found = NamersOf(controls, typeof(StampNameControl).FullName!, asColumn: true);
+        Assert.Equal(3, found.Count);
+        Assert.All(new[] { "::Filter(", "::.cctor(", "b__" }, name => Assert.Contains(found, f => f.Contains(name, StringComparison.Ordinal)));
+        Assert.Contains("::Answer(", Assert.Single(NamersOf(controls, typeof(StampNameControl).FullName!, asColumn: false)));
+    }
+
     private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString()];
 
     [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period's two look-ups, for its Task and for its held items, each ask the shared check, and the first alone reads the right, pinned by full signature")]
@@ -624,6 +673,20 @@ internal static class RowRightControlSecondMethod
     internal static Func<Guid?> Another(VerifiedEngineRow row) => () => row.RightId;
 
     internal static object Asks(Microsoft.Xrm.Sdk.Entity row, Guid app) => EngineRowSeal.Verify(row, app);
+}
+
+/// <summary>MUST FIRE (task 405ad): beside the one method, a static list and a lambda name the column, and one method its value. The last method names neither.</summary>
+internal static class StampNameControl
+{
+    private static readonly string[] Listed = ["sprk_eventid", EngineEventColumns.EngineRight];
+
+    internal static string Filter() => EngineEventColumns.EngineRight;
+
+    internal static string Answer() => $"_{EngineEventColumns.EngineRight}_value";
+
+    internal static Func<string> Lambda() => () => EngineEventColumns.EngineRight.Trim(Listed[0][0]);
+
+    internal static string Another() => EngineEventColumns.SourceAction;
 }
 
 /// <summary>MUST FIRE (2c): takes the comparison in a static initializer.</summary>

@@ -2637,12 +2637,12 @@ public partial class RouteAuthorizationGuardTests
             + "forbidden, and neither is written. The body's rightId is checked by the service against the right stamped on the Task and its Action's (ClosureRight, task 408b B1)."),
         new HandlerDecision("GET /api/rules/rights/{id:guid}/timeline", "GetRightTimeline", "IDataverseUserClient", new[] { "TimelineService.GetRightAsync", "ActualEventReader.ReadAsync" },
             "spaarke-rules-engine-r1 task 420: the route names one IP right. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
-            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:153, row security decides: an event the "
-            + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:165, row security decides: an event the "
+            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("GET /api/rules/families/{id:guid}/timeline", "GetFamilyTimeline", "IDataverseUserClient", new[] { "TimelineService.GetFamilyAsync", "ActualEventReader.ReadAsync" },
             "spaarke-rules-engine-r1 task 420: the route names a family; its members are listed as the caller (IFamilyMemberSource) and each member right is read as the caller, so a member the caller cannot read is omitted. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
-            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:153, row security decides: an event the "
-            + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:165, row security decides: an event the "
+            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("GET /api/rules/review-queue", "ListReviewQueue", "ICandidateAccess", new[] { "ReviewQueueService.ListAsync" },
             "spaarke-rules-engine-r1 task 501: the list names no record. ReviewQueueService.ListAsync asks ICandidateAccess.CanCallerReadAsync, as the caller, for a "
             + "candidate's right before the candidate is shown (ReviewQueueService.cs:101). A candidate of an unreadable right is left out with no count or flag; a "

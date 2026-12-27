@@ -256,7 +256,7 @@ internal static class IpCreatingActionBaseDate
 /// on its allow-list, empty until IP task 062 adds its gateway (<c>RulesEngineIpGateway</c>) with uac-r2's review. A future re-raise-only
 /// sweep needs its own entry, reviewed by uac-r2; it selects only existing app-created Actions with no trusted run (it never creates
 /// Actions), and before it gets an entry its path must also require (uac-r2's amended criterion): (a) a positive IP marker (IP's
-/// deterministic creating-Action id recomputed from the right and the trigger and matched, or a field-secured IP marker); (b)
+/// deterministic creating-Action id, recomputed from what IP derives it from (<c>IpCreatingActionWriter.ActionIdOf</c>) and matched, or a field-secured IP marker); (b)
 /// <c>modifiedby</c> the application and <c>modifiedonbehalfby</c> empty; (c) an active right and an active filing type. This type is one of
 /// the evaluate-job producers (<c>EvaluateActionProducerGuardTests</c>).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>CompletionActionEnqueuer</c> (the engine's one producer of

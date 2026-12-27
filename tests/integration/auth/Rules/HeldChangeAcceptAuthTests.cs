@@ -128,6 +128,9 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
                 var id = (Guid)query.Criteria.Conditions.Single().Values.Single();
                 return Task.FromResult(Rows.TryGetValue(id, out var row) ? new EntityCollection([row]) : new EntityCollection());
             });
+        // Task 405ad: the source Action by its id, for the right it is about.
+        dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) => Task.FromResult(Rows[id]));
         dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, _, fields, _) =>
             {

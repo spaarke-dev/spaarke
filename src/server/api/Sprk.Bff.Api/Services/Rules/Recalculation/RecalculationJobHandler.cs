@@ -264,7 +264,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
 
         // 5. Evaluate each Action. A final reason is counted, never listed; a read that throws propagates (ProcessAsync: Failure, nothing stored).
         var inputs = new List<RecalculationInput>();
-        var unevaluated = new List<Guid>();
+        var unevaluated = new List<UnevaluatedAction>();
         var reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var actionId in corrections.ToEvaluate(actions))
         {
@@ -285,7 +285,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
             }
 
             reasons[reason] = reasons.GetValueOrDefault(reason) + 1;
-            unevaluated.Add(actionId);
+            unevaluated.Add(new UnevaluatedAction(actionId, reason));
         }
 
         if (reasons.Count > 0)

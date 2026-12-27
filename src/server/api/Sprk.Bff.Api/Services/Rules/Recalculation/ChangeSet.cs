@@ -397,6 +397,15 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     public IReadOnlyList<OmittedAction> Omitted { get; init; } = [];
 
     /// <summary>
+    /// Task 405ad: the Actions the set does not calculate because it cannot be told which right they are about, or because their source Action was deleted, counted by reason, in the order of the codes. Not part of
+    /// <see cref="ErrorCount"/> and not in <see cref="SecureWaiting"/>. The report carries it; a set stored before it did has none.
+    /// </summary>
+    public IReadOnlyList<NotCalculatedActions> NotCalculated { get; init; } = [];
+
+    /// <summary>The text a person reads for <see cref="NotCalculated"/>; null when there are none.</summary>
+    internal string? NotCalculatedText => NotCalculatedActions.TextOf(NotCalculated);
+
+    /// <summary>
     /// What the date of <paramref name="item"/> (its Task, column and <see cref="ChangeSetItem.After"/>) was made from: the entry of the Action whose plan gives it
     /// (<see cref="ChangeSetItem.PlannedByActionId"/>), or <see langword="null"/> when none was recorded.
     /// </summary>
@@ -451,6 +460,8 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
 
         if (Omitted is null || Omitted.Any(o => o is null || o.Problem() is not null) || Omitted.DistinctBy(o => o.ActionId).Count() != Omitted.Count)
             return "a change set names each omitted Action once, with its code";
+        if (NotCalculated is null || NotCalculated.Any(n => n is null || n.Problem() is not null) || NotCalculated.DistinctBy(n => n.Code).Count() != NotCalculated.Count)
+            return "a change set counts the Actions it does not calculate once per known reason";
         if (NotSelectedCount + Omitted.Count > ErrorCount)
             return "the omitted Actions are part of the error count";
 

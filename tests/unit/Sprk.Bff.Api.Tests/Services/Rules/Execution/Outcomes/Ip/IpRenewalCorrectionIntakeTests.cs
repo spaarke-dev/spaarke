@@ -141,6 +141,23 @@ public sealed class IpRenewalCorrectionIntakeTests
         _world.Creator.Creates.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "405ad rule 9 must-fire: the Task of a statement in force is closed: the statement raised again is taken and says so, with that Task; no other Task is made")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StatedAgain_ItsTaskIsClosed_SaysSo(bool enabled)
+    {
+        _enabled = enabled;
+        var (_, statement) = Stated();
+        var task = (await StateAsync(statement)).TaskId!.Value;
+        _world.Rows[task][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Cancelled);
+        _world.Rows[task][EventStateColumns.StateCode] = new OptionSetValue(1);
+
+        (await StateAsync(statement)).Should().Be(new IpRenewalCorrectionResult(IpRenewalCorrectionState.AlreadyTaken, IpRenewalCorrectionCodes.TaskClosed, task));
+
+        _world.Creator.Creates.Should().ContainSingle();
+        IpRenewalCorrectionCodes.TaskClosed.Should().Be(Sprk.Bff.Api.Services.Ip.Engine.IpPeriodCloseRaise.TaskClosedCode, "IP reads this code");
+    }
+
     [Theory(DisplayName = "405ad rule 9 must-fire: another mistake on the same row, after the first was settled, is another statement and another Task; the first Task stays ended")]
     [InlineData(true)]
     [InlineData(false)]
@@ -171,7 +188,7 @@ public sealed class IpRenewalCorrectionIntakeTests
         var settled = await SettleAsync(row, statement, Paid);
         var stated = await StateAsync(statement);
 
-        settled.Should().Match<IpRenewalCorrectionResult>(r => r.Code == null && r.TaskId == null);
+        (settled.Code, settled.TaskId).Should().Be((enabled ? null : IpRenewalCompletionCodes.SwitchedOff, null));
         stated.Should().Be(new IpRenewalCorrectionResult(IpRenewalCorrectionState.Taken, IpRenewalCorrectionCodes.NotInForce));
         NoTask();
     }
@@ -319,9 +336,80 @@ public sealed class IpRenewalCorrectionIntakeTests
 
         var result = await RaiseAsync(Settled(statement, answer, outcome));
 
-        (result.State, result.Code, result.TaskId).Should().Be((IpRenewalCorrectionState.Taken, null, task));
+        (result.State, result.Code, result.TaskId).Should().Be((IpRenewalCorrectionState.Taken, enabled ? null : IpRenewalCompletionCodes.SwitchedOff, task));
         _world.Outcome(task).Should().Be(CompletionOutcomeChoice.Of(outcome == Paid ? ContentCompletionOutcome.Completed : ContentCompletionOutcome.NotApplicable));
         Actions().Select(a => a.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn)).Should().Equal(action is null ? [] : [action]);
+    }
+
+    /// <summary>Makes the settled <paramref name="statement"/> one that does not count, in the way <paramref name="how"/> says. The answer makes it whole again.</summary>
+    private Action NotAnswered(string how, Entity row, Dictionary<string, object> before, IpMistakeStatementFacts statement, Guid answer)
+    {
+        var record = _mistakes.Of(answer);
+        var asIpWroteIt = record.Attributes.ToDictionary(a => a.Key, a => a.Value);
+        switch (how)
+        {
+            case "no record of the statement, and only the period is known":
+                _mistakes.Remove(statement.RecordId);
+                var written = row.Attributes.ToDictionary(a => a.Key, a => a.Value);
+                Put(row, before);
+                return () => Put(row, written);
+            case "the answer is not trusted":
+                _mistakes.Untrust(answer);
+                return () => Put(record, asIpWroteIt);
+            case "the answer cannot be read":
+                record["sprk_factsnapshot"] = "{";
+                return () => Put(record, asIpWroteIt);
+            case "ended without an answer":
+                return _mistakes.Remove(answer);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(how));
+        }
+
+        static void Put(Entity entity, Dictionary<string, object> values)
+        {
+            entity.Attributes.Clear();
+            foreach (var (column, value) in values)
+                entity[column] = value;
+        }
+    }
+
+    [Theory(DisplayName = "405ad rule 10 must-fire: a settled statement that has no trusted true outcome of its own is refused as not trusted, whatever IP's reason; the Task stays open and nothing is recorded, and the same raise is taken once the records and the row say it")]
+    [InlineData("no record of the statement, and only the period is known", IpClosedByMistakeReader.StatementNotFoundCode, true)]
+    [InlineData("no record of the statement, and only the period is known", IpClosedByMistakeReader.StatementNotFoundCode, false)]
+    [InlineData("the answer is not trusted", null, true)]
+    [InlineData("the answer is not trusted", null, false)]
+    [InlineData("the answer cannot be read", IpClosedByMistakeReader.AnswerNotReadCode, true)]
+    [InlineData("the answer cannot be read", IpClosedByMistakeReader.AnswerNotReadCode, false)]
+    [InlineData("ended without an answer", IpClosedByMistakeReader.EndedWithoutAnswerCode, true)]
+    [InlineData("ended without an answer", IpClosedByMistakeReader.EndedWithoutAnswerCode, false)]
+    public async Task SettledAndNotAnswered_IsRefused_AndTakenLater(string how, string? reason, bool enabled)
+    {
+        _enabled = enabled;
+        var (row, statement) = Stated();
+        var task = (await StateAsync(statement)).TaskId!.Value;
+        var before = row.Attributes.ToDictionary(a => a.Key, a => a.Value);
+        var answer = _mistakes.Settle(row, statement, Paid);
+        var whole = NotAnswered(how, row, before, statement, answer);
+        var settled = (await _mistakes.Statements().ReadAsync(Right, CancellationToken.None))!.SettledNotTrusted.Should().ContainSingle().Subject;
+        RenewalMistakeStatements.IsAnswered(settled).Should().BeFalse();
+        if (reason is not null)
+            settled.NotTrustedCode.Should().Be(reason);
+
+        for (var raises = 0; raises < 2; raises++)
+        {
+            (await RaiseAsync(Settled(statement, answer, Paid))).Should().Be(
+                new IpRenewalCorrectionResult(IpRenewalCorrectionState.Refused, IpRenewalCorrectionCodes.StatementNotTrusted));
+        }
+
+        _world.Status(task).Should().Be(EventStatusCode.Open);
+        NoAction();
+
+        whole();
+        var taken = await RaiseAsync(Settled(statement, answer, Paid));
+
+        (taken.State, taken.Code, taken.TaskId, taken.ActionEventId is not null).Should().Be(
+            (IpRenewalCorrectionState.Taken, enabled ? null : IpRenewalCompletionCodes.SwitchedOff, task, enabled));
+        _world.Status(task).Should().Be(EventStatusCode.Completed);
     }
 
     [Theory(DisplayName = "405ad rule 9 must-not-fire: the next period's row, claim and Task are the same after the statement and after its true outcome")]
@@ -347,7 +435,7 @@ public sealed class IpRenewalCorrectionIntakeTests
 
     public static TheoryData<string> EachOutcome() => new(Paid, Elsewhere, NotPayable, Abandoned);
 
-    [Theory(DisplayName = "405ad rule 12 must-fire, switch off: each true outcome ends the Task; no Action, no evaluation, no other row")]
+    [Theory(DisplayName = "405ad rule 12 must-fire, switch off: each true outcome ends the Task and is taken with the code of the switch, on a repeat too; no Action, no evaluation, no other row; the same raise records the Action once the switch is on")]
     [MemberData(nameof(EachOutcome))]
     public async Task Settled_EachOfFourOutcomes_EndsTheTask_PlansNothing(string outcome)
     {
@@ -356,12 +444,18 @@ public sealed class IpRenewalCorrectionIntakeTests
         var task = (await StateAsync(statement)).TaskId!.Value;
         var rows = _world.Rows.Count;
 
-        var result = await SettleAsync(row, statement, outcome);
+        var raise = Settled(statement, _mistakes.Settle(row, statement, outcome), outcome);
+        var result = await RaiseAsync(raise);
 
-        result.Should().Be(new IpRenewalCorrectionResult(IpRenewalCorrectionState.Taken, null, task));
+        result.Should().Be(new IpRenewalCorrectionResult(IpRenewalCorrectionState.Taken, IpRenewalCompletionCodes.SwitchedOff, task));
+        (await RaiseAsync(raise)).Should().Be(new IpRenewalCorrectionResult(IpRenewalCorrectionState.AlreadyTaken, IpRenewalCompletionCodes.SwitchedOff));
         _world.Status(task).Should().NotBe(EventStatusCode.Open);
         _world.Rows.Should().HaveCount(rows);
         NoAction();
+
+        _enabled = true;
+        (await RaiseAsync(raise)).Should().Match<IpRenewalCorrectionResult>(r => r.State == IpRenewalCorrectionState.Taken && r.Code == null && r.ActionEventId != null);
+        Actions().Should().ContainSingle();
     }
 
     [Theory(DisplayName = "405ad rule 12 must-fire, switch on: each true outcome also records the period's Action of its own type, on its own date, with one evaluation")]
@@ -423,6 +517,41 @@ public sealed class IpRenewalCorrectionIntakeTests
 
         result.ActionEventId.Should().Be(recorded);
         DayOf(Actions().Should().ContainSingle().Subject).Should().Be("2027-01-31", "the due date it was recorded with, not the paid date");
+    }
+
+    [Theory(DisplayName = "405ad rule 13 must-fire: the period's Action is there and its evaluation was not submitted: a true outcome of the same Action type submits it, a submit that fails is not final, and the next period is planned once")]
+    [InlineData(Paid)]
+    [InlineData(Elsewhere)]
+    public async Task SettledAsTheSameActionType_SubmitsTheEvaluationOfTheActionThatIsThere(string outcome)
+    {
+        var row = Row(N, Elsewhere);
+        _world.FailSubmit = true;
+        (await Completions().RaiseAsync(Completion(IpRenewalOutcomeKind.Completed), "corr", CancellationToken.None)).State.Should().Be(IpRenewalCompletionState.Unavailable);
+        var action = Actions().Should().ContainSingle().Subject;
+        var statement = _mistakes.State(row);
+        var task = (await StateAsync(statement)).TaskId!.Value;
+        var answer = _mistakes.Settle(row, statement, outcome);
+
+        (await RaiseAsync(Settled(statement, answer, outcome))).Should()
+            .Be(new IpRenewalCorrectionResult(IpRenewalCorrectionState.Unavailable, IpRenewalCompletionCodes.Unavailable, task));
+        _world.Submitted.Should().BeEmpty();
+
+        _world.FailSubmit = false;
+        var recorded = new IpRenewalCorrectionResult(IpRenewalCorrectionState.AlreadyTaken, null, null, action.Id);
+        (await RaiseAsync(Settled(statement, answer, outcome))).Should().Be(recorded);
+        (await RaiseAsync(Settled(statement, answer, outcome))).Should().Be(recorded);
+
+        Actions().Should().ContainSingle().Which.Id.Should().Be(action.Id);
+        _world.Submitted.Should().NotBeEmpty().And.OnlyContain(j => RenewalReleaseTestData.PayloadOf(j).ActionEventId == action.Id && RenewalReleaseTestData.PayloadOf(j).RightId == Right);
+        _world.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle();
+
+        // Each message that was submitted, run by the real executor under the run its payload names.
+        var next = new RenewalWorld();
+        foreach (var payload in _world.Submitted.Select(RenewalReleaseTestData.PayloadOf))
+            await next.RunAsync(next.Make(), RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, payload.PassKey ?? EvaluateActionJobHandler.DefaultPassKey));
+
+        next.Renewals.Should().ContainSingle();
+        next.Members.Should().BeEquivalentTo("period:4/instruction", "period:4/due", "period:4/grace");
     }
 
     [Theory(DisplayName = "405ad rule 12 must-fire: only the Task of the statement that was answered ends; one of another period stays open")]
@@ -588,7 +717,7 @@ public sealed class IpRenewalCorrectionIntakeTests
 
     // ── Rule 11: made again ──
 
-    [Fact(DisplayName = "405ad rule 11 must-fire: the daily check's function makes the Task under the first key when no row holds it, under the next attempt when a closed one does, and finds an open one")]
+    [Fact(DisplayName = "405ad rule 11 must-fire: made again, the Task is made under the first key when no row holds it, under the next attempt when a closed one does, and finds an open one")]
     public async Task MadeAgain_UnderTheFirstKeyOrTheNextAttempt()
     {
         var (_, statement) = Stated();
@@ -783,6 +912,7 @@ public sealed class IpRenewalCorrectionIntakeTests
         foreach (var text in new[] { kind.Name, kind.Description, kind.Close.RefusalText, RightNotice.DatePassedLine })
             text.Should().NotContainEquivalentOf("missed").And.NotBeNullOrWhiteSpace();
         RightNoticeKinds.Declared.RuleKeys.Should().Contain(kind.RuleKey);
+        kind.Description.Should().EndWith("record the same outcome again.").And.NotContain("deleted");
     }
 
     [Fact(DisplayName = "405ad ADR-015: the log holds ids, the period, counts and codes; no date, reason, reference or fault text")]

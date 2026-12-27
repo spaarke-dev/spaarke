@@ -54,14 +54,39 @@ IP says that a period was closed by mistake, and later which outcome is the true
 ### Decisions
 
 - **One Task for each statement.** The subject of the notice is the statement's Decision Record. The due date and the last payable date come from IP's row, also when they have passed; a passed date is one more line in the description. The people are those of the period's Tasks. When there are none, the engine's normal order for the right applies. When nobody can read the right, the Task is unassigned and the answer says so.
-- **No Task** when the statement is not in force, when a reinstatement leaves the period behind, or when the right is Closed. A record that is not trusted is shown for review, and no Task is made or ended because of it. The conditions are asked again just before the create.
-- **The true outcome** ends the Task of the statement it names, of whatever attempt, and no other. With the switch on, the period's completion Action is recorded after that, under all checks of the completion intake. A Task that could not be ended stops the raise, and the next raise goes on.
+- **No Task** when the statement is not in force, when a reinstatement leaves the period behind, or when the right is Closed. A record that is not trusted is shown for review, and no Task is made or ended because of it; a trusted true outcome is the exception (next point). The conditions are asked again just before the create. The statement is asked about once more after it: when its true outcome has arrived in between, the Task ends at once.
+- **The true outcome** ends the Task of the statement it names, of whatever attempt, and no other. A trusted true outcome counts also when the statement it answers is not trusted: the outcome comes from the answer, the right and the period from the renewal row, and nothing from the statement. Every other record that is not trusted stays for a person. With the switch on, the period's completion Action is recorded after that, under all checks of the completion intake. A Task that could not be ended stops the raise, and the next raise goes on.
 - **A period that is stated as closed by mistake is not taken as paid or settled** (rule 14a). The close route refuses its Tasks for every outcome, on a repeat too, and asks once more after the Task was written. The handler of a paid period and the intake of a person's close record nothing. A read that fails is never "not stated". An open period is not asked about.
 - **With the switch off** the close route asks the same question. It reads IP's row once for each close of a due or grace Task.
-- **The correction Task** is closed by a person only after its statement has ended, as Completed, Not applicable or Abandoned.
+- **The correction Task** is closed by a person only after its statement has ended, as Completed or Not applicable. Abandoned is set by the engine alone.
 - **A lapse** ends the right's open correction Tasks as Not applicable, with its renewal Tasks.
 - **The next fee.** The Action of a closed period and the one of its true outcome can both answer the same rule. The next period keeps one row and one Task.
 - **A Task whose own Action is not verified** closes with its period and is logged as `rules.ip_completion.source_not_verified` (uac-r2).
+
+### The recalculation (slices 5b and 5c)
+
+- **IP is asked about at most 20 rights at a time**, so that the rows of all their periods fit in one answer. A group that cannot be read is unknown for its own rights; the job then stores nothing and tries again.
+- **The Action that answers now** gives the dates of the next period's Tasks that the corrected Action made. Tasks are compared by rule and member: one that the plan has and no Action has made is listed as one to come.
+- **A record that is not trusted and does not say its period** stops every renewal period of its right, whichever Action of the right is recalculated, at the calculation and at the write.
+- **An engine Action that is not verified at the write** has nothing written or claimed for its Tasks, whether or not a Task is of a renewal period: an apply and a rollback refuse by the Action's own code (`rules.exec.seal_refused`, `rules.evaluate.engine_action_untrusted`, `rules.evaluate.engine_right_missing`). The right the calculation recorded only says whether the Action waits. The calculation counts such an Action once, by that code.
+- **"Cannot tell"** has a code of its own. It does not say that a next calculation replaces the date.
+- **Accepting a held renewal date** asks what an apply asks: about the Task, its source Action and the Action that answers. A held change that is not of a renewal period is accepted as before, without these questions.
+- **An engine Action** is recalculated by its own right. One whose right cannot be told is counted apart, by reason, for a person to look at. Secure, Restricted or undetermined rights wait.
+- **An Action whose source Action was deleted**, and whose own right is proven and ordinary, has a name of its own in the change set. It is not calculated, and its Tasks keep their dates: an apply and a rollback write nothing for it, and the acceptance of a held renewal date refuses.
+- **The timeline** shows a verified engine row under its own right only.
+
+### The answers to IP (slice 5d)
+
+| Answer | Code | Meaning for IP |
+|---|---|---|
+| Taken, already taken | none, `not_in_force`, `period_skipped`, `right_closed`, `period_never_raised` | Nothing is left to do |
+| Taken, already taken | `rules.ip_completion.switched_off` | The Task has ended; the period's Action is recorded by the same raise once the renewals switch is on |
+| Already taken | `rules.ip_correction.task_closed` | The statement is in force and its Task is closed; no other is made |
+| Refused | `rules.ip_correction.statement_not_trusted` | A record is not trusted, or a settled statement has no trusted true outcome of its own, whatever IP's reason. The raise comes again |
+
+- A new code on a taken answer is agreed with IP first.
+- A true outcome of the same Action type as the close finds the period's Action recorded. It submits that Action's evaluation under the same run id, so it runs once. A submit that fails is `unavailable`, and the raise comes again.
+- The places of the close route that ask whether a period is stated as closed by mistake are counted one by one (`IpRenewalCorrectionIntakeCallerGuardTests`).
 
 ### Places that need the lapse mark
 

@@ -171,6 +171,7 @@ public sealed class RulesFieldOutcomesEndpointsTests
     [InlineData("rules.renewal.item_out_of_date", "enter the date by hand")]
     [InlineData("rules.renewal.held_item_not_needed", "was reinstated after this renewal period")]
     [InlineData("rules.renewal.outcome_cannot_tell", "Ask an administrator to check the renewal's records.")]
+    [InlineData("rules.renewal.source_action_deleted", "the Action it came from was deleted")]
     public async Task RenewalNotTaken_Is409(string code, string says)
     {
         var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, code, "sprk_duedate")
