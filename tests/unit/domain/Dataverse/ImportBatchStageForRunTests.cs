@@ -65,7 +65,7 @@ public class ImportBatchStageForRunTests
     private async Task<ImportBatchSnapshot> SnapshotAsync(Entity row)
     {
         _entities.Setup(e => e.RetrieveAsync("sprk_importbatch", BatchId, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(row);
-        return (await Store.ReadAsync(BatchId, null, CancellationToken.None))!;
+        return (await Store.ReadAsync(BatchId, [ImportBatchStore.ApprovedFallbackTeamColumn], CancellationToken.None))!;
     }
 
     private static ImportBatchAdoptedRun Run(Guid? batch = null, Guid? person = null) => new(RunId, batch ?? BatchId, person ?? Person);
@@ -188,10 +188,11 @@ public class ImportBatchStageForRunTests
         ["sprk_approvedreporthash", "aaaa"],
         ["sprk_approval", new EntityReference("sprk_decisionrecord", Other)],
         ["sprk_triggerpolicyhash", "bbbb"],
+        ["sprk_approvedfallbackteam", new EntityReference("team", Other)],
     ];
 
     [Fact]
-    public void ApprovalColumns_AreTheFourOfTheApproval() =>
+    public void ApprovalColumns_AreTheFiveOfTheApproval() =>
         ImportBatchStore.ApprovalColumns.Should().BeEquivalentTo(ApprovalValues().Select(row => (string)row[0]));
 
     [Theory]
@@ -202,6 +203,24 @@ public class ImportBatchStageForRunTests
         row[column] = value;
 
         await RefusesAsync(await SnapshotAsync(row), Run(), Proven);
+    }
+
+    [Fact]
+    public async Task StageForRun_WhenTheApprovedTeamHoldsAValueThatIsNoTeam_IsRefused()
+    {
+        var row = BatchRow(ImportBatchStatus.Staged);
+        row["sprk_approvedfallbackteam"] = new EntityReference("systemuser", Other);
+
+        await RefusesAsync(await SnapshotAsync(row), Run(), Proven);
+    }
+
+    [Fact]
+    public async Task StageForRun_WhenTheSnapshotWasReadWithoutTheApprovedTeam_IsRefused_ThoughItsReadIsProven()
+    {
+        await SnapshotAsync(BatchRow(ImportBatchStatus.Staged));
+        var unread = (await Store.ReadAsync(BatchId, null, CancellationToken.None))!;
+
+        await RefusesAsync(unread, Run(), Proven);
     }
 
     [Theory]

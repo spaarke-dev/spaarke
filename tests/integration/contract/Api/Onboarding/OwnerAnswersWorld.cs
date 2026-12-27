@@ -136,6 +136,9 @@ internal sealed class OwnerAnswersWorld
     /// <summary>False: the environment has no <c>sprk_loadedby</c>, so a read naming it faults.</summary>
     public bool LoadedByExists { get; set; } = true;
 
+    /// <summary>False: the environment has none of the three fallback team columns, so a read naming one faults.</summary>
+    public bool FallbackTeamsExist { get; set; } = true;
+
     /// <summary>True: the BFF may not read <c>sprk_loadedby</c>, so Dataverse leaves it out of the row whatever it holds.</summary>
     public bool LoadedByIsMasked { get; set; }
 
@@ -334,7 +337,8 @@ internal sealed class OwnerAnswersWorld
         Reads.Add("batch");
         if (BatchReadFault is { } fault)
             return Task.FromException<Entity>(fault);
-        if (!LoadedByExists && columns.Contains(ImportBatchStore.LoadedByColumn))
+        if ((!LoadedByExists && columns.Contains(ImportBatchStore.LoadedByColumn))
+            || (!FallbackTeamsExist && columns.Intersect(ImportBatchSecuredColumns.FallbackTeam).Any()))
             return Task.FromException<Entity>(Fault(unchecked((int)0x80041103)));
         if (BatchRow is not { } row || row.Id != id)
             return Task.FromException<Entity>(Fault(-2147220969));

@@ -1,9 +1,9 @@
 # sprk_importbatch (Import Batch)
 
 > **Project**: spaarke-data-onboarding-r1, task 011 (FR-02, FR-03, FR-09, FR-22, NFR-09)
-> **Last Updated**: 2026-12-25
+> **Last Updated**: 2026-12-27
 > **Status**: Current. Applied on DEV (spaarkedev1) on 2026-12-08 with the owner's OK. `-VerifyOnly` passes and a second run changes nothing. The table, its columns and relationships ship in SpaarkeMaster from the DEV export: they first appear in the first release after 1.3.8.0. Customer environments import the solution, then run the script with `-VerifyOnly`.
-> **Script**: [`scripts/dataverse/Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1) (idempotent, `-DryRun`, DEV only; `-IncludeStoredFile` adds the `sprk_storedfile` section). [`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSecurity.ps1) (task 049) creates `sprk_loadedby` and secures the status and approval columns, per environment and on the owner's OK; see [Field security](#field-security).
+> **Script**: [`scripts/dataverse/Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1) (idempotent, `-DryRun`, DEV only; `-IncludeStoredFile` adds the `sprk_storedfile` section). [`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSecurity.ps1) (tasks 049 and 035) creates `sprk_loadedby` and the three fallback team columns and secures them with the status and approval columns, per environment and on the owner's OK; see [Field security](#field-security).
 > **Spec**: `projects/spaarke-data-onboarding-r1/spec.md`. Design: `design.md`.
 
 ## Purpose
@@ -55,13 +55,16 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | Trigger Policy Requested By | `sprk_triggerpolicyrequestedby` | Lookup -> `systemuser`, field-secured | BFF only: the batch create and `PUT .../trigger-policy` (task 048), with the request in one write | The person who wrote the trigger policy request in force. No stage start writes it, so a later validate start cannot hide the request's author; four-eyes at approval bars this person (uac-r2 ruling F1(A), 2026-12-09). Only the last writer is kept, which is sound because each request replaces the stored one whole. Never taken from a request body. RemoveLink. |
 | Released By | `sprk_releasedby` | Lookup -> `systemuser`, field-secured | BFF at release (task 062) | RemoveLink. |
 | Rolled Back By | `sprk_rolledbackby` | Lookup -> `systemuser`, field-secured | BFF at rollback (task 062) | RemoveLink. |
+| Fallback Team | `sprk_fallbackteam` | Lookup -> `team`, field-secured, audited | BFF only, while Staged, together with Fallback Team Chosen By | The fallback team chosen for the batch; empty means none. Kept by a re-map. Restrict on delete. Created by `Setup-OnboardingBatchSecurity.ps1`. |
+| Fallback Team Chosen By | `sprk_fallbackteamby` | Lookup -> `systemuser`, field-secured, audited | BFF only, in the same update as Fallback Team | The person who last chose or cleared the team; storing the same team again keeps the person. Four-eyes at approval bars this person, also when the team is empty. Kept by a re-map. Restrict on delete (RemoveLink where Dataverse refuses Restrict; the user record is then never deleted). Created by `Setup-OnboardingBatchSecurity.ps1`. |
+| Approved Fallback Team | `sprk_approvedfallbackteam` | Lookup -> `team`, field-secured, audited | BFF at approve, always (the team or empty); cleared by a re-map | The team the approval covers; the approval's Decision Record states the same id, or none. The load refuses a batch whose `sprk_fallbackteam` differs. Restrict on delete. Created by `Setup-OnboardingBatchSecurity.ps1`. |
 | Loaded By | `sprk_loadedby` | Lookup -> `systemuser`, field-secured, audited | BFF at load start (task 042), once; no route changes it | The identity that loads the batch. The job compares it with its own identity before the first write and on every resume. Restrict on delete (RemoveLink where Dataverse refuses Restrict; the user record is then never deleted). Created by `Setup-OnboardingBatchSecurity.ps1`. |
 
 ### Field security
 
 | Columns | Read, create and update | Read only | Secured by |
 |---|---|---|---|
-| Approval columns: `sprk_approval`, `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`; and `sprk_loadedby` | BFF writers | Readers; migration readers | `Setup-OnboardingBatchSecurity.ps1` |
+| Approval columns: `sprk_approval`, `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`; `sprk_loadedby`; and the fallback team columns: `sprk_fallbackteam`, `sprk_fallbackteamby`, `sprk_approvedfallbackteam` | BFF writers | Readers; migration readers | `Setup-OnboardingBatchSecurity.ps1` |
 | Shared columns: `sprk_batchstatus`, `sprk_statuschangedon`, `sprk_reporthash`, `sprk_mappingversion`, `sprk_triggerpolicy` | Shared writers | Readers | `Setup-OnboardingBatchSecurity.ps1` |
 | `sprk_stagedby`, `sprk_rolledbackby` | BFF writers | Readers; migration readers (that permission is given by `Setup-OnboardingBatchSecurity.ps1`) | `Setup-OnboardingBatchSchema.ps1` |
 | `sprk_createdbyperson`, `sprk_triggerpolicyrequestedby`, `sprk_releasedby` | BFF writers | Readers; never the migration readers | `Setup-OnboardingBatchSchema.ps1` |
@@ -82,9 +85,9 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 - The reader profile is refused, with one exception: the identity holds it through one team only, that team is the default (Owner) team of the business unit the identity is in now, and the profile, read live, gives no create and no update on any column.
 - Whatever cannot be read is refused.
 
-`Setup-OnboardingBatchSecurity.ps1` also refuses the migration identity in the platform's System Administrator field security profile and in the System Administrator role. Its `-Verify` requires that no single column of the approval group, the shared group, `sprk_loadedby`, the five person columns or the stage run's person is shared on a record, asks the platform what the migration identity and one ordinary user may write, and requires that the migration identity reads `sprk_stagedby`, `sprk_rolledbackby` and the stage run's person and that its reader profile holds no permission on the other three.
+`Setup-OnboardingBatchSecurity.ps1` also refuses the migration identity in the platform's System Administrator field security profile and in the System Administrator role. Its `-Verify` requires that no single column of the approval group, the shared group, `sprk_loadedby`, the fallback team columns, the five person columns or the stage run's person is shared on a record, asks the platform what the migration identity and one ordinary user may write, and requires that the migration identity reads `sprk_stagedby`, `sprk_rolledbackby` and the stage run's person and that its reader profile holds no permission on the other three.
 
-**Order in every environment, DEV included:** first the BFF whose stage-start route voids an approval (task 042), then the job that refuses to extract a batch with an approval (task 031), then `Setup-OnboardingBatchSecurity.ps1 -Apply`.
+**Order in every environment, DEV included:** first the BFF whose stage-start route voids an approval (task 042), then the job that refuses to extract a batch with an approval (task 031), then `Setup-OnboardingBatchSecurity.ps1 -Apply`, then the BFF build and the job build that read the fallback team columns (task 035). Where the script ran before it knew these three columns, run `-Apply` again before those builds: a BFF or a job that reads them does not work without them (deployment guide, section 7.6).
 
 There is no four-eyes column: four-eyes is per-environment server config.
 

@@ -42,7 +42,9 @@ public sealed class ExtractStage(
         var run = await runs.ReadAdoptedAsync(runId, batchId, Name, ct).ConfigureAwait(false)
             ?? throw new StageRefusedException(ImportBatchStageRuns.NotRunningCode);
         var proven = await ProvenApprovalColumnsAsync(batchId, ct).ConfigureAwait(false);
-        var batch = await batches.ReadAsync(batchId, [ImportBatchStore.CustomerIdColumn, ImportBatchStore.SourceSystemColumn], ct).ConfigureAwait(false)
+        var batch = await batches.ReadAsync(
+                batchId, [ImportBatchStore.CustomerIdColumn, ImportBatchStore.SourceSystemColumn, ImportBatchStore.ApprovedFallbackTeamColumn], ct)
+            .ConfigureAwait(false)
             ?? throw new StageRefusedException(ImportBatchStore.NotFoundCode);
         if (!ImportBatchStore.MayStageForRun(batch, run, proven))
         {
@@ -151,7 +153,7 @@ public sealed class ExtractStage(
     /// <summary>Refuses unless the batch still stands as this run's own move left it: the summary must not describe a batch that went on.</summary>
     private async Task StillThisRunsAsync(Guid batchId, ImportBatchTransitionResult move, CancellationToken ct)
     {
-        var now = await batches.ReadAsync(batchId, null, ct).ConfigureAwait(false);
+        var now = await batches.ReadAsync(batchId, [ImportBatchStore.ApprovedFallbackTeamColumn], ct).ConfigureAwait(false);
         if (now is not { Status: ImportBatchStatus.Staged, HoldsAnApprovalValue: false }
             || move.StatusChangedOn is null
             || ImportBatchStore.WholeSeconds(now.StatusChangedOn) != move.StatusChangedOn)

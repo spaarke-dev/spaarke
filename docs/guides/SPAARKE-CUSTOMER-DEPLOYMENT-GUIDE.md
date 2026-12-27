@@ -2084,9 +2084,24 @@ owns. Business Unit (Local) is deliberately not used: on `sprk_storedfile` it wo
 unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`ProcedureRolePrivilegeGuardTests`) allows exactly that
 role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
 
+**Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
+The schema comes first, before the BFF build and before the job build. `sprk_importbatch` must hold three lookups: `sprk_fallbackteam` to
+`team`, `sprk_fallbackteamby` to `systemuser` and `sprk_approvedfallbackteam` to `team`.
+`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -Apply` creates and field-secures them; where it ran before, run it again; its
+`-Verify` must exit 0. Without the columns:
+
+- every approval answers 503 `ONBOARDING_APPROVAL_UNAVAILABLE`, and the owner-answers and person-answers routes answer 503;
+- the extract stage of the job fails, and no batch can move to Approved or Loading, or from Approved back to Staged;
+- other reads and moves of a batch keep working.
+
+The BFF's application user needs **Read** on the three columns, granted as for `sprk_loadedby` below: the approval takes an empty one for
+empty only with a proven Read, and answers the same 503 otherwise. A report validated before this change does not state the batch's
+fallback team, so its approval is refused (409 `ONBOARDING_BATCH_CHANGED`): validate the batch again.
+
 **Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
 `POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers
-nothing until both of these exist, so the BFF may be deployed before them:
+nothing until both of these exist, so that BFF may be deployed before them. A later BFF, with the fallback team, may not: see the release
+order below.
 
 1. **Schema first.** `sprk_importbatch` holds the lookup `sprk_loadedby` to `systemuser` (task 049): the identity that claimed the batch.
    Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one. The column is

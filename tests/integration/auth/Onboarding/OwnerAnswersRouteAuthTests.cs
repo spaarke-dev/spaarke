@@ -183,6 +183,17 @@ public sealed class OwnerAnswersRouteAuthTests
     }
 
     [Fact]
+    public async Task ALoadingBatch_WithTheTeamThatWasApproved_IsAnswered()
+    {
+        _world.BatchRow = World.LoadingBatch();
+        _world.BatchRow[ImportBatchStore.FallbackTeamColumn] = _world.BatchRow[ImportBatchStore.ApprovedFallbackTeamColumn] =
+            new EntityReference("team", World.OtherLoader);
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task AStagedBatch_NeedsNoApproval()
     {
         _world.BatchRow = World.BatchIn(ImportBatchStatus.Staged, null);
@@ -198,6 +209,7 @@ public sealed class OwnerAnswersRouteAuthTests
         {
             "no such batch", "loading, nobody claimed it", "loading, another identity", "staged, another identity", "unknown status",
             "loading, no approval", "loading, another mapping version", "loading, another report", "loading, another policy",
+            "loading, another fallback team", "loading, a team that was not approved", "loading, a fallback team that is no team",
         };
         foreach (var status in Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Loading, ImportBatchStatus.Staged]))
             data.Add(status.ToString());
@@ -245,6 +257,14 @@ public sealed class OwnerAnswersRouteAuthTests
             case "loading, another mapping version": row[ImportBatchStore.MappingVersionColumn] = 4; break;
             case "loading, another report": row[ImportBatchStore.ReportHashColumn] = "cd34"; break;
             case "loading, another policy": row[ImportBatchStore.TriggerPolicyColumn] = "{ }"; break;
+            case "loading, another fallback team":
+                row[ImportBatchStore.FallbackTeamColumn] = new EntityReference("team", World.OtherLoader);
+                row[ImportBatchStore.ApprovedFallbackTeamColumn] = new EntityReference("team", World.Loader);
+                break;
+            case "loading, a team that was not approved": row[ImportBatchStore.FallbackTeamColumn] = new EntityReference("team", World.Loader); break;
+            case "loading, a fallback team that is no team":
+                row[ImportBatchStore.FallbackTeamColumn] = row[ImportBatchStore.ApprovedFallbackTeamColumn] = new EntityReference("systemuser", World.Loader);
+                break;
             default: throw new ArgumentOutOfRangeException(nameof(batch), batch, null);
         }
 
@@ -254,6 +274,8 @@ public sealed class OwnerAnswersRouteAuthTests
     [Theory]
     [InlineData(ImportBatchStatus.Loading, "missing column")]
     [InlineData(ImportBatchStatus.Staged, "missing column")]
+    [InlineData(ImportBatchStatus.Loading, "no fallback team columns")]
+    [InlineData(ImportBatchStatus.Staged, "no fallback team columns")]
     [InlineData(ImportBatchStatus.Loading, "failed read")]
     [InlineData(ImportBatchStatus.Staged, "failed read")]
     [InlineData(ImportBatchStatus.Loading, "a team")]
@@ -268,6 +290,7 @@ public sealed class OwnerAnswersRouteAuthTests
         switch (fault)
         {
             case "missing column": _world.LoadedByExists = false; break;
+            case "no fallback team columns": _world.FallbackTeamsExist = false; break;
             case "failed read": _world.BatchReadFault = new TimeoutException(); break;
             case "a team": _world.BatchRow[ImportBatchStore.LoadedByColumn] = new EntityReference("team", World.Loader); break;
             case "text": _world.BatchRow[ImportBatchStore.LoadedByColumn] = World.Loader.ToString("D"); break;

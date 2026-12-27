@@ -65,6 +65,35 @@ public sealed partial class DecisionRecordWriterTests
             .And.Contain(IbValidator.ToString()).And.Contain("\"fourEyes\"");
     }
 
+    [Theory(DisplayName = "035: the record always states the approved fallback team: the lower-case id, or null for none")]
+    [InlineData("03500000-0000-4000-8000-0000000000AB", "03500000-0000-4000-8000-0000000000ab")]
+    [InlineData(null, null)]
+    public async Task ImportBatch_StatesTheFallbackTeam(string? team, string? stated)
+    {
+        var h = ImportBatchHarness();
+
+        await h.Writer.WriteImportBatchDecisionAsync(Approval() with { FallbackTeamId = team is null ? null : Guid.Parse(team) });
+
+        using var snapshot = JsonDocument.Parse(h.Row.GetAttributeValue<string>("sprk_factsnapshot"));
+        snapshot.RootElement.GetProperty("facts").GetProperty("fallbackTeam").GetString().Should().Be(stated);
+    }
+
+    [Fact(DisplayName = "035: the empty id is no fallback team: refused, nothing is written")]
+    public async Task ImportBatch_TheEmptyFallbackTeam_IsRefused()
+    {
+        var h = ImportBatchHarness();
+
+        await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(Approval() with { FallbackTeamId = Guid.Empty }))
+            .Should().ThrowAsync<DecisionRecordRefusedException>();
+
+        h.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "035: the fallback team is an additive fact: the content hash does not change with it")]
+    public void ImportBatch_TheFallbackTeam_IsOutsideTheHash() =>
+        DecisionRecordWriter.ImportBatchDecisionHash(Approval() with { FallbackTeamId = IbFile })
+            .Should().Be(DecisionRecordWriter.ImportBatchDecisionHash(Approval()));
+
     [Fact(DisplayName = "036c: the approval's code is an onboarding code only: the Signals, billing and Procedure catalogs do not know it")]
     public void ImportBatch_TheCode_IsInTheOnboardingSetOnly()
     {
