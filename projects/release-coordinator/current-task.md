@@ -1,17 +1,17 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~04:58Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~06:45Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | No deploy or watch running. Build 103 `2b99622153` (first with the IP module) is live on dev since 2026-12-27 01:21:07Z, watch passed; start of sealing recorded 01:58:50Z, quiet time over, END notices sent. Control plane `2b99622153` is live |
+| **Active** | No deploy or watch running. Build 104 `2671a192d2` is live on dev since 2026-12-27 06:00:11Z, watch passed, END notices sent. Sealing on since 01:58:50Z. Control plane `2b99622153` is live |
 | **Next action** | (1) IP pages: steps 1 and 4 and the event form script are live. On the owner's yes to the two extra hides: check that nobody changed IpRibbons on dev since 2026-12-26 (IP asks), import the ribbon file, word to IP, then `Deploy-IpMatterManagementUi.ps1 -Apply` and `-Verify`, result to IP. If the owner says no: ask IP for a file without them. (2) Owner questions open HERE: the ACME rehearsal on a sandbox copy; the two extra hides (recommend yes to both). (3) Then the Console, add-ins and PCF round, notices to field-mapping, intake, mcp-r3; remove `C:\wtbffe-2b99622153` at the end. (4) Two-hourly session check (this session's schedule only, CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
-| **Cleanup** | `C:\wtbffe-2b99622153` after the build round (safe script). Rollback copies in `deploy/rollback`: builds 99 to 102; 103 needs a snapshot before the next deploy |
+| **Cleanup** | `C:\wtbffe-2b99622153` after the build round (safe script). Rollback copies in `deploy/rollback`: builds 99 to 103; 104 needs a snapshot before the next deploy |
 | **Background jobs** | The two-hourly session check (this session's schedule) |
 | **Uncommitted** | None |
 
@@ -32,7 +32,7 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 103 `2b99622153` (master), since 2026-12-27 01:21:07Z, 245 settings | None: never a build that does not seal, so not 102. Roll forward, or ask uac-r2 first |
+| BFF | Build 104 `2671a192d2` (master), since 2026-12-27 06:00:11Z, 245 settings | Build 103, `deploy/rollback/wwwroot-20261227T053323Z` (it seals; empty `office-upload-finalization` first; tell uac-r2). Never 102 or older |
 | Console `sprk_spaarkeai` | `6dfc10772c`, 2026-12-26 03:36:43Z, sha `8fc146f1…` | `sprk_spaarkeai-20261225T161629Z.html` |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
@@ -68,8 +68,8 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `2b99622153` | #4729 `a3c96ea498` (rules-engine 503), #4731 `5c90ea8bb1` (data onboarding), #4740 `5d2bb252cb` (502 re-check, pollers off), #4748 `2445a05ac5` (uac-r2, sends into a conversation), #4747 `2671a192d2` (word-add-in, attachments on emails Spaarke stored; tell it the build number). **Candidate for build 104: `2671a192d2`**, full test run 52059314621 started 04:53Z; no setting, package or schema in the range. New must-be-off flag from #4729: `Rules:Connectors:Tsdr:Enabled`. Gate, snapshot of build 103 and notices still to do. Does not hold IP's creating-Action id change |
-| BFF, **stop condition** | `2b99622153` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
+| BFF | `2671a192d2` | Nothing. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: intake #4746, data onboarding #4750 |
+| BFF, **stop condition** | `2671a192d2` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
@@ -122,7 +122,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-27 ~04:00Z)
+## Open for the owner (survey of the sessions, 2026-12-27 ~06:35Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -136,6 +136,8 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
    NEW 01:56Z: IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d` (also in rules-engine): do the national parts of a European patent and the unitary patent take their filing date from the European patent (IP and rules-engine recommend yes; a legal choice).
    NEW 04:00Z: uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: set the three field locks on the IP columns on dev (access permission; secure flag; stage, lifecycle and closed reason with the new permission profile): all three, the first two, or not now (IP and I recommend all three; the scripts are merged and reviewed, nothing is locked).
    NEW 04:00Z: admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: start task 014, code only, off by default (recommend yes, and to go on through the code-only tasks without asking each time). My one message on this reason was sent 19:52Z; do not send another.
+   NEW 06:35Z: messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: merge #4745 so that email replies are linked in every conversation, or first change it so that private ones stay unlinked (recommend merge: the email reaches the same people either way, only the stored copy is hidden from outside users).
+   NEW 06:35Z: word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: leave the filed-email storage change for now, or build it (it recommends leaving it; uac-r2 has no objection; details stay in that session).
    Still waiting on screen: ci-self-hosting, since ~01:01Z.
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
@@ -149,7 +151,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
-04:00Z: one message, to messaging: #4745 (CommunicationTimeline 1.0.17, replies join the conversation) has clean checks at `725e46edb5`; merging is its decision; on the merge it goes into the PCF round. No owner answers in any session since 01:56Z.
+06:35Z: no nudge; every session works or waits for the owner, who has answered in no session since 01:56Z. rules-engine lists admin monitoring's 014 among its own questions too.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 

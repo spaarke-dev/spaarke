@@ -2,6 +2,16 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — Dev BFF build 104: `2671a192d2` (master): LIVE, watch PASSED
+
+- **Asked by:** word-add-in (#4747, attachments on emails Spaarke stored itself). **Also since 103:** uac-r2 #4748 (one record rule for sends into a conversation), rules-engine #4729 and #4740 (the two USPTO pollers, off), #4733, #4737; data onboarding #4731 and the IP script #4749 are not in the server. Not in it: IP's change to the id of a right's creating Action.
+- **Decision:** the coordinator's. uac-r2 and rules-engine agreed at this commit; word-add-in: queued messages are read by both versions (read in the code).
+- **Checks before:** `master-full-unit-tests` success on the commit (run 52059314621), Router green; both schema verifies exit 0; 245 settings; every must-be-off switch absent, now also `Rules:Connectors:Tsdr:Enabled`; work queues empty, no engine job.
+- **Deploy:** started 05:35:10Z (build included), finished 06:00:58Z; application started 06:00:11Z.
+- **Read-back 06:01:53Z:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings, switches absent; document-modifier verify exit 0.
+- **Watch:** PASS, 06:00:11Z to 06:30:11Z. 49 requests, no 5xx, no 403, no exception; no-access job 6 runs ok; census errors 48, the same as on 103; two 500s from Dataverse's organization service, seen on earlier builds too. No traffic from people: attachments, sends into a conversation and every other write are not proven. 0 events and 0 IP rights created since the start of sealing.
+- **Rollback target:** build 103, `deploy/rollback/wwwroot-20261227T053323Z` (it seals); let `office-upload-finalization` run empty first; tell uac-r2, it takes #4747 and #4748 away. Never 102 or older.
+
 ## 2026-12-27 — IP pages and the event form script from `2b99622153`: steps 1 and 4 LIVE, 2 and 3 waiting
 
 - **Decision:** the owner's yes in this session (2026-12-26, "yes, after the build"); after uac-r2's END notice.
