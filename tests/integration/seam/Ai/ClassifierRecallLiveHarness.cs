@@ -319,6 +319,8 @@ public sealed class ClassifierRecallLiveHarness
         services.AddSingleton(new Moq.Mock<Sprk.Bff.Api.Services.Identity.ISystemUserIdentityResolver>(Moq.MockBehavior.Strict).Object);
         services.AddSingleton<Sprk.Bff.Api.Infrastructure.ExternalAccess.AppOnlyDocumentNarrowing>(
             (_, _) => throw new InvalidOperationException("The document narrowing was not expected to run (no caller on this path)."));
+        services.AddSingleton<Sprk.Bff.Api.Infrastructure.ExternalAccess.AppOnlyExternalVisibility>(
+            (_, _) => throw new InvalidOperationException("The external visibility predicate was not expected to run (no caller on this path)."));
         services.AddScoped<IRetrievalAccessTrim, RetrievalAccessTrim>();
         services.AddScoped<ICommunicationClassificationAi, CommunicationClassificationAi>();
         services.AddScoped<ICommunicationTriageAi, CommunicationTriageAi>();
