@@ -118,6 +118,10 @@ const FOLLOW_UP_TEXTS: Record<IpRenewalFollowUp, string> = {
   not_taken: 'The Tasks of this period were not updated yet. Send it again to try once more.',
   not_confirmed:
     'Whether the Tasks of this period were updated could not be confirmed. Send it again to try once more.',
+  switched_off: 'This was saved, but renewals are switched off, so no Task or next period was planned.',
+  task_closed:
+    'This was saved, but the Task for it has already been closed. Please check whether something still needs to be done.',
+  unassigned: 'The Task was created, but nobody is assigned to it.',
 };
 
 /** The question of the confirmation. */

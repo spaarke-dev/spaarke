@@ -540,11 +540,28 @@ export function buildRenewalRequest(
 /**
  * What the server says of the Tasks after a change that is recorded. `never_planned`: there was none. `ended_not_paid`: the period
  * ended without payment, so they are not closed as paid. After these two, sending it again changes nothing.
- * `not_taken`: they were not updated yet. `not_confirmed`: it could not be told. After the last two the same request can be sent again.
+ * `not_taken`: they were not updated yet. `not_confirmed`: it could not be told. After these two the same request can be sent again.
+ * `switched_off`: renewals are switched off, so nothing was planned. `task_closed`: the Task for the change is already closed.
+ * `unassigned`: the Task was created for nobody. After these three, sending it again changes nothing now.
  */
-export type IpRenewalFollowUp = 'never_planned' | 'ended_not_paid' | 'not_taken' | 'not_confirmed';
+export type IpRenewalFollowUp =
+  | 'never_planned'
+  | 'ended_not_paid'
+  | 'not_taken'
+  | 'not_confirmed'
+  | 'switched_off'
+  | 'task_closed'
+  | 'unassigned';
 
-const FOLLOW_UPS: readonly unknown[] = ['never_planned', 'ended_not_paid', 'not_taken', 'not_confirmed'];
+const FOLLOW_UPS: readonly unknown[] = [
+  'never_planned',
+  'ended_not_paid',
+  'not_taken',
+  'not_confirmed',
+  'switched_off',
+  'task_closed',
+  'unassigned',
+];
 
 /** Whether sending the same request again can still change what is left. */
 export function canSendAgain(followUp: IpRenewalFollowUp | null): boolean {

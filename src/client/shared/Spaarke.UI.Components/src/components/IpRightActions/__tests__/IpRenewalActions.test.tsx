@@ -203,8 +203,14 @@ describe('Close period', () => {
   it.each([
     ['never_planned', 'The rules engine never planned this period, so there was no Task to close.'],
     ['ended_not_paid', "This renewal period ended without payment, so its Task can't be closed as paid."],
+    ['switched_off', 'This was saved, but renewals are switched off, so no Task or next period was planned.'],
+    [
+      'task_closed',
+      'This was saved, but the Task for it has already been closed. Please check whether something still needs to be done.',
+    ],
+    ['unassigned', 'The Task was created, but nobody is assigned to it.'],
   ])(
-    'a final answer about the Tasks (%s) is said, and nothing of a next period or another try',
+    'an answer about the Tasks that sending again does not change (%s) is said, and no other try is offered',
     async (followUp, text) => {
       const { posts, onClose } = renderPage({
         action: 'close',
