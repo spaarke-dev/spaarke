@@ -1345,6 +1345,24 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             var storedNames = await StoredNamesAsync(
                 saveable, filteredAttachments, existingChildren, parentDocumentId, driveId, speFileStore, cancellationToken);
 
+            // Task 171: the save's container decision is asked again right before the write. A record that became secure since then
+            // must not get a child in the shared email archive (SPE permissions are additive-only).
+            if (payload is { AttachmentsOnly: true, BesideArchivedEml: true }
+                && !await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
+                    .MayStillStoreBesideEmlAsync(parentDocumentId, driveId, cancellationToken))
+            {
+                _logger.LogWarning(
+                    "Attachments-only finalization for document {DocumentId}: its files no longer belong in the email archive, or that "
+                    + "could not be told; no attachment is stored there", parentDocumentId);
+                foreach (var att in attachments)
+                {
+                    att.Content?.Dispose(); // nothing below will consume them
+                }
+
+                notCreated.AddRange(filteredAttachments.Select(a => a.FileName));
+                return NotCreatedNames(notCreated);
+            }
+
             // Process each attachment (sequential to avoid overwhelming SPE)
             var uploadedCount = 0;
             var failedCount = 0;
