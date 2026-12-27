@@ -18,6 +18,9 @@
  * `ip_base_date_required`). The step reads the code of the picked filing type and shows that ONE date, required; Planned and
  * `NONE` show none. The server still decides: its refusal reaches the user verbatim.
  *
+ * A right on a PCT phase route has the filing date of its PCT application, in every stage: when the chosen parent is one that the
+ * person can read, its date is shown and not sent; otherwise the international filing date is an optional field.
+ *
  * Fluent v9 semantic tokens only (ADR-021). No write of any kind here (ADR-002): the step reads, the wizard's onFinish
  * posts to the BFF.
  */
@@ -46,11 +49,13 @@ import {
   defaultIpStage,
   describeIpParent,
   fetchIpAllowedParents,
-  fetchIpFilingTypeActionCode,
+  fetchIpFilingTypeDates,
   fetchIpFilingTypes,
   fetchIpOffices,
-  isActiveIpLifecycle,
   fetchIpStages,
+  IP_BASE_DATE_COLUMNS,
+  readPctFilingDate,
+  type IIpFilingTypeDates,
   type IIpFilingTypeOption,
   type IIpOffice,
   type IIpParentOption,
@@ -65,6 +70,8 @@ import {
   ipBaseDateNeed,
   ipBaseDateProblem,
   ipFormProblem,
+  ipInternationalDateNeed,
+  ipInternationalDateProblem,
   parentLookupOffice,
   parentStepApplies,
   requiresExistingFamily,
@@ -72,7 +79,9 @@ import {
   type IIpRightFormState,
   type IpBaseDateNeed,
   type IpFamilyMode,
+  type IpInternationalDateNeed,
 } from './ipRightRules';
+import { IpPctFilingDate } from './IpPctFilingDate';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -85,6 +94,8 @@ export interface IIpRightStepSnapshot {
   filingTypes: readonly IIpFilingTypeOption[];
   /** The base date the form asks for (none in Planned, for a `NONE` code, or while the code is not known). */
   baseDateNeed: IpBaseDateNeed;
+  /** Whether the form shows or asks for the international filing date (a PCT phase route only). */
+  internationalDateNeed: IpInternationalDateNeed;
   /** `null` when the form can be saved; otherwise why not, in the user's words. */
   problem: string | null;
 }
@@ -254,31 +265,65 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
     }
   }, [stages.items, stages.loading, stages.error, form.stageId]);
 
-  // The base date: asked for only in an active stage, and only the one the filing type's creating Action code names.
+  // The base date: asked for only in an active stage, and only the one the filing type's creating Action code names. The row is read
+  // in every stage, for the route.
   const stage = stages.items.find(st => st.id === form.stageId);
-  const actionCodeKey = filingType && stage && isActiveIpLifecycle(stage.lifecycle) ? `ac|${filingType.id}` : null;
-  const actionCode = useKeyedList<string | null>(
+  const actionCodeKey = filingType ? `ac|${filingType.id}` : null;
+  const actionCode = useKeyedList<IIpFilingTypeDates>(
     actionCodeKey,
-    async () => [await fetchIpFilingTypeActionCode(dataService, (filingType as IIpFilingTypeOption).id)],
+    async () => [await fetchIpFilingTypeDates(dataService, (filingType as IIpFilingTypeOption).id)],
     'The date this filing type needs could not be read'
   );
   // A render between a key change and its answer must not show the old filing type's code as the new one's.
   const actionCodeLoading = actionCodeKey !== null && (actionCode.loading || actionCode.forKey !== actionCodeKey);
   const actionCodeError = actionCodeKey !== null ? actionCode.error : null;
-  const actionCodeValue = actionCode.items[0] ?? null;
+  const actionCodeValue = actionCode.items[0]?.actionCode ?? null;
+  const phase = !actionCodeLoading && actionCode.items[0]?.phase === true;
   // Memoised: the snapshot effect below depends on it, and a new object every render would report a snapshot every render.
   const baseDateNeed = React.useMemo(
     () =>
-      ipBaseDateNeed(stage, filingType, { loading: actionCodeLoading, error: actionCodeError, code: actionCodeValue }),
-    [stage, filingType, actionCodeLoading, actionCodeError, actionCodeValue]
+      ipBaseDateNeed(stage, filingType, {
+        loading: actionCodeLoading,
+        error: actionCodeError,
+        code: actionCodeValue,
+        phase,
+      }),
+    [stage, filingType, actionCodeLoading, actionCodeError, actionCodeValue, phase]
   );
 
-  const problem = ipFormProblem(form, filingType, parents.items, stages.items, baseDateNeed);
+  // The international filing date: the PCT application's when the chosen parent is one, else asked for.
+  const pctKey = phase && askParent && form.parentId ? `pct|${form.parentId}` : null;
+  const pct = useKeyedList<string | null>(
+    pctKey,
+    async () => [await readPctFilingDate(dataService, form.parentId)],
+    'The parent right could not be read'
+  );
+  const pctLoading = pctKey !== null && (pct.loading || pct.forKey !== pctKey);
+  const pctDate = pctKey !== null && !pctLoading ? (pct.items[0] ?? null) : null;
+  const internationalDateNeed = React.useMemo(
+    () =>
+      ipInternationalDateNeed(
+        filingType,
+        { loading: actionCodeLoading, error: actionCodeError, code: actionCodeValue, phase },
+        { loading: pctLoading, date: pctDate }
+      ),
+    [filingType, actionCodeLoading, actionCodeError, actionCodeValue, phase, pctLoading, pctDate]
+  );
+  const internationalDateProblem = ipInternationalDateProblem(form, baseDateNeed);
+
+  const problem = ipFormProblem(form, filingType, parents.items, stages.items, baseDateNeed, internationalDateNeed);
   const snapshotRef = React.useRef(onSnapshot);
   snapshotRef.current = onSnapshot;
   React.useEffect(() => {
-    snapshotRef.current({ form, offices: offices.items, filingTypes: filingTypes.items, baseDateNeed, problem });
-  }, [form, offices.items, filingTypes.items, baseDateNeed, problem]);
+    snapshotRef.current({
+      form,
+      offices: offices.items,
+      filingTypes: filingTypes.items,
+      baseDateNeed,
+      internationalDateNeed,
+      problem,
+    });
+  }, [form, offices.items, filingTypes.items, baseDateNeed, internationalDateNeed, problem]);
 
   // -- Handlers -------------------------------------------------------------------------------------------------------
 
@@ -311,6 +356,12 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
   const onBaseDateChange = React.useCallback((_e: React.ChangeEvent<HTMLInputElement>, data: { value: string }) => {
     setForm(f => ({ ...f, baseDate: data.value }));
   }, []);
+  const onInternationalDateChange = React.useCallback(
+    (_e: React.ChangeEvent<HTMLInputElement>, data: { value: string }) => {
+      setForm(f => ({ ...f, internationalFilingDate: data.value }));
+    },
+    []
+  );
   const onNameChange = React.useCallback((_e: React.ChangeEvent<HTMLInputElement>, data: { value: string }) => {
     setForm(f => ({ ...f, name: data.value }));
   }, []);
@@ -342,13 +393,49 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
 
   // -- Render ---------------------------------------------------------------------------------------------------------
 
-  const anyLoading = offices.loading || filingTypes.loading || stages.loading || parents.loading || actionCodeLoading;
+  const anyLoading =
+    offices.loading || filingTypes.loading || stages.loading || parents.loading || actionCodeLoading || pctLoading;
   const errorBar = (message: string | null) =>
     message ? (
       <MessageBar intent="error" role="alert">
         <MessageBarBody>{message}</MessageBarBody>
       </MessageBar>
     ) : null;
+
+  const baseDateField =
+    baseDateNeed.kind === 'needed' ? (
+      <Field
+        label={baseDateNeed.date.label}
+        required
+        validationState={form.baseDate && ipBaseDateProblem(form.baseDate, baseDateNeed.date) ? 'error' : undefined}
+        validationMessage={
+          form.baseDate ? (ipBaseDateProblem(form.baseDate, baseDateNeed.date) ?? undefined) : undefined
+        }
+      >
+        <Input type="date" value={form.baseDate} onChange={onBaseDateChange} />
+      </Field>
+    ) : null;
+  let internationalDateField: React.ReactElement | null = null;
+  if (internationalDateNeed.kind === 'fromPct') {
+    internationalDateField = (
+      <IpPctFilingDate label={IP_BASE_DATE_COLUMNS.internationalFiling.label} date={internationalDateNeed.date} />
+    );
+  } else if (internationalDateNeed.kind === 'ask') {
+    internationalDateField = (
+      <Field
+        label={IP_BASE_DATE_COLUMNS.internationalFiling.label}
+        validationState={internationalDateProblem ? 'error' : undefined}
+        validationMessage={internationalDateProblem ?? undefined}
+        hint={
+          form.internationalFilingDate
+            ? undefined
+            : "Without this date, deadlines and renewals that depend on it can't be calculated."
+        }
+      >
+        <Input type="date" value={form.internationalFilingDate} onChange={onInternationalDateChange} />
+      </Field>
+    );
+  }
 
   return (
     <div className={styles.form}>
@@ -524,19 +611,13 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
               </Field>
             </div>
             {errorBar(stages.error)}
-            {baseDateNeed.kind === 'needed' && (
-              <Field
-                label={baseDateNeed.date.label}
-                required
-                validationState={
-                  form.baseDate && ipBaseDateProblem(form.baseDate, baseDateNeed.date) ? 'error' : undefined
-                }
-                validationMessage={
-                  form.baseDate ? (ipBaseDateProblem(form.baseDate, baseDateNeed.date) ?? undefined) : undefined
-                }
-              >
-                <Input type="date" value={form.baseDate} onChange={onBaseDateChange} />
-              </Field>
+            {baseDateField && internationalDateField ? (
+              <div className={styles.row}>
+                {baseDateField}
+                {internationalDateField}
+              </div>
+            ) : (
+              (baseDateField ?? internationalDateField)
             )}
             {errorBar(actionCodeError)}
             <DataverseLookupField

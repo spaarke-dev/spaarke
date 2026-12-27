@@ -16,6 +16,8 @@ import {
   ipBaseDateNeed,
   ipBaseDateProblem,
   ipFormProblem,
+  ipInternationalDateNeed,
+  ipInternationalDateProblem,
   isDateOnly,
   parentLookupOffice,
   parentStepApplies,
@@ -288,5 +290,63 @@ describe('the base date of an active create (owner decision 2026-12-20)', () => 
   test('a changed filing type clears the date (the other filing type may need the other date)', () => {
     const form = complete({ baseDate: '2026-03-04', filingTypeCode: 'UTILITY' });
     expect(clearAfterFilingTypeChange(form, 'CON', optionalParent).baseDate).toBe('');
+  });
+});
+
+describe('the international filing date of a right on a PCT phase route', () => {
+  const read = (over: Partial<Parameters<typeof ipInternationalDateNeed>[1]> = {}) => ({
+    loading: false,
+    error: null,
+    code: 'ASSET.NATIONAL_PHASE_ENTRY.RECORDED',
+    phase: true,
+    ...over,
+  });
+  const noPct = { loading: false, date: null };
+  const entry = { kind: 'needed', date: IP_BASE_DATE_COLUMNS.nationalPhaseEntry } as const;
+  const ask = { kind: 'ask' } as const;
+
+  test('shown when the PCT application gives it, asked for otherwise, and nothing on any other route', () => {
+    expect(ipInternationalDateNeed(requiredParent, read(), { loading: false, date: '2024-05-06' })).toEqual({ kind: 'fromPct', date: '2024-05-06' });
+    expect(ipInternationalDateNeed(requiredParent, read(), noPct)).toEqual(ask);
+    expect(ipInternationalDateNeed(requiredParent, read({ phase: false }), { loading: false, date: '2024-05-06' })).toEqual({ kind: 'none' });
+    expect(ipInternationalDateNeed(requiredParent, read({ phase: undefined, error: 'could not read' }), noPct)).toEqual({ kind: 'none' });
+    expect(ipInternationalDateNeed(undefined, read(), noPct)).toEqual({ kind: 'none' });
+    expect(ipInternationalDateNeed(requiredParent, read({ loading: true }), noPct).kind).toBe('pending');
+    expect(ipInternationalDateNeed(requiredParent, read(), { loading: true, date: null }).kind).toBe('pending');
+  });
+
+  test('it is one field: a phase type whose code names the filing date does not ask for it twice', () => {
+    const pending: IIpStageOption = { ...stage, id: G(21), lifecycle: 659490001 };
+    expect(ipBaseDateNeed(pending, requiredParent, read({ code: 'ASSET.FILING.RECORDED' }))).toEqual({ kind: 'none' });
+    expect(ipBaseDateNeed(pending, requiredParent, read())).toEqual(entry);
+  });
+
+  test('optional; the entry day itself is refused before sending, and only that day', () => {
+    const form = complete({ baseDate: '2026-03-04' });
+    const problem = (internationalFilingDate: string, need = ask as Parameters<typeof ipFormProblem>[5]) =>
+      ipFormProblem({ ...form, internationalFilingDate }, noParent, [], [stage], entry, need);
+    expect(problem('')).toBeNull();
+    expect(problem('2024-05-06')).toBeNull();
+    expect(problem('2026-03-04')).toBe('This is the entry date. Enter the filing date of the PCT application.');
+    // A later day is the server's to refuse, in its own words.
+    expect(problem('2026-03-05')).toBeNull();
+    expect(problem('1752-12-31')).toBe("'sprk_filingdate' must be on or after 1753-01-01.");
+    expect(problem('', { kind: 'pending', reason: 'Checking.' })).toBe('Checking.');
+    // A date typed earlier does not block a form that no longer asks for one.
+    expect(problem('2026-03-04', { kind: 'fromPct', date: '2024-05-06' })).toBeNull();
+    // No entry date is asked for (Planned): nothing to compare with.
+    expect(ipInternationalDateProblem({ ...form, internationalFilingDate: '2026-03-04' }, { kind: 'none' })).toBeNull();
+  });
+
+  test('only a date that was asked for and entered becomes part of the create', () => {
+    const form = complete({ baseDate: '2026-03-04', internationalFilingDate: '2024-05-06' });
+    expect(toCreateInput(form, [office], [noParent], entry, ask)).toMatchObject({
+      baseDate: { column: 'sprk_nationalphaseentrydate', value: '2026-03-04' },
+      internationalFilingDate: '2024-05-06',
+    });
+    expect(toCreateInput({ ...form, internationalFilingDate: '' }, [office], [noParent], entry, ask)).not.toHaveProperty('internationalFilingDate');
+    expect(toCreateInput(form, [office], [noParent], entry, { kind: 'fromPct', date: '2024-05-06' })).not.toHaveProperty('internationalFilingDate');
+    expect(toCreateInput(form, [office], [noParent], entry)).not.toHaveProperty('internationalFilingDate');
+    expect(clearAfterFilingTypeChange(form, 'CON', optionalParent).internationalFilingDate).toBe('');
   });
 });
