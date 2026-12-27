@@ -334,12 +334,25 @@ public class IntakeRunStarter
     /// failed (or of a delivery that died), and <see cref="IntakeRunStore.TryClaimAsync"/> takes such a claim over too.
     /// </summary>
     public bool AwaitsItsFirstSend(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
+        ShowsNoSend(pass, run, requestId) && !HasLiveClaim(run);
+
+    /// <summary>
+    /// Task 040: only a live claim keeps the run from awaiting its first send. The claim is a delivery's that has just begun, or that of a hold
+    /// that broke off (its write and release failed, or the process stopped). A door that is a job must not take such a run for sent, because
+    /// nobody submits again after it: it retries until the delivery's progress shows or the claim is older than <see cref="IntakeRunStore.ClaimLease"/>.
+    /// </summary>
+    public bool IsUnsentButClaimed(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
+        ShowsNoSend(pass, run, requestId) && HasLiveClaim(run);
+
+    private static bool ShowsNoSend(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
         IsThisRequestsRun(run, requestId)
         && run.Status == (int)ProcessingJobStatus.Pending
         && run.State.Completed.Count == 0
         && run.State.Held is null
-        && (run.State.Claim is null || _time.GetUtcNow() - run.State.Claim.At >= IntakeRunStore.ClaimLease)
         && !run.State.Markers.ContainsKey(pass.EnqueuedMarker);
+
+    private bool HasLiveClaim(IntakeRunSnapshot run) =>
+        run.State.Claim is { } claim && _time.GetUtcNow() - claim.At < IntakeRunStore.ClaimLease;
 
     /// <summary>The row is an intake run, and this request's.</summary>
     private static bool IsThisRequestsRun(IntakeRunSnapshot run, Guid requestId) =>

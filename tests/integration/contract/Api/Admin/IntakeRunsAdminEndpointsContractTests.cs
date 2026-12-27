@@ -275,6 +275,41 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         Bus.Sent.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task RedriveRun_OfAReplyBehindAnOpenReview_Is409UntilThatReviewEnds_ThenItIsCurrentAndSent()
+    {
+        var bed = _fixture.Arrange();
+        var review = await bed.CreateRunAsync("review");
+        (await bed.Store.MakeCurrentRunAsync(IntakeRunTestBed.RequestId, review, CancellationToken.None)).Should().BeTrue();
+        var reply = await bed.CreateRunAsync("reply");
+        var owner = IntakeRunStore.ClaimOwner(Guid.NewGuid());
+        await bed.Store.TryClaimAsync(bed.Run(reply), owner, CancellationToken.None);
+        await bed.Store.WriteRunAsync(reply, owner,
+            s => s.Held = new IntakeRunHold(IntakeRunStage.Receive.ToString(), IntakeRunCodes.ReplyWaitsForOpenReview, bed.Time.GetUtcNow()),
+            null, release: true, CancellationToken.None);
+        var writes = bed.Dataverse.Writes.Count;
+        Guid Current() => bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId)
+            .GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id;
+        using var client = _fixture.CreateAdminClient();
+
+        var early = await PostAsync(client, $"{Base}/runs/{reply}/redrive", new { });
+
+        early.Status.Should().Be(HttpStatusCode.Conflict);
+        early.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunReviewOpenCode);
+        bed.Dataverse.Writes.Count.Should().Be(writes);
+        Bus.Sent.Should().BeEmpty();
+        Current().Should().Be(review);
+
+        var ended = bed.Dataverse.Get(IntakeRunStore.RunEntity, review);
+        ended[IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Completed);
+        bed.Dataverse.Seed(ended);
+        var late = await PostAsync(client, $"{Base}/runs/{reply}/redrive", new { });
+
+        late.Status.Should().Be(HttpStatusCode.Accepted);
+        Current().Should().Be(reply, "only the current run can be approved");
+        Bus.Sent.Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData(ProcessingJobStatus.Completed)]
     [InlineData(ProcessingJobStatus.Failed)]

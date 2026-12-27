@@ -373,6 +373,11 @@ public class IntakeRequestSubmitService
             && await _store.ReadRunAsync(current, ct).ConfigureAwait(false) is { } currentRun && !IntakeRunStore.IsTerminalStatus(currentRun.Status);
 
         var existing = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+        if (existing is not null && _starter.IsUnsentButClaimed(mail.Pass, existing, requestId))
+        {
+            return Result(IntakeSubmitOutcome.Unavailable); // the job retries: by its last delivery the run shows progress or the claim is old
+        }
+
         if (existing is not null && openReview && _starter.AwaitsItsFirstSend(mail.Pass, existing, requestId))
         {
             // An earlier attempt stopped between the create and the hold.

@@ -267,7 +267,7 @@ filed as usual first; the request comes last and never stops the filing.
 | Email | Result |
 |---|---|
 | New email, any sender | One request (channel Email) with its own copies of the files, and one run |
-| Reply to an email of that request (one it received, or a status email we sent) | A further run on the same request. While a review is still open the run is held (`intake.reply_waits_for_open_review`); re-drive it once the review has ended |
+| Reply to an email of that request (one it received, or a status email we sent) | A further run on the same request. While a review is still open the run is held (`intake.reply_waits_for_open_review`); re-drive it once the review has ended (before that the re-drive answers `INTAKE_RUN_REVIEW_OPEN`) |
 | Reply to an email about a request from another door | Filed only, with a Warning |
 | Reply to an email that is still being processed ("I forgot the file") | Waits up to about 15 minutes for that email's request and joins it; without one by then it gets its own request |
 | Email that only quotes a request number, or shares a thread | Never joins that request: only a real reply does |

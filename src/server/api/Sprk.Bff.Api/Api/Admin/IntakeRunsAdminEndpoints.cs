@@ -169,6 +169,9 @@ public static class IntakeRunsAdminEndpoints
     /// <summary>The run is not held for an administrator (it is running, waiting or was resumed): nothing was marked or sent.</summary>
     public const string RunNotHeldCode = "INTAKE_RUN_NOT_HELD";
 
+    /// <summary>The run is a reply that waits for its request's open review, and that review has not ended: nothing was marked or sent.</summary>
+    public const string RunReviewOpenCode = "INTAKE_RUN_REVIEW_OPEN";
+
     /// <summary>The run's re-drive marker was written but its job could not be sent: nothing resumes the run yet, try again.</summary>
     public const string RunRedriveUnavailableCode = "INTAKE_RUN_REDRIVE_UNAVAILABLE";
 
@@ -213,7 +216,7 @@ public static class IntakeRunsAdminEndpoints
         group.MapPost("/runs/{runId:guid}/redrive", RedriveRunAsync)
             .WithName("AdminIntakeRunRedrive")
             .WithSummary("Resume a held intake run that has no dead-lettered message")
-            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
+            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). A reply held behind its request's open review is re-driven only once that review has ended (409 INTAKE_RUN_REVIEW_OPEN). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
             .Produces<IntakeRunRedriveResultDto>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -361,6 +364,14 @@ public static class IntakeRunsAdminEndpoints
         {
             return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunNotHeldCode,
                 "The run is not held for an administrator, so nothing was re-driven.");
+        }
+
+        // An approval acts on the request's current run only, so a waiting reply must take that place before it is sent (task 040).
+        if (held.Code == IntakeRunCodes.ReplyWaitsForOpenReview
+            && !await store.MakeCurrentRunAsync(requestId, runId, cancellationToken).ConfigureAwait(false))
+        {
+            return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunReviewOpenCode,
+                "The request has another review that has not ended, so the reply was not re-driven. Try again when that review has ended.");
         }
 
         var mark = await store.RecordRedriveAsync(runId, cancellationToken, requireHeld: true).ConfigureAwait(false);

@@ -573,6 +573,30 @@ public sealed class IntakeMailboxStepTests
     }
 
     [Fact]
+    public async Task AReplyWhoseHoldBrokeOffAfterItsClaim_IsRetried_UntilTheClaimIsOld_AndThenHeld()
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        var first = world.Runs.Single();
+        // The hold's claim is written; its hold and its release are not.
+        world.Intake.Bed.Dataverse.RunWriteHook = (state, _) => state.Held is not null || state.Claim is null ? new TimeoutException("down") : null;
+        (await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true)).Status.Should().Be(JobStatus.Failed);
+        world.Intake.Bed.Dataverse.RunWriteHook = null;
+        var reply = world.Runs.Single(r => r.Id != first.Id).Id;
+        world.Intake.Bed.Run(reply).State.Claim.Should().NotBeNull();
+
+        world.Mail.Restart();
+        var early = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, delivery: 2);
+        world.Mail.Restart();
+        world.Intake.Bed.Time.Advance(IntakeRunStore.ClaimLease);
+        var last = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, delivery: 3);
+
+        early.Status.Should().Be(JobStatus.Failed, "an email has no second submit: a completed job would leave the run unsent for good");
+        last.Status.Should().Be(JobStatus.Completed);
+        world.Intake.Bed.Run(reply).State.Held!.Code.Should().Be(IntakeRunCodes.ReplyWaitsForOpenReview);
+    }
+
+    [Fact]
     public async Task FilesOfOneNameAndSize_AreAllCopied_WhenAnotherMailboxFinishesTheRequest()
     {
         var world = new DoorWorld();
