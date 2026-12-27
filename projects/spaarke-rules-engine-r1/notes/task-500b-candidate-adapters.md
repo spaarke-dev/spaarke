@@ -107,7 +107,7 @@ The card and the dispositions ask the resolver for their one right, as before.
 
 - Done: the registration, behind a setting.
 - Done: the reports to people of a stopped confirmation, a deleted candidate and an event that joins a decided one ("Slice 2b: notices"). A refused row is a case on the attention list only.
-- The reviewer at the create.
+- Done: the reviewer at the create ("The reviewer of a new candidate").
 
 ### Component justification of slice 2a (root CLAUDE.md section 11)
 
@@ -157,12 +157,65 @@ Reassign: no is 422 `rules.candidate.assignee_invalid` with one fixed text, also
 
 The list shows the reviewer as stored and checks none: one check is nine Dataverse reads for a right with a family, a parent right and one above it, plus two questions for the user's rights and those of the lists. Reading changes nothing in the store. `needsOwner` is for yellow and red.
 
+### The reviewer of a new candidate
+
+Owner decision 2026-12-27: the responsible person on the right's matter reviews it, or the one on its family's matter if the right has none. If there is no such person, or they may not see the right, the candidate needs a reviewer.
+
+`CandidateDefaultReviewer`, asked by the store before it creates a row that names no reviewer, so no channel can leave it out:
+
+1. The right's matter, and on it the contact a Task would be assigned to (`AssignedToDefaults.ResponsibleContactOf`: in-house person, then attorney).
+2. "The right has none" is read as: the right names no matter, or its matter names nobody. Then the family's matter is asked in the same way.
+3. The one enabled user that contact is (`NotifyRecipients.SingleEnabledUserAsync`), who may read the right (`CanUserReadAsync`).
+
+- A matter that names a person has answered. When that person is no single user, or may not read the right, the candidate needs a reviewer; nobody else is looked for.
+- A row that is not found or a read that faults: the candidate needs a reviewer. It is stored all the same. The log names the right and a reason, no person.
+- It is looked up once, at the create. A later change of the matter's person, or an event that joins, changes no reviewer. The card asks again whether the stored one may review it, as before.
+- Being the reviewer gives no access: the row keeps the owner of a record of its right, and nothing is shared.
+- The reviewer gets the notices of slice 2b; no other rule for their recipients is needed.
+- No answer shape changes. A second correction that ends in a refusal or a conflict of an earlier stored one now says in its text that the values just sent were not applied.
+
 ### Component justification of this part (root CLAUDE.md section 11)
 
 | New surface | Existing | Extension | Without it |
 |---|---|---|---|
+| `CandidateDefaultReviewer` | `AssignedToDefaults`, `NotifyRecipients`, `CanUserReadAsync` | It calls the three; `AssignedToDefaults.ApplyAsync` writes a contact on an event and does not check that they may read it | Every candidate waits for an administrator, and its notices reach nobody |
 | `IpRightParents` | `WatchedRightReader`'s own read and walk | It is that code, moved; that class decides what goes to an office | A second copy of the walk with its own bound |
 | `reviewerState` on the card | `ownerId`, `needsOwner` | Two values cannot say "not known" | A card claims that a reviewer is missing, or is right, when neither was checked |
+
+## The version of the card, and a stopped confirmation
+
+Before, a decision applied to what was stored when it arrived, also when a source or a colleague had changed the candidate after the card was opened. Now the card gives `version`, and confirm, correct, reassign and dismiss need it.
+
+| Case | Answer |
+|---|---|
+| No version, or something that is not one | 400 `rules.review.invalid_request` |
+| The candidate waits, and the version is another one | 409 `rules.candidate.conflict`; nothing is written |
+| The decision is already stored (its answer was lost, or somebody else made it) | `alreadyDone`, whatever version |
+| A confirmation is being finished | Resumed, whatever version; the confirmer stays |
+| The finishing was stopped, and the version is another one | 409 `rules.candidate.conflict`: confirming again makes the caller the confirmer |
+| Reassign to the reviewer it already has | `alreadyDone`, whatever version |
+
+The version must also be the one the route's filter read, so a version that was guessed ahead of a change does not pass.
+
+**What the system alone does to the version.** Only a write to the candidate changes it.
+
+| Who | Changes the version of a waiting candidate? |
+|---|---|
+| A source that joins and changes the stored candidate | Yes: the card shows something else now |
+| The same event delivered again | No write |
+| The default reviewer | No: it is part of the create, before anybody has a card |
+| The resumer: counting a try, stopping | It writes only confirmations that are being finished. A stop is the reason the card has to be read again |
+| The register check, the attention list and the notices | No: they do not write the candidate |
+| A recorder that refuses for good | Yes, twice: confirmed, then waiting again. The person has the 422 and reads the card again |
+
+`stopReason` on the card is null while a `finishing` candidate is being finished. Otherwise it is the resumer's reason, or `stopped` for one the card has no word for.
+
+### Component justification of this part (root CLAUDE.md section 11)
+
+| New surface | Existing | Extension | Without it |
+|---|---|---|---|
+| `version` on the card and in the four bodies | The version the route's filter read | It is compared as before; only what the person saw is added | A decision applies to facts the person never saw, and a reassign overwrites a newer one |
+| `stopReason` on the card | The attention list | That list is for administrators only | A person confirms again while it runs, or waits for one that was stopped |
 
 ## Slice 2b: the setting
 

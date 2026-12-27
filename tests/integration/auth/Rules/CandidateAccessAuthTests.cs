@@ -76,8 +76,8 @@ public sealed class CandidateAccessAuthTests
         {
             await dispositions.ConfirmAsync(hidden.Id, hidden.Version, caller, Cand.Person, "c", CancellationToken.None),
             await dispositions.CorrectAsync(hidden.Id, hidden.Version, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null), caller, Cand.Person, "c", CancellationToken.None),
-            await dispositions.DismissAsync(hidden.Id, caller, Cand.Person, CancellationToken.None),
-            await dispositions.ReassignAsync(hidden.Id, Cand.Reviewer, caller, CancellationToken.None),
+            await dispositions.DismissAsync(hidden.Id, hidden.Version, caller, Cand.Person, CancellationToken.None),
+            await dispositions.ReassignAsync(hidden.Id, hidden.Version, Cand.Reviewer, caller, CancellationToken.None),
         };
 
         results.Should().OnlyContain(r => r.Outcome == DispositionOutcome.NotFound && r.Candidate == null);
@@ -339,7 +339,7 @@ public sealed class CandidateAccessAuthTests
     {
         var visible = await Seed(Open);
 
-        var result = await Dispositions(Ip()).ReassignAsync(visible.Id, Cand.Reviewer, Cand.User(), CancellationToken.None);
+        var result = await Dispositions(Ip()).ReassignAsync(visible.Id, visible.Version, Cand.Reviewer, Cand.User(), CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Unavailable, "this host has no reads of a user; CandidateReviewerAuthTests has them");
         _store.Replaces.Should().Be(0);

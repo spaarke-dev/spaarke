@@ -78,7 +78,8 @@ internal sealed record CandidateCorrection(Guid CorrectedBy, DateTimeOffset At, 
 /// </summary>
 /// <remarks>
 /// <para><b>Never green.</b> <see cref="Band"/> is a <see cref="ConfidenceBand"/>, which has no Green member.</para>
-/// <para><b>Owner.</b> <see cref="OwnerId"/> is the reviewer, kept in the payload; the row itself is owned like any record of its right. Null until someone is assigned.
+/// <para><b>Owner.</b> <see cref="OwnerId"/> is the reviewer, kept in the payload; the row itself is owned like any record of its right. Set at the create (<c>CandidateDefaultReviewer</c>);
+/// null while it needs one.
 /// A candidate is read only by a caller who can read <see cref="RightId"/> (<see cref="CandidateDispositions.GetAsync"/>).</para>
 /// </remarks>
 internal sealed record DocketCandidate
@@ -133,7 +134,7 @@ internal sealed record DocketCandidate
     /// <summary>Where it stands.</summary>
     public CandidateState State { get; init; } = CandidateState.Pending;
 
-    /// <summary>The reviewer, when assigned.</summary>
+    /// <summary>The reviewer; null while the candidate needs one.</summary>
     public Guid? OwnerId { get; init; }
 
     /// <summary>The Action <c>sprk_event</c> the confirmation recorded (set once it is confirmed).</summary>

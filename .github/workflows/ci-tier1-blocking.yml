@@ -479,7 +479,10 @@ jobs:
     # red. Not a hang: the TRX of master run 48329624235 shows 1,658 test-seconds, a quarter of it in ~10 source-scan
     # guards (the slowest, ClientDocumentPointerWriteGuardTests "FLS script's detector agrees", 188 s). The real fix is
     # speeding those guards up (shared scan cache), owned by the test-suite performance work; lower this cap again then.
-    timeout-minutes: 30
+    # 30 -> 45 (2026-12-27, GATE REPAIR, STOPGAP; #3991): at 5,003 tests successful runs take 20-29 min and PR #4764 was
+    # cancelled at 30 min after every test had passed. Not a hang: about 25 of the 29 minutes are the tests, on 4 busy
+    # cores (runs 52151112695, 52146779615). Next step: split the suite into parallel parts, then lower this cap.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v6

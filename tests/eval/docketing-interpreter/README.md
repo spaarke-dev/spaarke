@@ -2,7 +2,7 @@
 
 Measures the AI signal interpreter (DOCKET-INTERPRET, `DocketSignalInterpreter`) on the synthetic labelled corpus and decides which Action types may be shown as yellow (spaarke-rules-engine-r1 task 509, U-11, NFR-08). Nothing here can make an item green: a person confirms every item.
 
-**State: not calibrated.** The real model has answered the whole corpus once (2026-12-26), but the corpus has 8 notices per Action type where 30 are needed. `content/docketing/settings/interpreter-thresholds.json` therefore lists every Action type as red-only.
+**State: not calibrated.** The real model has answered the whole corpus (last on 2026-12-27, after the examples were corrected), but the corpus has 8 notices per Action type where 30 are needed. `content/docketing/settings/interpreter-thresholds.json` therefore lists every Action type as red-only.
 
 ## Files
 
@@ -36,7 +36,7 @@ An error counts even if another check would have made that item red.
 ## Calibrate (needs the owner's go: it calls a model)
 
 1. Set `INTERPRETER_EVAL_OPENAI_ENDPOINT`, and `INTERPRETER_EVAL_FAST_MODEL` when the Fast tier's deployment is not the default. Sign in with the Azure CLI.
-2. `dotnet run --project tests/eval/docketing-interpreter -- --backend live --recording tests/eval/docketing-interpreter/recording.jsonl --out tests/eval/docketing-interpreter/out/live.jsonl --max-calls <n>`. It refuses when it could make more calls than `<n>`, and a stopped run continues without repeating a call. It makes one call at a time with a pause, because the deployment is shared. Estimate the cost from about 6,700 input tokens per item and the price of the model behind the deployment, whose name can differ.
+2. `dotnet run --project tests/eval/docketing-interpreter -- --backend live --recording tests/eval/docketing-interpreter/recording.jsonl --out tests/eval/docketing-interpreter/out/live.jsonl --max-calls <n>`. It refuses when it could make more calls than `<n>`, and a stopped run continues without repeating a call. It makes one call at a time with a pause, because the deployment is shared. A run that got no answer for some items is completed by the same command, which asks only for those. Estimate the cost from about 6,300 input tokens per item and the price of the model behind the deployment, whose name can differ.
 3. The same with `--backend replay` and `--out .../out/replay.jsonl`, then `gate.py report`, `gate.py thresholds` and `gate.py baseline` on that file.
 
 A recorded answer is used only for exactly the request and model it was given for, so a change of the Action, its schema, the candidates, an item or the model needs a new recording. A recording with an item missing is refused. The repository cannot see which model an environment uses: whatever loads the thresholds must compare their `model`.
