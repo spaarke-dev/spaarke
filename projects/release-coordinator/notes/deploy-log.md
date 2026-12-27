@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-27 — PCF CommunicationTimeline 1.0.17 at master `aee6f64718` (#4745): LIVE
+
+- **Asked by:** messaging, after the owner's "Yes merge" in its session. **Contents:** email replies from the reply box are linked to the conversation they answer. No server change.
+- **Checks before:** clean worktree build equal to the committed bundle (without CR); the same `/api/` routes as 1.0.16; dev had 1.0.16.
+- **Import (scoped publish):** job 19:14:37Z to 19:14:50Z, 100%, no failure; solution 1.0.17. Live bundle 19:15:27Z, identical to the build (831,520 bytes, `01921294ff0f152d`).
+- **Browser, look only, nothing sent: PASS** on one email-only conversation: the email shows, the reply box has To (filled), Cc, Bcc, subject and attachments, Send disabled while empty, footer v1.0.17. 30 to 60 seconds until the content showed (busy PC); one 401 and several 404 in the console, requests unknown. Not tested: a real send, mixed and Messages-only conversations.
+- **Rollback:** solution 1.0.16 packed from `272ac637c0^1`; live files in `C:\code_files\spaarke-restore-points\dev\pcf\CommunicationTimeline-20261227T191057Z`.
+
 ## 2026-12-27 — IP buttons, forms, views and menu from `2b99622153`: steps 2 and 3 LIVE; New on the main lists still to hide
 
 - **Decision:** the owner's yes in this session: 2026-12-26 for the change itself, 2026-12-27 ("Yes to both") for the two extra hides (Add Existing on the lists, Delete on the forms of trademark classes, design items, renewals).
