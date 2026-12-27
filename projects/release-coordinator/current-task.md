@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `2671a192d2` | Nothing. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: intake #4746, data onboarding #4750 |
+| BFF | `2671a192d2` | rules-engine #4752 and #4753 (`6acd6a9b89`), not requested yet: build them together with intake #4746 after it merges. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: intake #4746, data onboarding #4750 |
 | BFF, **stop condition** | `2671a192d2` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
@@ -152,7 +152,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
-09:50Z: no nudge, list unchanged; every session works or waits for the owner, who has answered in no session since 01:56Z. #4746 (intake): both reviewers agree at `9ac9ac4ad4` and its CI checks pass; intake waits for its local ArchTests, then merges it itself. rules-engine is checking #4752 and #4753 before merging; nothing new on master since `2671a192d2`.
+09:50Z: no nudge, list unchanged; every session works or waits for the owner, who has answered in no session since 01:56Z. #4746 (intake): both reviewers agree at `9ac9ac4ad4` and its CI checks pass; intake waits for its local ArchTests, then merges it itself. rules-engine merged #4752 and #4753 at 09:52Z (master `6acd6a9b89`).
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
