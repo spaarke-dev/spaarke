@@ -174,11 +174,19 @@ internal sealed class AcceptHeldChangeService
         if (!held.GoesOn)
             return Refused(heldChangeId, key.Column, RenewalItemCodes.CodeOf(held.Answer), held.Answer == HeldRenewalAnswer.NotAvailable ? null : now);
 
+        // Task 405ad (uac-r2 2026-12-26): an acceptance is an apply, so it asks what an apply asks, about the Task and both Actions.
+        Task<string?> WaitsNowAsync() =>
+            WaitsAsync(heldChangeId, targetId, [own.SourceActionId.Value, inputs.ActionId ?? own.SourceActionId.Value], own.RightId.Value, ct);
+
         // Task 405ad: under the lease, last: the Action the date was planned by still answers for the Task.
         try
         {
             if (await _pair.RefusalOfAsync(own.SourceActionId.Value, inputs.ActionId, own.RightId.Value, ct).ConfigureAwait(false) is { } refusal)
             {
+                // As at an apply, the secure answer goes before this one, which shows the held change.
+                if (await WaitsNowAsync().ConfigureAwait(false) is { } first)
+                    return Refused(heldChangeId, key.Column, first, ShownWith(first));
+
                 // Another Action answers now: a next calculation can bring another date. Every other cause stays until a person has looked at it.
                 _logger.LogInformation("[RULES-FIELD] Held change {HeldChangeId}: its date is not the one to write now ({Code}).", heldChangeId, refusal);
                 return Refused(heldChangeId, key.Column, refusal == RecalculationCodes.AnsweringActionChanged ? RenewalItemCodes.OutOfDate : RenewalItemCodes.CannotTell, now);
@@ -189,11 +197,14 @@ internal sealed class AcceptHeldChangeService
             return Refused(heldChangeId, key.Column, RenewalItemCodes.Unavailable, null);
         }
 
-        // Task 405ad (uac-r2 2026-12-26): an acceptance is an apply, so it asks what an apply asks, about the Task and both Actions, last before the write.
-        if (await WaitsAsync(heldChangeId, [targetId, own.SourceActionId.Value, inputs.ActionId ?? own.SourceActionId.Value], ct).ConfigureAwait(false) is { } waits)
-            return Refused(heldChangeId, key.Column, waits, null);
+        // Last before the write.
+        if (await WaitsNowAsync().ConfigureAwait(false) is { } waits)
+            return Refused(heldChangeId, key.Column, waits, ShownWith(waits));
 
         return Accepted(await _fields.WriteFieldAsync(write with { ExpectedRowVersion = held.VersionOf(targetId) }, ct).ConfigureAwait(false)) with { Note = held.Note };
+
+        // Only the answer about a deleted source Action shows the held change: it is given when neither the Task nor an Action waits.
+        HeldChangeNow? ShownWith(string code) => code == RenewalItemCodes.SourceActionDeleted ? now : null;
 
         FieldWriteResult Accepted(FieldWriteResult result)
         {
@@ -204,21 +215,28 @@ internal sealed class AcceptHeldChangeService
     }
 
     /// <summary>
-    /// Why a renewal date is not written now for one of <paramref name="rows"/>, or null: <see cref="UpdateFieldHandler.HeldSecureWaitingCode"/> when one is secure,
-    /// Restricted or cannot be told (<see cref="UpdateFieldHandler.HeldSecureAsync"/>), <see cref="RenewalItemCodes.Unavailable"/> when a read faults. Neither
-    /// says which row it is about.
+    /// Why a renewal date is not written now for the Task <paramref name="taskId"/> or one of <paramref name="actions"/>, or null:
+    /// <see cref="UpdateFieldHandler.HeldSecureWaitingCode"/> when one is secure, Restricted or cannot be told (<see cref="UpdateFieldHandler.HeldSecureAsync"/>, and for an
+    /// Action <see cref="UpdateFieldHandler.HeldSecureActionAsync"/>, with <paramref name="rightId"/>, the held change's own), <see cref="RenewalItemCodes.Unavailable"/>
+    /// when a read faults, and otherwise <see cref="RenewalItemCodes.SourceActionDeleted"/> when the source Action of one of <paramref name="actions"/> was deleted. None says which row it is about.
     /// </summary>
-    private async Task<string?> WaitsAsync(Guid heldChangeId, IReadOnlyList<Guid> rows, CancellationToken ct)
+    private async Task<string?> WaitsAsync(Guid heldChangeId, Guid taskId, IReadOnlyList<Guid> actions, Guid rightId, CancellationToken ct)
     {
         try
         {
-            foreach (var row in rows.Distinct())
+            if ((await _fields.HeldSecureAsync(taskId, ct).ConfigureAwait(false)).Reason is not null)
+                return UpdateFieldHandler.HeldSecureWaitingCode;
+            string? sourceDeleted = null;
+            foreach (var action in actions.Distinct())
             {
-                if ((await _fields.HeldSecureAsync(row, ct).ConfigureAwait(false)).Reason is not null)
+                var answer = await _fields.HeldSecureActionAsync(action, rightId, ct).ConfigureAwait(false);
+                if (answer.RightCode == RecalculationCodes.SourceActionDeleted)
+                    sourceDeleted = RenewalItemCodes.SourceActionDeleted;
+                else if (answer is { Reason: not null, IsRefused: false }) // one that is not verified does not wait: the question about the pair refuses it
                     return UpdateFieldHandler.HeldSecureWaitingCode;
             }
 
-            return null;
+            return sourceDeleted;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

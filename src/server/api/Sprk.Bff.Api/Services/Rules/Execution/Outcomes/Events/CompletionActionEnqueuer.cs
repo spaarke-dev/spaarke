@@ -763,7 +763,14 @@ internal sealed record RecordedTaskOutcome(
 /// <param name="Stamp">The provenance of the rule that raised the period.</param>
 /// <param name="Recorder">Who records it, the same text on every delivery, so a repeat resumes its own claim.</param>
 internal sealed record RenewalPeriodCompletion(
-    Guid SourceActionId, Guid RightId, int Period, string ActionTypeCode, LocalDate BaseDate, EngineEventStamp Stamp, string Recorder);
+    Guid SourceActionId, Guid RightId, int Period, string ActionTypeCode, LocalDate BaseDate, EngineEventStamp Stamp, string Recorder)
+{
+    /// <summary>
+    /// Task 405ad: the outcome settles a statement that the period was closed by mistake. The Action of that type may be recorded already, by the close or by an
+    /// earlier outcome; its evaluation is submitted all the same (<see cref="CompletionActionEnqueuer.RecordPeriodAsync"/>).
+    /// </summary>
+    internal bool SettlesMistake { get; init; }
+}
 
 /// <summary>The completion Action type of a renewal period's outcome, or why there is none (<see cref="RenewalPeriodCodes"/>).</summary>
 internal sealed record RenewalPeriodAction(string? TypeCode, string? Code, bool Retry);
@@ -969,6 +976,9 @@ internal sealed class CompletionActionEnqueuer
     /// <remarks>
     /// The caller has verified the right, the period and the source Action: the completion intake from the period's own claim row, the RaiseRenewal
     /// handler from its run. Those two are its only callers, and each reads the renewals switch itself (ArchTest <c>EvaluateActionProducerGuardTests</c>).
+    /// <para>With <see cref="RenewalPeriodCompletion.SettlesMistake"/>, a verified holder of another recorder answers <see cref="CompletionRecordState.AlreadyRecorded"/>
+    /// only after its evaluation was submitted. The run id is the Action's and the right's, so an evaluation that is complete does not run again. A submit that fails is
+    /// thrown, as after a create, and the caller raises again.</para>
     /// </remarks>
     internal async Task<CompletionRecordResult> RecordPeriodAsync(RenewalPeriodCompletion completion, string correlationId, CancellationToken ct)
     {
@@ -980,7 +990,7 @@ internal sealed class CompletionActionEnqueuer
         var key = CompletionActionKey.For(completion.RightId, completion.ActionTypeCode, completion.Period);
         return await ClaimAndEnqueueAsync(
                 key, completion.Recorder, completion.SourceActionId, completion.RightId, completion.ActionTypeCode, completion.BaseDate, completion.Stamp,
-                "Right " + completion.RightId.ToString("D"), correlationId, ct)
+                "Right " + completion.RightId.ToString("D"), correlationId, ct, submitsHeld: completion.SettlesMistake)
             .ConfigureAwait(false);
     }
 
@@ -1037,11 +1047,11 @@ internal sealed class CompletionActionEnqueuer
     /// says which refusals are final: only a claim holder that is not verified. A create the server refused is
     /// <see cref="CompletionRecordState.Unavailable"/> with the create's code, because it can succeed on a retry (uac-r2, 2026-12-23).
     /// Every completion Action also keeps its source Action's id in its provenance, in this create only (task 405h); an Action that is already recorded is left
-    /// as it is.
+    /// as it is. <paramref name="submitsHeld"/> (task 405ad): the evaluation of a verified holder that is another recorder's is submitted too.
     /// </summary>
     private async Task<CompletionRecordResult> ClaimAndEnqueueAsync(
         string key, string recorder, Guid parent, Guid rightId, string typeCode, LocalDate baseDate, EngineEventStamp stamp, string subject,
-        string correlationId, CancellationToken ct)
+        string correlationId, CancellationToken ct, bool submitsHeld = false)
     {
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, recorder));
         var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
@@ -1057,6 +1067,7 @@ internal sealed class CompletionActionEnqueuer
 
         var created = await _creator.CreateAsync(route, create, correlationId, ct).ConfigureAwait(false);
         Guid actionEventId;
+        var state = CompletionRecordState.Enqueued;
         switch (created.Outcome)
         {
             case EngineEventCreateOutcome.Created when created.EventId is { } id:
@@ -1087,7 +1098,9 @@ internal sealed class CompletionActionEnqueuer
                 {
                     _logger.LogInformation("[RULES-COMPLETION] {Subject}: its completion Action is already recorded ({ActionId}); nothing new.",
                         subject, holder.EventId);
-                    return new CompletionRecordResult(CompletionRecordState.AlreadyRecorded, null, holder.EventId);
+                    if (!submitsHeld)
+                        return new CompletionRecordResult(CompletionRecordState.AlreadyRecorded, null, holder.EventId);
+                    state = CompletionRecordState.AlreadyRecorded;
                 }
 
                 actionEventId = holder.EventId;
@@ -1101,7 +1114,7 @@ internal sealed class CompletionActionEnqueuer
             .ConfigureAwait(false);
         _logger.LogInformation("[RULES-COMPLETION] {Subject}: completion Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
             subject, actionEventId, rightId);
-        return new CompletionRecordResult(CompletionRecordState.Enqueued, null, actionEventId);
+        return new CompletionRecordResult(state, null, actionEventId);
     }
 
     /// <summary>

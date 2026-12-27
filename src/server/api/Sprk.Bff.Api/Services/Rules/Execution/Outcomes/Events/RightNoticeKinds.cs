@@ -68,8 +68,7 @@ internal sealed partial class RightNoticeKinds
         RuleKeyPrefix + "RENEWAL-CLOSED-BY-MISTAKE", "closed-by-mistake",
         "Renewal period " + PeriodMark + ": closed by mistake, record the true outcome",
         "This renewal period was closed by mistake. The fee may still be owed. Arrange the payment outside the payment steps and record its date afterwards. "
-        + "To finish this Task, record the true outcome on the renewal. If the close was right after all, record the same outcome again. "
-        + "If this Task is deleted, it comes back the next day.",
+        + "To finish this Task, record the true outcome on the renewal. If the close was right after all, record the same outcome again.",
         new RightNoticeCloseRule(
             new HashSet<ContentCompletionOutcome> { ContentCompletionOutcome.Completed, ContentCompletionOutcome.NotApplicable },
             Closures.ClosureCodes.ClosedByMistake,

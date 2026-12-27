@@ -25,8 +25,9 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 internal static class ActionEvaluationCodes
 {
     /// <summary>
-    /// The right on the Action's intact evaluate run is not the Action's current <c>sprk_regardingipright</c>: the link was changed or
-    /// cleared after the run, or the Action's intact evaluate runs name different rights. Re-evaluated only through the background path.
+    /// The right on the Action's intact evaluate run is not the Action's own (<see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>): for a person's Action the
+    /// link was changed or cleared after the run, for an engine Action its sealed right is another, or it also has a link and that names another. Or the
+    /// Action's intact evaluate runs name different rights. Re-evaluated only through the background path.
     /// </summary>
     internal const string RightLinkMismatch = "rules.recalc.right_link_mismatch";
 
@@ -90,9 +91,9 @@ internal static class ActionEvaluationCodes
 
     /// <summary>The per-Action codes a caller may store as a count.</summary>
     internal static readonly IReadOnlyList<string> Final =
-        [RightLinkMismatch, RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
+        [RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
             RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch,
-            ExecutorCodes.SealRefused, EvaluateActionJobHandler.EngineActionUntrustedCode]; // task 405h: an engine Action that is not verified
+            .. EvaluateActionJobHandler.RightNotToldReasons.Keys]; // tasks 405h, 405ad: an engine Action whose right cannot be told; RightLinkMismatch is one of them
 
     internal static readonly IReadOnlyList<string> All =
         [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable,
@@ -144,9 +145,12 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// <remarks>
 /// <para><b>The trusted right (ruling (b)).</b> Only the right recorded on the Action's own intact <c>rules.evaluate</c> run is trusted: a run
 /// of pass <see cref="EvaluateActionJobHandler.DefaultPassKey"/> that this application alone created and last modified, not marked tampered,
-/// whose identity is the Action's (<see cref="RunRecorder.IsTrustedRunOf"/>). The Action's <c>sprk_regardingipright</c> link alone is never
-/// trusted: a person can write it. The link only has to agree: a trusted run whose right is not the link (a changed or cleared link), or two
-/// trusted runs naming different rights, is <see cref="ActionEvaluationCodes.RightLinkMismatch"/>, and the Action is not evaluated. The
+/// whose identity is the Action's (<see cref="RunRecorder.IsTrustedRunOf"/>). The Action's own right only has to agree with it, and is read by the one rule
+/// for that (<see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>; task 405ad): the sealed right of an engine Action, never its
+/// <c>sprk_regardingipright</c>, and the <c>sprk_regardingipright</c> of any other, which alone is never trusted: a person can write it. A trusted run whose
+/// right is not that one, two trusted runs naming different rights, or an engine Action that also has a link to another right, is
+/// <see cref="ActionEvaluationCodes.RightLinkMismatch"/>, and the Action is not evaluated. An engine Action with no right of its own has
+/// a code of its own (<see cref="EvaluateActionJobHandler.RightNotToldReasons"/>). The
 /// Action's type code must also be the one the run recorded (<see cref="ActionEvaluationCodes.TypeMismatch"/>). Nothing is written; the
 /// Action is evaluated again only through the background path (a new evaluate run), which this class never starts.</para>
 /// <para><b>Fail closed.</b> Any run row of the Action that is not this application's alone (<see cref="StoredRun.IsIntact"/> false, an
@@ -402,6 +406,12 @@ internal sealed class ActionPlanEvaluator
         if (await EvaluateActionJobHandler.EngineActionRefusalAsync(_entities, action, _logger, "Action's right", ct).ConfigureAwait(false) is { } refusal)
             return ActionTrustedRight.None(refusal);
 
+        // Task 405ad: the right the Action itself is about. None for a person's Action is answered below, with its runs, as a changed link is.
+        var ofEngine = EvaluateActionJobHandler.ClaimsEngine(action);
+        var own = await EvaluateActionJobHandler.ActionRightOfAsync(_entities, action, ct).ConfigureAwait(false);
+        if (ofEngine && own.RightId is null)
+            return ActionTrustedRight.None(own.Code!);
+
         var found = await _runs.FindRunsOfActionAsync(actionId, ct).ConfigureAwait(false);
         if (found.Count > RunRecorder.MaxRunsOfAction)
         {
@@ -446,7 +456,7 @@ internal sealed class ActionPlanEvaluator
 
         var run = trusted[0];
         var link = action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id;
-        if (trusted.Any(t => t.RightId != run.RightId) || link is not { } linked || linked != run.RightId)
+        if (trusted.Any(t => t.RightId != run.RightId) || own.RightId != run.RightId || (ofEngine && link is { } linked && linked != run.RightId))
             return ActionTrustedRight.None(ActionEvaluationCodes.RightLinkMismatch);
 
         return new ActionTrustedRight(run.RightId, run.FamilyId, LocalDatePattern.Iso.Parse(run.AsOf!).Value, run.ActionTypeCode, null,

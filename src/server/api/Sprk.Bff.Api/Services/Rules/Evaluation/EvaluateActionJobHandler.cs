@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using NodaTime.Text;
 using Spaarke.Dataverse;
@@ -237,6 +238,18 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
     /// <summary>The right-source codes (task 411c R3), for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
     internal static readonly IReadOnlyList<string> RightCodes = [EngineActionUntrustedCode, EngineRightMissingCode, RightAbsentCode, RightMismatchCode];
+
+    /// <summary>
+    /// The four reasons why it cannot be told which right an engine Action is about, each with what a person reads before the number of such Actions
+    /// (task 405ad). The one list: recalculation keeps them as final and counts each apart.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> RightNotToldReasons = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [EngineActionUntrustedCode] = "not recorded by the rules engine's own account",
+        [ExecutorCodes.SealRefused] = "changed after the rules engine recorded it, or its source Action cannot be confirmed",
+        [EngineRightMissingCode] = "no right recorded",
+        [ActionEvaluationCodes.RightLinkMismatch] = "different rights recorded",
+    };
 
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
@@ -1246,6 +1259,40 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 Execution.Core.ExecutorCodes.SealRefused => Execution.Core.ExecutorCodes.SealRefused,
                 _ => EngineActionUntrustedCode,
             }, read.SealReason);
+    }
+
+    /// <summary>The most rows one read of <see cref="VerifiedRightsAsync"/> names.</summary>
+    internal const int RowsPerRightRead = 200;
+
+    /// <summary>
+    /// Task 405ad: which of <paramref name="eventIds"/> are verified engine rows, each with its sealed right (null: a verified row with none). Read as the
+    /// application, because only the application can read the seal; so the caller passes only ids that a read as the signed-in person returned, and gets
+    /// back nothing but the ids and the rights. A row that is not verified, or not there, is not in the answer. Throws when a read faults or is not whole.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<Guid, Guid?>> VerifiedRightsAsync(IGenericEntityService entities, IReadOnlyCollection<Guid> eventIds, CancellationToken ct)
+    {
+        var rights = new Dictionary<Guid, Guid?>();
+        if (eventIds.Count == 0)
+            return rights;
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        foreach (var ids in eventIds.Distinct().Chunk(RowsPerRightRead))
+        {
+            var query = new QueryExpression(RunRecorder.ActionEntity) { ColumnSet = new ColumnSet(ActionColumns) };
+            query.Criteria.AddCondition("sprk_eventid", ConditionOperator.In, ids.Cast<object>().ToArray());
+            var result = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            if (result is null || result.MoreRecords)
+                throw new InvalidOperationException("The engine rows could not be read whole.");
+
+            foreach (var row in result.Entities.Where(r => ids.Contains(r.Id)))
+            {
+                var read = Execution.EngineEventColumns.ReadEngineRight(row, app);
+                if (read.RightId is not null || read.ReasonCode == Execution.EngineEventColumns.EngineRightMissingCode)
+                    rights[row.Id] = read.RightId;
+            }
+        }
+
+        return rights;
     }
 
     /// <summary>

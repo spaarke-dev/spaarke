@@ -169,8 +169,8 @@ internal static class IpRenewalCompletionCodes
     internal const string OfficeZoneInvalid = "rules.ip_completion.office_zone_invalid";
 
     /// <summary>No verified engine row raised this period for this right, so there is no Action to file under. A person may delete the period's claim row, or
-    /// the Action it was raised under, and IP's record of the period stays: this refusal is logged as an error, with the right and the period, so that the
-    /// daily check and a person can find it.</summary>
+    /// the Action it was raised under, and IP's record of the period stays: this refusal is logged as an error, with the right and the period, so that
+    /// a person can find it.</summary>
     internal const string NoPeriodClaim = "rules.ip_completion.no_period_claim";
 
     /// <summary>The period's claim row names this right, and the Action it was raised under is about another one.</summary>
@@ -402,7 +402,8 @@ internal class IpRenewalCompletionIntake
             }
 
             var recorded = await _actions.RecordPeriodAsync(
-                    new RenewalPeriodCompletion(claim.SourceAction, raise.RightId, raise.PeriodNumber, typeCode, baseDate, claim.Stamp, raise.RaiseKey), correlationId, ct)
+                    new RenewalPeriodCompletion(claim.SourceAction, raise.RightId, raise.PeriodNumber, typeCode, baseDate, claim.Stamp, raise.RaiseKey)
+                    { SettlesMistake = raise.SettlesMistake }, correlationId, ct)
                 .ConfigureAwait(false);
             if (recorded.State is CompletionRecordState.Enqueued or CompletionRecordState.AlreadyRecorded)
                 LogZoneGap(raise, renewal, recorded.ActionEventId);
@@ -731,7 +732,7 @@ internal class IpRenewalCompletionIntake
 
     /// <summary>
     /// The refusals logged as errors: IP holds the period's outcome, and the same raise is not accepted as the rows are now, so a person has to look (the
-    /// daily check finds the period by the logged right and period). A period the engine never raised, or one that ended as not paid, is an ordinary answer. Every other refusal, and every retry,
+    /// log names the right and the period). A period the engine never raised, or one that ended as not paid, is an ordinary answer. Every other refusal, and every retry,
     /// is a warning.
     /// </summary>
     private static readonly string[] EndForGood =

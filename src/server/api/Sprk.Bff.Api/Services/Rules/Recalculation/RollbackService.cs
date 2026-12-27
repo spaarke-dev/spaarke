@@ -125,7 +125,7 @@ internal sealed class RollbackService
         foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
             // uac-r2 pass 2 K1: an Action that became secure since the apply: its Tasks are written nothing.
-            if (RecalculationService.IsOfASecureAction(secureActions, task.First()))
+            if (secureActions.Waits(task.First()))
             {
                 outcomes.AddRange(RecalculationService.Waiting(task));
                 continue;
@@ -135,6 +135,13 @@ internal sealed class RollbackService
             if (await RecalculationService.HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
             {
                 outcomes.AddRange(waiting);
+                continue;
+            }
+
+            // Task 405ad: as apply, when one of the two Actions is not verified now.
+            if (secureActions.RefusalOf(task.First()) is { } notVerified)
+            {
+                outcomes.AddRange(RecalculationService.OfAnActionNotVerified(task, notVerified));
                 continue;
             }
 
@@ -197,7 +204,7 @@ internal sealed class RollbackService
                 open.Add(held.Id);
         }
 
-        var result = new RecalculationWriteResult(null, outcomes, []) { OpenHeldChangeIds = open, Omitted = changeSet.Omitted };
+        var result = new RecalculationWriteResult(null, outcomes, []) { OpenHeldChangeIds = open, Omitted = changeSet.Omitted, NotCalculated = changeSet.NotCalculated };
         _logger.LogInformation(
             "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}{Look}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded or not applied, {Other} not written, {OpenHeld} held changes of the run still open.",
             rollbackRunId, changeSet.RunId, lookOnly ? " (preview)" : string.Empty,

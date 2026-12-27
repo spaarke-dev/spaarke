@@ -17,6 +17,12 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// <summary>The stable codes of recalculation's compute, apply and rollback (ADR-015: codes and ids only). Each fits 50 characters.</summary>
 internal static class RecalculationCodes
 {
+    /// <summary>
+    /// Task 405ad: an engine Action whose source Action was deleted, and whose own right is proven (<see cref="Execution.SourceDeletedAction"/>) and ordinary. It is not
+    /// calculated, and no date of its Tasks is written. A change set counts it (<see cref="NotCalculatedActions"/>) apart from those whose right cannot be told.
+    /// </summary>
+    internal const string SourceActionDeleted = "rules.recalc.source_action_deleted";
+
     /// <summary>Rollback of an item whose before-value was empty: the writer cannot clear a date, so the item is reported, counted and left.</summary>
     internal const string RollbackEmptyBefore = "rules.recalc.rollback_empty_before";
 
@@ -238,6 +244,12 @@ internal sealed record RecalculationWriteResult(
     /// <summary>The text a person reads when the change set left Actions out; null when it did not.</summary>
     internal string? IncompleteText => Omitted.Count > 0 ? RecalculationCodes.IncompleteText : null;
 
+    /// <summary>Task 405ad: the Actions the change set did not calculate, by reason (<see cref="RecalculationChangeSet.NotCalculated"/>). Nothing was written for them.</summary>
+    internal IReadOnlyList<NotCalculatedActions> NotCalculated { get; init; } = [];
+
+    /// <summary>The text a person reads for <see cref="NotCalculated"/>; null when there are none.</summary>
+    internal string? NotCalculatedText => NotCalculatedActions.TextOf(NotCalculated);
+
     /// <summary>The text a person reads for <see cref="RefusedCode"/>, for the code that has one.</summary>
     internal string? RefusedText => RefusedCode == RecalculationCodes.CalculateAgain ? RecalculationCodes.CalculateAgainText : null;
 
@@ -339,9 +351,11 @@ internal sealed class RecalculationService
     /// other in the error count under <see cref="RecalculationCodes.ActionUnevaluated"/>. Either list may be empty, not both.
     /// <paramref name="origin"/> says why it is computed; the set keeps it. Writes nothing.
     /// Task 405ad: <paramref name="corrections"/> says which Actions were corrected or left out; neither are inputs, and the Actions that answer are.
+    /// Every Action, listed or counted, is asked about with the right it is about (<see cref="UpdateFieldHandler.HeldSecureActionAsync"/>): an engine Action whose
+    /// right cannot be told, that names two, or whose source Action was deleted, is counted apart, by its code (<see cref="RecalculationChangeSet.NotCalculated"/>).
     /// </summary>
     internal async Task<RecalculationChangeSet> ComputeAsync(
-        Guid runId, string release, ChangeSetOrigin origin, IReadOnlyList<RecalculationInput> inputs, IReadOnlyList<Guid> unevaluated, CancellationToken ct,
+        Guid runId, string release, ChangeSetOrigin origin, IReadOnlyList<RecalculationInput> inputs, IReadOnlyList<UnevaluatedAction> unevaluated, CancellationToken ct,
         RecalculationCorrections? corrections = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
@@ -352,7 +366,7 @@ internal sealed class RecalculationService
         if ((inputs.Count == 0 && unevaluated.Count == 0 && corrections.Omitted.Count == 0 && corrections.Corrected.Count == 0)
             || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null || i.ActionRightId == Guid.Empty))
             throw new ArgumentException("Each input names its Action, its plan and the right of its trusted run.", nameof(inputs));
-        var actionIds = inputs.Select(i => i.ActionId).Concat(unevaluated).Concat(corrections.Omitted.Select(o => o.ActionId))
+        var actionIds = inputs.Select(i => i.ActionId).Concat(unevaluated.Select(u => u.ActionId)).Concat(corrections.Omitted.Select(o => o.ActionId))
             .Concat(corrections.Corrected.Select(c => c.ActionId)).ToList();
         if (actionIds.Contains(Guid.Empty) || actionIds.Distinct().Count() != actionIds.Count)
             throw new ArgumentException("An Action is recalculated once per change set.", nameof(inputs));
@@ -366,6 +380,16 @@ internal sealed class RecalculationService
         var errors = 0;
         var secureItems = 0;
         var notSelected = 0;
+        var notCalculated = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var countedActions = new HashSet<Guid>();
+
+        // Task 405ad: an Action is counted once and by its own code, however often the set asks about it.
+        void NotCalculated(Guid action, string code)
+        {
+            if (countedActions.Add(action))
+                notCalculated[code] = notCalculated.GetValueOrDefault(code) + 1;
+        }
+
         var partitions = new HashSet<(string Table, Guid Id)>();
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var rows = new Dictionary<Guid, IReadOnlyList<Entity>>();
@@ -375,6 +399,7 @@ internal sealed class RecalculationService
         // Task 405ad: for every Action whose plan or Tasks have to do with a renewal period, also when none of them is a completion Action.
         corrections = await corrections.WithoutRightsAsync(_corrected, inputs.Where(i => HasRenewalPeriod(i, rows[i.ActionId], app))
             .Select(i => (i.ActionId, i.ActionRightId)).ToList(), ct).ConfigureAwait(false);
+        var rights = inputs.ToDictionary(i => i.ActionId, i => (Guid?)i.ActionRightId);
         foreach (var (actionId, asked, action) in Diffs(inputs, rows, corrections, app))
         {
             if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0 && action.Unselected.Count == 0
@@ -384,12 +409,20 @@ internal sealed class RecalculationService
             // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting. Task 405ad: so are those whose dates
             // another Action's plan gives, when either Action is secure.
             var secureAction = false;
+            var notVerified = new List<(Guid ActionId, string Code)>();
             var count = action.Items.Count(action.Waits) + action.ErrorTasks.Count + action.Unselected.Count + action.RightMismatch.Count;
+            var right = asked.Select(a => rights.GetValueOrDefault(a)).FirstOrDefault(r => r is not null); // a corrected Action and the one that answers for it have one right
             foreach (var one in asked)
             {
-                var actionAnswer = await _fields.HeldSecureAsync(one, ct).ConfigureAwait(false);
+                var actionAnswer = await _fields.HeldSecureActionAsync(one, right, ct).ConfigureAwait(false);
                 if (actionAnswer.Reason is null)
                     continue;
+                if (actionAnswer.RightCode is { } cannotTell)
+                {
+                    notVerified.Add((one, cannotTell));
+                    continue;
+                }
+
                 secureAction = true;
                 if (count > 0)
                     AddPartitions(partitions, actionAnswer, one);
@@ -398,6 +431,13 @@ internal sealed class RecalculationService
             if (secureAction)
             {
                 secureItems += count;
+                continue;
+            }
+
+            if (notVerified.Count > 0)
+            {
+                foreach (var (id, code) in notVerified)
+                    NotCalculated(id, code);
                 continue;
             }
 
@@ -505,9 +545,18 @@ internal sealed class RecalculationService
         // Task 413a-4: an Action that could not be evaluated is counted, never listed; a secure one only as waiting (F4-1: the stored error
         // count must not tell a reader a secure Action exists).
         var unevaluatedCount = 0;
-        foreach (var actionId in unevaluated.Order())
+        foreach (var (actionId, code) in unevaluated.OrderBy(u => u.ActionId))
         {
-            var answer = await _fields.HeldSecureAsync(actionId, ct).ConfigureAwait(false);
+            var answer = await _fields.HeldSecureActionAsync(actionId, recordedRight: null, ct).ConfigureAwait(false);
+
+            // Task 405ad: an engine Action whose right cannot be told, or that names two, is no error and does not wait.
+            var rightCode = answer.RightCode ?? (answer is { Reason: null, OfEngineAction: true } && code == ActionEvaluationCodes.RightLinkMismatch ? code : null);
+            if (rightCode is not null)
+            {
+                NotCalculated(actionId, rightCode);
+                continue;
+            }
+
             if (answer.Reason is not null)
             {
                 secureItems++;
@@ -529,7 +578,13 @@ internal sealed class RecalculationService
         var omitted = new List<OmittedAction>();
         foreach (var left in corrections.Omitted.OrderBy(o => o.ActionId))
         {
-            var answer = await _fields.HeldSecureAsync(left.ActionId, ct).ConfigureAwait(false);
+            var answer = await _fields.HeldSecureActionAsync(left.ActionId, rights.GetValueOrDefault(left.ActionId), ct).ConfigureAwait(false);
+            if (answer.RightCode is { } rightCode)
+            {
+                NotCalculated(left.ActionId, rightCode); // and not named: its right is not known
+                continue;
+            }
+
             if (answer.Reason is not null)
             {
                 secureItems++;
@@ -559,7 +614,14 @@ internal sealed class RecalculationService
             Origin = origin,
             Renewals = RenewalsOf(ordered, inputs),
             Omitted = omitted,
+            NotCalculated = notCalculated.Select(n => new NotCalculatedActions(n.Key, n.Value)).ToList(),
         };
+
+        if (notCalculated.Count > 0)
+        {
+            _logger.LogWarning("[RULES-RECALC] run {RunId}: engine Actions not calculated, by reason: {Reasons}. Somebody has to look at them, except for {SourceDeleted}.",
+                runId, string.Join(", ", notCalculated.Select(n => $"{n.Key}={n.Value.ToString(CultureInfo.InvariantCulture)}")), RecalculationCodes.SourceActionDeleted);
+        }
 
         _logger.LogInformation(
             "[RULES-RECALC] run {RunId}: computed {Items} item(s) over {Actions} Action(s); {Unchanged} unchanged, {Errors} error(s), {Waiting} secure item(s) waiting.",
@@ -604,7 +666,7 @@ internal sealed class RecalculationService
         {
             // uac-r2 pass 2 K1: an Action that became secure since compute (compute asks the Action, so apply asks it again): its Tasks are
             // written nothing and claimed nothing, every item waiting for 413c.
-            if (IsOfASecureAction(secureActions, task.First()))
+            if (secureActions.Waits(task.First()))
             {
                 outcomes.AddRange(Waiting(task));
                 continue;
@@ -615,6 +677,14 @@ internal sealed class RecalculationService
             if (await HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
             {
                 outcomes.AddRange(waiting);
+                continue;
+            }
+
+            // Task 405ad: one of the two Actions is not verified now, or its source Action was deleted since compute: nothing is written and nothing claimed for any
+            // Task of it, of a renewal period or not, and the code says why.
+            if (secureActions.RefusalOf(task.First()) is { } notVerified)
+            {
+                outcomes.AddRange(OfAnActionNotVerified(task, notVerified));
                 continue;
             }
 
@@ -658,8 +728,14 @@ internal sealed class RecalculationService
 
         // D10: a Task whose dates do not move under the new version gets its new-version claim only (task 411c: stamped with that Task's own
         // engine right, K3-checked; none trusted, no claim).
-        foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly && !secureActions.Contains(i.Key.SourceActionId)))
+        foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly && !secureActions.Waiting.Contains(i.Key.SourceActionId)))
         {
+            if (secureActions.RefusalOf(item) is { } notVerified)
+            {
+                claims.Add(new RecalculationClaimOutcome(item.TaskId!.Value, EngineEventCreateOutcome.Refused, null, notVerified));
+                continue;
+            }
+
             var right = await TaskEngineRightAsync(_dataverse, route, item.TaskId!.Value, item.ActionRightId, app, _logger, ct).ConfigureAwait(false);
             claims.Add(right.Unwritten is null
                 ? await ClaimAsync(route, item, right.RightId, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false)
@@ -673,7 +749,7 @@ internal sealed class RecalculationService
             outcomes.Count(o => o.State == RecalculationItemState.HeldChangeClosed),
             outcomes.Count(o => o.State is RecalculationItemState.NotFound or RecalculationItemState.Refused or RecalculationItemState.Conflict or RecalculationItemState.Unavailable),
             claims.Count);
-        return new RecalculationWriteResult(null, outcomes, claims) { Omitted = changeSet.Omitted };
+        return new RecalculationWriteResult(null, outcomes, claims) { Omitted = changeSet.Omitted, NotCalculated = changeSet.NotCalculated };
     }
 
     /// <summary>
@@ -749,25 +825,45 @@ internal sealed class RecalculationService
         task.Select(i => new RecalculationItemOutcome(task.Key, i.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode))
             .ToList();
 
+    /// <summary>Task 405ad: every item of <paramref name="task"/> refused by <paramref name="code"/>, because an Action it depends on is not verified now (nothing written to it).</summary>
+    internal static IReadOnlyList<RecalculationItemOutcome> OfAnActionNotVerified(IGrouping<Guid, ChangeSetItem> task, string code) =>
+        task.Select(i => new RecalculationItemOutcome(task.Key, i.Column!, RecalculationItemState.Refused, code)).ToList();
+
     /// <summary>
     /// uac-r2 pass 2 K1, shared by apply and rollback: the source Actions of <paramref name="items"/>, and the Actions that answer for them (task 405ad), that the K3 check
-    /// (<see cref="UpdateFieldHandler.HeldSecureAsync"/>) now finds secure, Restricted or undecidable, asked once per Action, as compute asks it.
+    /// (<see cref="UpdateFieldHandler.HeldSecureActionAsync"/>) now finds secure, Restricted or undecidable, asked once per Action, as compute asks it, with the right
+    /// the change set has for it. That right only says whether the Action waits: an engine Action that is not verified now, or whose source Action was deleted, is refused by
+    /// its own code (<see cref="HeldSecureAnswer.IsRefused"/>); any other reason waits.
     /// </summary>
-    internal static async Task<IReadOnlySet<Guid>> SecureSourceActionsAsync(UpdateFieldHandler fields, IEnumerable<ChangeSetItem> items, CancellationToken ct)
+    internal static async Task<HeldSourceActions> SecureSourceActionsAsync(UpdateFieldHandler fields, IEnumerable<ChangeSetItem> items, CancellationToken ct)
     {
-        var secure = new HashSet<Guid>();
-        foreach (var actionId in items.SelectMany(i => new[] { i.Key.SourceActionId, i.PlannedByActionId }).Distinct())
+        var waiting = new HashSet<Guid>();
+        var refused = new Dictionary<Guid, string>();
+        foreach (var action in items.SelectMany(i => new[] { (Id: i.Key.SourceActionId, i.ActionRightId), (Id: i.PlannedByActionId, i.ActionRightId) }).GroupBy(a => a.Id))
         {
-            if ((await fields.HeldSecureAsync(actionId, ct).ConfigureAwait(false)).Reason is not null)
-                secure.Add(actionId);
+            var right = action.Select(a => a.ActionRightId).FirstOrDefault(r => r is not null);
+            var answer = await fields.HeldSecureActionAsync(action.Key, right, ct).ConfigureAwait(false);
+            if (answer.IsRefused)
+                refused[action.Key] = answer.RightCode!;
+            else if (answer.Reason is not null)
+                waiting.Add(action.Key);
         }
 
-        return secure;
+        return new HeldSourceActions(waiting, refused);
     }
 
-    /// <summary>Whether the source Action of <paramref name="item"/>, or the Action whose plan gives its date, is among <paramref name="secureActions"/>.</summary>
-    internal static bool IsOfASecureAction(IReadOnlySet<Guid> secureActions, ChangeSetItem item) =>
-        secureActions.Contains(item.Key.SourceActionId) || secureActions.Contains(item.PlannedByActionId);
+    /// <summary>The Actions of a change set for whose Tasks nothing is written now: those that wait, and those that are refused, each by its code (task 405ad).</summary>
+    internal sealed record HeldSourceActions(IReadOnlySet<Guid> Waiting, IReadOnlyDictionary<Guid, string> Refused)
+    {
+        /// <summary>Whether the source Action of <paramref name="item"/>, or the Action whose plan gives its date, waits.</summary>
+        internal bool Waits(ChangeSetItem item) => Waiting.Contains(item.Key.SourceActionId) || Waiting.Contains(item.PlannedByActionId);
+
+        /// <summary>
+        /// The code by which one of those two is refused, the source Action's first; null for neither. Asked after <see cref="Waits"/> and after the Task's own secure
+        /// check: waiting goes first.
+        /// </summary>
+        internal string? RefusalOf(ChangeSetItem item) => Refused.GetValueOrDefault(item.Key.SourceActionId) ?? Refused.GetValueOrDefault(item.PlannedByActionId);
+    }
 
     /// <summary>
     /// One field write through the engine field-write path, retried while the row changed between its read and its update. Shared by apply

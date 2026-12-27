@@ -725,6 +725,38 @@ public sealed partial class IpRenewalDecisionWriterTests
         (stated.FollowUp, recorded.FollowUp).Should().Be((IpRenewalByHand.FollowUps.NotTaken, IpRenewalByHand.FollowUps.NotTaken));
     }
 
+    [Theory]
+    [InlineData("Enqueued", "ip_engine.enqueued", false, null)]
+    [InlineData("AlreadyEnqueued", "ip_engine.already_enqueued", false, null)]
+    [InlineData("Enqueued", "rules.ip_correction.not_in_force", false, null)]
+    [InlineData("Enqueued", "rules.ip_correction.period_skipped", false, null)]
+    [InlineData("AlreadyEnqueued", "rules.ip_correction.right_closed", false, null)]
+    [InlineData("Enqueued", "rules.ip_completion.period_never_raised", false, null)]
+    [InlineData("Enqueued", "rules.ip_completion.switched_off", false, "switched_off")]
+    [InlineData("AlreadyEnqueued", "rules.ip_completion.switched_off", false, "switched_off")]
+    [InlineData("Unavailable", "rules.ip_completion.switched_off", false, "switched_off")]
+    [InlineData("Enqueued", "rules.ip_correction.task_closed", false, "task_closed")]
+    [InlineData("AlreadyEnqueued", "rules.ip_correction.task_closed", false, "task_closed")]
+    [InlineData("Refused", "rules.ip_correction.task_closed", false, "not_taken")]
+    [InlineData("Enqueued", "ip_engine.enqueued", true, "unassigned")]
+    [InlineData("Refused", "ip_engine.refused", true, "not_taken")]
+    [InlineData("Enqueued", "rules.ip_correction.something_new", false, "not_taken")]
+    [InlineData("AlreadyEnqueued", "", false, "not_taken")]
+    [InlineData("Unavailable", "ip_engine.enqueued", false, "not_taken")]
+    [InlineData("NoEngine", IpRaiseOutcome.NoEngineCode, false, "not_taken")]
+    public async Task TheFollowUp_IsReadFromTheEnginesAnswerAndItsCode_OnEveryRoute(string kind, string code, bool unassigned, string? followUp)
+    {
+        _engine.Outcome = new IpRaiseOutcome(Enum.Parse<IpRaiseOutcomeKind>(kind), code) { IsUnassigned = unassigned };
+
+        var closed = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose());
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var stated = Answered<IpRenewalByHand.MistakeStated>(await SendStatement());
+        var recorded = Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(stated.StatementId, Paid));
+
+        new[] { closed.FollowUp, stated.FollowUp, recorded.FollowUp }.Should().OnlyContain(f => f == followUp);
+        new[] { closed.FollowsWithDailyCheck, stated.FollowsWithDailyCheck, recorded.FollowsWithDailyCheck }.Should().OnlyContain(f => f == (followUp != null));
+    }
+
     // ── A Task that somebody is closing ───────────────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -804,7 +836,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     /// <summary>The engine's seam: it takes every raise, and keeps them with what the row held then.</summary>
     internal sealed class RecordingGateway : IIpRulesEngineGateway
     {
-        private IpRulesEngineCapabilities _capabilities = new(TakesClosedByMistake: true, TakesNotPayable: true, EndsLaterPeriod: false);
+        private IpRulesEngineCapabilities _capabilities = new(TakesClosedByMistake: true, TakesNotPayable: true);
 
         public List<string> Steps { get; set; } = [];
 

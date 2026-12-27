@@ -29,6 +29,7 @@ using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
 
@@ -147,6 +148,48 @@ public class RecalculationJobHandlerTests
         rig.World.Log.Text.Should().Contain($"{ActionEvaluationCodes.RightLinkMismatch}=1");
         rig.Runs.Creates.Should().Be(creates, "no evaluate run is started");
         rig.World.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405ad must-fire: through the job, the engine Actions that are not evaluated are counted by their own codes, in the log and in the set, never as nothing to change")]
+    public async Task ThroughTheJob_EachReasonOfAnEngineActionHasItsOwnCount()
+    {
+        var rig = await JobRig.CreateAsync();
+        var third = Guid.Parse("413a4000-0000-4000-8000-0000000000a3");
+        var fourth = Guid.Parse("413a4000-0000-4000-8000-0000000000a4");
+        rig.Affected = [W.Action, W.OtherAction, third, fourth];
+        rig.World.IpRights[OtherRight] = new Entity("sprk_ipright", OtherRight) { ["owningteam"] = new EntityReference("team", W.OrdinaryTeam) };
+        foreach (var id in rig.Affected)
+        {
+            var stored = Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.EngineRow(id,
+                ("sprk_eventtypecode", "US.PAT.OA.NONFINAL.MAILED"), ("sprk_basedate", new DateTime(2026, 12, 1)), ("createdby", new EntityReference("systemuser", RunRowsFake.AppIdentity)));
+            if (id != W.OtherAction)
+                stored[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, id == fourth ? OtherRight : Right);
+            stored.Sealed();
+            rig.Runs.Rows[id] = stored;
+            await rig.EvaluatedForAsync(id, Right);
+            stored.Attributes.Remove(EngineEventRegardingLock.RightColumn);
+            if (id == third)
+                stored["createdby"] = new EntityReference("systemuser", Guid.NewGuid());
+            else if (id == W.Action)
+                stored[EngineEventColumns.RuleVersion] = "9";
+            // The set's own reads: the same rows, by the world's application.
+            var row = rig.World.Rows[id] = new Entity(stored.LogicalName, id) { Attributes = [.. stored.Attributes], RowVersion = "1" };
+            if (id != third)
+                row["createdby"] = new EntityReference("systemuser", W.App);
+        }
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.World.Log.Text.Should().Contain($"{Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused}=1")
+            .And.Contain($"{EvaluateActionJobHandler.EngineRightMissingCode}=1")
+            .And.Contain($"{EvaluateActionJobHandler.EngineActionUntrustedCode}=1")
+            .And.Contain($"{ActionEvaluationCodes.RightLinkMismatch}=1");
+        var set = (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!;
+        (set.UnchangedCount, set.Items.Count).Should().Be((0, 0));
+        set.NotCalculated.Select(n => n.Code).Should().BeEquivalentTo(Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused,
+            EvaluateActionJobHandler.EngineRightMissingCode, EvaluateActionJobHandler.EngineActionUntrustedCode, ActionEvaluationCodes.RightLinkMismatch);
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(0);
     }
 
     // ── Task 405ad: corrected completion Actions ──

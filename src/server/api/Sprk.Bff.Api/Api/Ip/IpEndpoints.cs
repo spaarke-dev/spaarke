@@ -34,6 +34,13 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// </remarks>
 public static class IpEndpoints
 {
+    /// <summary>What each of the three routes that change a renewal period says of its answer's followUp.</summary>
+    private const string FollowUpDescription =
+        " In the 200, followUp says what the change left to do in the Tasks: null when nothing is left to say, never_planned (the period had no Task), ended_not_paid (the " +
+        "period ended without payment), not_taken (the Tasks were not updated yet; send the same request again), not_confirmed (whether they were updated is not known; send " +
+        "the same request again), switched_off (renewals are switched off, so no Task or next period was planned), task_closed (the Task for it has already been closed) or " +
+        "unassigned (the Task was created for nobody). A word that is not known here means that something is left to do.";
+
     public static void MapIpEndpoints(this WebApplication app)
     {
         // Task 028: the read lookups the wizards fill their pickers from (their own group, /api/ip/lookups).
@@ -232,7 +239,7 @@ public static class IpEndpoints
                 "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed or " +
                 "ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
                 "is closed. The same request sent again by the same person answers 200 and records nothing. 500 ip_renewal_close_not_confirmed: the period may already be " +
-                "closed; send the same request again.")
+                "closed; send the same request again." + FollowUpDescription)
             .Produces<IpRenewalByHand.PeriodClosed>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -266,7 +273,7 @@ public static class IpEndpoints
                 "rowVersion. Only a period closed by hand takes a statement (409 ip_renewal_mistake_not_applicable). From then on the period counts as not settled, until its " +
                 "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed) or ip_change_conflict. The same request " +
                 "sent again by the same person answers 200 and records nothing. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the record of " +
-                "the mistake. 503 ip_renewal_mistake_unreadable and 500 ip_renewal_close_not_confirmed: send the same request again.")
+                "the mistake. 503 ip_renewal_mistake_unreadable and 500 ip_renewal_close_not_confirmed: send the same request again." + FollowUpDescription)
             .Produces<IpRenewalByHand.MistakeStated>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -284,7 +291,7 @@ public static class IpEndpoints
                 "required for PAID and refused otherwise, reason and rowVersion. 400 ip_renewal_correction_invalid or ip_renewal_close_reason_required. 409 " +
                 "ip_renewal_mistake_not_stated, ip_renewal_true_outcome_recorded, ip_renewal_abandon_later_period (the right has a later period, so the Task stays open), " +
                 "ip_renewal_period_not_open (the right is closed) or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +
-                "record of the mistake. The same request sent again by the same person answers 200 and records nothing.")
+                "record of the mistake. The same request sent again by the same person answers 200 and records nothing." + FollowUpDescription)
             .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

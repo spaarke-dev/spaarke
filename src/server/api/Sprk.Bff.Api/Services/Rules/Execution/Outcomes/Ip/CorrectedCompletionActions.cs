@@ -113,7 +113,8 @@ public sealed class CorrectedCompletionActions
     /// <summary>
     /// How many rights IP is asked about at once. IP answers from ONE page of renewal rows (<c>IpRenewalHistorySource.ReadRowsAsync</c>), a page holds 5,000, and a
     /// right has at most <see cref="IpRenewalRowId.MaxPeriod"/> (200) rows of its own: 20 rights are at most 4,000 of them, which leaves room for the rows of design
-    /// items. The query names 200 row ids for each right as well, so it stays at 21 conditions.
+    /// items. The query names 200 row ids for each right as well, so it stays at 21 conditions. Measured on 2026-12-26: a query of this size (20 rights, 4,000 row
+    /// ids) is answered in about 0.6 seconds. An answer of 4,000 rows has not been measured.
     /// </summary>
     internal const int RightsPerRead = 20;
 

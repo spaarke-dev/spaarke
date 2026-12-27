@@ -182,6 +182,32 @@ public sealed class CompletionActionEnqueuerTests
         _submitted.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "405ad: another recorder's completion Action of the period is evaluated by a record that settles a mistake, and by no other; one that is not verified is refused in both cases")]
+    [InlineData(true, "as recorded", nameof(CompletionRecordState.AlreadyRecorded), 1)]
+    [InlineData(true, "changed since", nameof(CompletionRecordState.AlreadyRecorded), 1)]
+    [InlineData(true, "not verified", nameof(CompletionRecordState.Refused), 0)]
+    [InlineData(false, "as recorded", nameof(CompletionRecordState.AlreadyRecorded), 0)]
+    [InlineData(false, "changed since", nameof(CompletionRecordState.AlreadyRecorded), 0)]
+    [InlineData(false, "not verified", nameof(CompletionRecordState.Refused), 0)]
+    public async Task AnotherRecordersAction_IsEvaluatedByTheOutcomeThatSettlesAMistake(bool settles, string holder, string state, int submitted)
+    {
+        RenewalPeriodCompletion By(string recorder) => new(Guid.NewGuid(), Right, 2, EventOutcomeTestData.RenewalFiled, new LocalDate(2027, 1, 15),
+            new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1", EventOutcomeTestData.ContentHash), recorder);
+        var first = await Enqueuer().RecordPeriodAsync(By("the close"), "corr-405ad", CancellationToken.None);
+        var run = _submitted.Should().ContainSingle().Subject.IdempotencyKey;
+        _submitted.Clear();
+        if (holder == "changed since")
+            _claims.Changed.Add(_claims.Rows.Single().Key);
+        if (holder == "not verified")
+            _claims.Unverified.Add(_claims.Rows.Single().Key);
+
+        var result = await Enqueuer().RecordPeriodAsync(By("the true outcome") with { SettlesMistake = settles }, "corr-405ad", CancellationToken.None);
+
+        (result.State.ToString(), result.ActionEventId).Should().Be((state, state == nameof(CompletionRecordState.Refused) ? null : first.ActionEventId));
+        _submitted.Select(j => j.IdempotencyKey).Should().Equal(Enumerable.Repeat(run, submitted));
+        _claims.Creates.Should().Be(1);
+    }
+
     [Fact(DisplayName = "405a must-fire (uac-r2): a completion claim held by a row a person created is refused claim_holder_unverified; its id is never reused and nothing is enqueued")]
     public async Task AnUnverifiedCompletionHolder_IsRefused_AndItsIdIsNeverReused()
     {

@@ -14,11 +14,15 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <remarks>
 /// <para><b>How it answers.</b> One query for the records of all the rights (<see cref="IpPeriodCloseRecords.QueryOf"/>) and one for their renewal rows. Then,
 /// each only when something needs it: one query for the records at the statement ids computed from the closed rows
-/// (<see cref="IpRenewalDecisionRules.StatementIdOf"/>) that the first did not return, whoever wrote them and whatever right they name; one for a row that a
+/// (<see cref="IpRenewalDecisionRules.StatementIdOf"/>) that the first did not return, whoever wrote them and whatever right they name; one for the statements
+/// that a true outcome names and that neither returned; one for a row that a
 /// statement names and that is not among the rights' rows; and one for the reinstatements of the rights with a statement in force
 /// (<see cref="IpReinstatementReader"/>). Each record is judged by the one trust check. The rule itself is <see cref="IpClosedByMistakeRules"/>.</para>
 /// <para><b>A record at the id computed from a closed row</b> is the statement about that row and is judged as one of the row's right, whatever it says it is:
 /// trusted, or in force with the code of why it is not.</para>
+/// <para><b>A record that a true outcome names</b> is a statement of that true outcome's right, whatever it says it is: once the row was written, its data no longer
+/// give the statement's id. A trusted true outcome whose statement's record is not there is listed among <see cref="IpMistakeStatements.SettledNotTrusted"/>
+/// (<see cref="StatementNotFoundCode"/>). One that is not trusted settles nothing: it only leads to the statement, which is judged like any other.</para>
 /// <para><b>Not trusted.</b> A statement that is not trusted is returned with its code, never left out; one whose facts still give its record's own id and name an
 /// earlier row is returned among <see cref="IpMistakeStatements.OfEarlierRows"/>, as a trusted one is. An answer that is not trusted ends nothing. Each is
 /// one Warning. A statement that ended is settled only when both its records are trusted; else it is listed apart, with the code.</para>
@@ -51,6 +55,9 @@ internal sealed class IpClosedByMistakeReader
     /// <summary>Not a fault of the read: as <see cref="AnswerNotReadCode"/>, while every true outcome of the right can be read. No route ends a statement this
     /// way: the row was changed directly, or changed after an answer that was recorded and never written on it.</summary>
     internal const string EndedWithoutAnswerCode = "ip_mistake_read.ended_without_answer";
+
+    /// <summary>Not a fault of the read: a trusted true outcome names a statement whose record is not there.</summary>
+    internal const string StatementNotFoundCode = "ip_mistake_read.statement_not_found";
 
     /// <summary>The reinstatement of a right with a statement in force could not be read or checked.</summary>
     internal const string ReinstatementUnavailableCode = "ip_mistake_read.reinstatement_unavailable";
@@ -92,17 +99,38 @@ internal sealed class IpClosedByMistakeReader
         var rightAtId = RightsByStatementId(rows.Values, rights);
         var others = await RecordsAtAsync(rights, rightAtId.Keys.Except(records.Select(r => r.Id)).ToList(), ct).ConfigureAwait(false);
 
-        Guid RightOf(Entity record) => rightAtId.TryGetValue(record.Id, out var right) ? right
-            : record.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id ?? Guid.Empty;
-        var statements = await JudgedAsync(
-            records.Concat(others).Where(r => rightAtId.ContainsKey(r.Id) || IpPeriodCloseRecords.KindOf(r) == IpPeriodRecordKind.Mistake),
-            RightOf, rights, identities, ct).ConfigureAwait(false);
-        if (statements.Count == 0)
-            return new IpMistakeStatements([], []);
+        static Guid RightOf(Entity record) => record.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id ?? Guid.Empty;
         var judgedAnswers = await JudgedAsync(
             records.Where(r => !rightAtId.ContainsKey(r.Id) && IpPeriodCloseRecords.KindOf(r) == IpPeriodRecordKind.TrueOutcome),
             RightOf, rights, identities, ct).ConfigureAwait(false);
         var answers = judgedAnswers.Where(a => a.Code is null && a.Facts is IpTrueOutcomeFacts).Select(a => (a.Row.Id, Facts: (IpTrueOutcomeFacts)a.Facts!)).ToList();
+
+        // The right of each statement that a true outcome names; one that names another right than its own record is about leads nowhere.
+        var rightNamed = new Dictionary<Guid, Guid>();
+        foreach (var (_, right, facts, _) in judgedAnswers.OrderBy(a => a.Code is not null))
+        {
+            if (facts is IpTrueOutcomeFacts named && named.RightId == right)
+                rightNamed.TryAdd(named.StatementId, right);
+        }
+
+        var known = records.Concat(others).ToList();
+        known.AddRange(await RecordsAtAsync(rights, rightNamed.Keys.Except(rightAtId.Keys).Except(known.Select(r => r.Id)).ToList(), ct).ConfigureAwait(false));
+        Guid RightOfStatement(Entity record) =>
+            rightAtId.TryGetValue(record.Id, out var ofRow) ? ofRow : rightNamed.TryGetValue(record.Id, out var named) ? named : RightOf(record);
+        var statements = (await JudgedAsync(
+                known.Where(r => rightAtId.ContainsKey(r.Id) || rightNamed.ContainsKey(r.Id) || IpPeriodCloseRecords.KindOf(r) == IpPeriodRecordKind.Mistake),
+                RightOfStatement, rights, identities, ct).ConfigureAwait(false))
+            // A trusted record of another kind is no statement.
+            .Select(s => s is { Code: null, Facts: not IpMistakeStatementFacts } ? s with { Facts = null, Code = IpPeriodCloseRecords.OtherActionCode } : s).ToList();
+        foreach (var missing in answers.Select(a => a.Facts.StatementId).Except(known.Select(r => r.Id)).ToList())
+        {
+            _logger.LogWarning("[IP-MISTAKE] statement of a true outcome not found | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}",
+                rightNamed[missing], missing, StatementNotFoundCode);
+            statements.Add((new Entity(IpReinstatementRecord.Table, missing), rightNamed[missing], null, StatementNotFoundCode));
+        }
+
+        if (statements.Count == 0)
+            return new IpMistakeStatements([], []);
 
         var elsewhere = statements.Select(s => s.Facts?.RenewalId).OfType<Guid>().Concat(answers.Select(a => a.Facts.RenewalId))
             .Distinct().Where(renewal => !rows.ContainsKey(renewal)).ToList();
@@ -131,7 +159,16 @@ internal sealed class IpClosedByMistakeReader
                 continue;
             }
 
-            if (IpClosedByMistakeRules.IsInForce(TrustedFactsOf(statement), row, written))
+            // Without its record a statement is not in force. The row was not written with its answer, so only the period is known.
+            if (statement.Code == StatementNotFoundCode && written.Count == 0)
+            {
+                settled.Add(SettledOf(statement, answers.First(a => a.Facts.StatementId == statement.Row.Id).Facts) with
+                {
+                    NotTrustedCode = statement.Code,
+                    NotTrustedId = statement.Row.Id,
+                });
+            }
+            else if (IpClosedByMistakeRules.IsInForce(TrustedFactsOf(statement), row, written))
                 inForce.Add(statement);
             else if (IpClosedByMistakeRules.Clash(written, DecidedOnOf) is { Count: > 0 } clash)
                 clashes.Add(new IpMistakeAnswerClash(statement.RightId, written[0].Facts.RenewalId, statement.Row.Id, clash));

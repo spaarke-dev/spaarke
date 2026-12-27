@@ -288,7 +288,7 @@ internal sealed partial class IpRenewalByHand
             caller.RenewalId, caller.RightId, row.DesignItemId, look.Period, request.StatementId, request.Outcome, request.PaidOn,
             request.Reference is { } reference ? IpPeriodCloseRecords.HashOf(reference) : null, caller.Person, IpPeriodCloseRecords.HashOf(request.Reason));
         if (statements.InForce.FirstOrDefault(s => s.StatementId == request.StatementId) is not { } stated)
-            return await SettledAsync(caller, request, facts, look, ofUntrusted, ct).ConfigureAwait(false);
+            return await SettledAsync(caller, request, facts, look, statements, ofUntrusted, ct).ConfigureAwait(false);
 
         // One way for each kind of statement: each rule refuses the other's.
         if (ofUntrusted)
@@ -367,7 +367,7 @@ internal sealed partial class IpRenewalByHand
     /// it is settled, with the date of a payment and nothing of its reference or of whose answer it was, or that there is no such statement about this period.
     /// </summary>
     private async Task<(IResult? Result, Refusal? Refusal)> SettledAsync(
-        Caller caller, TrueOutcomeRequest request, IpTrueOutcomeFacts facts, IpRenewalLook look, bool ofUntrusted, CancellationToken ct)
+        Caller caller, TrueOutcomeRequest request, IpTrueOutcomeFacts facts, IpRenewalLook look, IpMistakeStatements statements, bool ofUntrusted, CancellationToken ct)
     {
         // The administrator's record names why the statement was not trusted, which cannot be asked of a settled one: each reason has a record id of its own.
         var own = ofUntrusted ? IpPeriodCloseRecords.NotTrustedCodes.Select(code => facts with { StatementNotTrustedCode = code }) : [facts];
@@ -380,6 +380,13 @@ internal sealed partial class IpRenewalByHand
                 case IpPeriodRecordTrust.Unavailable:
                     return (null, MistakeUnreadable);
             }
+        }
+
+        // Settled with a true outcome that counts, whatever the statement's own record says: the reader finds it by that true outcome too.
+        if (statements.Settled.Concat(statements.SettledNotTrusted)
+            .Any(s => s.StatementId == request.StatementId && s.RenewalId == caller.RenewalId && s.SettledOn is not null))
+        {
+            return (null, OutcomeRecorded(look.Row!));
         }
 
         var statement = await RecordAtAsync(request.StatementId, ct).ConfigureAwait(false);

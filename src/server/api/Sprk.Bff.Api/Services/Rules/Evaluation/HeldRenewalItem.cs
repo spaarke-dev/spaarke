@@ -50,6 +50,9 @@ internal static class RenewalItemCodes
     /// </summary>
     internal const string CannotTell = "rules.renewal.outcome_cannot_tell";
 
+    /// <summary>Task 405ad: the Action the date follows from is not calculated any more, because its own source Action was deleted. Nothing is written.</summary>
+    internal const string SourceActionDeleted = "rules.renewal.source_action_deleted";
+
     /// <summary>409: the item is not at the version the person looked at. Nothing is written; the answer carries the new version and dates.</summary>
     internal const string Updated = "rules.renewal.item_updated";
 
@@ -80,6 +83,9 @@ internal static class RenewalItemCodes
     /// guard), so this text names that way too. A held Task has no such sentence: nothing finds a Task that a person made by hand beside it.
     /// </summary>
     internal const string OutOfDateDateText = OutOfDateText + " Until then you can enter the date by hand.";
+
+    internal const string SourceActionDeletedText =
+        "The Action this date follows from is not calculated any more, because the Action it came from was deleted. Nothing was written. You can enter the date by hand.";
 
     internal const string CannotTellText =
         "It cannot be checked which outcome of the earlier renewal period holds, so nothing was written. Ask an administrator to check the renewal's records. Until then you can enter the date by hand.";
@@ -137,6 +143,7 @@ internal static class RenewalItemCodes
         OutOfDate => heldDate ? OutOfDateDateText : OutOfDateText,
         NotNeeded => ReinstatedText,
         CannotTell => CannotTellText,
+        SourceActionDeleted => SourceActionDeletedText,
         _ => UnavailableText,
     };
 }

@@ -86,6 +86,26 @@ internal sealed class RecalculationWorld
                 Steps.Add("version");
                 return Task.FromResult(new Entity(EngineEventColumns.Table, id) { ["versionnumber"] = long.Parse(Rows[id].RowVersion, CultureInfo.InvariantCulture) });
             });
+        // An Action by its id, with the check's columns: what the secure check of an Action reads (task 405ad).
+        _dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.Is<string[]>(c => c.Contains(EngineEventColumns.EngineSeal)), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string[] columns, CancellationToken _) =>
+            {
+                BeforeAction?.Invoke(id);
+                return Rows.TryGetValue(id, out var row)
+                    ? Task.FromResult(Copy(row, new ColumnSet(columns)))
+                    : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" }));
+            });
+        // Whether an Action exists: what the question about a deleted source Action reads.
+        _dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.Is<string[]>(c => c.SequenceEqual(new[] { "sprk_eventid" })), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string[] _, CancellationToken _) =>
+            {
+                BeforeSource?.Invoke();
+                return Rows.ContainsKey(id)
+                    ? Task.FromResult(new Entity(EngineEventColumns.Table, id))
+                    : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147220969 }, "Does Not Exist"));
+            });
         Lease.Renewed = _ => Steps.Add("lease renewed");
         _dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string>(),
                 It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -182,6 +202,12 @@ internal sealed class RecalculationWorld
 
     /// <summary>Runs before a query of the table it is given answers: a fault, or another writer.</summary>
     public Action<string>? BeforeQuery { get; set; }
+
+    /// <summary>Runs before an Action is read by its id for the secure check: a fault.</summary>
+    public Action<Guid>? BeforeAction { get; set; }
+
+    /// <summary>Runs before it is read whether a source Action exists: a fault.</summary>
+    public Action? BeforeSource { get; set; }
 
     /// <summary>Runs before the facts are read: a fault.</summary>
     public Action? BeforeFacts { get; set; }

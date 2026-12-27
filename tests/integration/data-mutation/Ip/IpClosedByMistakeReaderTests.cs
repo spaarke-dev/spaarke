@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
@@ -583,6 +584,138 @@ public sealed class IpClosedByMistakeReaderTests
         Lines().Should().OnlyContain(l => l.Level == LogLevel.Warning && l.Text.Contains(code));
     }
 
+    public static TheoryData<string, string> OnlyFoundByItsTrueOutcome => new()
+    {
+        { "written by another identity", IpPeriodCloseRecords.NotTheWriterCode },
+        { "written on behalf of somebody", IpPeriodCloseRecords.OnBehalfCode },
+        { "that names another right", IpPeriodCloseRecords.OtherRightCode },
+        { "that names no right", IpPeriodCloseRecords.OtherRightCode },
+        { "that is another decision", IpPeriodCloseRecords.OtherActionCode },
+    };
+
+    private static void Damage(Entity record, string how)
+    {
+        switch (how)
+        {
+            case "written by another identity": record["createdby"] = new EntityReference("systemuser", OtherPerson); break;
+            case "written on behalf of somebody": record["createdonbehalfby"] = new EntityReference("systemuser", OtherPerson); break;
+            case "that names another right": record["sprk_regardingipright"] = new EntityReference("sprk_ipright", OtherRight); break;
+            case "that names no right": record.Attributes.Remove("sprk_regardingipright"); break;
+            case "that is another decision": (record["sprk_actioncode"], record["sprk_factsnapshot"]) = ("ip-renewal-pay", "{}"); break;
+            default: throw new ArgumentOutOfRangeException(nameof(how), how, null);
+        }
+    }
+
+    /// <summary>The row was written with the true outcome, so its data no longer give the statement's id. The trusted true outcome names the statement: it is listed
+    /// as settled and not trusted, on the true outcome's right.</summary>
+    [Theory]
+    [MemberData(nameof(OnlyFoundByItsTrueOutcome))]
+    public async Task ASettledStatement_ThatOnlyItsTrueOutcomeNames_IsListedApart(string how, string code)
+    {
+        var row = Row(decidedOn: Answered);
+        var statement = Store(Record(Mistake()));
+        Damage(statement, how);
+        var answer = Store(Record(TrueOutcome(toWrite: Answered) with { StatementNotTrustedCode = code }));
+        var expected = SettledBy(answer) with { MistakenOutcome = null, NotTrustedCode = code, NotTrustedId = statement.Id };
+
+        foreach (var (rights, decidedOn) in new[] { (new[] { Right }, Answered), ([Right, OtherRight], Answered), ([Right], Answered.AddDays(2)) })
+        {
+            row["sprk_decidedon"] = decidedOn;
+            var read = await ReadAsync(rights);
+
+            read.SettledNotTrusted.Should().Equal(expected);
+            (read.InForce.Count, read.Settled.Count, read.Clashes.Count, read.OfEarlierRows.Count).Should().Be((0, 0, 0, 0));
+            RenewalMistakeStatements.IsAnswered(read.SettledNotTrusted[0]).Should().BeTrue("its true outcome counts for the engine");
+        }
+
+        row["sprk_decidedon"] = Answered.AddSeconds(-1);
+        (await ReadAsync()).InForce.Should().ContainSingle("the row was not written with the true outcome").Which.NotTrustedCode.Should().Be(code);
+        Lines().Should().OnlyContain(l => l.Level == LogLevel.Warning && l.Text.Contains(code));
+    }
+
+    /// <summary>The true outcomes lead to their statements in one query, whatever their number.</summary>
+    [Fact]
+    public async Task TheStatementsThatTrueOutcomesName_AreReadInOneQuery()
+    {
+        foreach (var period in new[] { 4, 5 })
+        {
+            Row(period: period, decidedOn: Answered);
+            Damage(Store(Record(Mistake(period: period))), "written by another identity");
+            Store(Record(TrueOutcome(Mistake(period: period), toWrite: Answered)));
+        }
+
+        (await ReadAsync()).SettledNotTrusted.Select(s => s.PeriodNumber).Should().BeEquivalentTo([4, 5]);
+        _world.Queried.Should().Equal("sprk_decisionrecord", "sprk_iprenewal", "sprk_decisionrecord", "sprk_decisionrecord");
+    }
+
+    [Theory]
+    [InlineData("the row was written with it")]
+    [InlineData("the row holds the mistake")]
+    [InlineData("there is no row")]
+    public async Task ATrustedTrueOutcome_WhoseStatementIsNotThere_IsListedApart(string how)
+    {
+        if (how != "there is no row")
+            Row(decidedOn: how == "the row holds the mistake" ? ClosedAt : Answered);
+        var answer = Store(Record(TrueOutcome(toWrite: Answered)));
+        var written = how == "the row was written with it";
+
+        var read = await ReadAsync();
+
+        read.SettledNotTrusted.Should().Equal(SettledBy(answer) with
+        {
+            MistakenOutcome = null,
+            TrueOutcome = written ? IpRenewalDecisionKey.OutcomePaid : null,
+            AnswerId = written ? answer.Id : null,
+            SettledOn = written ? Answered : null,
+            NotTrustedCode = IpClosedByMistakeReader.StatementNotFoundCode,
+            NotTrustedId = Mistake().RecordId,
+        });
+        (read.InForce.Count, read.Settled.Count, read.Clashes.Count, read.OfEarlierRows.Count).Should().Be((0, 0, 0, 0));
+        RenewalMistakeStatements.IsAnswered(read.SettledNotTrusted[0]).Should().Be(written);
+        Lines().Should().ContainSingle().Which.Should().Match<(LogLevel Level, string Text)>(
+            l => l.Level == LogLevel.Warning && l.Text.Contains(IpClosedByMistakeReader.StatementNotFoundCode) && l.Text.Contains(Mistake().RecordId.ToString()));
+    }
+
+    /// <summary>A true outcome that is not trusted settles nothing. It leads to its statement, which is then in force like any other one that is not trusted.</summary>
+    [Fact]
+    public async Task ATrueOutcomeThatIsNotTrusted_LeadsToItsStatement_AndToNothingElse()
+    {
+        Row(decidedOn: Answered);
+        var statement = Store(Record(Mistake()));
+        Damage(statement, "written by another identity");
+        var answer = ChangedForAPerson(Store(Record(TrueOutcome(toWrite: Answered))));
+
+        var read = await ReadAsync();
+        var stated = read.InForce.Should().ContainSingle().Subject;
+        (stated.StatementId, stated.RightId, stated.NotTrustedCode).Should().Be((statement.Id, Right, IpPeriodCloseRecords.NotTheWriterCode));
+        (read.Settled.Count, read.SettledNotTrusted.Count, read.Clashes.Count, read.OfEarlierRows.Count).Should().Be((0, 0, 0, 0));
+
+        // One that names another right than its facts leads nowhere.
+        answer["sprk_regardingipright"] = new EntityReference("sprk_ipright", OtherRight);
+        (await ReadAsync(OtherRight)).Should().BeEquivalentTo(new IpMistakeStatements([], []));
+
+        answer["sprk_regardingipright"] = new EntityReference("sprk_ipright", Right);
+        _world.Remove("sprk_decisionrecord", statement.Id);
+        (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []));
+    }
+
+    /// <summary>A trusted record of another kind is no statement, although a true outcome names it.</summary>
+    [Fact]
+    public async Task ATrueOutcomeThatNamesAnotherKindOfRecord_IsListedApart()
+    {
+        Row(decidedOn: Answered);
+        var close = Store(Record(Close(toWrite: ClosedAt)));
+        var answer = Store(Record(TrueOutcome(toWrite: Answered) with { StatementId = close.Id }));
+
+        (await ReadAsync()).SettledNotTrusted.Should().Equal(SettledBy(answer) with
+        {
+            StatementId = close.Id,
+            MistakenOutcome = null,
+            NotTrustedCode = IpPeriodCloseRecords.OtherActionCode,
+            NotTrustedId = close.Id,
+        });
+    }
+
     [Fact]
     public async Task AClosedRightsStatement_IsReturned()
     {
@@ -613,6 +746,9 @@ public sealed class IpClosedByMistakeReaderTests
         { "the records at the rows' own ids fail", IpClosedByMistakeReader.QueryFailedCode },
         { "the records at the rows' own ids are not answered", IpClosedByMistakeReader.QueryFailedCode },
         { "the records at the rows' own ids fill a page", IpClosedByMistakeReader.PageFullCode },
+        { "the statements that true outcomes name fail", IpClosedByMistakeReader.QueryFailedCode },
+        { "the statements that true outcomes name are not answered", IpClosedByMistakeReader.QueryFailedCode },
+        { "the statements that true outcomes name fill a page", IpClosedByMistakeReader.PageFullCode },
         { "the rows fail", IpClosedByMistakeReader.RowsNotReadCode },
         { "the rows fill a page", IpClosedByMistakeReader.RowsNotReadCode },
         { "a statement cannot be checked", ApplicationDecisionRecord.NoBffIdentityCode },
@@ -628,6 +764,12 @@ public sealed class IpClosedByMistakeReaderTests
         var statement = Store(Record(Mistake()));
         var answer = Store(Record(TrueOutcome(toWrite: Answered)));
         var stranger = new EntityReference("systemuser", OtherPerson);
+        void TheNamedStatements(Func<EntityCollection?> answers)
+        {
+            _world.Row("sprk_iprenewal", RenewalOf(Right))["sprk_decidedon"] = Answered;
+            Table("sprk_decisionrecord", n => n switch { 0 => new EntityCollection([answer]), 1 => new EntityCollection(), _ => answers() });
+        }
+
         void Table(string table, Func<int, EntityCollection?> answers)
         {
             var asked = 0;
@@ -648,6 +790,9 @@ public sealed class IpClosedByMistakeReaderTests
             case "the records at the rows' own ids fill a page":
                 Table("sprk_decisionrecord", n => new EntityCollection { MoreRecords = n > 0 });
                 break;
+            case "the statements that true outcomes name fail": TheNamedStatements(() => throw new TimeoutException("the fault's own text")); break;
+            case "the statements that true outcomes name are not answered": TheNamedStatements(() => null); break;
+            case "the statements that true outcomes name fill a page": TheNamedStatements(() => new EntityCollection { MoreRecords = true }); break;
             case "the rows fail": Table("sprk_iprenewal", _ => throw new TimeoutException("the fault's own text")); break;
             case "the rows fill a page": Table("sprk_iprenewal", _ => new EntityCollection { MoreRecords = true }); break;
             case "a statement cannot be checked": statement["modifiedby"] = stranger; break;

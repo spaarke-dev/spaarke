@@ -202,14 +202,16 @@ public sealed class EngineRowSealGuardTests
 
         // The answer "verified, source deleted": given by one proof, behind two questions. The one about a renewal period's completion Action is asked for the
         // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action, or an Action of a passed date, by the right check of a close
-        // or confirm alone. Both right checks have a call of their own, only to compare its right with the row's own.
+        // or confirm. Both right checks have a call of their own, only to compare its right with the row's own.
+        // Task 405ad (uac-r2 2026-12-26): the secure check of an Action asks the second one too, in this one method. It compares and names: whether the Action waits, or the
+        // code of a deleted source Action. Nothing is evaluated or written from it.
         [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.ProveAsync"],
         [Question] = [PeriodQuestion, WiderQuestion],
         [PeriodQuestion] =
         [
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
         ],
-        [WiderQuestion] = [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync"],
+        [WiderQuestion] = [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync"],
         // The two that ask about a period's Action first ask whether the row says it is one of the engine's completion Actions with an empty link.
         [Rules + "Execution.SourceDeletedAction.IsAbout"] =
         [
@@ -219,6 +221,7 @@ public sealed class EngineRowSealGuardTests
         [
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Events.CompletionRegarding.ResolveAsync",
             Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+            Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync", // task 405ad: compares and names; nothing is evaluated or written from it
         ],
         [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync"] = [Rules + "Closures.ClosureRight.CheckAsync"],
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync"],
@@ -561,7 +564,7 @@ public sealed class EngineRowSealGuardTests
     /// <summary>The question about a renewal period's completion Action.</summary>
     private const string PeriodQuestion = Rules + "Execution.SourceDeletedAction.AskOfPeriodActionAsync";
 
-    /// <summary>The question about any completion Action, for the right check of a close or confirm.</summary>
+    /// <summary>The question about any completion Action, for the right check of a close or confirm, and for the secure check of an Action.</summary>
     private const string WiderQuestion = Rules + "Execution.SourceDeletedAction.AskToCompareRightsAsync";
 
     /// <summary>Every member <paramref name="method"/> uses, directly or through the methods it calls. A call through an interface or a delegate ends there.</summary>

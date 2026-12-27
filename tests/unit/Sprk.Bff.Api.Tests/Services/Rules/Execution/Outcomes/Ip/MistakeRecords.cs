@@ -94,6 +94,17 @@ internal sealed class MistakeRecords(Func<IEnumerable<Entity>> renewals)
     /// <summary>Makes the record one that IP does not trust: a person changed it.</summary>
     public void Untrust(Guid record) => IpReinstatementSamples.ChangedForAPerson(_records.Single(r => r.Id == record));
 
+    /// <summary>The record, for a test that changes it.</summary>
+    public Entity Of(Guid record) => _records.Single(r => r.Id == record);
+
+    /// <summary>The record is not there. The answer puts it back.</summary>
+    public Action Remove(Guid record)
+    {
+        var removed = Of(record);
+        _records.Remove(removed);
+        return () => _records.Add(removed);
+    }
+
     /// <summary>Changes what the record states and not its id: what it says is not believed, so what it is about cannot be read from it.</summary>
     public void Restate(Guid record, IpMistakeStatementFacts facts) =>
         _records.Single(r => r.Id == record)["sprk_factsnapshot"] = IpPeriodCloseSamples.SnapshotOf(facts);

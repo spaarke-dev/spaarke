@@ -73,7 +73,7 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
     internal const string ClosedByMistakeNotTakenCode = "ip_engine.closed_by_mistake_not_taken";
 
     /// <inheritdoc />
-    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false, EndsLaterPeriod: false);
+    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false);
 
     /// <inheritdoc />
     public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
