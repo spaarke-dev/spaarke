@@ -269,13 +269,13 @@ filed as usual first; the request comes last and never stops the filing.
 | New email, any sender | One request (channel Email) with its own copies of the files, and one run |
 | Reply to an email of that request (one it received, or a status email we sent) | A further run on the same request. While a review is still open the run is held (`intake.reply_waits_for_open_review`); re-drive it once the review has ended |
 | Reply to an email about a request from another door | Filed only, with a Warning |
-| Reply to an email that is still being processed ("I forgot the file") | Waits up to about 15 minutes for that email's request, then joins it |
+| Reply to an email that is still being processed ("I forgot the file") | Waits up to about 15 minutes for that email's request and joins it; without one by then it gets its own request |
 | Email that only quotes a request number, or shares a thread | Never joins that request: only a real reply does |
 | No usable file | One request, sent to manual triage |
 | Automatic reply, out-of-office, bounce | Filed only |
 | Sender over the daily cap | Filed only, with a Warning and the metric `Intake.SenderCapExceeded`. The cap is `IntakePipeline__Email__PerSenderDailyCap` (default 20 runs per sender per UTC day). Logs name the sender by a hash, never by address |
 | Email received more than 3 days ago (a new mailbox hands in its whole Inbox) | Filed only, with a Warning |
-| Email filed to a secure record, or with more than 20 files | Filed only: nothing is copied. The administrators are told to create its request by hand, once per sender per day; every such email is logged as an Error |
+| Email filed to a secure record, or with more than 20 files | Filed only: nothing is copied. The administrators are told to create its request by hand, once per sender per day, and always when files of it are missing; every such email is logged as an Error |
 
 The request names a requester only when exactly one active contact has the sender's address. Without one, no status emails are sent.
 
@@ -283,8 +283,8 @@ If the administrators get **"Inbound email filed without its intake request"**, 
 Fix the cause (usually the mailbox's business unit or its container) and resubmit the message from the ingestion queue's dead-letter; it
 continues where it stopped and never makes a second request, also after more than 3 days (for up to 14 days).
 
-An email whose processing failed **before it was filed** ("Inbound email not processed", "Inbound email may be missing") must be resubmitted
-within 3 days of its receipt to start its request; later it is only filed, so create its request by hand.
+After any **other** alert about an email at an intake mailbox ("not processed", "may be missing", "not finished", "may be incomplete"),
+resubmit it within 3 days of its receipt to start its request; later it is only filed, so create its request by hand.
 
 **Know before you turn it on:** the sender's address is not proof of who sent an email. Anyone who has an email about a request, including
 people it was forwarded to, can add files to that request by replying to it.

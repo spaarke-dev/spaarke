@@ -2876,7 +2876,7 @@ public sealed class IncomingCommunicationProcessor
 
     /// <summary>
     /// Tells the administrators that the door does not take an email: once per sender and day, because anyone can send such emails without
-    /// end. The email's own Error log line is written every time, and an email with files missing is always told: nothing else says so.
+    /// end. The email's own Error log line is written every time, and an email with files missing is always told: this can be the only word about them.
     /// </summary>
     internal async Task AlertIntakeRefusedAsync(
         string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct)
@@ -3117,8 +3117,8 @@ public sealed class IncomingCommunicationProcessor
             InboundAlert.IntakeRefused => (
                 "Inbound email needs an intake request by hand",
                 "An inbound email at an intake mailbox is filed, but it starts no review by itself: its files may not be copied from where "
-                + "it is filed, or it has too many files. Create its request by hand if it needs one. Further emails of the same sender are not "
-                + "announced for a day."
+                + "it is filed, or it has too many files. Create its request by hand if it needs one. Further such emails of the same sender are "
+                + "announced again only after a day, or when files of them are missing."
                 + (missingFiles > 0 ? $" Up to {missingFiles} file(s) of it are not stored." : string.Empty)),
             InboundAlert.MessageGone => (
                 "Inbound email not finished",

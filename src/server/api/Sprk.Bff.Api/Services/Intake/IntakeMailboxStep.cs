@@ -100,10 +100,11 @@ public class IntakeMailboxStep
     internal const int MaxFiles = 20;
 
     /// <summary>
-    /// A reply waits for the request of the email it answers while that email is filed less long ago than this. Shorter than the job's own
-    /// retries take (<see cref="Jobs.JobContract.RetryWindow"/>), so a reply to an email that starts nothing goes on by itself.
+    /// A reply waits for the request of the email it answers while that email is filed less long ago than this. Just shorter than the job's
+    /// own retries take (<see cref="Jobs.JobContract.RetryWindow"/>): the answered email gets its retries, and a reply to an email that
+    /// starts nothing still goes on by itself at its last delivery.
     /// </summary>
-    internal static readonly TimeSpan AnsweredWait = TimeSpan.FromMinutes(10);
+    internal static readonly TimeSpan AnsweredWait = TimeSpan.FromMinutes(14);
 
     /// <summary>How many of the answered message ids are looked up, nearest first.</summary>
     private const int MaxAnswered = 20;

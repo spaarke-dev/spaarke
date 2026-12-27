@@ -300,7 +300,7 @@ public sealed class IntakeMailboxStepTests
     public async Task AReplyWhileTheAnsweredEmailIsStillBeingProcessed_Waits()
     {
         var world = new DoorWorld();
-        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime);
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime - TimeSpan.FromMinutes(13)); // its fourth retry is still to come
 
         var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, answers: "<earlier@firm.example>");
 
