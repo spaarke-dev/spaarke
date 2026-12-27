@@ -96,7 +96,7 @@
 ### What was built
 
 - Seam: `IIpRulesEngineGateway.RaiseCreatingActionAsync` (`src/server/api/Sprk.Bff.Api/Services/Ip/Engine/IIpRulesEngineGateway.cs:58`); `NoEngineGateway` default (`Engine/NoEngineGateway.cs:10`), returns `ip_engine.none`, one "rules engine seam: none" line when built; registered with TryAdd (`Infrastructure/DI/IpModule.cs:65`).
-- Writer: `IpCreatingActionWriter.WriteAsync` (`Engine/IpCreatingActionWriter.cs:100`): app-only sprk_event, body exactly sprk_eventtypecode / sprk_basedate / sprk_regardingipright / sprk_eventname + resolver owner (ForChild). Id from (right, trigger) (`:162`). Pattern: IpWizardLinkWriter, not RecordCreationService (its `PreChosenId` takes only fresh ids, and a new `ForSystem` caller is barred while #4107 is open).
+- Writer: `IpCreatingActionWriter.WriteAsync` (`Engine/IpCreatingActionWriter.cs:100`): app-only sprk_event, body exactly sprk_eventtypecode / sprk_basedate / sprk_regardingipright / sprk_eventname + resolver owner (ForChild). Id from (right, trigger, Action type code) (`:162`). Pattern: IpWizardLinkWriter, not RecordCreationService (its `PreChosenId` takes only fresh ids, and a new `ForSystem` caller is barred while #4107 is open).
 - Raiser: `IpCreatingActionRaiser` (`Engine/IpCreatingActionRaiser.cs:50`), decision `Decide` (`:105`: the trigger, only when the code's base date is set), `AfterCreateAsync` / `AfterConfirmAsync` (`:134`, `:139`), `RaiseAsync` (`:142`): right reloaded app-only → AppendTo as acting user → writer → gateway with the acting user's id.
 - CREATED hook: `Api/ChildRecordEndpoints.cs:423` (after a child-record create of sprk_ipright, before `Results.Created`).
 - CONFIRMED hook: `Services/Ip/IpStageChange.cs:270` (after the committed routine move, before 204) when `LeavesPlanned` (`:302`): stored lifecycle Planned, new lifecycle neither Planned nor Closed. `AfterStageMoveHookAsync` (`IpCreatingActionRaiser.cs:260`) takes the route's acting user (WhoAmI on the caller's client when the route did not ask) and the caller's token (`ConfirmedRaise`, `IpStageChange.cs:295`, wired in `Api/Ip/IpEndpoints.cs:149`). The non-routine close (`CommitIpCloseAsync`) returns before this point and raises nothing. Both hooks catch every fault and log a code with ids.
@@ -130,7 +130,7 @@
 ## uac-r2 amendment (2026-12-16) for the follow-up re-raise sweep
 
 Before any sweep entry is added to the RaiseAsync caller pin, the sweep must also require:
-- (a) a positive IP marker: the Action id equals IP's deterministic id recomputed from (right, trigger), or a field-secured IP marker;
+- (a) a positive IP marker: the Action id equals IP's deterministic id recomputed from (right, trigger, Action type code), or a field-secured IP marker;
 - (b) modifiedby = the app and modifiedonbehalfby null;
 - (c) an active right and an active filing type.
 
