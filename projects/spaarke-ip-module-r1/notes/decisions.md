@@ -97,3 +97,11 @@
 ## 2026-12-26: the history on a right that names the person (owner)
 
 - **Decided ("Before customers, follow recommendation"):** the history on the IP Right form (DEF-61, #4728) is built before customers use the IP module. The renewal work goes first, and the first DEV build does not wait for it.
+
+## 2026-12-27: the filing date of European national parts and the unitary patent (owner)
+
+- **Decided ("Yes"):** the national parts of a European patent (`XX-PAT-VAL`) and the unitary patent (`EP-PAT-UP`) take their filing date from the European patent. For a European patent that came through the PCT that is the international filing date.
+
+## 2026-12-27: the follow-up job for changed rights and the shared job table (owner)
+
+- **Decided ("Yes allow it"):** the follow-up job for changed rights (`IpFactsChangedJob`, job type 10) may update its own rows in `sprk_processingjob`: its place and its status, on the row version read. It is the named entry for `IpProcessingJobStore` in `RunnerCoreConsumerCensusTests.ClaimWriters`.

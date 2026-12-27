@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-27 (hand close landed here, off; PCT slice 3 first half built and agreed, second half with an agent)
+> **Last Updated**: 2026-12-27 (PCT slice 3 parts C and D built; part E with an agent; both owner questions answered)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,9 +8,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | The filing date of rights from the PCT (contract 1.11.0), before slice A of the lapse design |
-| **Step** | `ip-r1/pct-filing-date` (`C:\wt\ipmerge`), pushed at 43a9db36e3: slices 1, 2, 4, the filing type correction, slice 3 parts A and B, and this branch up to c1fb607028. Both owner lines agreed by uac-r2, the store read by rules-engine-r1 without objection. Affected tests clean (14,534); the complete ArchTests on that head were still running. Slice 3 parts C and D: an agent in `C:\wt\ippct3` (`ip-r1/pct-slice-3-rest`, not pushed) |
-| **Next Action** | (a) Read the ArchTests result of 43a9db36e3; tell uac-r2 if anything had to change. (b) Agent reports: read C and D against `brief-pct-slice-3-followup.md` (last sections win), push, merge into the PCT branch. (c) Answer of rules-engine-r1 on the kinds ENTRY_DATE and ACTION_DATE, then build them. (d) Part E (administrators' list, step 1), the fixtures commit. (e) Two Opus passes, uac-r2 reads the whole slice, tell rules-engine-r1 BEFORE merging master (it hands over the planner files, number 6) and BEFORE landing (it changes its two fact files), complete run, land |
-| **Work branch** | `work/spaarke-ip-module-r1`. rules-engine-r1 lands here too: **never rebase or force-push**; `git merge --ff-only`. The hand close, both halves, is here since c1fb607028 with every switch off (complete run by rules-engine-r1: 0 failed). Behind master |
+| **Step** | `ip-r1/pct-filing-date` (`C:\wt\ipmerge`) at 43a9db36e3, complete ArchTests passed (5,032). Slice 3 parts C and D plus ENTRY_DATE/ACTION_DATE: `ip-r1/pct-slice-3-rest` (`C:\wt\ippct3`), pushed at 9973bcab06, read. An agent builds part E there (`brief-pct-slice-3-part-e.md`: list, screens, fixtures, two hand close points, pass start in the engine call, ClaimWriters entry), local commits |
+| **Next Action** | (a) Part E reports: read, push. (b) Fresh agent for part F (`brief-pct-slice-3-part-f.md`: uac-r2's two changes, list of writers). (c) Merge the branch into the PCT branch, two Opus passes on slices 1 to 4, uac-r2 reads, take the work branch in, complete run, tell rules-engine-r1 BEFORE landing, land. (d) Then the European filing date (`ip-european-filing-date-plan.md`), after the answers of uac-r2 and rules-engine-r1 |
+| **Work branch** | `work/spaarke-ip-module-r1`. **No code here until rules-engine-r1 has pushed the merge of master** (it prepares it from e7408fb5c3; sends the SHA; we read the files changed on both sides and the doubled-entry check, uac-r2 the conflicts, it does the one complete run). Then tell rre-408b that the branch contains 500b. **Never rebase or force-push**; `git merge --ff-only` |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes. |
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). Merges to master, deploys and live steps each need a go. |
@@ -46,7 +46,7 @@
 
 ## Open owner questions
 
-**Asked 2026-12-27, no answer yet:** should the national parts of a European patent (`XX-PAT-VAL`) and the unitary patent (`EP-PAT-UP`) take their filing date from the European patent (recommended: yes)? On yes: uac-r2 reads the plan first, then the same decision with the European parent as source; no rule of the engine breaks. A validation date of its own is DEF-63 (#4744). Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
+None open. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
 
 ## Working rules
 
