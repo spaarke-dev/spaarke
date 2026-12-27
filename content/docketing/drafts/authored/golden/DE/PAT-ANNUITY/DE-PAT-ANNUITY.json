@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "DE-PAT-ANNUITY",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-3-first-fee",
+      "title": "Filed 2020-03-15: year 3 due 2022-03-31, with surcharge to 2022-09-30, payable from 2021-03-31",
+      "source": "PatKostG sections 3(2), 5(2), 7(1)",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2020-03-15" },
+      "asOf": "2020-03-15",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "FILED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2022-03-31",
+            "due": "2022-03-31",
+            "finalDue": "2022-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "basisDateKind": "FILING",
+            "due": "2022-03-31",
+            "graceEnd": "2022-09-30",
+            "windowOpen": "2021-03-31",
+            "nextRenewal": "2022-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "office-example",
+      "title": "Office example: filed 2024-06-15, year 3 due 2026-06-30, with surcharge to 2026-12-31",
+      "source": "DPMA, fees for patents (example); PatKostG sections 3(2), 5(2), 7(1)",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2024-06-15" },
+      "asOf": "2024-06-15",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "FILED",
+        "asset.dates.filing": "2024-06-15",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2026-06-30",
+            "due": "2026-06-30",
+            "finalDue": "2026-12-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "ANNUITY",
+            "basisDate": "2024-06-15",
+            "basisDateKind": "FILING",
+            "due": "2026-06-30",
+            "graceEnd": "2026-12-31",
+            "windowOpen": "2025-06-30",
+            "nextRenewal": "2026-06-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-divisional",
+      "title": "A divisional is not planned",
+      "source": "PatG section 39(2), (3)",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-05-02" },
+      "asOf": "2023-05-02",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.dates.filing": "2023-05-02",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "RuleNotMatched" }
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "GB-PAT-ANNUITY-PCT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "pct-year-5",
+      "title": "PCT entry 2021-11-10: year 5 counts from the international filing date 2020-03-15",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2021-11-10",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-03-31",
+            "due": "2024-03-31",
+            "finalDue": "2024-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2024-03-31",
+            "graceEnd": "2024-09-30",
+            "nextRenewal": "2024-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-entry-with-a-national-parent",
+      "title": "PCT entry whose recorded parent is a national application: not planned, the PCT application is not the one recorded",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2021-11-10",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "RuleNotMatched" }
+    },
+    {
+      "key": "late-grant-two-years-together",
+      "title": "PCT filed 2018-09-20, granted 2024-03-12: years 5 and 6 are due together, three months after the grant",
+      "source": "Patents Rules 2007, rule 37(3)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-03-12" },
+      "asOf": "2024-03-12",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2020-04-20",
+        "asset.dates.grant": "2024-03-12",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-06-12",
+            "due": "2024-06-12",
+            "finalDue": "2024-12-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "throughPeriod": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "due": "2024-06-12",
+            "graceEnd": "2024-12-31",
+            "nextRenewal": "2024-06-12"
+          }
+        ]
+      }
+    }
+  ]
+}

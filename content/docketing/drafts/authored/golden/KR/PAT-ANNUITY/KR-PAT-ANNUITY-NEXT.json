@@ -1,0 +1,196 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "KR-PAT-ANNUITY-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-5",
+      "title": "Year 5: due 2027-06-10, late period to 2027-12-10",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2026-06-01" },
+      "asOf": "2026-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2027-06-10",
+            "due": "2027-06-10",
+            "finalDue": "2027-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2027-06-10",
+            "graceEnd": "2027-12-10",
+            "nextRenewal": "2027-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-6-saturday",
+      "title": "Year 6: 2028-06-10 is a Saturday (the office accepts Monday 2028-06-12) and the late period ends on Sunday 2028-12-10; the rule shows the earlier days",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2027-06-01" },
+      "asOf": "2027-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2028-06-10",
+            "due": "2028-06-10",
+            "finalDue": "2028-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2028-06-10",
+            "graceEnd": "2028-12-10",
+            "nextRenewal": "2028-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "february-29-registration",
+      "title": "Registered 2024-02-29, year 4: due 2027-02-28; the rule shows 2027-08-28, the law allows to the end of August",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-05" },
+      "asOf": "2024-03-05",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.registration": "2024-02-29",
+        "asset.renewal.lastRecordedPeriod": 3,
+        "asset.renewal.lastPaidPeriod": 3,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2027-02-28",
+            "due": "2027-02-28",
+            "finalDue": "2027-08-28"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2024-02-29",
+            "basisDateKind": "REGISTRATION",
+            "due": "2027-02-28",
+            "graceEnd": "2027-08-28",
+            "nextRenewal": "2027-02-28"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-17-last-fee",
+      "title": "The term ends 2040-03-15, inside year 17: the last fee is year 17, due 2039-06-10",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2038-06-01" },
+      "asOf": "2038-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 16,
+        "asset.renewal.lastPaidPeriod": 16,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:17/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2039-06-10",
+            "due": "2039-06-10",
+            "finalDue": "2039-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:17",
+            "period": 17,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2039-06-10",
+            "graceEnd": "2039-12-10",
+            "nextRenewal": "2039-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-year-17",
+      "title": "Nothing after the last year that begins before the term ends",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2039-06-01" },
+      "asOf": "2039-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 17,
+        "asset.renewal.lastPaidPeriod": 17,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    }
+  ]
+}

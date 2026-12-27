@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "GB-PAT-ANNUITY-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-6-after-late-grant",
+      "title": "After the late first fee the anniversary counts again: year 6, due 2025-04-30",
+      "source": "Patents Rules 2007, rule 38(3); Manual of Patent Practice 25.07",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2025-02-10" },
+      "asOf": "2025-02-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-04-20",
+        "asset.dates.grant": "2024-11-16",
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-04-30",
+            "due": "2025-04-30",
+            "finalDue": "2025-10-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-04-20",
+            "basisDateKind": "FILING",
+            "due": "2025-04-30",
+            "graceEnd": "2025-10-31",
+            "nextRenewal": "2025-04-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-20-last-fee",
+      "title": "The last fee is year 20, last day 2039-03-31",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2038-03-20" },
+      "asOf": "2038-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 19,
+        "asset.renewal.lastPaidPeriod": 19,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:20/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2039-03-31",
+            "due": "2039-03-31",
+            "finalDue": "2039-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:20",
+            "period": 20,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "basisDateKind": "FILING",
+            "due": "2039-03-31",
+            "graceEnd": "2039-09-30",
+            "nextRenewal": "2039-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-year-20",
+      "title": "Nothing after year 20",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2039-03-20" },
+      "asOf": "2039-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal.lastRecordedPeriod": 20,
+        "asset.renewal.lastPaidPeriod": 20,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    }
+  ]
+}

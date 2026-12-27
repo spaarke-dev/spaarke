@@ -271,6 +271,7 @@ public sealed class DeepChecksTests
     [InlineData("/cycle/granularity", "\"designItem\"")]
     [InlineData("/cycle/base", """{ "kind": "actionBaseDate" }""")]
     [InlineData("/cycle/firstTermNumber", "2")]
+    [InlineData("/cycle/firstTermOnOrAfter", "\"asset.dates.grant\"")]
     [InlineData("/cycle/firstPeriod", "\"P4Y\"")]
     [InlineData("/cycle/period", "\"P5Y\"")]
     [InlineData("/cycle/until", """{ "kind": "count", "count": 4 }""")]
@@ -285,6 +286,22 @@ public sealed class DeepChecksTests
 
         Assert.True(report.Has(DeepChecks.OverlapAnalysisIncomplete), pointer + ": " + Describe(report));
         Assert.False(report.Has(DeepChecks.UniqueOverlap), pointer + ": " + Describe(report));
+    }
+
+    [Fact(DisplayName = "405al: two stops at the same date with another period after it are two cycle-date dimensions")]
+    public void TheStopsPeriodSeparatesTheCycleDateDimension()
+    {
+        static ReleaseFixture Fixture(string rival)
+        {
+            var fixture = CycleRivalFixture("/cycle/until", rival);
+            JsonEdit.Set(fixture.Cycle, "/cycle/until", JsonEdit.Parse("""{ "kind": "assetDate", "fact": "asset.dates.filing", "period": "P20Y" }"""));
+            return fixture;
+        }
+
+        var other = DeepChecks.Run(Fixture("""{ "kind": "assetDate", "fact": "asset.dates.filing", "period": "P25Y" }""").Build());
+        Assert.True(other.Has(DeepChecks.OverlapAnalysisIncomplete) && !other.Has(DeepChecks.UniqueOverlap), Describe(other));
+        var same = DeepChecks.Run(Fixture("""{ "kind": "assetDate", "fact": "asset.dates.filing", "period": "P20Y" }""").Build());
+        Assert.True(!same.Has(DeepChecks.OverlapAnalysisIncomplete) && same.Has(DeepChecks.UniqueOverlap), Describe(same));
     }
 
     [Theory(DisplayName = "Each cycle member that does not move the cycle date leaves the two keys on one dimension (an overlap, as before)")]

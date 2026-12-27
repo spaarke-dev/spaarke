@@ -234,6 +234,26 @@ public sealed class RenewalGuardTests
             RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
     }
 
+    [Theory(DisplayName = "405ak: another filing date of the parent or of the first application makes a stored plan out of date; a plan of planner 4, which no rule could make from them, is told as an earlier planner's")]
+    [InlineData("asset.parent.dates.filing")]
+    [InlineData("asset.parentChain.firstApplication.filingDate")]
+    public void AnotherFirstFilingDate_IsAChange(string fact)
+    {
+        var plan = _world.Make();
+        static RenewalInputsRead At(string fact, LocalDate date) => RenewalInputsDouble.Now(RenewalWorld.RightId) with { Facts = RenewalInputsDouble.Facts((fact, Spaarke.Rules.Evaluation.FactValue.OfDate(date))) };
+        var (then, now) = (At(fact, new LocalDate(2021, 6, 15)), At(fact, new LocalDate(2021, 6, 16)));
+
+        var stored = RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId, _ => then)!;
+        Ask(stored, then).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Same));
+        Ask(stored, now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Same));
+
+        var before = RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId)! with { PlannerNumber = 4 };
+        Ask(before, now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Earlier));
+
+        static RenewalPlanComparison Ask(RenewalInputs stored, RenewalInputsRead now) =>
+            RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
+    }
+
     // ── The look-up ──
 
     [Theory(DisplayName = "405n G1 must-fire: each member of a period, open, closed or inactive under an older rule version, is the period's Task; a must-not-fire: it is no other member's")]

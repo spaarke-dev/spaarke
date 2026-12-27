@@ -45,7 +45,7 @@ public static class ParametersCycleScheduleLoader
     private static ParametersCycleSchedule Read(ContentReader reader, JsonElement cycle, string pointer)
     {
         reader.Closed(
-            cycle, pointer, "periodKind", "granularity", "base", "firstTermNumber", "firstPeriod", "period", "instalments", "until", "grace",
+            cycle, pointer, "periodKind", "granularity", "base", "firstTermNumber", "firstTermOnOrAfter", "firstPeriod", "period", "instalments", "until", "grace",
             "windowOpenBefore", "graceAndWindowFrom", "endOfMonth", "roll", "startStageCodes", "accumulatedAtGrant", "termsPerBlock", "feeDependsOn",
             "inheritPaidTermsFromParent", "paidOtherChannelBeforeServiceStart", "appliesWhenCycleDate", "dueTaskType", "instructionTaskType",
             "instructionLead", "instructionCloseMode", "class", "gate", "closeMode", "decisionFlow", "reminders", "assignees");
@@ -54,6 +54,7 @@ public static class ParametersCycleScheduleLoader
         var granularity = reader.Enum<ParametersCycleGranularity>(cycle, pointer, "granularity");
         var baseDate = ReadBase(reader, cycle, pointer);
         var firstTerm = (int)reader.Integer(cycle, pointer, "firstTermNumber", 0, 100);
+        var firstTermOnOrAfter = reader.OptionalString(cycle, pointer, "firstTermOnOrAfter", ContentPatterns.AssetDateFact, 1, 120);
         var firstPeriod = Period(reader, cycle, pointer, "firstPeriod", required: true) ?? default;
 
         var period = Period(reader, cycle, pointer, "period", required: false);
@@ -124,6 +125,7 @@ public static class ParametersCycleScheduleLoader
             instructionCloseMode, taskClass, gate, closeMode, decisionFlow, reminders)
         {
             GraceAndWindowFrom = graceAndWindowFrom,
+            FirstTermOnOrAfter = firstTermOnOrAfter,
             Assignees = assignees,
         };
     }
@@ -255,22 +257,23 @@ public static class ParametersCycleScheduleLoader
             return new ParametersCycleUntil(default, null, null);
         }
 
-        reader.Closed(element, path, "kind", "count", "fact");
+        reader.Closed(element, path, "kind", "count", "fact", "period");
         var kind = reader.Enum<ParametersCycleUntilKind>(element, path, "kind");
         var count = reader.OptionalInteger(element, path, "count", 1, 100);
         var fact = reader.OptionalString(element, path, "fact", ContentPatterns.AssetDateFact, 1, 120);
+        var period = Period(reader, element, path, "period", required: false);
         var hasCount = ContentReader.Has(element, "count");
         var hasFact = ContentReader.Has(element, "fact");
-        if (kind == ParametersCycleUntilKind.Count && (!hasCount || hasFact))
+        if (kind == ParametersCycleUntilKind.Count && (!hasCount || hasFact || ContentReader.Has(element, "period")))
         {
-            reader.Error("CYCLE-UNTIL-FIELDS", path, "a count stop requires 'count' and carries no 'fact'");
+            reader.Error("CYCLE-UNTIL-FIELDS", path, "a count stop requires 'count' and carries no 'fact' and no 'period'");
         }
         else if (kind == ParametersCycleUntilKind.AssetDate && (!hasFact || hasCount))
         {
             reader.Error("CYCLE-UNTIL-FIELDS", path, "an assetDate stop requires 'fact' and carries no 'count'");
         }
 
-        return new ParametersCycleUntil(kind, count is { } n ? (int)n : null, fact);
+        return new ParametersCycleUntil(kind, count is { } n ? (int)n : null, fact) { Period = period };
     }
 
     private static ParametersCycleRoll ReadRoll(ContentReader reader, JsonElement cycle, string pointer)

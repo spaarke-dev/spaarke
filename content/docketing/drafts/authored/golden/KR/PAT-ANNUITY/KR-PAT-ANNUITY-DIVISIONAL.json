@@ -1,0 +1,160 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "KR-PAT-ANNUITY-DIVISIONAL",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-4-first-fee",
+      "title": "Earlier application filed 2020-03-15, registered 2023-06-10: year 4 due 2026-06-10, counted from its own registration",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2026-06-10",
+            "due": "2026-06-10",
+            "finalDue": "2026-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2026-06-10",
+            "graceEnd": "2026-12-10",
+            "nextRenewal": "2026-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "earlier-application-from-the-pct",
+      "title": "The earlier application came from a PCT application filed 2020-03-15: the same fee",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-NP",
+        "asset.parent.dates.filing": "2021-09-10",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2026-06-10",
+            "due": "2026-06-10",
+            "finalDue": "2026-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2026-06-10",
+            "graceEnd": "2026-12-10",
+            "nextRenewal": "2026-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-term-ends-before-year-4",
+      "title": "The 20 years after the first filing end 2026-06-09, the day before year 4 falls due: nothing",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2006-06-09",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2006-06-09",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    },
+    {
+      "key": "neg-pct-application-above-not-recorded",
+      "title": "The earlier application came from the PCT and the PCT application is not recorded: nothing",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-NP",
+        "asset.parent.dates.filing": "2021-09-10",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-NP",
+        "asset.parentChain.firstApplication.filingDate": "2021-09-10",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "FirstApplicationTypeNotCounted" }
+    },
+    {
+      "key": "neg-earlier-application-not-recorded",
+      "title": "The earlier application is not recorded: nothing, the end is never counted from the divisional's own filing",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": null,
+        "asset.parent.dates.filing": null,
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-DIV",
+        "asset.parentChain.firstApplication.filingDate": "2022-09-10",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "FirstApplicationTypeNotCounted" }
+    }
+  ]
+}

@@ -212,7 +212,8 @@ public class RuleDocumentModelTests
         Assert.Equal(1, cycle.FirstTermNumber);                                            // 3 first term
         Assert.Equal("P1Y", cycle.Period!.Value.Text);                                                // 4 recurrence
         Assert.Equal(ParametersCycleUntilKind.AssetDate, cycle.Until.Kind);                      // 5 stop
-        Assert.Equal("asset.dates.expiry", cycle.Until.Fact);
+        Assert.Equal("asset.dates.filing", cycle.Until.Fact);
+        Assert.Equal("P20Y", cycle.Until.Period!.Value.Text);
         Assert.Equal(new ParametersCycleGrace(ParametersPeriod.Parse("P6M"), false), cycle.Grace);  // 6 grace
         Assert.Equal("P3M", cycle.WindowOpenBefore!.Value.Text);                                      // 7 window open
         Assert.True(cycle.EndOfMonth);                                                     // 8 end of month
@@ -266,6 +267,17 @@ public class RuleDocumentModelTests
         Assert.Equal(["P1Y", "P2Y6M", "P30D"], cycle.Instalments.Select(i => i.Offset.Text));
         Assert.Equal([1, 2, 4], cycle.Instalments.Select(i => i.Term));
         Assert.Equal(CanonicalJson.Canonicalize(json), CanonicalJson.Serialize(RuleJson.Parse(json)));
+    }
+
+    [Fact(DisplayName = "405al: the first term by a date and a stop a period after a date round-trip to the bytes they were read from")]
+    public void FirstTermAndStopPeriodRoundTrip()
+    {
+        var node = RuleTestContent.LoadNode(Cycle);
+        node["cycle"]!["firstTermOnOrAfter"] = "asset.dates.grant";
+        node["cycle"]!["until"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.dates.filing", ["period"] = "P20Y" };
+        var json = RuleTestContent.Text(node);
+
+        Assert.Equal(CanonicalJson.CanonicalizeToString(json), System.Text.Encoding.UTF8.GetString(CanonicalJson.Serialize(RuleJson.Parse(json))));
     }
 
     [Fact(DisplayName = "CycleSchedule: an optional flag or list that is absent stays absent, and endOfMonth false is written")]

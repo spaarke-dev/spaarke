@@ -467,6 +467,23 @@ public sealed class TimelineProjectionTests
         Assert.Equal((ProjectionDiagnosticKind.ContentDefect, "period:3"), (diagnostic.Kind, diagnostic.MemberKey));
     }
 
+    [Fact(DisplayName = "405al: every kind of plan diagnostic is named in the timeline's table; the ones it does not show are the informational ones")]
+    public void EveryPlanDiagnosticKind_HasItsAnswer()
+    {
+        Assert.Equal(Enum.GetValues<PlanDiagnosticKind>(), TimelineProjector.DiagnosticKinds.Keys.Order());
+        Assert.Equal(
+            [
+                PlanDiagnosticKind.NotStarted, PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned,
+                PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched,
+            ],
+            TimelineProjector.DiagnosticKinds.Where(entry => entry.Value is null).Select(entry => entry.Key).Order());
+
+        // The general kind is for content that cannot be evaluated, and for the two of a reinstated right. A new kind is not to end there by default.
+        Assert.Equal(
+            [PlanDiagnosticKind.ContentDefect, PlanDiagnosticKind.ReinstatementNotTrusted, PlanDiagnosticKind.ReinstatementDesignItems],
+            TimelineProjector.DiagnosticKinds.Where(entry => entry.Value == ProjectionDiagnosticKind.ContentDefect).Select(entry => entry.Key).Order());
+    }
+
     [Fact(DisplayName = "405c must-fire: a do-not-renew period is projected as both alternatives, the closed record and the open Tasks, and nothing after it")]
     public void DoNotRenew_EndsTheProjection()
     {
