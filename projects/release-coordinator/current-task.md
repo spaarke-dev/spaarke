@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-27 ~13:09Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-27 ~13:48Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `bc95e5efb4` | intake #4757 (`1945a50521`) and #4759 (not merged yet): no filing change, not urgent (intake), go with the next build. `IntakePipeline:Doors:Email` stays absent until `scripts/Add-IntakeMailboxColumns.ps1` has run and the owner decides. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: data onboarding #4750 |
+| BFF | `bc95e5efb4` | intake #4757 and #4759 (`91e4733d8b`): no filing change, not urgent (intake); build them together with rules-engine #4760 after it merges. `IntakePipeline:Doors:Email` stays absent until `scripts/Add-IntakeMailboxColumns.ps1` has run and the owner decides. New must-be-off flag since 104: `Rules:Connectors:Tsdr:Enabled`. Coming: data onboarding #4750 |
 | BFF, **stop condition** | `bc95e5efb4` | IP's change to the id of a right's creating Action (branch `ip-r1/filing-type-correction`, not on master at 03:47Z; IP says when it merges). Before the FIRST build that contains it: IP or uac-r2 counts, read-only, at a time I name, that dev holds no creating Action made by the live build. One or more: do not deploy, ask the owner (that right would get a second Action with a second set of Tasks). At every gate check whether the commit contains the change, also without word from IP |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
@@ -123,7 +123,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-27 ~11:50Z)
+## Open for the owner (survey of the sessions, 2026-12-27 ~13:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -140,6 +140,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
    NEW 06:35Z: messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: merge #4745 so that email replies are linked in every conversation, or first change it so that private ones stay unlinked (recommend merge: the email reaches the same people either way, only the stored copy is hidden from outside users).
    NEW 06:35Z: word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: leave the filed-email storage change for now, or build it (it recommends leaving it; uac-r2 has no objection; details stay in that session).
    NEW 07:50Z: data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: an exception in `.gitleaks.toml` for the column name `sprk_assignedlawfirm1` in one test folder, for #4750 (recommend yes: checked here, the scan has one finding and it is that column name in a test; `ci-cd-workflow.md` prescribes exactly this).
+   NEW 13:50Z: intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: add a category "Request for legal review" to the email sorting, for task 041 (recommend yes; intake first agrees the wording with the email-intelligence projects and tests the sorting before it goes live). Also useful: one test email from the owner to a dev mailbox, which would prove inbound mail on build 105.
    Still waiting on screen: ci-self-hosting, since ~01:01Z.
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
@@ -153,7 +154,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered 16:00Z to 17:40Z, in the sessions: rules-engine (eight offices correct; research on European patents, EPC against national, is running; the last 14 calls of the live run), IP (closing form asks the day, optional), messaging (test sends, reply box), admin monitoring (build tasks, implementation started), data-onboarding (project types by name; SQL Server terms accepted), ci-self-hosting (settings; test setup), provisioning (publish).
 
-11:50Z: no nudge; every session works or waits for the owner, who has answered in no session since 01:56Z. #4746 merged 11:15Z. NEW, small: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
+13:50Z: no nudge; every session works or waits for the owner, who has answered in no session since 01:56Z. #4760 (rules 500b) merges when its checks are green. Small, since 11:50Z: worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `tests/unit/Sprk.Bff.Api.Tests/host-budget.json` with no PR and its alert is closed (daily triage `local_114e7ad0-2d85-4b4b-9792-a8441b491353`): keep or drop is the owner's decision; nobody touches it.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
