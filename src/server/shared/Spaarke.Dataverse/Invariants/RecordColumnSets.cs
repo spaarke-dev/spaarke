@@ -89,7 +89,7 @@ public static class RecordColumnSets
         "sprk_engineright", "sprk_engineseal",
         "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
         "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
-        "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload");
+        "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload", "sprk_candidatefinished");
 
 
     // ── uac-r2: InheritedAccessPermission (ParentLineage.cs) ────────────────────────────────────────────────────

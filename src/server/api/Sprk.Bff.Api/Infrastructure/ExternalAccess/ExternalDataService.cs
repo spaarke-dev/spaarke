@@ -2298,7 +2298,7 @@ public class ExternalDataService
     {
         if (eventId == Guid.Empty)
             throw new ArgumentException("Event id must be a non-empty GUID.", nameof(eventId));
-        var filter = Uri.EscapeDataString($"sprk_eventid eq {eventId}");
+        var filter = Uri.EscapeDataString($"sprk_eventid eq {eventId} and {DataverseWebApiService.NoDocketCandidates}");
         return $"sprk_events?$filter={filter}&$select={EventSelect()}";
     }
 
@@ -3628,7 +3628,8 @@ public class ExternalDataService
                 "Events can only be listed for a project, matter or work assignment. None/Ambiguous are deny states - a "
                 + "caller reaching here with one has skipped its authorization gate.");
 
-        var filter = Uri.EscapeDataString($"{binding.LookupValueAttribute} eq {rootId}");
+        // Rules engine task 500b: a docket candidate is not an event yet; one without a type code stays.
+        var filter = Uri.EscapeDataString($"{binding.LookupValueAttribute} eq {rootId} and {DataverseWebApiService.NoDocketCandidates}");
         // Task 105: no $top (it suppresses @odata.nextLink); the primary key breaks due-date ties so pages never overlap.
         return $"sprk_events?$filter={filter}&$select={EventSelect()}&$orderby=sprk_duedate asc,sprk_eventid asc";
     }

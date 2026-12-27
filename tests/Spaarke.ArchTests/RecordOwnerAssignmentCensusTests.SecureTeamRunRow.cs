@@ -56,7 +56,12 @@ public partial class RecordOwnerAssignmentCensusTests
     private sealed record RunRowLine(
         string FileName, string Member, RunRowRoute Route, IReadOnlyList<ProcessingJobType> JobTypes, IReadOnlyList<RunRowCaller> Callers, string Reason);
 
-    private static readonly IReadOnlyList<RunRowLine> RunRowLines = Array.Empty<RunRowLine>();
+    private static readonly IReadOnlyList<RunRowLine> RunRowLines = new[]
+    {
+        new RunRowLine("RunRecorder.Candidate.cs", "OpenCandidateAsync", RunRowRoute.AloneBeforeTheChange,
+            [ProcessingJobType.RulesEvaluation], [new RunRowCaller("CandidateEventCreator.cs", "OpenEntryAsync")],
+            "a row of the application's own store, created before the candidate it is about"),
+    };
 
     private const string RunRowTable = "sprk_processingjob";
 

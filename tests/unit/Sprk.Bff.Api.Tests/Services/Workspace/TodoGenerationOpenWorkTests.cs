@@ -108,6 +108,21 @@ public class TodoGenerationOpenWorkTests
         _created.Should().ContainSingle(t => (string)t["sprk_name"] == "Assigned: Assigned filing");
     }
 
+    [Theory(DisplayName = "rules engine 500b must-fire: Rule 5 leaves a docket candidate out; must-not-fire: an event of another type or without a type code")]
+    [InlineData("SYS.DOCKET_CANDIDATE", false)]
+    [InlineData("US.PAT.OA.RESPOND", true)]
+    [InlineData(null, true)]
+    public async Task Rule5_ADocketCandidate_GetsNoTodo(string? typeCode, bool expected)
+    {
+        var row = Event(EventId, "Assigned filing", 1, AssigneeContact);
+        row["sprk_eventtypecode"] = typeCode;
+        StoreEvents(row);
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Any(t => (string)t["sprk_name"] == "Assigned: Assigned filing").Should().Be(expected);
+    }
+
     [Fact]
     public async Task Rule5_SendsADeterministicOrder_LikeRules1And3()
     {
@@ -592,7 +607,7 @@ public class TodoGenerationOpenWorkTests
     }
 
     /// <summary>
-    /// The shapes the rules send, as Dataverse evaluates them: Equal / NotEqual / In on option-set columns, GreaterThan on a number,
+    /// The shapes the rules send, as Dataverse evaluates them: Equal / NotEqual / In on option-set columns, NotEqual on a text column, GreaterThan on a number,
     /// Null / NotNull on any column; And / Or groups; a condition on the alias of a left outer link to the import batch. A comparison
     /// never matches an empty column here, so a query that needs the empty case has to name it.
     /// </summary>
@@ -623,6 +638,7 @@ public class TodoGenerationOpenWorkTests
             ConditionOperator.NotNull => actual is not null,
             _ when actual is null => false,
             ConditionOperator.Equal => Equals(actual, Convert.ToInt32(condition.Values.Single())),
+            ConditionOperator.NotEqual when condition.Values.Single() is string text => !Equals(actual, text),
             ConditionOperator.NotEqual => !Equals(actual, Convert.ToInt32(condition.Values.Single())),
             ConditionOperator.In => condition.Values.Contains(actual),
             ConditionOperator.GreaterThan => (decimal)actual > Convert.ToDecimal(condition.Values.Single()),
