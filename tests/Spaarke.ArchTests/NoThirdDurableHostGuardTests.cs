@@ -140,12 +140,25 @@ public sealed class NoThirdDurableHostGuardTests
             + string.Join("\n", problems));
 
         // The email door may START an intake run (task 040); neither type may take part in any other runner's continuation.
-        var strays = found.Where(c => c.Runner != IntakeRunner && c.Participants.Any(EmailDoorStarters.Contains)).ToList();
+        var strays = StrayStarters(found);
         Assert.True(strays.Count == 0, "Allowed only as starters of intake's runner: " + string.Join("; ", strays));
 
         // Non-vacuous: the scan read the handlers and found intake's continuation.
         Assert.True(handlers.Count >= 20, $"Only {handlers.Count} job handlers were found; the handler scan is broken.");
         Assert.Contains(found, c => c.Runner == "Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler");
+    }
+
+    private static IReadOnlyList<Continuation> StrayStarters(IEnumerable<Continuation> found) =>
+        found.Where(c => c.Runner != IntakeRunner && c.Participants.Any(EmailDoorStarters.Contains)).ToList();
+
+    [Fact(DisplayName = "Task 040 must-fire: an email door type that continues another runner is reported; one that starts intake's is not")]
+    public void StrayStarters_OnlyAnotherRunnersContinuation_IsReported()
+    {
+        foreach (var starter in EmailDoorStarters)
+        {
+            Assert.Single(StrayStarters([new Continuation("Ns.OtherRunner", starter, starter, "Ns.Store", "Ns.Where")]));
+            Assert.Empty(StrayStarters([new Continuation(IntakeRunner, starter, starter, "Ns.Store", "Ns.Where")]));
+        }
     }
 
     [Fact(DisplayName = "Task 022: every allowed and baseline entry names a reason and an ADR")]

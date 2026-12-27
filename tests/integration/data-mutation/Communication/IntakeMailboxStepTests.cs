@@ -306,13 +306,76 @@ public sealed class IntakeMailboxStepTests
 
         outcome.Status.Should().Be(JobStatus.Failed);
         world.Requests.Should().BeEmpty();
+        IntakeMailboxStep.AnsweredWait.Should().BeLessThan(JobContract.RetryWindow, "the last delivery must no longer wait");
     }
+
+    [Fact]
+    public async Task AnOldReply_DoesNotWait_AndStartsNothing()
+    {
+        var world = new DoorWorld();
+        world.Mail.ReceivedAt = DaysAgo(world, 4);
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime);
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, answers: "<earlier@firm.example>");
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnOldEmailTheDoorFailedOn_StaysOld()
+    {
+        var world = new DoorWorld();
+        world.Mail.ReceivedAt = DaysAgo(world, 4);
+        world.Mail.AccountsDown = true;
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Mail.AccountsDown = false;
+        world.Mail.Restart();
+        var outcome = await world.Mail.DeliverAsync(delivery: 2);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.StepRuns.Should().Be(1);
+        world.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARefusedEmailWithMissingFiles_IsToldEvenIfItsSenderWasAnnouncedToday()
+    {
+        var world = new DoorWorld();
+        Task Tell(string id, int missing) => world.Mail.Processor.AlertIntakeRefusedAsync(id, Guid.NewGuid(), "sender", missing, CancellationToken.None);
+
+        await Tell("a", 0);
+        var told = world.Mail.All("appnotification").Count;
+        told.Should().BePositive();
+        await Tell("b", 0);
+        world.Mail.All("appnotification").Should().HaveCount(told);
+        await Tell("c", 1);
+        world.Mail.All("appnotification").Should().HaveCount(2 * told);
+    }
+
+    [Fact]
+    public async Task ASenderIsNotCountedAsAnnounced_WhenNobodyCouldBeTold()
+    {
+        var world = new DoorWorld();
+        world.Mail.Fault = operation => operation == "create appnotification" ? new TimeoutException() : null;
+        await world.Mail.Processor.AlertIntakeRefusedAsync("a", Guid.NewGuid(), "sender", 0, CancellationToken.None);
+        world.Mail.All("appnotification").Should().BeEmpty();
+
+        world.Mail.Fault = null;
+        await world.Mail.Processor.AlertIntakeRefusedAsync("b", Guid.NewGuid(), "sender", 0, CancellationToken.None);
+
+        world.Mail.All("appnotification").Should().NotBeEmpty();
+    }
+
+    private static string DaysAgo(DoorWorld world, int days) =>
+        world.Intake.Bed.Time.GetUtcNow().AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
 
     [Fact]
     public async Task AReplyToAnOlderEmailThatStartedNothing_IsANewRequest()
     {
         var world = new DoorWorld();
-        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime.AddHours(-2));
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime - IntakeMailboxStep.AnsweredWait - TimeSpan.FromMinutes(1));
 
         await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, answers: "<earlier@firm.example>");
 
@@ -352,6 +415,8 @@ public sealed class IntakeMailboxStepTests
 
         outcome.Status.Should().Be(JobStatus.Completed);
         world.Mail.All("appnotification").Should().NotContain(n => n.GetAttributeValue<string>("title") == "Inbound email not finished");
+        world.Mail.Log.Any(l => l.ToString()!.Contains("whether the email door owed it a request", StringComparison.Ordinal))
+            .Should().Be(mailbox == InboundMailWorld.Mailbox, "at a mailbox that is no intake mailbox the message is not even fetched");
     }
 
     private const string SentId = "<status-1@spaarke.example>";

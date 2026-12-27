@@ -2800,14 +2800,12 @@ public sealed class IncomingCommunicationProcessor
                         throw new InvalidOperationException("The email's mailbox is not known, so whether it is an intake mailbox is not known.");
                     }
 
-                    await run.MarkIntakeAsync(communicationId, InboundRun.IntakeDecided);
                     return;
                 }
             }
 
             if (await serverSent())
             {
-                await run.MarkIntakeAsync(communicationId, InboundRun.IntakeDecided);
                 return;
             }
 
@@ -2818,8 +2816,7 @@ public sealed class IncomingCommunicationProcessor
                     message.ReceivedDateTime,
                     AnsweredMessageIds: [.. new[] { envelope.InReplyTo }.Concat(envelope.References.Reverse()).OfType<string>()],
                     IsAutomatic: Sprk.Bff.Api.Services.Intake.IntakeMailboxStep.IsAutomatic(headers),
-                    FailedBefore: await run.HasIntakeAsync(communicationId, InboundRun.IntakeFailed, ct) == true,
-                    IsDecidedAsync: async (email, token) => await run.HasIntakeAsync(email, InboundRun.IntakeDecided, token) != false,
+                    FailedBefore: await run.HasIntakeFailedAsync(communicationId, ct),
                     token => ReadIntakeFilesAsync(scope, run, message, mailboxEmail, token)), ct);
             if (outcome is Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.ContainerRefused
                 or Sprk.Bff.Api.Services.Intake.IntakeMailOutcome.TooManyFiles)
@@ -2829,12 +2826,15 @@ public sealed class IncomingCommunicationProcessor
                     communicationId, outcome);
                 await AlertIntakeRefusedAsync(run.GraphMessageId, communicationId, sender, missingFiles, ct);
             }
-
-            await run.MarkIntakeAsync(communicationId, InboundRun.IntakeDecided);
         }
         catch (Exception ex) when (!IsStopping(ex, ct))
         {
-            await run.MarkIntakeAsync(communicationId, InboundRun.IntakeFailed);
+            if (!door.IsOld(message.ReceivedDateTime))
+            {
+                // An old email never gets it: a new mailbox hands in its whole Inbox, and one fault must not turn an old email into a request.
+                await run.MarkIntakeFailedAsync(communicationId);
+            }
+
             if (ex is Sprk.Bff.Api.Services.Intake.IntakeMailUnfinishedException
                 { Outcome: Sprk.Bff.Api.Services.Intake.IntakeSubmitOutcome.ContainerRefused })
             {
@@ -2876,7 +2876,7 @@ public sealed class IncomingCommunicationProcessor
 
     /// <summary>
     /// Tells the administrators that the door does not take an email: once per sender and day, because anyone can send such emails without
-    /// end. The email's own Error log line is written every time.
+    /// end. The email's own Error log line is written every time, and an email with files missing is always told: nothing else says so.
     /// </summary>
     internal async Task AlertIntakeRefusedAsync(
         string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct)
@@ -2884,13 +2884,12 @@ public sealed class IncomingCommunicationProcessor
         using var scope = _scopeFactory.CreateScope();
         var idempotency = scope.ServiceProvider.GetService<IIdempotencyService>();
         var told = $"comm-intake:refused:{senderHash}";
-        if (idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
+        if (missingFiles == 0 && idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
         {
             return;
         }
 
-        await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct);
-        if (idempotency is not null)
+        if (await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct) && idempotency is not null)
         {
             await idempotency.MarkEventAsProcessedAsync(told, TimeSpan.FromDays(1), CancellationToken.None);
         }
@@ -3057,7 +3056,8 @@ public sealed class IncomingCommunicationProcessor
     /// for a recipient who can read the email. Best-effort per recipient; the caller's Error log is the floor, and the only alert when
     /// no administrator is configured.
     /// </summary>
-    internal async Task AlertAdministratorsAsync(
+    /// <returns>Whether at least one administrator was told now.</returns>
+    internal async Task<bool> AlertAdministratorsAsync(
         InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct)
     {
         var recipients = (_options.OwnershipHoldAlertUserIds ?? []).Where(id => id != Guid.Empty).Distinct().ToList();
@@ -3066,7 +3066,7 @@ public sealed class IncomingCommunicationProcessor
             _logger.LogWarning(
                 "No administrators configured (Communication:OwnershipHoldAlertUserIds) for inbound email {CommunicationId}; "
                 + "the Error log entry is the only alert.", communicationId);
-            return;
+            return false;
         }
 
         using var scope = _scopeFactory.CreateScope();
@@ -3080,7 +3080,7 @@ public sealed class IncomingCommunicationProcessor
             : InboundRun.AlertedMarker(communicationId);
         if (await run.HasAsync(marker, ct))
         {
-            return;
+            return false;
         }
 
         var (title, text) = alert switch
@@ -3167,6 +3167,8 @@ public sealed class IncomingCommunicationProcessor
         {
             await run.MarkAsync(marker);
         }
+
+        return told;
     }
 
     /// <summary>

@@ -20,11 +20,10 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <param name="AnsweredMessageIds">The message ids it answers, nearest first: In-Reply-To, then References from the newest. Empty: no reply.</param>
 /// <param name="IsAutomatic">An automatic reply, a bounce or other machine mail (<see cref="IntakeMailboxStep.IsAutomatic"/>).</param>
 /// <param name="FailedBefore">The door failed on this email before, so a late delivery is a resubmit, not an old Inbox.</param>
-/// <param name="IsDecidedAsync">Whether the door has answered for another filed email. True when that is not known.</param>
 /// <param name="ReadFilesAsync">Reads the email's files that count (the inbound filter applied). Called only when a run will start.</param>
 public sealed record IntakeMail(
     Guid MailboxId, Guid CommunicationId, string? Sender, DateTimeOffset? ReceivedAt, IReadOnlyList<string> AnsweredMessageIds, bool IsAutomatic,
-    bool FailedBefore, Func<Guid, CancellationToken, Task<bool>> IsDecidedAsync,
+    bool FailedBefore,
     Func<CancellationToken, Task<IReadOnlyList<IntakeMailFile>>> ReadFilesAsync);
 
 /// <summary>What <see cref="IntakeMailboxStep.RunAsync"/> did with one email.</summary>
@@ -100,8 +99,11 @@ public class IntakeMailboxStep
     /// <summary>The most files one email may bring: every file can cost an AI call, and anyone can send an email.</summary>
     internal const int MaxFiles = 20;
 
-    /// <summary>How long a reply waits for the request of the email it answers, when the door has not answered for that email yet.</summary>
-    internal static readonly TimeSpan AnsweredWait = TimeSpan.FromHours(1);
+    /// <summary>
+    /// A reply waits for the request of the email it answers while that email is filed less long ago than this. Shorter than the job's own
+    /// retries take (<see cref="Jobs.JobContract.RetryWindow"/>), so a reply to an email that starts nothing goes on by itself.
+    /// </summary>
+    internal static readonly TimeSpan AnsweredWait = TimeSpan.FromMinutes(10);
 
     /// <summary>How many of the answered message ids are looked up, nearest first.</summary>
     private const int MaxAnswered = 20;
@@ -166,6 +168,11 @@ public class IntakeMailboxStep
         (await _entities.RetrieveAsync(MailboxEntity, mailboxId, [IsIntakeMailbox], ct).ConfigureAwait(false))
         .GetAttributeValue<bool?>(IsIntakeMailbox) == true;
 
+    /// <summary>Whether an email received then is older than the door takes (<see cref="MaxAge"/>).</summary>
+    public bool IsOld(DateTimeOffset? receivedAt) => receivedAt < _time.GetUtcNow() - MaxAge;
+
+    private bool IsOld(IntakeMail mail) => !mail.FailedBefore && IsOld(mail.ReceivedAt);
+
     /// <summary>Runs the step for one filed email.</summary>
     /// <exception cref="IntakeMailUnfinishedException">The request or its run could not be completed; the same email can be run again.</exception>
     public virtual async Task<IntakeMailOutcome> RunAsync(IntakeMail mail, CancellationToken ct)
@@ -207,10 +214,10 @@ public class IntakeMailboxStep
 
         // A repeat of an email whose run exists reads no file again. The cap is asked only before anything of the email exists.
         var hasRun = await _submit.HasRunAsync(replyTo ?? ownRequestId, PassFor(mail.CommunicationId), ct).ConfigureAwait(false);
-        if (!hasRun && !hasOwnRequest && !mail.FailedBefore && mail.ReceivedAt is { } received && received < _time.GetUtcNow() - MaxAge)
+        if (!hasRun && !hasOwnRequest && IsOld(mail))
         {
             _logger.LogWarning("Email door: {CommunicationId} was received on {ReceivedAt:u}, more than {MaxAge} days ago; filed, no request",
-                mail.CommunicationId, received, MaxAge.TotalDays);
+                mail.CommunicationId, mail.ReceivedAt, MaxAge.TotalDays);
             return IntakeMailOutcome.TooOld;
         }
 
@@ -351,7 +358,7 @@ public class IntakeMailboxStep
                 .FirstOrDefault()?.GetAttributeValue<EntityReference>(IntakeRunStore.RunRequest)?.Id;
             if (requestId is null
                 && answered.GetAttributeValue<DateTime?>("createdon") > _time.GetUtcNow().UtcDateTime - AnsweredWait
-                && !await mail.IsDecidedAsync(answered.Id, ct).ConfigureAwait(false))
+                && !IsOld(mail))
             {
                 // "I forgot the file", sent while the first email is still being processed: wait, or one conversation gets two requests.
                 throw new IntakeMailUnfinishedException(mail.CommunicationId, null);
