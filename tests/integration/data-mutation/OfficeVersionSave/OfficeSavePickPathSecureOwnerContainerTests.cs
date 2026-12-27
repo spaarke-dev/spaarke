@@ -634,6 +634,71 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         await ShouldBeStoredOnlyWhenAsync(host, change, ("sprk_servicerequest", ServiceRequest), stored);
     }
 
+    [Theory]
+    [InlineData("a request the email document does not name")]
+    [InlineData("a secure matter besides the request both name")]
+    [InlineData("an event whose own record cannot be verified")]
+    [InlineData("a request, and the email document names no record")]
+    public async Task T172_TheCommunicationIsRefiledBeforeTheStore_AndCannotBeVerified_NothingIsStored(string refiledTo)
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        host.KnownNonSecurableTables.Add("sprk_servicerequest");
+        host.KnownNonSecurableTables.Add("sprk_event");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await FirstSaveAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, "add-172-refiled"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        var request = new EntityReference("sprk_servicerequest", ServiceRequest);
+        switch (refiledTo)
+        {
+            case "a request the email document does not name":
+                RefileCommunication(host, request);
+                break;
+            case "a secure matter besides the request both name":
+                host.World.Documents[emlId].OtherFilingLinks["sprk_relatedservicerequest"] = request;
+                // Its secure flag is never read: the request stops the walk first.
+                RefileCommunication(host, request, new EntityReference("sprk_matter", SecurePick));
+                break;
+            case "an event whose own record cannot be verified":
+                RefileCommunication(
+                    host, new EntityReference("sprk_event", Event), new EntityReference("sprk_matter", EmailFilingSaveHost.Y));
+                break;
+            default:
+                host.World.Documents[emlId].MatterId = null;
+                RefileCommunication(host, request);
+                break;
+        }
+
+        await ShouldBeStoredOnlyWhenAsync(host, "unchanged", ("sprk_matter", EmailFilingSaveHost.Y), stored: false);
+    }
+
+    [Fact]
+    public async Task T172_AnAddBesideAnArchivedEml_WhoseCommunicationCannotBeVerified_IsNotStored()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter", AssociationStatusCodes.Resolved);
+        host.KnownNonSecurableTables.Add("sprk_servicerequest");
+        using var archive = new ConfiguredArchive(Fixture);
+        var emlId = await ArchivedEmlAsync(host);
+        var accepted = await host.SendAsync(NamedAdd(emlId, "add-172-archived-refiled"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        AddPayload(host).GetRawText().Should().Contain("BesideArchivedEml", "the add is beside an archived email");
+        var request = new EntityReference("sprk_servicerequest", ServiceRequest);
+        host.World.Documents[emlId].OtherFilingLinks["sprk_relatedservicerequest"] = request;
+        RefileCommunication(host, request);
+
+        var worker = await RanWorkerAsync(host, AddPayload(host));
+
+        worker.Created.Should().BeEmpty();
+        worker.Uploads.Should().BeEmpty();
+    }
+
+    /// <summary>The communication, filed (Resolved) to other records after the add was accepted.</summary>
+    private static void RefileCommunication(EmailFilingSaveHost host, EntityReference primary, params EntityReference[] also) =>
+        host.World.EmailFiling.SeedCommunication(
+            host.CommunicationId, AssociationStatusCodes.Resolved, primary: primary, alsoFiledTo: also);
+
+    private static readonly Guid Event = Guid.Parse("17200000-0000-4000-8000-0000000000e1");
+
     [Fact]
     public async Task T172_TheEmlIsLinkedOnlyThroughItsCommunication_WhoseRecordBecomesSecure_NothingIsStored()
     {

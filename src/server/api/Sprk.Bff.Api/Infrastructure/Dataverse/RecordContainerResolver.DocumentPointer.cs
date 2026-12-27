@@ -782,9 +782,11 @@ public sealed partial class RecordContainerResolver
     /// <item>None is, any other add: stored as the save decided, also when no business unit stamps a container
     /// (<see cref="DocumentContainerDerivation.OrdinaryWithoutContainer"/>: the save uses its default one). An <c>.eml</c> linked
     /// only through its communication can lie in its record's business-unit container, which its own derivation does not name.</item>
-    /// <item>Its communication's filing cannot be verified (a service request it is filed under, a stale copy): the save, which
-    /// asked about the record itself, accepted that, so the <c>.eml</c> row's OWN record links decide, each read live with the
-    /// records above it. With none of its own, nothing is stored.</item>
+    /// <item>Its communication's filing cannot be verified (a service request it is filed under, a stale copy): the walk stopped
+    /// before it read every record the communication names, so one of them may be secure. The <c>.eml</c> row's OWN record links
+    /// decide, each read live with the records above it, and "ordinary" counts only when every record the communication names is
+    /// one of them (<see cref="CommunicationNamesOnlyTheDocumentsRecordsAsync"/>). Otherwise, or with none of its own, nothing is
+    /// stored.</item>
     /// <item>Two different secure containers: only the one the <c>.eml</c> row's own links alone name.</item>
     /// <item>Anything else undecided, or a fault: <see langword="false"/>.</item>
     /// </list>
@@ -842,7 +844,8 @@ public sealed partial class RecordContainerResolver
                 return own.Allows(driveId);
             }
 
-            return refusal != AncestorAmbiguousCode && !own.Unfiled && (own.Decided || own.OrdinaryWithoutContainer);
+            return refusal != AncestorAmbiguousCode && !own.Unfiled && (own.Decided || own.OrdinaryWithoutContainer)
+                && await CommunicationNamesOnlyTheDocumentsRecordsAsync(emlDocumentId, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -855,6 +858,56 @@ public sealed partial class RecordContainerResolver
                 emlDocumentId);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Task 172: whether every record the document's communication names (each typed link the walk reads, and the regarding pair)
+    /// is also one of the document's own record links, which <see cref="DeriveCoreAsync"/> reads live. A contact or an
+    /// organization is not an owner of content and is not counted. Faults propagate (the caller stores nothing).
+    /// </summary>
+    private async Task<bool> CommunicationNamesOnlyTheDocumentsRecordsAsync(Guid documentId, CancellationToken ct)
+    {
+        var document = await _entityService.RetrieveAsync("sprk_document", documentId, DocumentLinkFields.LogicalNames.ToArray(), ct)
+            .ConfigureAwait(false);
+        var communicationId = Guid.Empty;
+        var records = new HashSet<Guid>();
+        foreach (var link in DocumentLinkFields.All)
+        {
+            if (document?.GetAttributeValue<EntityReference>(link.LogicalName) is not { Id: var id } || id == Guid.Empty)
+            {
+                continue;
+            }
+
+            if (string.Equals(link.TargetEntityLogicalName, CommunicationEntity, StringComparison.Ordinal))
+            {
+                communicationId = id;
+            }
+            else if (ChildAncestorLinks.KindOf(link.TargetEntityLogicalName) is ChildAncestorLinks.RecordKind.Root
+                     or ChildAncestorLinks.RecordKind.Intermediate)
+            {
+                records.Add(id);
+            }
+        }
+
+        if (communicationId == Guid.Empty || ChildAncestorLinks.For(CommunicationEntity) is not { } links)
+        {
+            return false;
+        }
+
+        var communication = await _entityService.RetrieveAsync(
+            CommunicationEntity, communicationId, links.AllColumns.Distinct(StringComparer.Ordinal).ToArray(), ct).ConfigureAwait(false);
+        if (communication is null
+            || links.LinkColumns.Any(column =>
+                communication.GetAttributeValue<EntityReference>(column) is { Id: var id } && id != Guid.Empty && !records.Contains(id)))
+        {
+            return false;
+        }
+
+        var pair = communication.GetAttributeValue<string>(RegardingRecordIdColumn);
+        return string.IsNullOrWhiteSpace(pair)
+            || (Guid.TryParse(pair, out var named)
+                && (records.Contains(named)
+                    || links.PartyRegardingColumns.Any(c => communication.GetAttributeValue<EntityReference>(c)?.Id == named)));
     }
 
     private async Task<DocumentContainerDerivation> DeriveCoreAsync(
@@ -921,11 +974,12 @@ public sealed partial class RecordContainerResolver
             }
         }
 
-        if (secure.Count == 0 && plain.Count == 0 && consulted.Count == 0 && depth == 0
+        // Without the communication the document's OWN links decide or nothing does: its parent is not asked (task 172).
+        if (secure.Count == 0 && plain.Count == 0 && consulted.Count == 0 && depth == 0 && withCommunication
             && row.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { Id: var parentId }
             && parentId != Guid.Empty && parentId != documentId)
         {
-            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct, withCommunication).ConfigureAwait(false);
+            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct).ConfigureAwait(false);
             return viaParent.Decided
                 ? viaParent with { Reason = $"the parent document's: {viaParent.Reason}" }
                 : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}")
