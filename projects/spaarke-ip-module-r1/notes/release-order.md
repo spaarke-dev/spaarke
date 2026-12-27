@@ -44,6 +44,7 @@ Steps 1 to 5 in one maintenance window. **Exception:** steps 1 to 3 may come in 
 5. Read-back of the live BFF.
 6. Only then people get Spaarke IP User and Spaarke IP Administrator. Required:
    - **A release with all four targets.** SpaarkeMaster 1.6.0.0 alone does not make an environment ready for the IP module. Nobody gets either role in a customer environment until a release holds all four targets of `scripts/Set-IpFieldSecurity.ps1` and `-Verify` passes for each: no FAIL before the first role is given, exit 0 right after, as follows.
+   - **The SpaarkeMaster release that contains PR 4765 is imported:** the IP tables that Spaarke's own routes write hide the platform's New, Add Existing and Delete.
    - **Before the first IP role is given:** part 1 of `-Verify` again for each target: exit 0 or 3, no FAIL.
    - **The first holders of both roles are assigned together, then checked before either of them works with the role:** the full `-Verify` for each target, with exit 0. It gives 0 only when each role has a holder to ask, so one role alone is not enough. If it fails, both roles are taken back. Where possible, the first holder of each role gets it directly; a person who has it through an Entra group team opens the environment once before the run.
    - **After an IP role has been given,** exit 3 is not accepted for a release run. That includes a role that is given to a team while no person is counted: the run names the number of teams.
