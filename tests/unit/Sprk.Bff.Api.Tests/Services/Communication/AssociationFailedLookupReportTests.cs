@@ -64,6 +64,14 @@ public sealed class AssociationFailedLookupReportTests
         ["matter numbers: a second matter, by the address"] = () => Done(MatterNumber(alias: true, matters: 2)),
         ["matter numbers: a second matter, by the address and the MAT- form"] =
             () => Done(MatterNumber(alias: true, matters: 2, storedAs: "MAT-4711")),
+        ["matter numbers: a further number in the same notation"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711 and MAT-4712")),
+        ["matter numbers: a further number in another notation"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711, Matter #4712")),
+        ["matter numbers: a further number, and no matter has the first"] =
+            () => Done(MatterNumber(alias: false, matters: 0, subject: "MAT-4711 and MAT-4712")),
+        ["matter numbers: a matter with each form, by the subject"] = () => Done(BothForms(alias: false, sameMatter: false)),
+        ["matter numbers: a matter with each form, by the address"] = () => Done(BothForms(alias: true, sameMatter: false)),
+        ["matter numbers: the second form's look-up fails, by the subject"] = () => Done(SecondFormFails(alias: false)),
+        ["matter numbers: the second form's look-up fails, by the address"] = () => Done(SecondFormFails(alias: true)),
         ["participants: a second contact with the sender's address"] = () => Done(Known("contact", "counsel@firm.example", rows: 2)),
         ["participants: a second contact with a recipient's address"] = () => Done(Known("contact", "person@other.example", rows: 2)),
         ["participants: a second organization with the domain"] = () => Done(Known("sprk_organization", "firm.example", rows: 2)),
@@ -95,6 +103,13 @@ public sealed class AssociationFailedLookupReportTests
             () => Done(Remembering([(MatterA, "Sender"), (MatterA.ToUpperInvariant(), "Domain"), (MatterA, "Keyword"), (MatterA, "Participants")])),
         ["matter numbers: one matter, by the subject"] = () => Done(MatterNumber(alias: false, matters: 1)),
         ["matter numbers: one matter, by the address"] = () => Done(MatterNumber(alias: true, matters: 1, storedAs: "MAT-4711")),
+        ["matter numbers: one number twice"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711 (was: mat-4711)")),
+        ["matter numbers: one number in three notations"] =
+            () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711 / Matter #4711 [MATTER:4711]")),
+        ["matter numbers: two numbers, each looked up"] = () => Done(MatterNumber(alias: false, matters: 1, storedAs: "4712", subject: "MAT-4711 / SPRK-4712")),
+        ["matter numbers: no number"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "about the matter")),
+        ["matter numbers: one matter answers to both forms, by the subject"] = () => Done(BothForms(alias: false, sameMatter: true)),
+        ["matter numbers: one matter answers to both forms, by the address"] = () => Done(BothForms(alias: true, sameMatter: true)),
         ["participants: one contact with the sender's address"] = () => Done(Known("contact", "counsel@firm.example", rows: 1)),
         ["participants: one contact with a recipient's address"] = () => Done(Known("contact", "person@other.example", rows: 1)),
         ["participants: one organization with the domain"] = () => Done(Known("sprk_organization", "firm.example", rows: 1)),
@@ -376,12 +391,58 @@ public sealed class AssociationFailedLookupReportTests
         };
     }
 
-    private static Case MatterNumber(bool alias, int matters, string storedAs = "4711")
+    /// <summary>Matter A has the bare number, and matter A or B the <c>MAT-</c> form.</summary>
+    private static Case BothForms(bool alias, bool sameMatter)
     {
-        var dataverse = DataverseWith("sprk_matter", "sprk_referencenumber", storedAs, matters);
+        var dataverse = new Mock<ICommunicationDataverseService>();
+        void Stored(string number, string matter) => dataverse
+            .Setup(d => d.QueryMatterByReferenceNumberAsync(number, It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
+            .ReturnsAsync(new DataverseEntity("sprk_matter", Guid.Parse(matter)));
+        Stored("4711", MatterA);
+        Stored("MAT-4711", sameMatter ? MatterA : MatterB);
+        return MatterNumber(alias, dataverse.Object, "MAT-4711");
+    }
+
+    /// <summary>Matter A has the bare number, and the look-up of the <c>MAT-</c> form fails.</summary>
+    private static Case SecondFormFails(bool alias)
+    {
+        var dataverse = new Mock<ICommunicationDataverseService>();
+        dataverse.Setup(d => d.QueryMatterByReferenceNumberAsync("4711", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
+            .ReturnsAsync(new DataverseEntity("sprk_matter", Guid.Parse(MatterA)));
+        dataverse.Setup(d => d.QueryMatterByReferenceNumberAsync("MAT-4711", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
+            .ThrowsAsync(new TimeoutException());
+        return MatterNumber(alias, dataverse.Object, "MAT-4711");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMatterThatWasFound_IsKept_WhenTheSecondFormsLookupFails(bool alias)
+    {
+        var c = SecondFormFails(alias);
+        (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None))
+            .Should().ContainSingle().Which.Target!.Id.Should().Be(Guid.Parse(MatterA));
+    }
+
+    /// <summary>The bare form wins, as before.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMatterWithEachForm_AnswersTheBareOne(bool alias)
+    {
+        var c = BothForms(alias, sameMatter: false);
+        (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None))
+            .Should().ContainSingle().Which.Target!.Id.Should().Be(Guid.Parse(MatterA));
+    }
+
+    private static Case MatterNumber(bool alias, int matters, string storedAs = "4711", string subject = "MAT-4711") =>
+        MatterNumber(alias, DataverseWith("sprk_matter", "sprk_referencenumber", storedAs, matters), subject);
+
+    private static Case MatterNumber(bool alias, ICommunicationDataverseService dataverse, string subject)
+    {
         return alias
             ? new Case(new RecipientAliasRung(dataverse), Mail() with { To = ["matter-4711@intake.example"] })
-            : new Case(new ExplicitReferenceRung(dataverse), Mail(subject: "MAT-4711"));
+            : new Case(new ExplicitReferenceRung(dataverse), Mail(subject: subject));
     }
 
     private static Case Known(string table, string value, int rows) => new(
