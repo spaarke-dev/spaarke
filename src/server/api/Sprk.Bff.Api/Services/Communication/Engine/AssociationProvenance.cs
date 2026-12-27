@@ -14,15 +14,28 @@ public sealed record AssociationProvenance
     /// contributor strings carry no candidate names, record numbers, file names or index match reasons
     /// (<c>record-name-match:</c> / <c>contact-name-match:</c> drop <c>name="…"</c> / <c>number="…"</c>,
     /// <c>attachment-document:</c> drops the file name and gains <c>targetid=</c>, <c>semantic:</c> stores a fixed
-    /// reason). Names are resolved for the reader at display time. <c>1</c>: the earlier format.
+    /// reason). Names are resolved for the reader at display time. <c>1</c>: the earlier format. <c>3</c>: the same format, and
+    /// <see cref="Incomplete"/> is written; an earlier document does not say whether it is complete.
     /// </summary>
     public int Version { get; init; } = CurrentVersion;
 
     /// <summary>The version this build writes (see <see cref="Version"/>).</summary>
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
+
+    /// <summary>The first version that says when it is <see cref="Incomplete"/>.</summary>
+    public const int FirstVersionWithIncomplete = 3;
 
     /// <summary>Message direction the decision was made for (<c>Incoming</c>/<c>Outgoing</c>) — decision is direction-symmetric.</summary>
     public required string Direction { get; init; }
+
+    /// <summary>
+    /// The candidates listed here may not be all there were: a rung that proposes records failed, part of the message was not read, or
+    /// candidates worth a review were left out (intake-pipeline-r1 task 040). Not written when false. A reader that must know every record an
+    /// email may belong to stops at true; it reads the document with <see cref="AssociationProvenanceJson.Read"/>, which also sets this on a
+    /// document older than <see cref="FirstVersionWithIncomplete"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Incomplete { get; init; }
 
     /// <summary>The ladder decision.</summary>
     public required AssociationDecisionTrace Decision { get; init; }

@@ -161,7 +161,8 @@ public class IntakeStatusNotifier
         {
             request = await _entities.RetrieveAsync(
                 IntakeRunStore.RequestEntity, change.RequestId,
-                [RequestSendEmailUpdates, IntakeRunStore.RequestChannel, RequestRequestedBy, RequestNumber, RequestCorrelation],
+                [RequestSendEmailUpdates, IntakeRunStore.RequestChannel, RequestRequestedBy, RequestNumber, RequestCorrelation,
+                    IntakeRequestSubmitService.RequestCommunication],
                 ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -186,7 +187,8 @@ public class IntakeStatusNotifier
                 // parent is judged against the same mailbox the email is sent as.
                 var sender = _senders.Resolve(null);
                 mailbox = sender.IsValid ? sender.Email : null;
-                parent = mailbox is null ? null : await ResolveThreadParentAsync(change.RequestId, mailbox, recipient, ct).ConfigureAwait(false);
+                parent = mailbox is null ? null : await ResolveThreadParentAsync(
+                    change.RequestId, request.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication)?.Id, mailbox, recipient, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -321,19 +323,34 @@ public class IntakeStatusNotifier
     /// and carry its conversation topic to the requester; an earlier status email qualifies, since it went To the requester); and it has
     /// an Internet-Message-Id. The Graph id is never used: a BFF send stores its correlation id there, not a message id.
     /// </summary>
-    private async Task<string?> ResolveThreadParentAsync(Guid requestId, string mailbox, string recipient, CancellationToken ct)
+    private async Task<string?> ResolveThreadParentAsync(
+        Guid requestId, Guid? cameInBy, string mailbox, string recipient, CancellationToken ct)
     {
+        string[] columns =
+        [
+            "sprk_internetmessageid", "sprk_communicationtype", "sprk_isinternalonly", "sprk_direction", "sprk_from", "sprk_to",
+            "sprk_cc", "sprk_deliveredmailboxes", "createdon",
+        ];
         var query = new QueryExpression(CommunicationEntity)
         {
-            ColumnSet = new ColumnSet(
-                "sprk_internetmessageid", "sprk_communicationtype", "sprk_isinternalonly", "sprk_direction", "sprk_from", "sprk_to",
-                "sprk_cc", "sprk_deliveredmailboxes", "createdon"),
+            ColumnSet = new ColumnSet(columns),
             TopCount = MaxParentCandidates,
         };
         query.Criteria.AddCondition(CommunicationRegardingRequest, ConditionOperator.Equal, requestId);
         query.Orders.Add(new OrderExpression("createdon", OrderType.Ascending));
         var found = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-        foreach (var row in found.Entities)
+        var candidates = found.Entities.ToList();
+        if (cameInBy is { } email && candidates.All(row => row.Id != email))
+        {
+            // Task 040: an email that started its request is not filed on it; the request names it. The same rules decide whether it may
+            // be the parent. Asked first: it is the oldest message of the conversation.
+            // Read by query: an email deleted since is no candidate, not a fault that stops the status email.
+            var origin = new QueryExpression(CommunicationEntity) { ColumnSet = new ColumnSet(columns), TopCount = 1 };
+            origin.Criteria.AddCondition("sprk_communicationid", ConditionOperator.Equal, email);
+            candidates.InsertRange(0, (await _entities.RetrieveMultipleAsync(origin, ct).ConfigureAwait(false)).Entities);
+        }
+
+        foreach (var row in candidates)
         {
             if (row.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value == (int)CommunicationType.Email
                 && row.GetAttributeValue<bool?>("sprk_isinternalonly") == false

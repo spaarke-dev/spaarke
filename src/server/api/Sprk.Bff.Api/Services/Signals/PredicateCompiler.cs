@@ -637,6 +637,11 @@ public sealed partial class PredicateCompiler
             index++;
         }
 
+        if (subject == "sprk_event")
+        {
+            rootConditions.Add(NoDocketCandidates());
+        }
+
         if (rootConditions.Count > 0)
         {
             entity.Add(new XElement("filter", new XAttribute("type", "and"), rootConditions));
@@ -1059,6 +1064,15 @@ public sealed partial class PredicateCompiler
 
     /// <summary>The "pin" a <c>{"null": true}</c> test reports to <c>recordPositive</c>: the field is required to hold NO value.</summary>
     private static readonly object AbsentPin = new();
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 500b: a docket candidate is an <c>sprk_event</c> row that waits for a person and is not work yet, so no rule reads it.
+    /// A row without a type code stays. For the subject only: no <see cref="VerifiedJoins"/> entry joins <c>sprk_event</c> to a subject.
+    /// </summary>
+    private static XElement NoDocketCandidates() =>
+        new("filter", new XAttribute("type", "or"),
+            NullTestCondition("sprk_eventtypecode", "null"),
+            Condition("sprk_eventtypecode", "ne", Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode));
 
     private static XElement NullTestCondition(string attribute, string fetchOperator) =>
         new("condition",

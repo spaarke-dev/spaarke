@@ -59,6 +59,13 @@ internal enum EngineRunKind
     /// <see cref="EngineEventWriter.CloseByActionAsync"/> takes this route; every other method refuses it.
     /// </summary>
     ActionClose = 9,
+
+    /// <summary>
+    /// The intake gate storing a docket candidate (task 500b): the run id is the candidate's own id. Only the candidate store's create in
+    /// <c>Services/Rules/Execution/Intake</c> takes this route; every method of <see cref="EngineEventWriter"/> refuses it.
+    /// The value 10 is in use on another branch and stays free here.
+    /// </summary>
+    Intake = 11,
 }
 
 /// <summary>
@@ -580,7 +587,7 @@ internal sealed class EngineEventWriter
 
         // Task 409a: a close is CloseAsync's alone (one all-or-nothing write of the target and its siblings); never a field update. Task 411a:
         // a miss is MarkMissedAsync's alone, a close by Action CloseByActionAsync's.
-        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss or EngineRunKind.ActionClose || update.NamesClosure)
+        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss or EngineRunKind.ActionClose or EngineRunKind.Intake || update.NamesClosure)
             return EngineEventWriteResult.Refused(CloseRouteCode);
 
         // Task 409b: a confirmation is ConfirmAsync's alone.

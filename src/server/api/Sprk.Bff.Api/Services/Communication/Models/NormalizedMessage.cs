@@ -95,6 +95,13 @@ public sealed record NormalizedMessage
     public IReadOnlyList<AttachmentExtractedText> AttachmentTexts { get; init; } = Array.Empty<AttachmentExtractedText>();
 
     /// <summary>
+    /// Part of what the Association Engine matches on is missing from this envelope: the text of an attachment failed or was not read, or the
+    /// reply headers were not given (intake-pipeline-r1 task 040). The association trail then starts as
+    /// <see cref="Engine.AssociationProvenance.Incomplete"/>.
+    /// </summary>
+    public bool MatchSurfaceIncomplete { get; init; }
+
+    /// <summary>
     /// #4448: true when a person saved this email from Outlook and it may be one they sent themselves (their own address is its sender,
     /// or that could not be read). It is stored as Incoming like every saved email, but a task found in it waits for approval, as in
     /// any sent message.

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
@@ -394,7 +395,7 @@ public sealed class EmailUploadCaptureService
         var isHtml = email.IsBodyHtml;
         var body = email.Body;
 
-        return new NormalizedMessage
+        var envelope = new NormalizedMessage
         {
             Direction = CommunicationDirection.Incoming,
             From = email.SenderEmail,
@@ -414,7 +415,21 @@ public sealed class EmailUploadCaptureService
             SentAt = email.SentDate ?? email.ReceivedDate,
             Attachments = MapAttachments(email.Attachments),
         };
+
+        // Task 040 (intake): attachment text is never read here, and a reply can come without its headers.
+        return envelope with { MatchSurfaceIncomplete = HasAttachments(email) || HasReplyHeaders(envelope) || HasReplySubject(email.Subject) };
     }
+
+    /// <summary>The email has attachments. The add-in sends a selection for every email that has some, also when none of them was sent.</summary>
+    private static bool HasAttachments(EmailMetadata email) =>
+        email.Attachments is { Count: > 0 } || email.SelectedAttachments is not null || email.SelectedAttachmentFileNames is not null;
+
+    /// <summary>The subject starts as a reply's does, after any <c>[tag]</c>, in the languages mail clients use.</summary>
+    private static bool HasReplySubject(string? subject) => subject is not null && ReplySubject.IsMatch(subject);
+
+    private static readonly Regex ReplySubject = new(
+        @"^\s*(?:\[[^\]]*\]\s*)*(?:RE|AW|ANTW|SV|VS|ODP|RIF|R)\s*(?:\[\d+\])?\s*[:\uFF1A]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Builds the ambient <see cref="AssociationContext"/>. The add-in save-pane selection

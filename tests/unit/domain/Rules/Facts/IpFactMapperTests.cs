@@ -246,6 +246,18 @@ public sealed class IpFactMapperTests
         snapshot.NullFacts.Should().NotContain(f => f.Name == "asset.parentChain.earliestFilingDate");
     }
 
+    [Theory]
+    [InlineData("null", "[]", NullFactMeaning.NotApplicable)]
+    [InlineData("{ \"officeSt3Code\": \"EP\" }", "[ { \"filingTypeCode\": \"EP-PAT-EPCT\", \"filingDate\": null } ]", NullFactMeaning.Unknown)]
+    public void Map_NoFirstApplication_SaysWhetherItAppliesOrIsUnknown(string parent, string chain, NullFactMeaning meaning)
+    {
+        // Task 405ak: the first application is derived from parentChain as the earliest ancestor filing date is, and its nulls mean the same.
+        var snapshot = Map("\"ipType\": \"PATENT\", \"parent\": " + parent + ", \"parentChain\": " + chain);
+
+        foreach (var name in new[] { "asset.parentChain.firstApplication.filingTypeCode", "asset.parentChain.firstApplication.filingDate" })
+            snapshot.NullFacts.Single(f => f.Name == name).Meaning.Should().Be(meaning, name);
+    }
+
     [Fact]
     public void Map_NullRenewal_ChildrenAreHeldNull()
     {

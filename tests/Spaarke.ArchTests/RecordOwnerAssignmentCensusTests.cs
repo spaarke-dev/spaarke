@@ -32,7 +32,7 @@ namespace Spaarke.ArchTests;
 /// shapes that are not creates.</para>
 /// <para><b>No DI resolution anywhere in this file</b> (ADR-038 ban B3).</para>
 /// </remarks>
-public class RecordOwnerAssignmentCensusTests
+public partial class RecordOwnerAssignmentCensusTests
 {
     /// <summary>
     /// The child and content tables, from LIVE metadata (spaarkedev1, 2026-10-01: the OneToMany relationships of
@@ -313,6 +313,11 @@ public class RecordOwnerAssignmentCensusTests
             "spaarke-rules-engine-r1 task 401: StartAsync, the run record of one rules evaluation (job type RulesEvaluation, deterministic id). "
             + "Owned through RecordOwnershipContext.ContentOf over its source Action (sprk_event): the Action's team, the teams of the records it is filed under, or the "
             + "creator only while the Action is unfiled; a refusal throws RulesRunOwnerRefusedException and creates nothing. No person asked (the engine)."),
+        new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
+            + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
+            + "Its shape: RunRowLines.",
+            WaiverKind.Permanent),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -348,7 +353,9 @@ public class RecordOwnerAssignmentCensusTests
             + "(RecordOwnershipContext WhenUnfiled = ActingUserTeam; OwnerWriteEntry below); a refusal creates nothing (403 / 500). It is "
             + "never a secure child, so it is not in the Secure Record Owner role set or the creator-person set; the requester is recorded on "
             + "the run (sprk_initiatedby) and the document (sprk_createdbyperson). OWNER DECISION NEEDED if a Console request may be "
-            + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns.",
+            + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns. Task 040: the same "
+            + "create serves the email door, where nobody is signed in: the request is owned by the default team of the MAILBOX's business "
+            + "unit (the resolver's own-row question over sprk_communicationaccount), and a refusal creates nothing and retries the job.",
             WaiverKind.Permanent),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_processingjob", 1, Disposition.Waived,
             "An Office job-tracking row (status and progress), authorized by its sprk_initiatedby creator lookup and "
@@ -756,6 +763,18 @@ public class RecordOwnerAssignmentCensusTests
         CustomerConfiguration,
 
         /// <summary>
+        /// spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): a <c>sprk_processingjob</c> row of a listed job type, created owned by the Secure
+        /// Record owner team, outside RecordCreationService, by one of two routes (<see cref="RunRowRoute"/>): in the transaction of the change it is
+        /// about, or alone before it, by the one method of a store for all its callers. Required: the row is of the application's own store, and maintenance rule 3
+        /// above holds for it as for every waived row; no other table and no unlisted job type; the team is the answer of
+        /// <c>SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync</c>, asked in the same method, with no other source; with no team, or several,
+        /// nothing is written; the owner is in the create, the id is fixed, and a row that is found under it is used only when it is intact and of the same
+        /// job type. Each line (<see cref="RunRowLines"/>) names file, method, route, job types, callers and its own reason, and has its own review by
+        /// uac-r2. Asserted (<see cref="EverySecureTeamRunRowKeepsItsShape"/>).
+        /// </summary>
+        SecureTeamRunRow,
+
+        /// <summary>
         /// Task 182: a write the contract forbids, listed only until the named ontology task removes it. Used only by
         /// <see cref="BusinessUnitWrites"/> (a direct <c>owningbusinessunit</c> write is never anything else).
         /// </summary>
@@ -827,9 +846,12 @@ public class RecordOwnerAssignmentCensusTests
             + "rule returned (the configured approver team, by id only); CreateAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("RunRecorder.cs", "StartAsync", 1, OwnerWriteKind.Routed,
             "spaarke-rules-engine-r1 task 401: a rules run is owned over its source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
+        new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
-            + "acting user (ActingUserTeam; the caller is an internal user with no contact); CreateRequestAsync refuses when the resolution is not owned."),
+            + "acting user (ActingUserTeam; the caller is an internal user with no contact), and the email door's (task 040) by the team it returned for the mailbox's "
+            + "business unit; CreateRequestAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("DocumentCheckoutService.cs", "CreateFileVersionAsync", 1, OwnerWriteKind.Routed,
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,
@@ -4880,6 +4902,7 @@ public class RecordOwnerAssignmentCensusTests
     private static readonly IReadOnlyDictionary<string, string> PersonLessWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
+        ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "TZ-PAT-L2902-T21",
+  "description": "Draft - not counsel-verified. The time limit for the entry: the shorter of two. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "TZ",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09",
+    "asset.filingType.routeCode": "PCT_NATIONAL_PHASE"
+  },
+  "cases": [
+    {
+      "key": "without-a-demand",
+      "title": "21 months from the priority date, not 31 (after a demand for preliminary examination, 15 October 2025)",
+      "source": "WIPO PCT Applicant's Guide, national chapter TZ (valid from 20 March 2025)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2024-11-15"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2024-11-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_NATIONAL_STAGE_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2024-12-15",
+            "due": "2024-12-15"
+          }
+        ]
+      }
+    }
+  ]
+}

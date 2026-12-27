@@ -80,6 +80,10 @@ internal sealed class CyclePeriod
 /// clamped date would drift every later term to the 28th, the Helios defect this avoids. A rolled date never feeds a later term.</para>
 /// <para><b>Instalments</b> (parameter 4, legacy G10): the first term is <c>firstTermNumber</c> at <c>firstPeriod</c>; the table lists
 /// the later terms, each with its offset from the base. A row that repeats the first term with the same offset is that term.</para>
+/// <para><b>The first term by a date</b> (<c>firstTermOnOrAfter</c>, task 405al). The terms whose anniversary is before that date are left out after the whole
+/// series is known, so the stop does not move: a count still counts from <c>firstTermNumber</c>. The anniversary is the base plus the offset, not the due
+/// date: a month-end move or a roll must not bring back a year that began before the date. Counted from 29 February it is compared as 1 March in a year without that
+/// day (<see cref="Compared"/>).</para>
 /// </remarks>
 internal static class CycleSeries
 {
@@ -90,7 +94,8 @@ internal static class CycleSeries
     /// <param name="cycle">The cycle parameters.</param>
     /// <param name="baseDate">The base date (parameter 1), after any day shift.</param>
     /// <param name="baseTrace">How the base date was read (anchor and shift steps).</param>
-    /// <param name="until">The stop date for an <c>assetDate</c> stop; null for a count.</param>
+    /// <param name="until">The stop date for an <c>assetDate</c> stop, with its period added; null for a count.</param>
+    /// <param name="firstOn">The date the first term is decided by (<c>firstTermOnOrAfter</c>); null when the series starts with <c>firstTermNumber</c>.</param>
     /// <param name="grant">The grant date, when terms accumulate at grant (parameter 11).</param>
     /// <param name="defect">Why the series cannot be computed; null when it can.</param>
     internal static IReadOnlyList<CyclePeriod> Build(
@@ -98,6 +103,7 @@ internal static class CycleSeries
         LocalDate baseDate,
         IReadOnlyList<DateTraceStep> baseTrace,
         LocalDate? until,
+        LocalDate? firstOn,
         LocalDate? grant,
         out string? defect)
     {
@@ -106,6 +112,11 @@ internal static class CycleSeries
         if (defect is not null)
         {
             return [];
+        }
+
+        if (firstOn is { } first)
+        {
+            terms = terms.SkipWhile(term => Compared(term, baseDate) < first).ToList();
         }
 
         var periods = new List<CyclePeriod>();
@@ -142,13 +153,20 @@ internal static class CycleSeries
         var perBlock = cycle.TermsPerBlock ?? 1;
         for (var i = next; i < terms.Count; i += perBlock)
         {
-            var first = terms[i];
+            var start = terms[i];
             var last = terms[Math.Min(i + perBlock, terms.Count) - 1];
-            periods.Add(new CyclePeriod(first.Number, last.Number, first.Due, accumulated: false, [.. baseTrace, .. first.Trace], baseDate, baseTrace, first.Months, first.Days));
+            periods.Add(new CyclePeriod(start.Number, last.Number, start.Due, accumulated: false, [.. baseTrace, .. start.Trace], baseDate, baseTrace, start.Months, start.Days));
         }
 
         return periods;
     }
+
+    /// <summary>
+    /// The anniversary as it is compared with the date that decides the first term. Counted from 29 February it falls on 28 February in a year without that day; whether
+    /// the new year then begins on that day or on 1 March is open, so it is compared as 1 March, which keeps the earlier year. The due date is not moved.
+    /// </summary>
+    private static LocalDate Compared(Term term, LocalDate baseDate) =>
+        baseDate is { Month: 2, Day: 29 } && term is { Days: 0, Anniversary: { Month: 2, Day: 28 } } ? DateOperators.ShiftDays(term.Anniversary, 1) : term.Anniversary;
 
     private static List<Term> Terms(ParametersCycleSchedule cycle, LocalDate baseDate, LocalDate? until, out string? defect)
     {
@@ -210,7 +228,8 @@ internal static class CycleSeries
             }
 
             var text = Text(months, days);
-            var due = DateOperators.Plus(baseDate, DatePeriod.Parse(text));
+            var anniversary = DateOperators.Plus(baseDate, DatePeriod.Parse(text));
+            var due = anniversary;
             var trace = new List<DateTraceStep> { new("plus", text, null, due) };
             if (cycle.EndOfMonth)
             {
@@ -235,7 +254,7 @@ internal static class CycleSeries
                 return [];
             }
 
-            terms.Add(new Term(number, due, trace, months, days));
+            terms.Add(new Term(number, anniversary, due, trace, months, days));
         }
 
         return terms;
@@ -271,9 +290,12 @@ internal static class CycleSeries
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-    private sealed class Term(int number, LocalDate due, IReadOnlyList<DateTraceStep> trace, int months, int days)
+    private sealed class Term(int number, LocalDate anniversary, LocalDate due, IReadOnlyList<DateTraceStep> trace, int months, int days)
     {
         internal int Number { get; } = number;
+
+        /// <summary>The base plus the term's offset, before any month-end move.</summary>
+        internal LocalDate Anniversary { get; } = anniversary;
 
         internal LocalDate Due { get; } = due;
 

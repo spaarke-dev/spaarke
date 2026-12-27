@@ -111,11 +111,131 @@ public sealed class ExpectedRenewalTests
             fee.Tasks.Select(t => (t.MemberKey, t.Alternative)));
     }
 
-    [Fact(DisplayName = "The dates a stand-in stands on are the dates the catalog says its Action records, for exactly the two milestones")]
+    [Fact(DisplayName = "The dates a stand-in stands on are the dates every catalog, the drafts' too, says its Action records, for exactly the five milestones")]
     public void Milestones_AgreeWithTheCatalog()
     {
-        Assert.Equal(["ASSET.REGISTRATION.RECORDED", "US.PAT.GRANTED"], ExpectedRenewal.Milestones.Keys);
-        Assert.All(ExpectedRenewal.Milestones, m => Assert.Equal(m.Value, Catalog.FindActionType(m.Key)!.RecordsFact));
+        Assert.Equal(
+            ["ASSET.FILING.RECORDED", "ASSET.GRANT.RECORDED", "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "ASSET.REGISTRATION.RECORDED", "US.PAT.GRANTED"],
+            ExpectedRenewal.Milestones.Keys);
+        var types = new[] { RepoPath("content", "docketing", "catalog"), RepoPath("content", "docketing", "drafts", "catalog") }
+            .SelectMany(folder => Directory.EnumerateFiles(folder, "*.json"))
+            .SelectMany(file => JsonNode.Parse(File.ReadAllText(file))!["actionTypes"]?.AsArray() ?? [])
+            .ToLookup(type => type!["code"]!.GetValue<string>(), type => type!["recordsFact"]?.GetValue<string>(), StringComparer.Ordinal);
+        Assert.All(ExpectedRenewal.Milestones, m =>
+        {
+            Assert.NotEmpty(types[m.Key]);
+            Assert.All(types[m.Key], fact => Assert.Equal(m.Value, fact));
+        });
+    }
+
+    // ── rights with no start Action, and the first application (task 405ak) ─────────────────────────────────────────
+
+    /// <summary>A right of the authored annuity drafts: a German national application unless the test says otherwise.</summary>
+    private static Dictionary<string, FactValue> Annuity(string office, string filingType, string stage, string lifecycle = "PENDING") => Patent(null)
+        .With("asset.office.st3Code", office).With("asset.filingType.code", filingType).With("asset.status.stageCode", stage).With("asset.status.lifecycle", lifecycle);
+
+    private static readonly Lazy<IReadOnlyList<JsonObject>> Drafts = new(() =>
+        EveryRenewalRule().Where(r => r.Where.Contains("authored", StringComparison.Ordinal)).Select(r => r.Rule).ToList());
+
+    private static ExpectedRenewalResult OfDrafts(Dictionary<string, FactValue> facts, string slot, string asOf) => Slot(ExpectedRenewal.For(Right(facts, Drafts.Value, Date(asOf))), slot);
+
+    [Fact(DisplayName = "405ak: a loaded right with a filing, an entry or a grant and no Action gets the renewal plan of its Action, one answer for the slot")]
+    public void LoadedRight_IsPlannedFromItsFacts()
+    {
+        // A German application, from its filing: year 3 is due at the end of the month of the second anniversary.
+        var filed = OfDrafts(Annuity("DE", "XX-PAT-APP", "FILED").With("asset.dates.filing", Day("2024-03-15")), "DE-PAT-ANNUITY", "2025-01-10");
+        Assert.Equal((ExpectedRenewalStatus.Planned, "DE-PAT-ANNUITY", 3, Date("2024-03-15"), Date("2026-03-31")), (filed.Status, filed.RuleKey, filed.Period, filed.BaseDate, filed.DueDate));
+
+        // A German national phase, from its entry: counted from the PCT filing date, never the entry.
+        var entered = OfDrafts(
+            Annuity("DE", "XX-PAT-NP", "FILED").With("asset.dates.filing", Day("2024-09-20")).With("asset.dates.nationalPhaseEntry", Day("2024-09-20")).With("asset.dates.earliestPriority", Day("2022-03-20"))
+                .Without("asset.parent").With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", Day("2023-03-15")),
+            "DE-PAT-ANNUITY", "2024-10-01");
+        Assert.Equal((ExpectedRenewalStatus.Planned, "DE-PAT-ANNUITY-PCT", 3, Date("2023-03-15"), Date("2025-03-31")), (entered.Status, entered.RuleKey, entered.Period, entered.BaseDate, entered.DueDate));
+
+        // A UK patent, from its grant.
+        var granted = OfDrafts(Annuity("GB", "XX-PAT-APP", "GRANTED", "IN_FORCE").With("asset.dates.filing", Day("2021-03-15")).With("asset.dates.grant", Day("2023-06-10")), "GB-PAT-ANNUITY", "2023-06-10");
+        Assert.Equal((ExpectedRenewalStatus.Planned, "GB-PAT-ANNUITY", 5, Date("2025-03-31")), (granted.Status, granted.RuleKey, granted.Period, granted.DueDate));
+        Assert.Equal(("period:5/due", "TASK.PAY_ANNUAL_MAINTENANCE_FEE"), (Assert.Single(granted.Tasks).MemberKey, granted.Tasks[0].TypeCode));
+    }
+
+    [Fact(DisplayName = "405ak: without the date the answer is as before: missing when the right must have it, not started when the milestone has not happened; a pending right has been filed, and one in the national phase has entered it")]
+    public void LoadedRight_WithoutTheDate()
+    {
+        const string asOf = "2025-01-10";
+        var (application, entry) = (Annuity("DE", "XX-PAT-APP", "FILED"), Annuity("DE", "XX-PAT-NP", "FILED")
+            .Without("asset.parent").With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", Day("2023-03-15")).With("asset.dates.earliestPriority", Day("2022-03-20")));
+        foreach (var (facts, fact) in new[] { (application, "asset.dates.filing"), (entry, "asset.dates.nationalPhaseEntry") })
+        {
+            foreach (var lifecycle in new[] { "PENDING", "IN_FORCE" })
+            {
+                var missing = OfDrafts(facts.With("asset.status.lifecycle", lifecycle), "DE-PAT-ANNUITY", asOf);
+                Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.MissingFact, missing);
+                Assert.Equal([fact], missing.MissingFacts);
+            }
+
+            Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.NotStarted, OfDrafts(facts.With("asset.status.lifecycle", "PLANNED"), "DE-PAT-ANNUITY", asOf));
+        }
+
+        // A UK application that is pending: no fee before the grant. In force without a grant date, the date is missing.
+        var british = Annuity("GB", "XX-PAT-APP", "FILED").With("asset.dates.filing", Day("2021-03-15"));
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.NotStarted, OfDrafts(british, "GB-PAT-ANNUITY", asOf));
+        Assert.Equal(["asset.dates.grant"], OfDrafts(british.With("asset.status.lifecycle", "IN_FORCE"), "GB-PAT-ANNUITY", asOf).MissingFacts);
+
+        // The scope is read first here too.
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.ScopeOff, OfDrafts(application.With("asset.renewalScope.code", "OFF"), "DE-PAT-ANNUITY", asOf));
+    }
+
+    [Fact(DisplayName = "405ak: in a slot several milestones start, the reason is the one of the milestone whose rule matches the right, never that another one's does not")]
+    public void SeveralMilestones_TheMatchingRuleSaysWhy()
+    {
+        // The German slot starts from a filing, an entry or a grant. The part of a European patent has all three dates' rules asked and matches the grant's.
+        var part = Annuity("DE", "XX-PAT-VAL", "GRANTED", "IN_FORCE").With("asset.dates.filing", Day("2020-03-15")).With("asset.dates.grant", Day("2023-06-10"))
+            .Without("asset.parent").With("asset.parent.filingTypeCode", "EP-PAT-APP").With("asset.parent.dates.filing", Day("2020-03-15"))
+            .With(IpFactDocument.FirstApplicationFilingTypeFact, "EP-PAT-APP").With(IpFactDocument.FirstApplicationFilingDateFact, Day("2020-03-15"));
+        Assert.Equal((ExpectedRenewalStatus.Planned, "DE-PAT-ANNUITY-VALIDATION"), (OfDrafts(part, "DE-PAT-ANNUITY", "2023-06-10").Status, OfDrafts(part, "DE-PAT-ANNUITY", "2023-06-10").RuleKey));
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.Abandoned, OfDrafts(part.Recorded(5, null), "DE-PAT-ANNUITY", "2023-06-10"));
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.SeriesComplete, OfDrafts(part.Recorded(20, 20), "DE-PAT-ANNUITY", "2023-06-10"));
+
+        // Must not fire: no rule matches a divisional.
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.RuleNotMatched, OfDrafts(part.With("asset.filingType.code", "XX-PAT-DIV"), "DE-PAT-ANNUITY", "2023-06-10"));
+    }
+
+    [Fact(DisplayName = "405ak: a right with no known country is not started only when no rule that may cover it has a date to start from")]
+    public void UnknownCountry_AsksTheMilestonesOfTheRulesThatMayCoverIt()
+    {
+        var pending = Annuity("DE", "XX-PAT-APP", "FILED").With("asset.dates.filing", Day("2024-03-15")).With("asset.office.st3Code", FactValue.Null);
+
+        // The curated rules start from a grant or a registration: as before.
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.NotStarted, Assert.Single(ExpectedRenewal.For(Right(pending))));
+
+        // With rules that start from the filing it may have a fee due.
+        Assert.Equal(["asset.office.st3Code"], Assert.Single(ExpectedRenewal.For(Right(pending, Drafts.Value))).MissingFacts);
+    }
+
+    [Fact(DisplayName = "405ak: the UK part of a European patent that came through the PCT counts from the PCT filing date; when the PCT application is not recorded, or the chain is incomplete, the answer says so, and nothing is planned from the entry")]
+    public void PartOfAEuroPctPatent_CountsFromThePctFilingDate()
+    {
+        ExpectedRenewalResult Expected(Dictionary<string, FactValue> facts) => Slot(ExpectedRenewal.For(Right(facts, [EuroPctRule()], Date("2024-10-01"))), EuroPctSlot);
+
+        var planned = Expected(EuroPctPart("2021-06-15"));
+        Assert.Equal((ExpectedRenewalStatus.Planned, 5), (planned.Status, planned.Period));
+        Assert.Equal((Date("2021-06-15"), Date("2025-06-30"), Date("2025-12-31")), (planned.BaseDate, planned.DueDate, planned.GraceEnd));
+
+        Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.FirstApplicationTypeNotCounted, Expected(EuroPctPart(null)));
+
+        // Any ancestor without a filing type or a date: the first application is not known, and its fact is named.
+        foreach (var edit in new Action<JsonObject>[]
+        {
+            json => json["parentChain"]![0]!["filingTypeCode"] = null,
+            json => json["parentChain"]![1]!["filingDate"] = null,
+            json => json["parentChain"] = new JsonArray(),
+        })
+        {
+            var result = Expected(EuroPctPart("2021-06-15", edit));
+            Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.MissingFact, result);
+            Assert.Equal([IpFactDocument.FirstApplicationFilingTypeFact], result.MissingFacts);
+        }
     }
 
     // ── no period, always with a reason ─────────────────────────────────────────────────────────────────────────────

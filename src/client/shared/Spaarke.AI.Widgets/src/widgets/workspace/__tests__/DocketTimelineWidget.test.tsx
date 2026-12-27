@@ -14,6 +14,8 @@
  *  - diagnostics (NotStarted and ExpectedMilestoneRecorded included) are notes, never errors; "Missed" is never shown.
  */
 import '@testing-library/jest-dom';
+import * as fs from 'fs';
+import * as path from 'path';
 import * as React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
@@ -409,6 +411,8 @@ describe('DocketTimelineWidgetModel', () => {
       'UnknownTaskType',
       'CatalogMissing',
       'ExpectedMilestoneRecorded',
+      'FirstApplicationTypeNotCounted',
+      'RenewalPeriodPassedOver',
       'NotStarted',
     ];
     const titles = kinds.map(diagnosticTitle);
@@ -424,6 +428,47 @@ describe('DocketTimelineWidgetModel', () => {
       ]
     );
     expect(notes).toHaveLength(1);
+  });
+
+  it('every kind the server can send has its own title (source scan of ProjectionDiagnosticKind)', () => {
+    const source = fs
+      .readFileSync(
+        path.resolve(__dirname, '../../../../../../../server/shared/Spaarke.Rules/Timeline/TimelineProjection.cs'),
+        'utf8'
+      )
+      .replace(/\r\n/g, '\n');
+    const start = source.indexOf('public enum ProjectionDiagnosticKind');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = source.slice(start, source.indexOf('\n}', start));
+    const kinds = Array.from(body.matchAll(/^ {4}(\w+),$/gm), m => m[1]);
+    expect(kinds).toEqual(expect.arrayContaining(['MissingFact', 'RenewalPeriodPassedOver']));
+    expect(kinds.filter(kind => diagnosticTitle(kind) === diagnosticTitle('SomethingNew'))).toEqual([]);
+  });
+
+  it('405al: a period without a record and a first application the rule does not count from say so, with their text', () => {
+    const notes = buildNotes(
+      [],
+      [
+        {
+          rightId: RIGHT,
+          projection: {
+            ...rightTimeline([]).projection!,
+            diagnostics: [
+              { kind: 'RenewalPeriodPassedOver', message: 'Renewal period 6 of the right has no record.' },
+              { kind: 'FirstApplicationTypeNotCounted', message: 'The first application is of another type.' },
+              { kind: 'KindOfALaterServer', message: 'Text of a later server.' },
+            ],
+          },
+        },
+      ]
+    );
+    expect(notes.map(n => [n.title, n.message])).toEqual([
+      ['Renewal period without a record', 'Renewal period 6 of the right has no record.'],
+      ['First application of a type the rule does not count from', 'The first application is of another type.'],
+      // A kind this client does not know: a neutral title, and the server's text.
+      ['Note', 'Text of a later server.'],
+    ]);
+    expect(notes.map(n => n.title).join(' ')).not.toMatch(/missed/i);
   });
 
   it('projected items are left out when not asked for', () => {

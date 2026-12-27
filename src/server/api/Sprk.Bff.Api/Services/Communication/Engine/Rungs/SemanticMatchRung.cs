@@ -119,7 +119,11 @@ public sealed class SemanticMatchRung : IAssociationRung
             response = await matcher.SearchAsync(request, ct);
         }
 
-        var matches = MapResults(response, opts);
+        // The search falls back to keywords alone when the query could not be embedded.
+        if (response.Metadata.HybridMode == RecordHybridSearchMode.KeywordOnly)
+            context.ReportFailedLookup?.Invoke();
+
+        var matches = MapResults(response, opts, context.ReportFailedLookup);
         var elapsed = Stopwatch.GetElapsedTime(startTs);
 
         _logger.LogInformation(
@@ -159,9 +163,10 @@ public sealed class SemanticMatchRung : IAssociationRung
     /// Maps search hits to <see cref="RungMatch"/> candidates: filters by <see cref="SemanticMatchOptions.MinScore"/>,
     /// maps record type → regarding field (<see cref="RegardingFieldMap"/>), caps confidence at
     /// <see cref="SemanticMatchOptions.ScoreCeiling"/>, dedups by (field, target) keeping the highest, and
-    /// returns the top <see cref="SemanticMatchOptions.MaxCandidates"/> by confidence.
+    /// returns the top <see cref="SemanticMatchOptions.MaxCandidates"/> by confidence; one worth a review that is left out is reported.
     /// </summary>
-    private IReadOnlyList<RungMatch> MapResults(RecordSearchResponse response, SemanticMatchOptions opts)
+    private IReadOnlyList<RungMatch> MapResults(
+        RecordSearchResponse response, SemanticMatchOptions opts, Action? reportFailedLookup)
     {
         var best = new Dictionary<(string Field, Guid Id), RungMatch>();
 
@@ -201,9 +206,9 @@ public sealed class SemanticMatchRung : IAssociationRung
                 best[key] = match;
         }
 
-        return best.Values
-            .OrderByDescending(m => m.Confidence)
-            .Take(opts.MaxCandidates)
-            .ToArray();
+        var ranked = best.Values.OrderByDescending(m => m.Confidence).ToArray();
+        if (ranked.Skip(opts.MaxCandidates).Any(m => m.Confidence >= AssociationStatusMapper.SuggestFloor))
+            reportFailedLookup?.Invoke();
+        return ranked.Take(opts.MaxCandidates).ToArray();
     }
 }

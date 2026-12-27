@@ -57,7 +57,8 @@ public sealed class IntakePipelineOptionsValidatorTests
         var options = Bound(new());
 
         options.IsDoorEnabled(FrontDoorIntake.DoorName).Should().BeFalse("the Front Door is off unless an environment switches it on");
-        options.IsDoorEnabled("Email").Should().BeTrue("every other door keeps absent = on");
+        options.IsDoorEnabled("Email").Should().BeFalse("the email door ships off (task 040)");
+        options.IsDoorEnabled("Copilot").Should().BeTrue("every other door keeps absent = on");
     }
 
     [Theory]

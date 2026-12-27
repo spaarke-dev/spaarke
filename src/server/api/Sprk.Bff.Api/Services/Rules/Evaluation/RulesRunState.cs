@@ -235,6 +235,12 @@ public sealed class RulesRunState
     /// </summary>
     public RunClosure? Closure { get; set; }
 
+    /// <summary>
+    /// Task 500b: what the register knows of a docket candidate. Present only on a register entry, which <see cref="RunRecorder"/> alone writes
+    /// (<see cref="RunRecorder.OpenCandidateAsync"/>).
+    /// </summary>
+    public RunCandidate? Candidate { get; set; }
+
     /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
     public string? ErrorCode { get; set; }
 
