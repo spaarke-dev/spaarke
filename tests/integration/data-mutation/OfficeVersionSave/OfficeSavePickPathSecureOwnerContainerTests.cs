@@ -622,7 +622,7 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     [InlineData("unchanged", true)]
     [InlineData("secure", false)]
     [InlineData("fault", false)]
-    public async Task T172_AnEmailFiledToAServiceRequest_ItsCommunicationCannotBeVerified_TheEmlsOwnRequestDecides(
+    public async Task T172_AnEmailFiledToAServiceRequest_ItsCommunicationCannotBeVerified_TheRequestItselfDecides(
         string change, bool stored)
     {
         using var host = PickPathEmail(ServiceRequest, "sprk_servicerequest", AssociationStatusCodes.Resolved);
@@ -635,15 +635,18 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     }
 
     [Theory]
-    [InlineData("a request the email document does not name")]
-    [InlineData("a secure matter besides the request both name")]
-    [InlineData("an event whose own record cannot be verified")]
-    [InlineData("a request, and the email document names no record")]
-    public async Task T172_TheCommunicationIsRefiledBeforeTheStore_AndCannotBeVerified_NothingIsStored(string refiledTo)
+    [InlineData("a request", false, true)]
+    [InlineData("a request", true, false)]
+    [InlineData("a request, and the email document names no record", false, true)]
+    [InlineData("a request, and the email document names no record", true, false)]
+    [InlineData("a request and an organization", false, true)]
+    [InlineData("a request and a project", true, false)]
+    [InlineData("a request, while its regarding pair names another record", false, false)]
+    public async Task T172_TheCommunicationIsRefiledBeforeTheStore_AndCannotBeVerified_EachRecordItNamesDecides(
+        string refiledTo, bool secure, bool stored)
     {
         using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
         host.KnownNonSecurableTables.Add("sprk_servicerequest");
-        host.KnownNonSecurableTables.Add("sprk_event");
         using var archive = new ConfiguredArchive(Fixture);
         var emlId = await FirstSaveAsync(host);
         var accepted = await host.SendAsync(NamedAdd(emlId, "add-172-refiled"));
@@ -651,25 +654,27 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         var request = new EntityReference("sprk_servicerequest", ServiceRequest);
         switch (refiledTo)
         {
-            case "a request the email document does not name":
-                RefileCommunication(host, request);
+            case "a request and an organization":
+                RefileCommunication(host, new EntityReference("sprk_organization", Organization), request);
                 break;
-            case "a secure matter besides the request both name":
-                host.World.Documents[emlId].OtherFilingLinks["sprk_relatedservicerequest"] = request;
-                // Its secure flag is never read: the request stops the walk first.
-                RefileCommunication(host, request, new EntityReference("sprk_matter", SecurePick));
+            case "a request and a project":
+                RefileCommunication(host, request, new EntityReference("sprk_project", SecureProjectW));
+                host.World.SecureRecords[("sprk_project", SecureProjectW)] = WContainer;
                 break;
-            case "an event whose own record cannot be verified":
-                RefileCommunication(
-                    host, new EntityReference("sprk_event", Event), new EntityReference("sprk_matter", EmailFilingSaveHost.Y));
+            case "a request, while its regarding pair names another record":
+                // The second request takes the one typed link; the pair keeps the first.
+                RefileCommunication(host, new EntityReference("sprk_servicerequest", OtherRequest), request);
                 break;
             default:
-                host.World.Documents[emlId].MatterId = null;
                 RefileCommunication(host, request);
+                if (refiledTo != "a request")
+                    host.World.Documents[emlId].MatterId = null;
+                if (secure)
+                    host.World.SecureRecords[("sprk_servicerequest", ServiceRequest)] = WContainer;
                 break;
         }
 
-        await ShouldBeStoredOnlyWhenAsync(host, "unchanged", ("sprk_matter", EmailFilingSaveHost.Y), stored: false);
+        await ShouldBeStoredOnlyWhenAsync(host, "unchanged", ("sprk_matter", EmailFilingSaveHost.Y), stored);
     }
 
     [Fact]
@@ -697,7 +702,8 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: primary, alsoFiledTo: also);
 
-    private static readonly Guid Event = Guid.Parse("17200000-0000-4000-8000-0000000000e1");
+    private static readonly Guid OtherRequest = Guid.Parse("17200000-0000-4000-8000-0000000000a2");
+    private static readonly Guid Organization = Guid.Parse("17200000-0000-4000-8000-0000000000e1");
 
     [Fact]
     public async Task T172_TheEmlIsLinkedOnlyThroughItsCommunication_WhoseRecordBecomesSecure_NothingIsStored()
