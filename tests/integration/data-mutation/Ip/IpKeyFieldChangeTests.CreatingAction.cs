@@ -124,7 +124,7 @@ public partial class IpKeyFieldChangeTests
                 StoredRightRow["_sprk_filingtypeid_value"] = type.ToString("D");
         };
         return await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(new { sprk_filingtypeid = type.ToString("D") }),
-            _caller, _appOnly.Object, _changeLog, "trace-type", CancellationToken.None,
+            _caller, _appOnly.Object, IpJobRows.Configuration, _changeLog, "trace-type", CancellationToken.None,
             creatingAction: new IpKeyFieldChange.CreatingActionStep(new IpStageChange.ConfirmedRaise(ActionRaiser, ActionToken))
             {
                 RefusesBesideAction = refuses,

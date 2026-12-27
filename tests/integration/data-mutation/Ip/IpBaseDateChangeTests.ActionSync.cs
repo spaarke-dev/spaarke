@@ -18,8 +18,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// B4 engine base-date sync (rules engine #4392 refuses a creating Action whose <c>sprk_basedate</c> is not the right's date for its code): when
 /// the typed base-date change SETS the date the right's filing-type code names and the right has a creating Action (062's deterministic ids), the
 /// Action's <c>sprk_basedate</c> is set to the same value, as the application, in ONE transaction with the right's version-conditional update; an
-/// Action that fails 062's trust check refuses the whole change; anything else leaves the Action alone. After a committed sync a Warning
-/// <c>ip_base_date.engine_not_told</c> names the right and the Action.
+/// Action that fails 062's trust check refuses the whole change; anything else leaves the Action alone.
 /// </summary>
 /// <remarks>The transaction here is all-or-nothing as Dataverse's is: a version mismatch on the right's update (or a fault) applies none of its
 /// requests. Requests sent in ANOTHER transaction are applied on their own, so a write of the Action outside the right's transaction shows.</remarks>
@@ -32,6 +31,9 @@ public sealed partial class IpBaseDateChangeTests
     private static readonly DateTime StoredActionDate = new(2026, 3, 14, 0, 0, 0, DateTimeKind.Unspecified);
 
     private readonly Dictionary<Guid, Entity> _actionRows = [];
+    private readonly IpJobRows _jobs;
+
+    /// <summary>The committed transactions that moved an Action; one that did not is the right's own write (<c>_writes</c>).</summary>
     private readonly List<IReadOnlyList<OrganizationRequest>> _committed = [];
     private readonly ListLogger _log = new();
     private Exception? _rightTransactionFault;
@@ -84,12 +86,16 @@ public sealed partial class IpBaseDateChangeTests
             _actionRows[update.Target.Id]["versionnumber"] = (long)_actionRows[update.Target.Id]["versionnumber"] + 1;
         }
 
-        _committed.Add(requests);
+        _jobs.Commit(requests);
+        if (events.Count > 0)
+            _committed.Add(requests);
+        else
+            _writes.AddRange(right.Select(r => (r.Target.RowVersion, r.Target.Attributes.ToDictionary(a => a.Key, a => a.Value ?? DBNull.Value))));
         return Task.CompletedTask;
     }
 
     private Task<IResult> ChangeLogged(string json) =>
-        IpBaseDateChange.ApplyAsync(RightId, System.Text.Json.JsonDocument.Parse(json).RootElement.Clone(), _caller, _app.Object,
+        IpBaseDateChange.ApplyAsync(RightId, System.Text.Json.JsonDocument.Parse(json).RootElement.Clone(), _caller, _app.Object, IpJobRows.Configuration,
             new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-b4", CancellationToken.None);
 
     private IEnumerable<string> Warnings(string code) =>
@@ -100,16 +106,15 @@ public sealed partial class IpBaseDateChangeTests
         _committed.Should().BeEmpty("no transaction committed");
         foreach (var row in _actionRows.Values)
             row["sprk_basedate"].Should().Be(StoredActionDate);
-        Warnings(IpBaseDateChange.EngineNotToldCode).Should().BeEmpty();
     }
 
-    // ── The matching date changed on a right with an Action: both rows, one transaction, the Warning ────────────────────────────
+    // ── The matching date changed on a right with an Action: both rows, one transaction ────────────────────────────
 
     [Theory]
     [InlineData(Created, FilingCode, "sprk_filingdate")]
     [InlineData(Confirmed, FilingCode, "sprk_filingdate")]
     [InlineData(Confirmed, NpeCode, "sprk_nationalphaseentrydate")]
-    public async Task SettingTheMatchingDate_OfARightWithACreatingAction_UpdatesBothRows_InOneTransaction_AndWarnsTheEngineWasNotTold(
+    public async Task SettingTheMatchingDate_OfARightWithACreatingAction_UpdatesBothRows_InOneTransaction(
         bool created, string code, string column)
     {
         var trigger = created ? IpCreatingTrigger.Created : IpCreatingTrigger.Confirmed;
@@ -120,7 +125,7 @@ public sealed partial class IpBaseDateChangeTests
 
         var expected = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Unspecified);
         var requests = _committed.Should().ContainSingle("the right and the Action are one transaction").Subject;
-        requests.Should().HaveCount(2);
+        requests.Should().HaveCount(column == "sprk_filingdate" ? 3 : 2, "another filing date has its change request row in the same transaction");
 
         var right = requests[0].Should().BeOfType<UpdateRequest>().Subject;
         right.Target.LogicalName.Should().Be("sprk_ipright");
@@ -144,8 +149,7 @@ public sealed partial class IpBaseDateChangeTests
         _writes.Should().BeEmpty("the right is not written outside the transaction");
         _actionRows[ActionId(trigger, code)]["sprk_basedate"].Should().Be(expected);
 
-        var warning = Warnings(IpBaseDateChange.EngineNotToldCode).Should().ContainSingle().Subject;
-        warning.Should().Contain(RightId.ToString()).And.Contain(ActionId(trigger, code).ToString());
+        _log.Lines.Should().NotContain(l => l.Level >= LogLevel.Warning);
         _log.Lines.Should().NotContain(l => l.Message.Contains("2026-04-01", StringComparison.Ordinal) || l.Message.Contains("2026-03-14", StringComparison.Ordinal),
             "ids and codes only, never a date");
     }
@@ -197,7 +201,6 @@ public sealed partial class IpBaseDateChangeTests
         // uac-r2: the skipped foreign row is visible (its id only, not the synced Action's).
         Warnings(IpBaseDateChange.ActionUntrustedCode).Should().ContainSingle().Which.Should()
             .Contain(ActionId(IpCreatingTrigger.Created).ToString()).And.NotContain(ActionId(IpCreatingTrigger.Confirmed).ToString());
-        Warnings(IpBaseDateChange.EngineNotToldCode).Should().ContainSingle();
     }
 
     // ── An Action of another code than the filing type's: it keeps its own date ────────────────────────────────────────────────

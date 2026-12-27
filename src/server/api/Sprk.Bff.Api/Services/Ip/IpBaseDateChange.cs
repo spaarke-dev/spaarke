@@ -57,8 +57,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// a right with no creating Action (e.g. Planned since create) leaves the Action alone, and so does an Action whose own code is not the filing
 /// type's current one: the filing type was changed after it, and it runs from the date its own code names. With an Action there, no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/> and a code that cannot be read, is empty or names no known date fails closed (500).</para>
-/// <para><b>The engine is not told yet.</b> After a committed sync a Warning <see cref="EngineNotToldCode"/> (right and Action ids) makes the
-/// gap countable: the rules engine has no "base date changed" signal yet, so the Action's existing run is not recalculated.</para>
+/// <para><b>The change request.</b> A change that gives the right another filing date, a cleared one included, creates its row in
+/// <c>sprk_processingjob</c> (<see cref="IpProcessingJobStore.CreateInTransactionAsync"/>) in that same transaction, so the right, its Action and the
+/// row are stored together or not at all, on every route a right can be on. Without exactly one owner team for the row the change is 503
+/// <see cref="IpErrorCodes.ChangeNotAvailable"/>, and a read that faults is 500; nothing is written. A date sent as it is stored, or a change of the
+/// entry date alone, makes no row.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpStageChange"/>, <see cref="IpKeyFieldChange"/> (typed changes
 /// of other fixed columns) and the generic update paths. (2) Extension: the key-field change runs the identity, classification and family checks
 /// and the stage change derives a status; a base date needs neither, only the base-date rule on a clear, so it is a third typed operation over
@@ -83,9 +86,6 @@ internal static class IpBaseDateChange
 
     /// <summary>A row at a creating-Action id of the right that 062's trust check refuses: the change is refused whole (Warning, ids only).</summary>
     internal const string ActionUntrustedCode = "ip_base_date.action_untrusted";
-
-    /// <summary>The Action's base date was kept in step, but the rules engine has no "base date changed" signal yet (Warning, ids only).</summary>
-    internal const string EngineNotToldCode = "ip_base_date.engine_not_told";
 
     /// <summary>The earliest date a Dataverse date column holds; an earlier date is 400 <c>ip_key_change_invalid</c>.</summary>
     internal static readonly DateOnly EarliestDataverseDate = new(1753, 1, 1);
@@ -138,8 +138,8 @@ internal static class IpBaseDateChange
     /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right on a phase route, the rule on a clear, then one version-conditional application write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
-        Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, WriteAccess? access, ILogger logger, string traceId,
-        CancellationToken ct)
+        Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, WriteAccess? access,
+        ILogger logger, string traceId, CancellationToken ct)
     {
         var (change, shapeRefusal) = ParseChange(body);
         if (shapeRefusal is not null)
@@ -200,12 +200,17 @@ internal static class IpBaseDateChange
         if (IpKeyChangePerson.Changes(stored!.Row, fields))
             IpKeyChangePerson.Set(fields, actingUser);
 
-        // ── One write, as the application: the right's two date columns and that name only, conditional on the version read; with an Action to keep in step,
-        //    the right's update and the Action's sprk_basedate in ONE transaction (both or neither) ──────────────────────────────────────
+        // ── The change request row of another filing date, for the same transaction (none when the date stays) ──────────────────────
+        var (changeRow, notRecorded) = await ChangeRowAsync(id, stored.Row, fields, actingUser, entities, configuration, logger, traceId, ct).ConfigureAwait(false);
+        if (notRecorded is not null)
+            return notRecorded;
+
+        // ── One write, as the application: the right's two date columns and that name only, conditional on the version read; with an Action to keep in step
+        //    or another filing date, the right's update, the Action's sprk_basedate and the row in ONE transaction (all or none) ──────────────────
         var rowVersion = stored.Version.ToString(CultureInfo.InvariantCulture);
         try
         {
-            if (actions.Count == 0)
+            if (actions.Count == 0 && changeRow is null)
             {
                 await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, rowVersion, fields, ct).ConfigureAwait(false);
             }
@@ -214,6 +219,8 @@ internal static class IpBaseDateChange
                 List<OrganizationRequest> requests = [RightUpdate(id, rowVersion, fields)];
                 foreach (var (actionId, baseDate, actionVersion) in actions)
                     requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate, actionVersion));
+                if (changeRow is not null)
+                    requests.Add(changeRow);
                 await entities.ExecuteTransactionAsync(requests, ct).ConfigureAwait(false);
             }
         }
@@ -230,17 +237,34 @@ internal static class IpBaseDateChange
                 "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
         }
 
-        logger.LogInformation("{Tag} {Id}: base date(s) changed: {Columns} (traceId={TraceId})",
-            Tag, id, string.Join(",", change.Dates.Keys), traceId);
-
-        // TODO(rules-engine-r1): call the gateway's BaseDateChanged(rightId, actionEventId) here once the engine adds it; until then, count the gap.
-        foreach (var (actionId, _, _) in actions)
-        {
-            logger.LogWarning("{Tag} the creating action's base date was kept in step; the rules engine was not told | RightId: {RightId} | ActionId: {ActionId} | Code: {Code}",
-                Tag, id, actionId, EngineNotToldCode);
-        }
-
+        logger.LogInformation("{Tag} {Id}: base date(s) changed: {Columns} | ChangeId: {ChangeId} (traceId={TraceId})",
+            Tag, id, string.Join(",", change.Dates.Keys), changeRow?.Target.Id, traceId);
         return Results.NoContent();
+    }
+
+    /// <summary>The create of the change request row, when the change gives the right another filing date than <paramref name="storedRow"/> holds; or why
+    /// it can't be made. Writes nothing.</summary>
+    private static async Task<(CreateRequest? Row, IResult? Refusal)> ChangeRowAsync(
+        Guid id, JsonElement storedRow, IReadOnlyDictionary<string, object> fields, Guid person, IGenericEntityService entities, IConfiguration configuration,
+        ILogger logger, string traceId, CancellationToken ct)
+    {
+        if (!IpKeyChangePerson.Changes(storedRow, fields.Where(f => f.Key == IpBaseDateMap.FilingDateColumn).ToDictionary()))
+            return (null, null);
+
+        if (!IpInternationalFilingDateRule.TryReadStoredDate(storedRow, IpBaseDateMap.FilingDateColumn, out var replaced))
+            return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, "stored_date_not_read", logger, traceId));
+
+        try
+        {
+            var content = new IpFactsChange(id, [IpFactsChangeKind.FilingDate], person, replaced).ToContent();
+            var (create, code) = await IpProcessingJobStore.CreateInTransactionAsync(
+                entities, configuration, Models.ProcessingJobType.IpFactsChanged, Guid.NewGuid(), content, ct).ConfigureAwait(false);
+            return create is null ? (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, code!, logger, traceId)) : (create, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, ex.GetType().Name, logger, traceId));
+        }
     }
 
     /// <summary>

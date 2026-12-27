@@ -138,6 +138,10 @@ public static class IpErrorCodes
     /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
     public const string CheckFailed = IpRefusalCodes.CheckFailed;
 
+    /// <summary>A change of a right's filing date, parent or filing type can't be recorded for the follow-up, because the application's own records have
+    /// no owner team here, or more than one. Nothing was written. 503.</summary>
+    public const string ChangeNotAvailable = IpRefusalCodes.ChangeNotAvailable;
+
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
     public const string KeyChangeInvalid = IpRefusalCodes.KeyChangeInvalid;
 

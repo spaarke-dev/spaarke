@@ -67,14 +67,18 @@ public static class IpEndpoints
                 "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand) and " +
                 "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
                 "the base-date route). " +
-                "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved.")
+                "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved. " +
+                "Another parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
+                "saved (503 ip_change_not_available, 500 ip_check_failed).")
             .Produces(StatusCodes.Status204NoContent)
             .Produces<IpKeyFieldChange.KeyChangeNotices>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // Task 035 (DEF-6): the typed party change; the columns the party rules decide on are fixed after create on the generic paths.
         group.MapPatch("/{table}/{id:guid}/party", ChangePartyAsync)
@@ -191,14 +195,16 @@ public static class IpEndpoints
                 "by the application, conditional on the version read (409 ip_change_conflict when the right changed in between). When the change sets " +
                 "the date the filing type's code names and the right has a creating Action, that Action's base date is set to the same date in " +
                 "the same transaction (both or neither; an Action the application did not write for this right is 500 ip_check_failed, nothing " +
-                "written). The rules engine is not yet told of a changed date.")
+                "written). Another filing date is recorded for the follow-up in that same transaction; when that can't be done nothing is written (503 " +
+                "ip_change_not_available, 500 ip_check_failed).")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // Close a renewal period by hand, slice S5. The route names the renewal; the caller's rights are asked on the renewal's right.
         group.MapGet("/renewals/{id:guid}/close-period", PreviewClosePeriodAsync)
@@ -418,11 +424,12 @@ public static class IpEndpoints
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
+        [FromServices] IConfiguration configuration,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpBaseDateChange.ApplyAsync(id, body, user, entities,
+        IpBaseDateChange.ApplyAsync(id, body, user, entities, configuration,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
             logger, httpContext.TraceIdentifier, ct);
 
@@ -432,6 +439,7 @@ public static class IpEndpoints
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
+        [FromServices] IConfiguration configuration,
         [FromServices] IRecordOwnershipResolver ownership,
         [FromServices] CoreAncestorRestamper restamper,
         [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
@@ -439,7 +447,7 @@ public static class IpEndpoints
         ILogger<Program> logger,
         CancellationToken ct) =>
         // Task 030: a family move re-derives the owner and re-stamps the rows filed under the right.
-        IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, logger, httpContext.TraceIdentifier, ct,
+        IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, configuration, logger, httpContext.TraceIdentifier, ct,
             new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)),
             // The raise after a filing type change: resolved after the commit, as the stage change does.
             new IpKeyFieldChange.CreatingActionStep(new IpStageChange.ConfirmedRaise(

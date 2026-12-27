@@ -44,6 +44,7 @@ public class IpCreatingActionWriterGuardTests
 {
     private const string Ct = "System.Threading.CancellationToken";
     private const string Entities = "Spaarke.Dataverse.IGenericEntityService";
+    private const string Configuration = "Microsoft.Extensions.Configuration.IConfiguration";
     internal const string Writer = "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter";
     internal const string Raiser = "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser";
 
@@ -98,8 +99,8 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The typed key-field change (<c>PATCH /api/ip/{table}/{id}/key-fields</c>).</summary>
     internal static readonly MemberSig KeyFieldChangeApply = Sig(KeyFieldChange, "ApplyAsync",
-        "System.String", "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, "Microsoft.Extensions.Logging.ILogger", "System.String", Ct,
-        KeyFieldChange + "/FamilyMove", KeyFieldChange + "/CreatingActionStep");
+        "System.String", "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, Configuration,
+        "Microsoft.Extensions.Logging.ILogger", "System.String", Ct, KeyFieldChange + "/FamilyMove", KeyFieldChange + "/CreatingActionStep");
 
     /// <summary>Each entry point and its allowed callers.</summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> EntryPoints =
@@ -139,7 +140,7 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The typed base-date change (<c>PATCH /api/ip/rights/{id}/base-date</c>), which sends the Action's update in the right's transaction.</summary>
     internal static readonly MemberSig BaseDateChangeApply = Sig(BaseDateChange, "ApplyAsync",
-        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, BaseDateChange + "/WriteAccess", Logger, "System.String", Ct);
+        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, Configuration, BaseDateChange + "/WriteAccess", Logger, "System.String", Ct);
 
     /// <summary>The base-date change's lookup of the right's creating Action at 062's ids.</summary>
     internal static readonly MemberSig BaseDateChangeFindActions = Sig(BaseDateChange, "ActionsToSyncAsync",

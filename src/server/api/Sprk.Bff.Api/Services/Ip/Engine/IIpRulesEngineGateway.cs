@@ -43,6 +43,39 @@ internal sealed record IpRaiseOutcome(IpRaiseOutcomeKind Kind, string Code)
     internal static IpRaiseOutcome NoEngine { get; } = new(IpRaiseOutcomeKind.NoEngine, NoEngineCode);
 }
 
+/// <summary>What the engine did with a changed fact of a right.</summary>
+internal enum IpFactsChangedOutcomeKind
+{
+    /// <summary>The engine did not take the change, or could not answer. The default: an answer that nobody made is never an acceptance.</summary>
+    Unavailable = 0,
+
+    /// <summary>The engine took the change over.</summary>
+    Accepted,
+
+    /// <summary>The engine refused the change for good; <see cref="IpFactsChangedOutcome.Code"/> says why.</summary>
+    Refused,
+}
+
+/// <summary>The engine's answer to <see cref="IIpRulesEngineGateway.FactsChangedAsync"/>: a kind, and a stable code for a refusal (never content).</summary>
+internal readonly record struct IpFactsChangedOutcome
+{
+    private IpFactsChangedOutcome(IpFactsChangedOutcomeKind kind, string? code) => (Kind, Code) = (kind, code);
+
+    public IpFactsChangedOutcomeKind Kind { get; }
+
+    public string? Code { get; }
+
+    internal static IpFactsChangedOutcome Unavailable => default;
+
+    internal static IpFactsChangedOutcome Accepted { get; } = new(IpFactsChangedOutcomeKind.Accepted, null);
+
+    internal static IpFactsChangedOutcome Refused(string code)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        return new(IpFactsChangedOutcomeKind.Refused, code);
+    }
+}
+
 /// <summary>
 /// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16): THE seam through which the BFF hands a right's creating Action to the
 /// rules engine, in the request, after the right's write committed, the acting user's AppendTo check on the right passed and the Action was
@@ -100,4 +133,12 @@ internal interface IIpRulesEngineGateway
     /// <summary>Says that a person stated that a period was closed by mistake, or recorded its true outcome (<see cref="IpClosedByMistakeRaise.Kind"/>). The
     /// one caller is <see cref="IpPeriodCloseRaise"/>, after the write.</summary>
     Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>
+    /// Says that the filing date, the parent or the filing type of right <paramref name="rightId"/> changed, or that the right follows one that did.
+    /// <paramref name="changeId"/> is the change request (<see cref="IpProcessingJobStore"/>), the same for every right of one change and on every repeat.
+    /// <paramref name="actingUserId"/> is the person who made the change, for the engine's record only. An implementation reads the right itself. Neither
+    /// implementation takes a change yet, and nothing calls it.
+    /// </summary>
+    Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct);
 }

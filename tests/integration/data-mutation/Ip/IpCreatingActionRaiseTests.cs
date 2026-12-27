@@ -1077,6 +1077,9 @@ public sealed class IpCreatingActionRaiseTests
 
         public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
             engine.RaiseClosedByMistakeAsync(raise, actingUserId, ct);
+
+        public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) =>
+            engine.FactsChangedAsync(rightId, changeId, actingUserId, ct);
     }
 
     internal sealed class ListLogger<T> : ILogger<T>, ILogger

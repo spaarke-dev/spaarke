@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// row that does not exist get one 404. The checks read the records the row names as the caller
 /// (<see cref="OwnedChildWrite.CallerDisplayRecords"/>).</para>
 /// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
-/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteRefusalAsync"/>: one 403
+/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: one 403
 /// <c>record_creation.denied</c>), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
 /// (<see cref="StoredStatusRefusalAsync"/>). A family has none of the three, so its change asks neither.</para>
 /// <para><b>Identity.</b> The identity columns are derived again from the row as it will be (<see cref="IpIdentity.DeriveAsync"/>,
@@ -68,6 +68,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpCreatingActionRaiser.AfterStageMoveHookAsync"/>), unless a person deleted the Action of the new code, which the answer says
 /// (<see cref="KeyChangeNotices"/>). A filing type change that ends with an Action of the new type's own code on another date than the right has
 /// after it (the type was changed back and the date in between) is saved, and the answer says so.</para>
+/// <para><b>The change request.</b> A change of a right's parent, filing type or filing date first creates its row in <c>sprk_processingjob</c>
+/// (<see cref="IpProcessingJobStore.CreateBeforeChangeAsync"/>), after every check and before the write, on every route a right can be on. Without
+/// the row nothing is written: 503 <see cref="IpErrorCodes.ChangeNotAvailable"/> without exactly one owner team, 500 otherwise.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the generic update paths (the child-records PATCH, the chat
 /// update tool, the playbook writers), which now refuse these columns. Extension: none of them can run the IP checks without a new
 /// update hook, which the owner rejected (E1, option A3). Cost of doing nothing: a right's office, number or family could never be
@@ -291,12 +294,12 @@ internal static class IpKeyFieldChange
 
     /// <summary>
     /// Applies the key-field change to <paramref name="table"/> <paramref name="id"/> as the caller: shape, read, for a right the caller's
-    /// Write (<see cref="CallerWriteRefusalAsync"/>) and the comparison of its stored status (<see cref="StoredStatusRefusalAsync"/>), the IP checks
+    /// Write (<see cref="CallerWriteAsync"/>) and the comparison of its stored status (<see cref="StoredStatusRefusalAsync"/>), the IP checks
     /// on the row as it will be, then one version-conditional write. The HTTP result (204, 200 with <see cref="KeyChangeNotices"/>, or ProblemDetails
     /// with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
-        string table, Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, ILogger logger,
+        string table, Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, ILogger logger,
         string traceId, CancellationToken ct, FamilyMove? move = null, CreatingActionStep? creatingAction = null)
     {
         var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
@@ -321,9 +324,11 @@ internal static class IpKeyFieldChange
 
         // ── A right: Write on it, asked as the caller, then its stored status compared with the application's read (DEF-40 (c)). Both come before
         // any rule: the rules decide on that status, and a caller who could not make the change is told nothing about it ──────────────────────
+        var person = Guid.Empty;
         if (entity == IpFamilyInvariant.RightTable)
         {
-            if (await CallerWriteRefusalAsync(id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false) is { } denied)
+            (person, var denied) = await CallerWriteAsync(id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false);
+            if (denied is not null)
                 return denied;
             if (await StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false) is { } unconfirmed)
                 return unconfirmed;
@@ -448,6 +453,14 @@ internal static class IpKeyFieldChange
                 .ConfigureAwait(false);
             if (actionRefusal is not null)
                 return actionRefusal;
+        }
+
+        // ── The change request row, before the write: without it a new filing date, parent or filing type is not written ───────────────
+        if (entity == IpFamilyInvariant.RightTable && ChangedFacts(change, stored.Values, filingDate) is { Count: > 0 } facts
+            && await RecordChangeAsync(id, facts, filingDate.Changes ? phase!.StoredFilingDate : null, person, entities, configuration, logger, traceId, ct)
+                .ConfigureAwait(false) is { } notRecorded)
+        {
+            return notRecorded;
         }
 
         // ── One write, as the caller, conditional on the version read ────────────────────────────────────────────────
@@ -796,10 +809,10 @@ internal static class IpKeyFieldChange
 
     /// <summary>
     /// DEF-40 (c): Write on the right, asked AS THE CALLER before the comparison above and any rule, and Append too when the change points a lookup at
-    /// another record (what Dataverse asks at the write). <c>null</c> when held. Denied, unknown and faulted are the stage change's one 403
+    /// another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. Denied, unknown and faulted are the stage change's one 403
     /// <c>record_creation.denied</c>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
     /// </summary>
-    private static async Task<IResult?> CallerWriteRefusalAsync(
+    private static async Task<(Guid Person, IResult? Refusal)> CallerWriteAsync(
         Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
     {
         var needed = AccessRights.Write;
@@ -815,7 +828,7 @@ internal static class IpKeyFieldChange
                 var rights = await CallerWriteAuthorization.RightsOnAsync(user, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
                     .ConfigureAwait(false);
                 if (rights.HasFlag(needed))
-                    return null;
+                    return (me.SystemUserId, null);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -825,8 +838,8 @@ internal static class IpKeyFieldChange
 
         logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Needed: {Needed} | Fault: {Fault} (traceId={TraceId})",
             id, RecordCreationRefusal.DeniedCode, needed, fault, traceId);
-        return Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
-            "Your permission to make this change could not be confirmed, so nothing was changed.", traceId);
+        return (Guid.Empty, Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
+            "Your permission to make this change could not be confirmed, so nothing was changed.", traceId));
     }
 
     /// <summary>
@@ -906,6 +919,68 @@ internal static class IpKeyFieldChange
     private sealed record FilingDateWrite(bool Changes, DateOnly? Date)
     {
         internal static FilingDateWrite Kept { get; } = new(false, null);
+    }
+
+    /// <summary>Which of the facts a change request is about the write gives another value: the parent, the filing type and the filing date.</summary>
+    private static List<IpFactsChangeKind> ChangedFacts(
+        IReadOnlyDictionary<string, object?> change, IReadOnlyDictionary<string, object?> stored, FilingDateWrite filingDate)
+    {
+        var facts = new List<IpFactsChangeKind>();
+        if (Changed(change, stored, IpClassificationRules.ParentColumn))
+            facts.Add(IpFactsChangeKind.Parent);
+        if (FilingTypeChanged(change, stored))
+            facts.Add(IpFactsChangeKind.FilingType);
+        if (filingDate.Changes)
+            facts.Add(IpFactsChangeKind.FilingDate);
+        return facts;
+    }
+
+    /// <summary>
+    /// Creates the change request row (<see cref="IpProcessingJobStore"/>) before the caller's write; <c>null</c> when it is there and the write may
+    /// follow. A write that then fails leaves the row, which the follow-up closes without doing anything: the right still holds what it held.
+    /// </summary>
+    private static async Task<IResult?> RecordChangeAsync(
+        Guid id, IReadOnlyList<IpFactsChangeKind> facts, DateOnly? replacedDate, Guid person, IGenericEntityService entities, IConfiguration configuration,
+        ILogger logger, string traceId, CancellationToken ct)
+    {
+        const string tag = "[IP-KEY-CHANGE]";
+        var changeId = Guid.NewGuid();
+        try
+        {
+            var content = new IpFactsChange(id, facts, person, replacedDate).ToContent();
+            var answer = await IpProcessingJobStore.CreateBeforeChangeAsync(
+                entities, configuration, Models.ProcessingJobType.IpFactsChanged, changeId, content, ct).ConfigureAwait(false);
+
+            // A row that is there already is this request's own only when it is still open and says the same.
+            if (answer.Outcome == IpJobRowOutcome.Created
+                || (answer is { Outcome: IpJobRowOutcome.Found, Row: { Status: Models.ProcessingJobStatus.Pending } row }
+                    && string.Equals(row.Content, content, StringComparison.Ordinal)))
+            {
+                logger.LogInformation("{Tag} {Id}: change request recorded | ChangeId: {ChangeId} (traceId={TraceId})", tag, id, changeId, traceId);
+                return null;
+            }
+
+            return ChangeNotRecorded(tag, id, answer.Code ?? IpProcessingJobStore.NotTrusted, logger, traceId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return ChangeNotRecorded(tag, id, ex.GetType().Name, logger, traceId);
+        }
+    }
+
+    /// <summary>
+    /// The answer of a change whose change request row can't be made: nothing was changed. No owner team, or several, is 503
+    /// <see cref="IpErrorCodes.ChangeNotAvailable"/>, which an administrator can settle; anything else is 500 <see cref="IpErrorCodes.CheckFailed"/>.
+    /// Shared with the base-date change.
+    /// </summary>
+    internal static IResult ChangeNotRecorded(string logTag, Guid id, string code, ILogger logger, string traceId)
+    {
+        logger.LogError("{Tag} {Id}: the change request could not be recorded, so nothing was changed | Code: {Code} (traceId={TraceId})", logTag, id, code, traceId);
+        return code is IpProcessingJobStore.NoOwnerTeam or IpProcessingJobStore.SeveralOwnerTeams
+            ? Problem(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ChangeNotAvailable,
+                "This change can't be saved right now, so nothing was changed. Try again later, or ask your administrator.", traceId)
+            : Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
     }
 
     /// <summary>

@@ -78,13 +78,6 @@ public partial class IpStoredStatusCheckTests
         if (route != StageRoute)
             (Stored[StageValue], Stored[LifecycleValue], Stored[ReasonValue]) = (Filed.ToString("D"), Pending, null);
         _caller.Rows[$"sprk_ipfilingtype_refs({OtherFilingType:D})"] = new(_caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]);
-        _application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
-        _application.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
-            .Returns(() =>
-            {
-                _applicationWrites.Add([]);
-                return Task.CompletedTask;
-            });
         if (route == BaseDateRoute)
         {
             var action = new Entity("sprk_event", IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Created, IpCreatingActionRaiser.FilingCode))
@@ -97,6 +90,7 @@ public partial class IpStoredStatusCheckTests
             _application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) =>
                     new EntityCollection(q.Criteria.Conditions.Any(c => c.Values.Contains(action.Id)) ? [action] : []));
+            _ = new IpJobRows(_application, Me);
         }
 
         var application = Ticking<IGenericEntityService>.Over(_application.Object, boundary.Tick);
@@ -105,9 +99,9 @@ public partial class IpStoredStatusCheckTests
         {
             StageRoute => await IpStageChange.ApplyAsync(RightId, Json(new { sprk_stageid = Granted }), caller, application, access, _log, "trace", ct),
             KeyFieldRoute => await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, Json(new { sprk_officeid = OtherOffice, sprk_filingtypeid = OtherFilingType }),
-                caller, application, _log, "trace", ct),
+                caller, application, IpJobRows.Configuration, _log, "trace", ct),
             _ => await IpBaseDateChange.ApplyAsync(RightId, Json(new { sprk_filingdate = "2026-04-01", sprk_nationalphaseentrydate = (string?)null }),
-                caller, application, access, _log, "trace", ct),
+                caller, application, IpJobRows.Configuration, access, _log, "trace", ct),
         };
     }
 
@@ -145,8 +139,8 @@ public partial class IpStoredStatusCheckTests
 
     [Theory]
     [InlineData(StageRoute, 19)]
-    [InlineData(KeyFieldRoute, 26)]
-    [InlineData(BaseDateRoute, 11)]
+    [InlineData(KeyFieldRoute, 29)]
+    [InlineData(BaseDateRoute, 13)]
     public async Task ACallThatTimesOut_IsARefusal_AndNothingIsWritten(string route, int calls)
     {
         var outcomes = await CancelledAtEachCall(route, byTheCaller: false);

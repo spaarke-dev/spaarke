@@ -88,6 +88,9 @@ internal sealed class StubRulesEngine : IIpRulesEngineGateway
     public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
 
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpFactsChangedOutcome.Unavailable);
+
     /// <summary>
     /// The canned answer to a creating Action: one docketing task, and the CycleSchedule renewal for the NEXT period only (period 1, anchored on
     /// the asset date, expiring one term later), never the periods after it.

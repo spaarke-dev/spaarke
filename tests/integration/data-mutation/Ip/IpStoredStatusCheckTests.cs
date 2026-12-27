@@ -89,6 +89,13 @@ public partial class IpStoredStatusCheckTests
                 _applicationWrites.Add(fields);
                 return Task.CompletedTask;
             });
+        _application.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                _applicationWrites.Add([]);
+                return Task.CompletedTask;
+            });
+        _ = new IpJobRows(_application, Me);
     }
 
     private static string RightPath => $"sprk_iprights({RightId:D})";
@@ -105,13 +112,13 @@ public partial class IpStoredStatusCheckTests
         StageRoute => IpStageChange.ApplyAsync(RightId, Json(new { sprk_stageid = Granted }), _caller, _application.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, Token), _log, "trace", CancellationToken.None),
         KeyFieldRoute => KeyField(new { sprk_applicationnumber = "17/123,456" }),
-        BaseDateRoute => IpBaseDateChange.ApplyAsync(RightId, Json(new { sprk_filingdate = (string?)null }), _caller, _application.Object,
+        BaseDateRoute => IpBaseDateChange.ApplyAsync(RightId, Json(new { sprk_filingdate = (string?)null }), _caller, _application.Object, IpJobRows.Configuration,
             new IpBaseDateChange.WriteAccess(_probe.Object, Token), _log, "trace", CancellationToken.None),
         _ => throw new ArgumentOutOfRangeException(nameof(route)),
     };
 
     private Task<IResult> KeyField(object body, string table = "sprk_ipright") =>
-        IpKeyFieldChange.ApplyAsync(table, RightId, Json(body), _caller, _application.Object, _log, "trace", CancellationToken.None);
+        IpKeyFieldChange.ApplyAsync(table, RightId, Json(body), _caller, _application.Object, IpJobRows.Configuration, _log, "trace", CancellationToken.None);
 
     private static JsonElement Json(object body) => JsonSerializer.SerializeToElement(body);
 

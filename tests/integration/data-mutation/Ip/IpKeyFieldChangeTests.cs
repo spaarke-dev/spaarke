@@ -42,6 +42,7 @@ public partial class IpKeyFieldChangeTests
     /// <summary>How many children of the right the app-only count finds (the caller's read finds the scripted ones).</summary>
     private int AppOnlyChildren { get; set; }
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
+    private readonly IpJobRows _jobs;
 
     public IpKeyFieldChangeTests()
     {
@@ -87,6 +88,7 @@ public partial class IpKeyFieldChangeTests
         // DEF-40 (c): before any rule, who the caller is and their Write on the right, then the application's read of the stored status.
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Caller.ToString("D") };
         ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
+        _jobs = new IpJobRows(_appOnly, Application);
     }
 
     /// <summary>The application's read of right <paramref name="id"/>: the row as stored (<see cref="ScriptedCaller.Rows"/>, never what a column
@@ -140,7 +142,7 @@ public partial class IpKeyFieldChangeTests
     };
 
     private Task<IResult> Change(object body, string table = "sprk_ipright") =>
-        IpKeyFieldChange.ApplyAsync(table, RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
+        IpKeyFieldChange.ApplyAsync(table, RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, IpJobRows.Configuration,
             NullLogger.Instance, "trace-021", CancellationToken.None);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
@@ -272,7 +274,7 @@ public partial class IpKeyFieldChangeTests
     }
 
     private Task<IResult> ChangeWith(object body, IpKeyFieldChange.FamilyMove? move, CancellationToken ct = default) =>
-        IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
+        IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, IpJobRows.Configuration,
             NullLogger.Instance, "trace-030", ct, move);
 
     [Fact]

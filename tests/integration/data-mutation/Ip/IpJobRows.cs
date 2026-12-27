@@ -1,4 +1,5 @@
 using System.ServiceModel;
+using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -6,6 +7,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -30,6 +32,7 @@ internal sealed class IpJobRows
         app.Setup(a => a.CreateAsync(It.Is<Entity>(e => e.LogicalName == Table), It.IsAny<CancellationToken>()))
             .Returns((Entity row, CancellationToken _) =>
             {
+                BeforeCreate?.Invoke(row);
                 if (CreateFault is { } fault)
                     return Task.FromException<Guid>(fault);
                 Store(row);
@@ -60,6 +63,9 @@ internal sealed class IpJobRows
     /// <summary>The team can't be read: thrown by its first read.</summary>
     public Exception? TeamReadFault { get; set; }
 
+    /// <summary>Runs before a create of a row on its own: what someone else does at that moment.</summary>
+    public Action<Entity>? BeforeCreate { get; set; }
+
     /// <summary>Thrown by every create of a row on its own; nothing is stored.</summary>
     public Exception? CreateFault { get; set; }
 
@@ -75,11 +81,23 @@ internal sealed class IpJobRows
             Store(create.Target);
     }
 
+    /// <summary>The one row there is, as stored, and its content: owned by the team, open, of this job type.</summary>
+    public (Guid Id, IpFactsChange Change) Single()
+    {
+        var row = Stored.Values.Should().ContainSingle().Subject;
+        row["sprk_jobtype"].Should().Be(new OptionSetValue((int)ProcessingJobType.IpFactsChanged));
+        row["sprk_status"].Should().Be(new OptionSetValue((int)ProcessingJobStatus.Pending));
+        row["ownerid"].Should().Be(new EntityReference("team", Team));
+        IpFactsChange.TryRead((string)row["sprk_payload"], out var change).Should().BeTrue();
+        return (row.Id, change!);
+    }
+
     /// <summary>A row as another request or a person left it.</summary>
     public Entity Seed(Guid id, Action<Entity>? change = null)
     {
         var row = Stamped(new Entity(Table, id)
         {
+            ["ownerid"] = new EntityReference("team", Team),
             ["sprk_jobtype"] = new OptionSetValue((int)ProcessingJobType.IpFactsChanged),
             ["sprk_status"] = new OptionSetValue((int)ProcessingJobStatus.Pending),
             ["sprk_payload"] = "{}",

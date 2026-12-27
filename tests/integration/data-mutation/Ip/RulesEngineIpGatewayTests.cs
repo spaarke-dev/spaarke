@@ -243,6 +243,20 @@ public sealed class RulesEngineIpGatewayTests
         entry.Invocations.Should().BeEmpty("the creating Action's entry takes none of them");
     }
 
+    [Fact]
+    public async Task AChangedFact_IsUnavailable_FromBothGateways_AndAnAnswerNobodyMadeIsNoAcceptance()
+    {
+        var entry = Entry(IpActionEntryResult.Enqueued(RunId));
+        foreach (var gateway in new IIpRulesEngineGateway[] { new RulesEngineIpGateway(entry.Object), new NoEngineGateway(NullLogger<NoEngineGateway>.Instance) })
+            (await gateway.FactsChangedAsync(RightId, Guid.NewGuid(), ActingUser, CancellationToken.None)).Should().Be(IpFactsChangedOutcome.Unavailable);
+
+        entry.Invocations.Should().BeEmpty("the creating Action's entry takes none of them");
+        default(IpFactsChangedOutcome).Kind.Should().Be(IpFactsChangedOutcomeKind.Unavailable);
+        IpFactsChangedOutcome.Accepted.Should().NotBe(default(IpFactsChangedOutcome));
+        IpFactsChangedOutcome.Refused("a.code").Should().Match<IpFactsChangedOutcome>(o => o.Kind == IpFactsChangedOutcomeKind.Refused && o.Code == "a.code");
+        FluentActions.Invoking(() => IpFactsChangedOutcome.Refused(" ")).Should().Throw<ArgumentException>();
+    }
+
     private sealed class RecordingGateway : IIpRulesEngineGateway
     {
         public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
@@ -265,5 +279,8 @@ public sealed class RulesEngineIpGatewayTests
 
         public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
             Task.FromResult(IpRaiseOutcome.NoEngine);
+
+        public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, Guid? actingUserId, CancellationToken ct) =>
+            Task.FromResult(IpFactsChangedOutcome.Unavailable);
     }
 }

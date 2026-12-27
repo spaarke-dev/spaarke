@@ -260,6 +260,44 @@ public partial class IpEndpointsContractTests
         }
     }
 
+    [Theory]
+    [InlineData("/api/ip/{table}/{id:guid}/key-fields")]
+    [InlineData("/api/ip/rights/{id:guid}/base-date")]
+    public void AChangeThatIsRecordedForTheFollowUp_DeclaresThatItMayNotBeAvailable(string route) =>
+        _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Single(e => e.RoutePattern.RawText == route)
+            .Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
+            .Should().Contain([StatusCodes.Status500InternalServerError, StatusCodes.Status503ServiceUnavailable]);
+
+    [Fact]
+    public async Task ChangeIpRightBaseDate_WithoutAnOwnerTeamForItsChangeRequest_Returns503_AndWritesNothing()
+    {
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+        caller.Rows[$"sprk_iprights({Right:D})"] = new() { ["sprk_iptype"] = 100000000L, ["sprk_filingdate"] = "2020-11-01", ["versionnumber"] = 7L };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = Guid.NewGuid().ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+
+        var response = await SendAsync(GroupRequests.Single(r => r.Path.EndsWith("/base-date", StringComparison.Ordinal)));
+
+        var json = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, json);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var body = JsonDocument.Parse(json);
+        body.RootElement.GetProperty("errorCode").GetString().Should().Be("ip_change_not_available");
+        body.RootElement.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
+        application.Invocations.Should().OnlyContain(i => i.Method.Name.StartsWith("Retrieve", StringComparison.Ordinal), "a strict mock: nothing is written");
+    }
+
     // ── Task 025: the one BFF delete of an IP link ────────────────────────────────────────────────────────────
 
     [Fact]

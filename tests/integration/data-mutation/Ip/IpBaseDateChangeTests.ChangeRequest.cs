@@ -1,0 +1,153 @@
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 (PCT filing date, slice 3): another filing date of a right and its change request row (<c>sprk_processingjob</c>, job type 10)
+/// are stored in one transaction, with the creating Action when there is one: all or none. A date that stays makes no row.
+/// </summary>
+public sealed partial class IpBaseDateChangeTests
+{
+    private const string NotAvailableText = "This change can't be saved right now, so nothing was changed. Try again later, or ask your administrator.";
+
+    private void NothingStored()
+    {
+        NothingWritten();
+        _jobs.Stored.Should().BeEmpty();
+        _actionRows.Values.Should().NotContain(row => !Equals(row["sprk_basedate"], StoredActionDate));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(659490000L)]
+    [InlineData(659490001L)]
+    [InlineData(659490002L)]
+    [InlineData(659490003L)]
+    [InlineData(659490004L)]
+    public async Task ChangeRequest_AnotherFilingDate_OnEveryRoute_IsStoredWithItsRow_InOneTransaction(long? route)
+    {
+        PhaseWorld(stored: "2022-01-31", route: 0);
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_route"] = route;
+        IReadOnlyList<OrganizationRequest>? sent = null;
+        _app.Setup(a => a.ExecuteTransactionAsync(Moq.It.IsAny<IReadOnlyList<OrganizationRequest>>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) => { sent = requests; return Transaction(requests); });
+
+        (await ChangeLogged("""{"sprk_filingdate":"2023-06-01"}""")).Should().BeOfType<NoContent>();
+
+        sent!.Select(r => r.GetType()).Should().Equal(typeof(UpdateRequest), typeof(CreateRequest));
+        ((UpdateRequest)sent![0]).ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
+        Written()["sprk_filingdate"].Should().Be(new DateTime(2023, 6, 1));
+        var (id, change) = _jobs.Single();
+        id.Should().NotBeEmpty();
+        change.Should().BeEquivalentTo(new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate], ActingUser, new DateOnly(2022, 1, 31)));
+        _jobs.Order.Should().BeEmpty("the row is never created on its own");
+        _log.Lines.Should().NotContain(l => l.Message.Contains("2023", StringComparison.Ordinal) || l.Message.Contains("2022", StringComparison.Ordinal), "ids and codes only");
+    }
+
+    [Fact]
+    public async Task ChangeRequest_AFirstAndAClearedFilingDate_HaveARowToo()
+    {
+        StoredRight["sprk_lifecycle"] = Planned;
+        (await Change("""{"sprk_filingdate":null}""")).Should().BeOfType<NoContent>();
+        _jobs.Single().Change.ReplacedDate.Should().Be(new DateOnly(2026, 3, 14));
+
+        _jobs.Stored.Clear();
+        StoredRight["sprk_filingdate"] = null;
+        (await Change("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<NoContent>();
+        _jobs.Single().Change.ReplacedDate.Should().BeNull("there was none");
+    }
+
+    [Fact]
+    public async Task ChangeRequest_WithACreatingAction_AllThreeAreOneTransaction()
+    {
+        AddAction(IpCreatingTrigger.Created);
+
+        (await Change("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<NoContent>();
+
+        _committed.Should().ContainSingle().Subject.Select(r => r is CreateRequest c ? c.Target.LogicalName : ((UpdateRequest)r).Target.LogicalName)
+            .Should().Equal("sprk_ipright", "sprk_event", "sprk_processingjob");
+        _jobs.Single().Change.RightId.Should().Be(RightId);
+    }
+
+    [Theory]
+    [InlineData("""{"sprk_filingdate":"2026-03-14"}""")]
+    [InlineData("""{"sprk_nationalphaseentrydate":"2026-06-01"}""")]
+    [InlineData("""{"sprk_filingdate":"2026-03-14","sprk_nationalphaseentrydate":null}""")]
+    public async Task ChangeRequest_AFilingDateThatStays_HasNoRow_AndNeedsNoOwnerTeam(string json)
+    {
+        _jobs.Teams.Clear();
+
+        (await Change(json)).Should().BeOfType<NoContent>();
+
+        _jobs.Stored.Should().BeEmpty();
+        _writes.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    [InlineData(0, true)]
+    public async Task ChangeRequest_WithoutExactlyOneOwnerTeam_TheChangeIsNotMade_AndTheAnswerSaysSo(int teams, bool action)
+    {
+        if (action)
+            AddAction(IpCreatingTrigger.Created);
+        _jobs.Teams.Clear();
+        _jobs.Teams.AddRange(Enumerable.Range(0, teams).Select(_ => Guid.NewGuid()));
+
+        Problem(await ChangeLogged("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status503ServiceUnavailable, "ip_change_not_available")
+            .ProblemDetails.Detail.Should().Be(NotAvailableText);
+
+        NothingStored();
+        _log.Lines.Should().ContainSingle(l => l.Level == LogLevel.Error).Which.Message.Should()
+            .Contain(teams == 0 ? IpProcessingJobStore.NoOwnerTeam : IpProcessingJobStore.SeveralOwnerTeams).And.Contain(RightId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task ChangeRequest_ATeamThatCannotBeRead_IsCheckFailed_AndNothingIsStored()
+    {
+        _jobs.TeamReadFault = new TimeoutException("down");
+
+        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
+        NothingStored();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangeRequest_AFailedCommit_StoresNeitherTheDateNorTheRow(bool action)
+    {
+        if (action)
+            AddAction(IpCreatingTrigger.Created);
+        _rightTransactionFault = new Spaarke.Dataverse.DataverseTransactionException("the row was refused", 1, false, new InvalidOperationException());
+
+        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        NothingStored();
+    }
+
+    [Fact]
+    public async Task ChangeRequest_OfTwoRequestsAtTheSameTime_OneIsStoredWithItsRow_AndTheOtherIsAConflictWithout()
+    {
+        IResult? other = null;
+        _beforeTransaction = () =>
+        {
+            _beforeTransaction = null;
+            other = Change("""{"sprk_filingdate":"2026-04-02"}""").GetAwaiter().GetResult();
+            StoredRight["versionnumber"] = Version + 1;
+        };
+
+        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+
+        other.Should().BeOfType<NoContent>();
+        Written()["sprk_filingdate"].Should().Be(new DateTime(2026, 4, 2));
+        _jobs.Single().Change.ReplacedDate.Should().Be(new DateOnly(2026, 3, 14));
+    }
+}
