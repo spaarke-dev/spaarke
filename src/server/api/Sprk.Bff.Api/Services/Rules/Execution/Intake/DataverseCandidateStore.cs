@@ -27,6 +27,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Intake;
 /// <para><b>Keys.</b> The right is in every key and a correction does not change it, so <see cref="FindByKeyAsync"/> reads all of the right's candidates, finished
 /// ones too, to the last page, and compares the current key and the one each was created with. The first key stays in <c>sprk_intentkey</c>; a corrected one is in the
 /// payload. Create and a replace that changes the key read again, compare and write under <see cref="CandidateRightLease"/>.</para>
+/// <para><b>The reviewer.</b> A new candidate that names none gets the one <see cref="CandidateDefaultReviewer"/> finds, whatever channel it came by. An event that
+/// joins a candidate changes no reviewer.</para>
 /// <para><b>The queue.</b> State, reviewer, band and dates come from the payload, so <see cref="QueryAsync"/> reads every candidate row (of the office asked for,
 /// through the right; without the finished ones when the open ones are asked for) and keeps the first page after the position. It reads at most
 /// <see cref="MaxScanned"/> rows: more open or finishing ones set <see cref="CandidatePage.LeftOut"/>, and more for another scope are unavailable. The scope
@@ -46,6 +48,7 @@ internal sealed class DataverseCandidateStore : ICandidateStore
 
     private readonly IGenericEntityService _dataverse;
     private readonly CandidateEventCreator _creator;
+    private readonly CandidateDefaultReviewer _reviewer;
     private readonly CandidateRowReplacer _replacer;
     private readonly RunRecorder _register;
     private readonly IScheduledJobLease _lease;
@@ -57,11 +60,12 @@ internal sealed class DataverseCandidateStore : ICandidateStore
     private bool _columnsAreSecured;
 
     public DataverseCandidateStore(
-        IGenericEntityService dataverse, CandidateEventCreator creator, CandidateRowReplacer replacer, RunRecorder register, IScheduledJobLease lease,
-        ILogger<DataverseCandidateStore> logger)
+        IGenericEntityService dataverse, CandidateEventCreator creator, CandidateDefaultReviewer reviewer, CandidateRowReplacer replacer, RunRecorder register,
+        IScheduledJobLease lease, ILogger<DataverseCandidateStore> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _creator = creator ?? throw new ArgumentNullException(nameof(creator));
+        _reviewer = reviewer ?? throw new ArgumentNullException(nameof(reviewer));
         _replacer = replacer ?? throw new ArgumentNullException(nameof(replacer));
         _register = register ?? throw new ArgumentNullException(nameof(register));
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
@@ -90,6 +94,10 @@ internal sealed class DataverseCandidateStore : ICandidateStore
         if (HolderOf(await ReadRightAsync(candidate.RightId, ct).ConfigureAwait(false), candidate.Key) is { } holder)
             return new CandidateStoreResult(CandidateStoreOutcome.KeyHeld, holder.Candidate);
         await RefuseForeignHolderAsync(candidate, ct).ConfigureAwait(false);
+
+        // Asked before the lease is confirmed: nothing slow stands between that and the create.
+        if (candidate.OwnerId is null)
+            candidate = candidate with { OwnerId = await _reviewer.ForAsync(candidate.RightId, ct).ConfigureAwait(false) };
 
         await lease.ConfirmAsync(ct).ConfigureAwait(false);
         var created = await _creator.CreateAsync(candidate, ct).ConfigureAwait(false);

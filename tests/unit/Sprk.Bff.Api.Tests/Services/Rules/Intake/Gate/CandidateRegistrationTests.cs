@@ -8,6 +8,7 @@ using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Notifications;
@@ -71,6 +72,7 @@ public sealed class CandidateRegistrationTests
         services.AddSingleton((RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)));
         services.AddSingleton((JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)));
         services.AddSingleton(new Mock<ISystemUserIdentityResolver>().Object);
+        services.AddSingleton((ContactUserRepresentation)RuntimeHelpers.GetUninitializedObject(typeof(ContactUserRepresentation)));
         services.AddSingleton((OutboxService)RuntimeHelpers.GetUninitializedObject(typeof(OutboxService)));
         services.AddSingleton((SignalRDeliveryService)RuntimeHelpers.GetUninitializedObject(typeof(SignalRDeliveryService)));
 
@@ -82,6 +84,7 @@ public sealed class CandidateRegistrationTests
         ReferenceEquals(store, scope.ServiceProvider.GetRequiredService<DataverseCandidateStore>()).Should().Be(on);
         ReferenceEquals(recorder, scope.ServiceProvider.GetRequiredService<CandidateActionRecorder>()).Should().Be(on);
         scope.ServiceProvider.GetRequiredService<CandidateDispositions>().Should().BeOfType<CandidateDispositions>();
+        scope.ServiceProvider.GetRequiredService<CandidateDefaultReviewer>().Should().BeOfType<CandidateDefaultReviewer>();
         scope.ServiceProvider.GetRequiredService<CandidateNotifier>().Should().BeOfType<CandidateNotifier>();
         scope.ServiceProvider.GetRequiredService<CandidateResumer>().Should().BeOfType<CandidateResumer>();
         scope.ServiceProvider.GetRequiredService<CandidateRegisterCheck>().Should().BeOfType<CandidateRegisterCheck>();

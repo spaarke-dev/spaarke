@@ -39,14 +39,15 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _stamps.Row("sprk_ipright", Cand.Right, [("sprk_familyid", "sprk_ipfamily", CandidateFamily), ("sprk_regardingipfamily", "sprk_ipfamily", CandidateFamily)]);
     }
 
-    private DataverseCandidateStore CandidateStore()
+    private DataverseCandidateStore CandidateStore(FakeCandidateAccess? access = null)
     {
         _candidates.CreatedElsewhere = () =>
         {
             lock (_creates)
                 return [.. _creates.Where(c => c.Table == "sprk_event").Select(c => CandidateWorld.RowOf(c.Id, c.Fields.Where(f => !f.Key.StartsWith("ownerid", StringComparison.Ordinal)).ToDictionary()))];
         };
-        return _candidates.Store(new CandidateEventCreator(Service(), _candidates.Mock.Object, _candidates.Register, CandidateWorld.Configuration, _creatorLog));
+        return _candidates.Store(new CandidateEventCreator(Service(), _candidates.Mock.Object, _candidates.Register, CandidateWorld.Configuration, _creatorLog),
+            reviewer: access is null ? null : _candidates.Reviewers(access));
     }
 
     [Theory(DisplayName = "500b must-fire: a candidate is one create, filed under and owned through its right, with origin Engine, its key, its seal and no rule stamp")]
@@ -149,6 +150,52 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         again.Candidate!.Id.Should().Be(first.Candidate!.Id);
         _creates.Should().ContainSingle();
         _candidates.Updates.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "500b must-fire: a new candidate is stored with its reviewer, in the row and in the register; without one, or when that cannot be told, it is stored all the same")]
+    [InlineData("found")]
+    [InlineData("nobody")]
+    [InlineData("may not see the right")]
+    [InlineData("unreadable")]
+    public async Task CandidateCreate_KeepsItsReviewer(string how)
+    {
+        TheMatchedRight();
+        var person = Guid.NewGuid();
+        var access = new FakeCandidateAccess { UserCheckFaults = how == "unreadable" };
+        if (how != "may not see the right")
+            access.ReadableUsers.Add(person);
+        _candidates.PutRight(Cand.Right, how == "nobody" ? null : _candidates.PutMatter(inHouse: _candidates.PutContact(person)));
+
+        var result = await new CandidateIntake(CandidateStore(access), NullLogger<CandidateIntake>.Instance).SubmitAsync(Cand.Signal(), CancellationToken.None);
+
+        Guid? expected = how == "found" ? person : null;
+        result.State.Should().Be(IntakeState.Created);
+        result.Candidate!.OwnerId.Should().Be(expected);
+        (await CandidateStore().FindAsync(result.Candidate.Id, CancellationToken.None))!.OwnerId.Should().Be(expected);
+        (_candidates.EntryOf(result.Candidate.Id)!.Stored, _candidates.EntryOf(result.Candidate.Id)!.Reviewer).Should().Be((true, expected));
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        fields.Where(f => how != "found" || f.Key != "sprk_candidatepayload").Should().NotContain(
+            f => $"{f.Value}".Contains(person.ToString()), "the reviewer is in the payload only, and one who was passed over is nowhere");
+        Owner(fields).Should().NotBeEmpty().And.NotBe(person, "the row is owned like any record of its right");
+        _candidates.Updates.Should().BeEmpty("being the reviewer changes no owner and shares nothing");
+    }
+
+    [Fact(DisplayName = "500b must-fire: the reviewer is looked up for a new candidate only: a candidate that names one keeps it, and an event that joins changes none")]
+    public async Task TheReviewer_IsLookedUpOnce()
+    {
+        TheMatchedRight();
+        var (person, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var access = new FakeCandidateAccess();
+        access.ReadableUsers.UnionWith([person, other]);
+        _candidates.PutRight(Cand.Right, _candidates.PutMatter(inHouse: _candidates.PutContact(person)));
+
+        var first = await CandidateStore(access).CreateAsync(Cand.Candidate() with { OwnerId = other }, CancellationToken.None);
+        var joined = await new CandidateIntake(CandidateStore(access), NullLogger<CandidateIntake>.Instance)
+            .SubmitAsync(Cand.Signal(CandidateChannel.Email, "mail-1"), CancellationToken.None);
+
+        first.Candidate!.OwnerId.Should().Be(other);
+        (joined.State, joined.Candidate!.OwnerId).Should().Be((IntakeState.Merged, other));
+        access.UserChecks.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "500b must-fire: two channels that report one event at once make one candidate; the other is told who holds the key, or to try again")]
