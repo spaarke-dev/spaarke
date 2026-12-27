@@ -6,6 +6,7 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// The Tier 1 job <c>arch-tests</c> runs this project in parallel parts (<c>ci-tier1-blocking.yml</c>, one filter per part).
 /// Every test class here must run in exactly one of them: a class in none is a guard that no longer blocks anything.
+/// This class runs in every part, so that a part cannot be deleted together with the test that would notice it.
 /// </summary>
 /// <remarks>
 /// The classes come from the compiled assembly, not from a list. To rebalance, move a first letter from one named part to
@@ -16,6 +17,7 @@ public class ArchTestPartitionGuardTests
 {
     private const string Workflow = ".github/workflows/ci-tier1-blocking.yml";
     private const string JobName = "arch-tests";
+    private static readonly string Self = typeof(ArchTestPartitionGuardTests).FullName!;
 
     /// <summary>What makes the job run the part it names, and block: the lines without their indent.</summary>
     private static readonly string[] RequiredLines =
@@ -26,11 +28,11 @@ public class ArchTestPartitionGuardTests
         "fail-fast: false",
     ];
 
-    [Fact(DisplayName = "Arch test parts: every test class runs in exactly one part, and no part is empty")]
+    [Fact(DisplayName = "Arch test parts: every test class runs in exactly one part (this guard in every part), and no part is empty")]
     public void EveryTestClass_RunsInExactlyOnePart()
     {
         var classes = TestClasses();
-        Assert.Contains(typeof(ArchTestPartitionGuardTests).FullName, classes);
+        Assert.Contains(Self, classes);
 
         var problems = PartitionProblems(classes, Parts(TestShardFilterSyncGuardTests.Read(Workflow)));
 
@@ -60,6 +62,26 @@ public class ArchTestPartitionGuardTests
             Assert.Single(PartitionProblems(classes, new() { ["e"] = e, ["rest"] = "FullyQualifiedName~Spaarke.ArchTests." })));
         Assert.Equal("part z selects no test class",
             Assert.Single(PartitionProblems(classes, new() { ["z"] = "FullyQualifiedName~Spaarke.ArchTests.Z", ["rest"] = "FullyQualifiedName!~Spaarke.ArchTests.Z" })));
+
+        // This guard: in every part, not in only one.
+        Assert.Empty(PartitionProblems([.. classes, Self], new() { ["i"] = $"{i}|FullyQualifiedName~{Self}", ["rest"] = "FullyQualifiedName!~Spaarke.ArchTests.I" }));
+        Assert.Equal("part i does not run ArchTestPartitionGuardTests",
+            Assert.Single(PartitionProblems([.. classes, Self], new() { ["i"] = i, ["rest"] = "FullyQualifiedName!~Spaarke.ArchTests.I" })));
+    }
+
+    [Fact(DisplayName = "Arch test parts control: the workflow's own parts with any one part deleted, or one listed twice, are reported (must fire)")]
+    public void TheRealParts_WithOneMissingOrDoubled_AreReported()
+    {
+        var classes = TestClasses();
+        var parts = Parts(TestShardFilterSyncGuardTests.Read(Workflow));
+        foreach (var part in parts.Keys)
+        {
+            var missing = parts.Where(p => p.Key != part).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+            Assert.Contains(PartitionProblems(classes, missing), p => p.EndsWith("runs in 0 parts ()", StringComparison.Ordinal));
+
+            var doubled = new Dictionary<string, string>(parts, StringComparer.Ordinal) { ["copy"] = parts[part] };
+            Assert.Contains(PartitionProblems(classes, doubled), p => p.EndsWith($"runs in 2 parts ({part}, copy)", StringComparison.Ordinal));
+        }
     }
 
     [Fact(DisplayName = "Arch test parts control: a job that ignores its filter, or cannot fail the build, is reported (must fire)")]
@@ -94,6 +116,12 @@ public class ArchTestPartitionGuardTests
         {
             // A method name cannot decide the part: the filters name the namespace and the start of the class.
             var hits = parts.Where(p => TestShardFilterSyncGuardTests.Matches(p.Value, name + ".Some_Case")).Select(p => p.Key).ToList();
+            if (name == Self)
+            {
+                problems.AddRange(parts.Keys.Except(hits).Select(p => $"part {p} does not run {nameof(ArchTestPartitionGuardTests)}"));
+                continue;
+            }
+
             used.UnionWith(hits);
             if (hits.Count != 1)
             {

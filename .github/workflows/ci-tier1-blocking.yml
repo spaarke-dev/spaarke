@@ -488,12 +488,13 @@ jobs:
       fail-fast: false
       matrix:
         # By the first letter of the test class. `rest` is everything the named parts do not select, so a new class
-        # always runs somewhere. ArchTestPartitionGuardTests holds that each class runs in exactly one part.
+        # always runs somewhere. ArchTestPartitionGuardTests holds that each class runs in exactly one part. That guard
+        # runs in EVERY part, so deleting any part turns the others red, `rest` included.
         include:
           - shard: i
-            filter: 'FullyQualifiedName~Spaarke.ArchTests.I'
+            filter: 'FullyQualifiedName~Spaarke.ArchTests.I|FullyQualifiedName~Spaarke.ArchTests.ArchTestPartitionGuardTests'
           - shard: e-r
-            filter: 'FullyQualifiedName~Spaarke.ArchTests.E|FullyQualifiedName~Spaarke.ArchTests.R'
+            filter: 'FullyQualifiedName~Spaarke.ArchTests.E|FullyQualifiedName~Spaarke.ArchTests.R|FullyQualifiedName~Spaarke.ArchTests.ArchTestPartitionGuardTests'
           - shard: rest
             filter: 'FullyQualifiedName!~Spaarke.ArchTests.I&FullyQualifiedName!~Spaarke.ArchTests.E&FullyQualifiedName!~Spaarke.ArchTests.R'
     steps:
