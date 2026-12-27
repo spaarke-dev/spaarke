@@ -365,6 +365,20 @@ public sealed partial class IpRenewalDecisionWriterTests
             409, IpErrorCodes.RenewalCloseDesignItem);
     }
 
+    /// <summary>A period closed while the engine's renewals are off is a warning in the log; an answer that is a fault is an error.</summary>
+    [Theory]
+    [InlineData("rules.ip_completion.switched_off", LogLevel.Warning, IpRenewalByHand.FollowUps.SwitchedOff)]
+    [InlineData("ip_engine.scripted", LogLevel.Error, IpRenewalByHand.FollowUps.NotTaken)]
+    public async Task ACloseTheEngineDidNotTake_IsLoggedAsAWarningOnlyWhileTheSwitchIsOff(string code, LogLevel level, string followUp)
+    {
+        _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, code);
+
+        Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).FollowUp.Should().Be(followUp);
+
+        _handLog.Entries.Should().ContainSingle(e => e.Level >= LogLevel.Warning)
+            .Which.Should().Match<(LogLevel Level, string Message)>(e => e.Level == level && e.Message.Contains(IpPeriodCloseRaise.FailedCode) && e.Message.Contains(code));
+    }
+
     // ── A repeat, and two people ──────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
