@@ -10,8 +10,10 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Connectors;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.AccessControl;
@@ -171,6 +173,35 @@ public sealed class CandidateReviewerAuthTests
 
         (await MayAsync()).Should().BeFalse();
         _answers.Asked.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "500b must-fire: over this check, the responsible person on the matter reviews a new candidate only as an internal user who may read the right, and is asked about themselves")]
+    [InlineData("internal", true)]
+    [InlineData("external", false)]
+    [InlineData("refused the right", false)]
+    [InlineData("refused a family above", false)]
+    [InlineData("cannot be told", false)]
+    public async Task TheDefaultReviewer_IsHeldToThisCheck(string who, bool reviews)
+    {
+        var (matter, contact) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.Add("sprk_matter", matter, ("sprk_assignedtointernal", Ref("contact", contact)));
+        _world.Set(Right, RightId, "sprk_matterid", Ref("sprk_matter", matter));
+        _world.Set("systemuser", User, "sprk_isexternal", who == "external");
+        if (who == "refused the right")
+            _answers.Given[(Read, RightId)] = NotificationRecipientDecision.Refused;
+        if (who == "refused a family above")
+            _answers.Given[(List, ParentFamily)] = NotificationRecipientDecision.Refused;
+        if (who == "cannot be told")
+            _answers.Given[(Read, RightId)] = NotificationRecipientDecision.Unverified;
+        var links = new AssignedAccessTestDoubles.FakeAssignedAccessStore();
+        links.UsersByLink[contact] = [new AssignedLinkCandidate(User, contact, Guid.NewGuid(), IsDisabled: false, AccessMode: 0, ApplicationId: null, IsExternal: who == "external")];
+
+        var reviewer = await new CandidateDefaultReviewer(
+            SecureChildShareWorld.EntitiesOver(() => _world).Object, AssignedAccessTestDoubles.Representation(links), Access(),
+            NullLogger<CandidateDefaultReviewer>.Instance).ForAsync(RightId, CancellationToken.None);
+
+        reviewer.Should().Be(reviews ? User : null);
+        _answers.Asked.Where(asked => asked.User != User).Should().BeEmpty();
     }
 
     [Fact]
