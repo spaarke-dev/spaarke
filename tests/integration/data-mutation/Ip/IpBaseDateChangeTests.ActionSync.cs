@@ -38,12 +38,12 @@ public sealed partial class IpBaseDateChangeTests
     private Action? _beforeTransaction;
     private const long ActionVersion = 3;
 
-    private static Guid ActionId(IpCreatingTrigger trigger) => IpCreatingActionWriter.ActionIdOf(RightId, trigger);
+    private static Guid ActionId(IpCreatingTrigger trigger, string code = FilingCode) => IpCreatingActionWriter.ActionIdOf(RightId, trigger, code);
 
     /// <summary>A creating Action at <paramref name="trigger"/>'s id, written by the application for this right unless a shape says otherwise.</summary>
     private void AddAction(IpCreatingTrigger trigger, string shape = "ours", string code = FilingCode)
     {
-        var row = new Entity("sprk_event", ActionId(trigger))
+        var row = new Entity("sprk_event", ActionId(trigger, code))
         {
             ["createdby"] = new EntityReference("systemuser", shape == "another_creator" ? Guid.NewGuid() : AppIdentity),
             ["createdonbehalfby"] = shape == "on_behalf_of_a_user" ? new EntityReference("systemuser", Guid.NewGuid()) : null,
@@ -57,8 +57,8 @@ public sealed partial class IpBaseDateChangeTests
 
     private EntityCollection ActionsAt(QueryExpression query)
     {
-        var id = (Guid)query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_eventid").Values.Single();
-        return new EntityCollection(_actionRows.TryGetValue(id, out var row) ? [row] : []);
+        var asked = IpCreatingActionRaiseTests.EventIdsAsked(query).ToList();
+        return new EntityCollection([.. _actionRows.Values.Where(row => asked.Contains(row.Id))]);
     }
 
     /// <summary>All-or-nothing: a transaction holding the right's update fails whole on a moved version or a configured fault.</summary>
@@ -134,7 +134,7 @@ public sealed partial class IpBaseDateChangeTests
         // uac-r2 constraints 1 and 2: the Action's base date is the value written to the right, and it is the ONLY column of the update.
         var action = requests[1].Should().BeOfType<UpdateRequest>().Subject;
         action.Target.LogicalName.Should().Be("sprk_event");
-        action.Target.Id.Should().Be(ActionId(trigger), "the Action is addressed by 062's deterministic id");
+        action.Target.Id.Should().Be(ActionId(trigger, code), "the Action is addressed by 062's deterministic id");
         action.Target.Attributes.Keys.Should().BeEquivalentTo(["sprk_basedate"]);
         action.Target["sprk_basedate"].Should().Be(right.Target[column]);
         action.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches, "uac-r2: the Action's update is conditional on the version read");
@@ -142,12 +142,31 @@ public sealed partial class IpBaseDateChangeTests
         action.Parameters.Keys.Should().BeEquivalentTo(["Target", "ConcurrencyBehavior"], "nothing else rides on the Action's update");
 
         _writes.Should().BeEmpty("the right is not written outside the transaction");
-        _actionRows[ActionId(trigger)]["sprk_basedate"].Should().Be(expected);
+        _actionRows[ActionId(trigger, code)]["sprk_basedate"].Should().Be(expected);
 
         var warning = Warnings(IpBaseDateChange.EngineNotToldCode).Should().ContainSingle().Subject;
-        warning.Should().Contain(RightId.ToString()).And.Contain(ActionId(trigger).ToString());
+        warning.Should().Contain(RightId.ToString()).And.Contain(ActionId(trigger, code).ToString());
         _log.Lines.Should().NotContain(l => l.Message.Contains("2026-04-01", StringComparison.Ordinal) || l.Message.Contains("2026-03-14", StringComparison.Ordinal),
             "ids and codes only, never a date");
+    }
+
+    [Theory]
+    [InlineData(FilingCode, "sprk_filingdate")]
+    [InlineData(NpeCode, "sprk_nationalphaseentrydate")]
+    public async Task TheDateTheRightAlreadyHas_SentAgain_MovesAnActionThatRunsFromAnother_InOneTransaction(string code, string column)
+    {
+        Code(code);
+        AddAction(IpCreatingTrigger.Created, code: code);
+        StoredRight[column] = "2026-04-01";
+
+        (await ChangeLogged($$"""{"{{column}}":"2026-04-01"}""")).Should().BeOfType<NoContent>();
+
+        var date = new DateTime(2026, 4, 1);
+        var requests = _committed.Should().ContainSingle("the right and the Action are one transaction").Subject.Cast<UpdateRequest>().ToList();
+        requests.Select(r => r.Target.Id).Should().Equal(RightId, ActionId(IpCreatingTrigger.Created, code));
+        requests[0].Target[column].Should().Be(date);
+        requests[1].Target["sprk_basedate"].Should().Be(date);
+        _actionRows.Values.Should().ContainSingle().Which["sprk_basedate"].Should().Be(date);
     }
 
     [Fact]
@@ -179,6 +198,37 @@ public sealed partial class IpBaseDateChangeTests
         Warnings(IpBaseDateChange.ActionUntrustedCode).Should().ContainSingle().Which.Should()
             .Contain(ActionId(IpCreatingTrigger.Created).ToString()).And.NotContain(ActionId(IpCreatingTrigger.Confirmed).ToString());
         Warnings(IpBaseDateChange.EngineNotToldCode).Should().ContainSingle();
+    }
+
+    // ── An Action of another code than the filing type's: it keeps its own date ────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(FilingCode, NpeCode)]
+    [InlineData(NpeCode, FilingCode)]
+    public async Task AnActionOfAnEarlierFilingType_KeepsItsDate_WhateverDateIsSet(string held, string current)
+    {
+        Code(current);
+        AddAction(IpCreatingTrigger.Created, code: held);
+
+        (await ChangeLogged("""{"sprk_filingdate":"2026-02-02","sprk_nationalphaseentrydate":"2026-06-01"}""")).Should().BeOfType<NoContent>();
+
+        _writes.Should().ContainSingle("the right alone");
+        ActionUntouched();
+        _log.Lines.Should().NotContain(l => l.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task OfTwoActions_OnlyTheOneOfTheCurrentCode_Follows()
+    {
+        Code(NpeCode);
+        AddAction(IpCreatingTrigger.Created);
+        AddAction(IpCreatingTrigger.Confirmed, code: NpeCode);
+
+        (await ChangeLogged("""{"sprk_filingdate":"2026-02-02","sprk_nationalphaseentrydate":"2026-06-01"}""")).Should().BeOfType<NoContent>();
+
+        _committed.Should().ContainSingle().Subject.OfType<UpdateRequest>().Where(r => r.Target.LogicalName == "sprk_event").Select(r => r.Target.Id)
+            .Should().Equal(ActionId(IpCreatingTrigger.Confirmed, NpeCode));
+        _actionRows[ActionId(IpCreatingTrigger.Created)]["sprk_basedate"].Should().Be(StoredActionDate);
     }
 
     // ── The Action changed since it was read: 409, neither row changes (uac-r2) ───────────────────────────────────────────────

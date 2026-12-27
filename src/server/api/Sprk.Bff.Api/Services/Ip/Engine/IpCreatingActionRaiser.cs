@@ -38,7 +38,8 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// request, AFTER the right's write committed. Called only from two hooks: the create of a caller's <c>sprk_ipright</c> by
 /// <c>RecordCreationService.CreateAsync</c>, on every create path (<see cref="AfterCreateHookAsync"/>, CREATED, only for a right created outside Planned: a Planned right raises nothing until it leaves Planned,
 /// because the engine evaluates an Action once and an Action raised at create would run against Planned facts) and the stage change that moves a right from a not-active lifecycle (Planned, Closed or none) into an active stage
-/// (<see cref="AfterStageMoveHookAsync"/> from <c>IpStageChange.ApplyAsync</c>, CONFIRMED; contract §2.1, a reopen of a Closed right included). Pinned by
+/// (<see cref="AfterStageMoveHookAsync"/> from <c>IpStageChange.ApplyAsync</c>, CONFIRMED; contract §2.1, a reopen of a Closed right included). The same hook
+/// runs after a filing type change of an active right that has no creating Action (<c>IpKeyFieldChange.ApplyAsync</c>). Pinned by
 /// <c>IpCreatingActionWriterGuardTests</c>.
 /// </summary>
 /// <remarks>
@@ -48,7 +49,7 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// through the child-record routes, and the landing columns are never read on the user path (task 029d, <c>IpLandingColumnGuardTests</c>). (1) AppendTo on the right AS THE ACTING USER
 /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>, which takes the same time for an unknown and a denied
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
-/// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id). (3) <see cref="IIpRulesEngineGateway"/> with the
+/// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id; at most one per right, whatever its code). (3) <see cref="IIpRulesEngineGateway"/> with the
 /// acting user's id, for the Action written now or the one this writer already holds for the right (CREATED or CONFIRMED): a duplicate
 /// delivery, a second move out of Planned, a right that went back to Planned or a Closed right reopened writes nothing new, and the engine (idempotent per Action) is asked
 /// again about the existing Action, so a transient Unavailable is retried by the next trigger.</para>
@@ -389,7 +390,8 @@ internal sealed class IpCreatingActionRaiser
 
     /// <summary>
     /// After <c>PATCH /api/ip/rights/{id}/stage</c> committed a move of right <paramref name="id"/> from Planned, Closed or no stage into an active stage
-    /// (<c>IpStageChange.ApplyAsync</c> decides that). <paramref name="actingUserId"/> is the route's answer, or <see cref="Guid.Empty"/> when it
+    /// (<c>IpStageChange.ApplyAsync</c> decides that), or <c>PATCH /api/ip/sprk_ipright/{id}/key-fields</c> a filing type change that calls for an Action
+    /// (<c>IpKeyFieldChange.ApplyAsync</c> decides that). <paramref name="actingUserId"/> is the route's answer, or <see cref="Guid.Empty"/> when it
     /// did not ask (then <c>WhoAmI</c> on the caller's client <paramref name="user"/>). <paramref name="resolveRaiser"/> is called INSIDE the
     /// try, as the create hook resolves its raiser, so a fault building the raiser is logged with a code and the move still answers. No raiser
     /// wired (null, or it answers null): nothing.

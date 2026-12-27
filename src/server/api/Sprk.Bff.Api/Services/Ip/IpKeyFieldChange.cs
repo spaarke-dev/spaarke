@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
@@ -56,9 +57,17 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// recorded date to set, names <c>sprk_filingdate</c> beside the type (a date or <c>null</c>): else 400
 /// <see cref="IpErrorCodes.FilingDateRequiredWithType"/>. The body takes that column only with a filing type or parent change. The write is the
 /// caller's own, so its audit row names them (<see cref="IpKeyChangePerson"/>).</para>
-/// <para><b>The creating Action.</b> An Action that runs from the filing date is written by the application, not in the caller's write, so a change
-/// that would give the right another filing date beside one is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>. The filing date is changed first
-/// on its own route, which writes both in one transaction.</para>
+/// <para><b>The creating Action's date.</b> An Action that runs from the filing date is written by the application, not in the caller's write, so a
+/// change that would give the right another filing date beside one is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, unless the change leaves
+/// that Action behind (the right's creating code after it is another one). The filing date is changed first on its own route, which writes both in
+/// one transaction.</para>
+/// <para><b>A filing type with another creating code</b> (<c>NONE</c> included). The right's creating Action is read as the application before the
+/// write (<see cref="IpCreatingActionWriter.ReadActionsOfAsync"/>; a fault is 500 and nothing is changed). With an Action of the earlier type there,
+/// the change is saved and the answer says that it stays and isn't recalculated, or, with <see cref="RefusesTypeChangeBesideAction"/> on, it is 409
+/// <see cref="IpErrorCodes.FilingTypeHasAction"/>. With none there, an active right raises CONFIRMED after the write
+/// (<see cref="IpCreatingActionRaiser.AfterStageMoveHookAsync"/>), unless a person deleted the Action of the new code, which the answer says
+/// (<see cref="KeyChangeNotices"/>). A filing type change that ends with an Action of the new type's own code on another date than the right has
+/// after it (the type was changed back and the date in between) is saved, and the answer says so.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the generic update paths (the child-records PATCH, the chat
 /// update tool, the playbook writers), which now refuse these columns. Extension: none of them can run the IP checks without a new
 /// update hook, which the owner rejected (E1, option A3). Cost of doing nothing: a right's office, number or family could never be
@@ -68,6 +77,57 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// </remarks>
 internal static class IpKeyFieldChange
 {
+    /// <summary>Whether a filing type change is refused while the right has the Action of the earlier type. The delete route must be live first.</summary>
+    internal const bool RefusesTypeChangeBesideAction = false;
+
+    /// <summary>The refusal of a filing type change beside the Action of the earlier type: the whole text.</summary>
+    internal const string FilingTypeHasActionDetail =
+        "Delete the Action of the earlier filing type first. Its Tasks are deleted with it, after a warning. If you can't open or delete it, ask your administrator.";
+
+    /// <summary>One sentence of a saved change's answer: its stable code and its words. Never an id, a name, a date, a number or a person.</summary>
+    internal sealed record KeyChangeNotice(string Code, string Message)
+    {
+        internal const string ActionLeftCode = "ip_filing_type.action_left";
+        internal const string ActionDeletedEarlierCode = "ip_filing_type.action_deleted_earlier";
+        internal const string ActionOtherDateCode = "ip_filing_type.action_other_date";
+
+        /// <summary>The Action of the earlier type stays and the new type's is missing.</summary>
+        internal static KeyChangeNotice ActionLeft { get; } = new(ActionLeftCode,
+            "The Action and Tasks of the earlier filing type are still there and aren't recalculated. No Action was created for the new filing type, so its Tasks are missing. Please check them.");
+
+        /// <summary>The Action of the earlier type stays and the new type needs none.</summary>
+        internal static KeyChangeNotice ActionLeftNoneNeeded { get; } = new(ActionLeftCode,
+            "The Action and Tasks of the earlier filing type are still there and aren't recalculated. Please check them.");
+
+        /// <summary>A person deleted the Action of the new type's code, and it is not written again.</summary>
+        internal static KeyChangeNotice ActionDeletedEarlier { get; } = new(ActionDeletedEarlierCode,
+            "The Action for this filing type was deleted earlier. Please record it by hand.");
+
+        /// <summary>The right's Action of the new type's code runs from another date than the right has.</summary>
+        internal static KeyChangeNotice ActionOtherDate { get; } = new(ActionOtherDateCode,
+            "The Action of this filing type runs from another date than the one on this record. Please set the date again, so that its Tasks can be checked.");
+    }
+
+    /// <summary>The answer of a saved change that has something to say (200); a change with nothing to say is 204.</summary>
+    internal sealed record KeyChangeNotices(IReadOnlyList<KeyChangeNotice> Notices);
+
+    /// <summary>The log code of a saved change that leaves an earlier type's Action and has none for the new one (Information, counted).</summary>
+    internal const string LeftActionMissingCode = "ip_filing_type.left_action_missing";
+
+    /// <summary>The log code of a saved change that leaves an earlier type's Action where no other is needed (Information, counted).</summary>
+    internal const string LeftNoneNeededCode = "ip_filing_type.left_none_needed";
+
+    /// <summary>The log code of a saved change whose own Action runs from another date than the right has (Information, counted).</summary>
+    internal const string OwnActionOtherDateCode = "ip_filing_type.own_action_other_date";
+
+    /// <summary>What a filing type change needs for the creating Action: how it is raised after the write (<c>null</c>: not wired, nothing raised).
+    /// Production sets nothing else.</summary>
+    internal sealed record CreatingActionStep(IpStageChange.ConfirmedRaise? Raise)
+    {
+        internal bool RefusesBesideAction { get; init; } = RefusesTypeChangeBesideAction;
+        internal IpDeletedActionMark DeletedMark { get; init; } = IpCreatingActionWriter.NoDeletedMark;
+    }
+
     /// <summary>One key field: its column, its kind, and for a lookup the target table, entity set and navigation property.</summary>
     private sealed record KeyField(string Column, FieldKind Kind, string? Table = null, string? EntitySet = null, string? Navigation = null);
 
@@ -232,11 +292,12 @@ internal static class IpKeyFieldChange
     /// <summary>
     /// Applies the key-field change to <paramref name="table"/> <paramref name="id"/> as the caller: shape, read, for a right the caller's
     /// Write (<see cref="CallerWriteRefusalAsync"/>) and the comparison of its stored status (<see cref="StoredStatusRefusalAsync"/>), the IP checks
-    /// on the row as it will be, then one version-conditional write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
+    /// on the row as it will be, then one version-conditional write. The HTTP result (204, 200 with <see cref="KeyChangeNotices"/>, or ProblemDetails
+    /// with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         string table, Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, ILogger logger,
-        string traceId, CancellationToken ct, FamilyMove? move = null)
+        string traceId, CancellationToken ct, FamilyMove? move = null, CreatingActionStep? creatingAction = null)
     {
         var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
         var (change, shapeRefusal) = ParseChange(entity, body);
@@ -378,9 +439,16 @@ internal static class IpKeyFieldChange
             return baseDateRefusal;
         }
 
-        // ── The creating Action: one that runs from the filing date can't follow it in the caller's write ───────────────────
-        if (filingDate.Changes && await FilingDateActionRefusalAsync(id, entities, logger, traceId, ct).ConfigureAwait(false) is { } actionRefusal)
-            return actionRefusal;
+        // ── The creating Action, read before the write: whether the change keeps it, leaves it behind or calls for one ───────────────
+        var action = ActionAfterChange.Nothing;
+        if (entity == IpFamilyInvariant.RightTable && (filingDate.Changes || FilingTypeChanged(change, stored.Values)))
+        {
+            (action, var actionRefusal) = await CreatingActionAsync(
+                    id, stored, values, filingDate, creatingAction ?? new CreatingActionStep(null), user, entities, logger, traceId, ct)
+                .ConfigureAwait(false);
+            if (actionRefusal is not null)
+                return actionRefusal;
+        }
 
         // ── One write, as the caller, conditional on the version read ────────────────────────────────────────────────
         var patch = new JsonObject();
@@ -476,7 +544,8 @@ internal static class IpKeyFieldChange
         {
             try
             {
-                written = await user.PatchAsync(path, patch.ToJsonString(), version, ct).ConfigureAwait(false);
+                // A change that calls for a creating Action is not cut off by the request ending: once it is saved, the raise is made.
+                written = await user.PatchAsync(path, patch.ToJsonString(), version, action.Raises ? CancellationToken.None : ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -488,7 +557,26 @@ internal static class IpKeyFieldChange
         {
             logger.LogInformation("[IP-KEY-CHANGE] {Table} {Id}: {Count} key field(s) changed (traceId={TraceId})",
                 entity, id, change.Count, traceId);
-            return Results.NoContent();
+            if (action.LeftCode is { } left)
+            {
+                logger.LogInformation("[IP-KEY-CHANGE] the right's creating action is of an earlier filing type | RightId: {RightId} | Code: {Code} | CreatingCode: {CreatingCode} (traceId={TraceId})",
+                    id, left, action.CreatingCode, traceId);
+            }
+
+            if (action.OnOtherDate.Count > 0)
+            {
+                logger.LogInformation("[IP-KEY-CHANGE] the right's creating action runs from another date than the right has | RightId: {RightId} | ActionId: {ActionId} | Code: {Code} | CreatingCode: {CreatingCode} (traceId={TraceId})",
+                    id, string.Join(",", action.OnOtherDate), OwnActionOtherDateCode, action.CreatingCode, traceId);
+            }
+
+            // After the commit; the hook asks who the caller is and their AppendTo itself, never throws and never changes this answer.
+            if (action.Raises)
+            {
+                await IpCreatingActionRaiser.AfterStageMoveHookAsync(
+                    creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
+            }
+
+            return action.Notices.Count == 0 ? Results.NoContent() : Results.Ok(new KeyChangeNotices(action.Notices));
         }
 
         if (written.StatusCode == StatusCodes.Status412PreconditionFailed)
@@ -911,32 +999,146 @@ internal static class IpKeyFieldChange
         return (next == change.StoredFilingDate ? FilingDateWrite.Kept : new FilingDateWrite(true, next), null);
     }
 
-    /// <summary>
-    /// The refusal of another filing date on a right whose creating Action runs from it: an Action at either of the right's two ids
-    /// (<see cref="IpCreatingActionWriter.ActionIdOf"/>), read as the application, whose own code is not the national phase entry. <c>null</c> = no
-    /// such Action. A read that faults is 500.
-    /// </summary>
-    private static async Task<IResult?> FilingDateActionRefusalAsync(
-        Guid id, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+    /// <summary>What a change means for the right's creating Action, once it is saved: whether one is raised, what the answer says, the code an Action
+    /// left behind is counted under (with the new filing type's creating code), and the ids of the right's own Actions on another date.</summary>
+    internal sealed record ActionAfterChange(
+        bool Raises, IReadOnlyList<KeyChangeNotice> Notices, string? LeftCode, string? CreatingCode, IReadOnlyList<Guid> OnOtherDate)
     {
+        internal static ActionAfterChange Nothing { get; } = new(false, [], null, null, []);
+    }
+
+    /// <summary>
+    /// The right's creating Action against the change, before anything is written: the rows at its four ids, read as the application
+    /// (<see cref="IpCreatingActionWriter.ReadActionsOfAsync"/>), and the creating codes of the filing type before and after, read as the caller. The
+    /// refusals are 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, 409 <see cref="IpErrorCodes.FilingTypeHasAction"/> and, for a read that
+    /// faults, 500. A right that is not active and has no Action asks for no code.
+    /// </summary>
+    private static async Task<(ActionAfterChange Action, IResult? Refusal)> CreatingActionAsync(
+        Guid id, StoredRow storedRight, IReadOnlyDictionary<string, object?> values, FilingDateWrite filingDate, CreatingActionStep step,
+        IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+    {
+        var stored = storedRight.Values;
+        IReadOnlyList<Entity> held;
+        IReadOnlyList<Entity> ours = [];
         try
         {
-            foreach (var trigger in (IpCreatingTrigger[])[IpCreatingTrigger.Created, IpCreatingTrigger.Confirmed])
+            held = await IpCreatingActionWriter.ReadActionsOfAsync(entities, id, ct).ConfigureAwait(false);
+            if (held.Count > 0)
             {
-                var held = await IpCreatingActionWriter.ReadAtAsync(entities, IpCreatingActionWriter.ActionIdOf(id, trigger), ct).ConfigureAwait(false);
-                if (held is not null && IpCreatingActionRaiser.BaseDateColumnOf(held.GetAttributeValue<string>(IpCreatingActionWriter.TypeCodeColumn))
-                    != IpBaseDateMap.NationalPhaseEntryDateColumn)
-                {
-                    return FilingDateRefused(id, IpErrorCodes.FilingDateHasAction, IpInternationalFilingDateRule.HasActionDetail, logger, traceId);
-                }
+                var me = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+                if (me == Guid.Empty)
+                    return (ActionAfterChange.Nothing, ActionUndecided(id, "no_identity", logger, traceId));
+                ours = [.. held.Where(h => IpCreatingActionWriter.IsAppWrittenActionOf(h, id, me))];
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return FilingDateUndecided(id, ex.GetType().Name, logger, traceId);
+            return (ActionAfterChange.Nothing, ActionUndecided(id, ex.GetType().Name, logger, traceId));
         }
 
-        return null;
+        var active = !IpStageChange.StoredIsNotActive(stored);
+        var typeChanged = FilingTypeChanged(values, stored);
+        if (held.Count == 0 && !(typeChanged && active))
+            return (ActionAfterChange.Nothing, null);
+
+        // A right with no filing type before has no code before.
+        var (_, after, afterFailure) = await IpStageChange.CallerCreatingActionCodeAsync(id, values, user, logger, "[IP-KEY-CHANGE]", traceId, ct)
+            .ConfigureAwait(false);
+        if (afterFailure is not null)
+            return (ActionAfterChange.Nothing, afterFailure);
+        after = after?.Trim();
+
+        // The Action that runs from the filing date can't follow it in the caller's write. One the change leaves behind keeps its own date; a row
+        // whose own code says nothing is taken for one that runs from the filing date.
+        if (filingDate.Changes && held.Any(h => IpCreatingActionWriter.CodeOf(h) is var own
+                && IpCreatingActionRaiser.BaseDateColumnOf(own) is var column
+                && column != IpBaseDateMap.NationalPhaseEntryDateColumn
+                && (column is null || string.Equals(own, after, StringComparison.Ordinal))))
+        {
+            return (ActionAfterChange.Nothing,
+                FilingDateRefused(id, IpErrorCodes.FilingDateHasAction, IpInternationalFilingDateRule.HasActionDetail, logger, traceId));
+        }
+
+        if (!typeChanged)
+            return (ActionAfterChange.Nothing, null);
+        var (_, before, beforeFailure) = await IpStageChange.CallerCreatingActionCodeAsync(id, stored, user, logger, "[IP-KEY-CHANGE]", traceId, ct)
+            .ConfigureAwait(false);
+        if (beforeFailure is not null)
+            return (ActionAfterChange.Nothing, beforeFailure);
+
+        // The mark is asked only where the Action would be raised: an active right and a code that writes one.
+        var deletedEarlier = false;
+        if (active && IpCreatingActionRaiser.BaseDateColumnOf(after) is not null && !string.Equals(before?.Trim(), after, StringComparison.Ordinal))
+        {
+            try
+            {
+                deletedEarlier = await IpCreatingActionWriter.DeletedEarlierAsync(step.DeletedMark, entities, id, after!, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return (ActionAfterChange.Nothing, ActionUndecided(id, ex.GetType().Name, logger, traceId));
+            }
+        }
+
+        // The right's date after the change, in the column its code names. An own Action on another day, or with none on either side, is said.
+        IReadOnlyList<Guid> onOtherDate = [];
+        if (IpCreatingActionRaiser.BaseDateColumnOf(after) is { } dateColumn)
+        {
+            var date = filingDate.Changes && dateColumn == IpBaseDateMap.FilingDateColumn ? filingDate.Date
+                : IpInternationalFilingDateRule.TryReadStoredDate(storedRight.Row, dateColumn, out var read) ? read : null;
+            onOtherDate = [.. ours.Where(h => string.Equals(IpCreatingActionWriter.CodeOf(h), after, StringComparison.Ordinal)
+                && (date is null || IpCreatingActionWriter.BaseDateOf(h) != date)).Select(h => h.Id)];
+        }
+
+        if (DecideAction(before, after, [.. ours.Select(IpCreatingActionWriter.CodeOf)], onOtherDate, active, deletedEarlier, step.RefusesBesideAction) is { } decided)
+            return (decided, null);
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.FilingTypeHasAction, traceId);
+        return (ActionAfterChange.Nothing,
+            Problem(StatusCodes.Status409Conflict, IpErrorCodes.FilingTypeHasAction, FilingTypeHasActionDetail, traceId));
+    }
+
+    /// <summary>
+    /// A filing type change and the right's creating Action. <paramref name="before"/> and <paramref name="after"/> are the types' creating codes,
+    /// <paramref name="held"/> the own codes of the application's Actions of the right, <paramref name="onOtherDate"/> those of the code after that run
+    /// from another date than the right has. <c>null</c>: refused, an Action of the earlier type is there
+    /// (<paramref name="refusesBesideAction"/>). Pure.
+    /// </summary>
+    internal static ActionAfterChange? DecideAction(
+        string? before, string? after, IReadOnlyList<string?> held, IReadOnlyList<Guid> onOtherDate, bool active, bool deletedEarlier, bool refusesBesideAction)
+    {
+        before = before?.Trim();
+        after = after?.Trim();
+        IReadOnlyList<KeyChangeNotice> otherDate = onOtherDate.Count > 0 ? [KeyChangeNotice.ActionOtherDate] : [];
+        if (string.Equals(before, after, StringComparison.Ordinal))
+            return new ActionAfterChange(false, otherDate, null, after, onOtherDate);
+
+        var hasOwn = held.Contains(after, StringComparer.Ordinal);
+        var left = held.Any(code => !string.Equals(code, after, StringComparison.Ordinal));
+        if (left && refusesBesideAction)
+            return null;
+
+        var notices = new List<KeyChangeNotice>();
+        string? leftCode = null;
+        if (left)
+        {
+            var noneNeeded = hasOwn || string.Equals(after, IpBaseDateMap.NoActionSentinel, StringComparison.Ordinal);
+            notices.Add(noneNeeded ? KeyChangeNotice.ActionLeftNoneNeeded : KeyChangeNotice.ActionLeft);
+            leftCode = noneNeeded ? LeftNoneNeededCode : LeftActionMissingCode;
+        }
+
+        if (deletedEarlier && !hasOwn)
+            notices.Add(KeyChangeNotice.ActionDeletedEarlier);
+        notices.AddRange(otherDate);
+        var raises = active && held.Count == 0 && !deletedEarlier && IpCreatingActionRaiser.BaseDateColumnOf(after) is not null;
+        return new ActionAfterChange(raises, notices, leftCode, after, onOtherDate);
+    }
+
+    private static IResult ActionUndecided(Guid id, string why, ILogger logger, string traceId)
+    {
+        logger.LogWarning("[IP-KEY-CHANGE] {Id}: the creating action could not be read ({Why}); nothing was changed (traceId={TraceId})", id, why, traceId);
+        return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "A check could not be completed, so nothing was changed.", traceId);
     }
 
     private static IResult FilingDateRefused(Guid id, string code, string detail, ILogger logger, string traceId)
