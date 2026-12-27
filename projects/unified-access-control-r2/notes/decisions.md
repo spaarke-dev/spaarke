@@ -3593,3 +3593,7 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27: PR 4762 merged as 7a6af4d7d6. Default reviewer decided by the owner in the rules session (the responsible person on the right's matter, else on its family's matter, else "needs a reviewer"): own PR, comes to me before the merge.
 - 2026-12-27: Design for entering a deleted Action again agreed with changes: a new entry only when a person asks for it, never by automatic work. Private note.
 - 2026-12-27: Intake PR 4761 (email Return): AGREE at 07c9a0cd6b94e980b2be24b5af3f9d62db8e965d, door off. Conditions: complete ArchTests, Router with unit-test verdict pass, publish size. Before the door goes on: the conditions of PR 4759, the owner questions, one checked return to a test user on dev.
+- 2026-12-27: Entering a deleted Action again: design AGREED by rules, IP and uac-r2 (numbered entries; the request names the entry it follows; only a person's request creates a new entry). IP writes its part after the PCT slice; one Opus pass and uac-r2's read before the delete route.
+- 2026-12-27: Onboarding PR 4750: AGREE stands at decda9661e00880c9e9e4284a5f3e8fa798e35f4 (secret-scan entry only).
+- 2026-12-27: Filed emails in the record's container (word-add-in 172): the owner chose to build it (relayed). Design at 56bd1ce8bc AGREED with conditions; slice 0 one pass, slices 1 and 2 two passes each.
+- 2026-12-27: Default reviewer (rules 408b): a named but unusable person gives "needs a reviewer"; the family's matter is asked only when the right's matter names nobody.
