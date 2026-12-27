@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "BX-TM-L1213",
+  "description": "Draft - not counsel-verified. Renewal of a trademark at BX. Synthetic facts.",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "BX",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "BX-TM-APP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": null,
+    "asset.dates.earliestPriority": null,
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": null,
+    "asset.filingType.routeCode": "REGIONAL"
+  },
+  "cases": [
+    {
+      "key": "starts-on-the-registration",
+      "title": "A direct filing at BX has the regional route; before, the draft asked for the national one and planned nothing",
+      "source": "records the draft, not the law: rule BX-TM-L1213 (legacy rule 1213)",
+      "action": {
+        "typeCode": "ASSET.REGISTRATION.RECORDED",
+        "baseDate": "2024-09-02"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_RENEWAL_FEE",
+            "class": "Mandatory",
+            "computed": "2034-03-14",
+            "due": "2034-03-14",
+            "finalDue": "2034-09-14"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.PAY_RENEWAL_FEE",
+            "class": "Mandatory",
+            "computed": "2034-09-14",
+            "due": "2034-09-14"
+          }
+        ]
+      }
+    }
+  ]
+}

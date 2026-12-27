@@ -50,7 +50,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     /// <summary>
     /// A test seam for the document reads and writes that name <c>sprk_modifiedbyperson</c>: the organization service they call
-    /// instead of the lazy <see cref="ServiceClient"/> (which needs a live connection). Null in production.
+    /// instead of the lazy <see cref="ServiceClient"/> (which needs a live connection). Null in production. The association look-ups
+    /// of <see cref="OneOfAsync"/> and <see cref="QueryContactMembershipsAsync"/> use it too.
     /// </summary>
     internal IOrganizationServiceAsync2? OrganizationServiceOverride { get; init; }
 
@@ -5212,22 +5213,21 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         return results.Entities.Count > 0 ? results.Entities[0] : null;
     }
 
-    public async Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default)
+    public async Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying contact by email: {Email}", emailAddress);
 
         var query = new QueryExpression("contact")
         {
             ColumnSet = new ColumnSet("contactid", "fullname", "parentcustomerid"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         query.Criteria.Conditions.Add(
             new ConditionExpression("emailaddress1", ConditionOperator.Equal, emailAddress));
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
     }
 
     public async Task<IReadOnlyList<Entity>> QueryContactsByFullNameAsync(string fullName, CancellationToken ct = default)
@@ -5270,18 +5270,18 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        var results = await DocumentCalls.RetrieveMultipleAsync(query, ct);
         return results.Entities.ToList();
     }
 
-    public async Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default)
+    public async Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying account by domain: {Domain}", domain);
 
         var query = new QueryExpression("account")
         {
             ColumnSet = new ColumnSet("accountid", "name"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         // Match on the sprk_domain field (exact). account + sprk_organization both carry sprk_domain
         // (owner-added 2026-07-14); replaces the prior loose emailaddress1 substring match.
@@ -5290,44 +5290,51 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
     }
 
-    public async Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default)
+    public async Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying sprk_organization by domain: {Domain}", domain);
 
         var query = new QueryExpression("sprk_organization")
         {
             ColumnSet = new ColumnSet("sprk_organizationid", "sprk_organizationname"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         query.Criteria.Conditions.Add(
             new ConditionExpression("sprk_domain", ConditionOperator.Equal, domain));
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
     }
 
-    public async Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default)
+    public async Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying sprk_matter by reference number: {ReferenceNumber}", referenceNumber);
 
         var query = new QueryExpression("sprk_matter")
         {
             ColumnSet = new ColumnSet("sprk_matterid", "sprk_name"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         query.Criteria.Conditions.Add(
             new ConditionExpression("sprk_referencenumber", ConditionOperator.Equal, referenceNumber));
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
+    }
+
+    /// <summary>The first row of <paramref name="query"/>, which asks for two; a second row is reported.</summary>
+    private async Task<Entity?> OneOfAsync(QueryExpression query, Action? reportFailedLookup, CancellationToken ct)
+    {
+        var rows = (await DocumentCalls.RetrieveMultipleAsync(query, ct)).Entities;
+        if (rows.Count > 1)
+            reportFailedLookup?.Invoke();
+
+        return rows.Count > 0 ? rows[0] : null;
     }
 
     public async Task<Entity?> QueryRecordTypeRefAsync(string entityLogicalName, CancellationToken ct = default)

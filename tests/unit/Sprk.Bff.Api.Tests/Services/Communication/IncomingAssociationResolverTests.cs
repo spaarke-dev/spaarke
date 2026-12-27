@@ -110,11 +110,11 @@ public class IncomingAssociationResolverTests
         contactEntity["fullname"] = "Jane Doe";
 
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync("jane@external.com", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync("jane@external.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(contactEntity);
 
         _dataverseServiceMock
-            .Setup(d => d.QueryAccountByDomainAsync("external.com", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryAccountByDomainAsync("external.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
 
         _dataverseServiceMock
@@ -142,7 +142,7 @@ public class IncomingAssociationResolverTests
     {
         // Arrange: sender is from gmail.com - should NOT match an account
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync("user@gmail.com", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync("user@gmail.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
 
         _dataverseServiceMock
@@ -156,7 +156,7 @@ public class IncomingAssociationResolverTests
 
         // Assert: account query should never be called for gmail.com
         _dataverseServiceMock.Verify(
-            d => d.QueryAccountByDomainAsync("gmail.com", It.IsAny<CancellationToken>()),
+            d => d.QueryAccountByDomainAsync("gmail.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()),
             Times.Never);
     }
 
@@ -178,14 +178,14 @@ public class IncomingAssociationResolverTests
 
         // Return null for contact/account queries (no sender match)
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
         _dataverseServiceMock
-            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
 
         _dataverseServiceMock
-            .Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(matterEntity);
 
         _dataverseServiceMock
@@ -217,10 +217,10 @@ public class IncomingAssociationResolverTests
     {
         // Arrange: nothing matches
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
         _dataverseServiceMock
-            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
 
         _dataverseServiceMock
@@ -272,7 +272,7 @@ public class IncomingAssociationResolverTests
         // Sender match setup (should NOT be called if thread succeeds)
         var contactEntity = new DataverseEntity("contact") { Id = contactId };
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(contactEntity);
 
         _dataverseServiceMock
@@ -312,13 +312,13 @@ public class IncomingAssociationResolverTests
         var accountId = Guid.NewGuid();
 
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync("ap@acme.com", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync("ap@acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
         _dataverseServiceMock
-            .Setup(d => d.QueryOrganizationByDomainAsync("acme.com", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryOrganizationByDomainAsync("acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("sprk_organization") { Id = orgId });
         _dataverseServiceMock
-            .Setup(d => d.QueryAccountByDomainAsync("acme.com", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryAccountByDomainAsync("acme.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("account") { Id = accountId });
         _dataverseServiceMock
             .Setup(d => d.UpdateAsync("sprk_communication", TestCommunicationId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -817,10 +817,10 @@ public class IncomingAssociationResolverTests
         var contactId = Guid.NewGuid();
         var contactEntity = new DataverseEntity("contact") { Id = contactId };
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync("jane@external.com", It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync("jane@external.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(contactEntity);
         _dataverseServiceMock
-            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
         _dataverseServiceMock
             .Setup(d => d.UpdateAsync("sprk_communication", TestCommunicationId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -862,10 +862,10 @@ public class IncomingAssociationResolverTests
             .Setup(d => d.GetCommunicationByGraphMessageIdAsync("<unconfirmed-parent@contoso.com>", It.IsAny<CancellationToken>()))
             .ReturnsAsync(parentComm);
         _dataverseServiceMock
-            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
         _dataverseServiceMock
-            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((DataverseEntity?)null);
         _dataverseServiceMock
             .Setup(d => d.UpdateAsync("sprk_communication", TestCommunicationId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
