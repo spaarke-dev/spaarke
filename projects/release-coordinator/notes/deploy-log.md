@@ -12,7 +12,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Real window (proposal):** 4 hours with nobody in ACME: backup and check 30 min, import up to 2 h, setup 30 min, user test 30 min, reserve 30 min.
 - **Not proven by the copy:** an ordinary user saving records after the import; needs such a person in the window.
 - **Kept:** the import job data in `C:\code_files\spaarke-restore-points\acme-rehearsal-20261227`.
-- **Copy deleted:** see the state file until confirmed.
+- **Copy deleted:** started 23:12Z, confirmed gone 23:19Z; the real ACME reads Ready.
 
 ## 2026-12-27 — PCF CommunicationMessageActions 1.0.16 at master `3ab7fba67a` (#4770, for #4767): LIVE
 
