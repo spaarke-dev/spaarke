@@ -326,14 +326,14 @@ public partial class RecordOwnerAssignmentCensusTests
         return RunRowWriteCall.IsMatch(body[..refusals[0].Index]) ? (null, "nothing may be written before the team is known") : (team, null);
     }
 
-    /// <summary>How often <paramref name="name"/> is assigned, declared or taken as a parameter inside the member: a plain or tuple assignment, a typed
-    /// declaration, <c>out</c> / <c>ref</c>, a lambda's parameter. The pattern <c>{ } name</c> and the text of a literal are not counted.</summary>
+    /// <summary>How often <paramref name="name"/> is assigned, declared or taken as a parameter inside the member: a plain or tuple assignment, an assignment to
+    /// one of its fields, a typed declaration, <c>out</c> / <c>ref</c>, a lambda's parameter. The pattern <c>{ } name</c> and the text of a literal are not counted.</summary>
     private static int TimesBound(string body, string name)
     {
         var n = @"(?<![\w.])" + Regex.Escape(name) + @"\b";
         var inside = WithoutLiterals(body[Math.Max(0, body.IndexOf('{', StringComparison.Ordinal))..]);
         return Regex.Matches(inside,
-            n + @"\s*(?:\?\?)?=(?!=)"
+            n + @"(?:\s*\.\s*\w+)?\s*(?:\?\?)?=(?!=)"
             + @"|\([^()=]*" + n + @"[^()=]*\)\s*=(?!=)"
             + @"|\b(?:out|ref)\s+" + n
             + @"|\b[A-Z]\w*\??\s+" + n).Count;
@@ -587,6 +587,10 @@ public partial class RecordOwnerAssignmentCensusTests
     [InlineData("SampleStore.cs", "EntityReference(\"team\", owner)", "EntityReference(\"team\", spare)", "the owner is `spare`, not the team that was answered")]
     [InlineData("SampleStore.cs", "answer.TeamId is not { } owner", "(answer.TeamId ?? spare) is not { } owner", "the method must be left")]
     [InlineData("SampleStore.cs", "var answer =", "await _dataverse.CreateAsync(first, ct);\n        var answer =", "nothing may be written before the team is known")]
+    [InlineData("SampleStore.cs", "if (answer.TeamId is not", "answer.TeamId ??= Guid.Empty;\n        if (answer.TeamId is not", "must have one source")]
+    [InlineData("SampleStore.cs", "if (answer.TeamId is not", "answer.TeamId = SpareTeam;\n        if (answer.TeamId is not", "must have one source")]
+    [InlineData("SampleStore.cs", "if (answer.TeamId is not", "(answer.TeamId, _) = await OtherAsync(ct);\n        if (answer.TeamId is not", "must have one source")]
+    [InlineData("SampleStore.cs", "if (answer.TeamId is not", "Fill(ref answer.TeamId);\n        if (answer.TeamId is not", "must have one source")]
     [InlineData("SampleStore.cs", "var row = new", "_logger.LogWarning(\"No owner = {A}.\", 1); owner = SpareTeam;\n        var row = new", "must have one source")]
     [InlineData("SampleStoreCaller.cs", "RowIdOf(changeId)", "Guid.NewGuid()", "must pass a fixed id")]
     [InlineData("Stranger.cs", "", "internal sealed class Stranger\n{\n    internal Task Go(Guid t) => _store.KeepSampleRowAsync(t, ProcessingJobType.ShareLinks, default);\n}", "Stranger.cs.Go is not a caller of the list")]
