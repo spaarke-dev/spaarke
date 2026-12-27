@@ -375,8 +375,8 @@ export async function readByRegarding(
  * unchanged when omitted). Callers that want a THREADED Message send (the
  * send/respond accessory PCF's "respond into the current thread" action) pass
  * `communicationType: 'message'` + `threadId: <target sprk_communicationthread id>`.
- * `<CommunicationTimeline/>`'s own compose box does the same, except in a conversation
- * that holds only email, where its reply is an email (#4687).
+ * `<CommunicationTimeline/>`'s own compose box does the same; in a conversation that holds
+ * only email its reply is an email (#4687), placed in that conversation by the same `threadId` (#4734).
  *
  * Attachments (messaging-communication-app-r4 task 010): a Message send may carry `attachmentDocumentIds` (the
  * `sprk_document` ids) and an attachment-only message (empty `body`) is allowed. The result's `attachmentsNotAttached`
