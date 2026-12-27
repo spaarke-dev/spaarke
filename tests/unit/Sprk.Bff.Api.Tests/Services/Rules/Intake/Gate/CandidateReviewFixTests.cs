@@ -125,6 +125,40 @@ public sealed class CandidateReviewFixTests
         (_store.All.Single().Resolution.ActionTypeCode, _store.All.Single().OfficeDate).Should().Be((OtherCode, new DateOnly(2026, 12, 3)));
     }
 
+    [Theory(DisplayName = "500b must-fire: a repeated correct that drops or doubles a stored fact says its values were not applied; the same facts again do not")]
+    [InlineData("a=1,b=2", "a=1,a=1", true)]
+    [InlineData("a=1,a=1", "a=1,b=2", true)]
+    [InlineData("a=1,b=2", "a=1", true)]
+    [InlineData("a=1,b=2", "a=1,b=3", true)]
+    [InlineData("a=1,b=2", "b=2,a=1", false)]
+    [InlineData("a=1,a=3", "a=1,a=3", false)]
+    [InlineData("a=1,a=1", "a=1,a=1", false)]
+    public async Task Correct_Repeated_ComparesTheWholeListOfFacts(string first, string second, bool stands)
+    {
+        static CandidateCorrectionRequest Typed(string facts) =>
+            new(null, null, [.. facts.Split(',').Select(f => new ExtractedFact(f[..1], f[2..]))]);
+        var candidate = await Seed(Cand.Signal(facts: [new ExtractedFact("a", "0", new GroundingSpan("email:1", 0, 1))]));
+        await Dispositions().CorrectAsync(candidate.Id, candidate.Version, Typed(first), Caller, Cand.Person, "c1", CancellationToken.None);
+
+        var again = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, Typed(second), Caller, Cand.Person, "c2", CancellationToken.None);
+
+        (again.Outcome, again.EarlierCorrectionStands).Should().Be((DispositionOutcome.AlreadyDone, stands));
+    }
+
+    [Theory(DisplayName = "500b: a repeated correct that names where a value was read is the same only when it names the same place")]
+    [InlineData(0, false)]
+    [InlineData(5, true)]
+    public async Task Correct_Repeated_ComparesTheSpan(int start, bool stands)
+    {
+        static CandidateCorrectionRequest At(int at) => new(null, null, [new ExtractedFact("a", "1", new GroundingSpan("email:1", at, 1))]);
+        var candidate = await Seed(Cand.Signal());
+        await Dispositions().CorrectAsync(candidate.Id, candidate.Version, At(0), Caller, Cand.Person, "c1", CancellationToken.None);
+
+        var again = await Dispositions().CorrectAsync(candidate.Id, candidate.Version, At(start), Caller, Cand.Person, "c2", CancellationToken.None);
+
+        (again.Outcome, again.EarlierCorrectionStands).Should().Be((DispositionOutcome.AlreadyDone, stands));
+    }
+
     // ── F1-4 ────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "500 review F1-4: a corrected candidate handed back to Pending and then confirmed plain still ends Corrected")]

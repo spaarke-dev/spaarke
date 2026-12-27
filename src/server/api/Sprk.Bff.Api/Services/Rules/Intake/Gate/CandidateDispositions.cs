@@ -417,7 +417,20 @@ internal sealed class CandidateDispositions
     private static bool Holds(DocketCandidate candidate, CandidateCorrectionRequest correction) =>
         (correction.ActionTypeCode is not { } code || string.Equals(code, candidate.Resolution.ActionTypeCode, StringComparison.OrdinalIgnoreCase))
         && (correction.OfficeDate is not { } date || date == candidate.OfficeDate)
-        && (correction.Facts is not { } facts || (facts.Count == candidate.Facts.Count && facts.All(f => candidate.Facts.Contains(Grounded(f, candidate.Facts)))));
+        && (correction.Facts is not { } facts || HoldsFacts(candidate.Facts, facts));
+
+    // Each named fact takes one stored fact, so a fact named twice needs two. Those with a span choose first; one without a span takes any of its name and value.
+    private static bool HoldsFacts(IReadOnlyList<ExtractedFact> stored, IReadOnlyList<ExtractedFact> named)
+    {
+        var left = stored.ToList();
+        return named.Count == left.Count && named.OrderBy(f => f.Span is null).All(f =>
+        {
+            var at = left.FindIndex(s => f.Span is null ? s.Name == f.Name && s.Value == f.Value : s == f);
+            if (at >= 0)
+                left.RemoveAt(at);
+            return at >= 0;
+        });
+    }
 
     private DocketCandidate Apply(DocketCandidate candidate, CandidateCorrectionRequest correction, Guid correctedBy)
     {
