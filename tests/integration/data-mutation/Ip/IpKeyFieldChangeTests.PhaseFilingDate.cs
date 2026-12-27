@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
@@ -365,5 +366,94 @@ public partial class IpKeyFieldChangeTests
             .ThrowsAsync(new TimeoutException("down"));
 
         Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    // ── The write's time limit ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>From before the first parent is read to the write, for every change of the parent or the filing type: its change request row is stored first.</summary>
+    [Theory]
+    [InlineData("parent", -1)]
+    [InlineData("parent", 0)]
+    [InlineData("type", -1)]
+    [InlineData("type", 0)]
+    [InlineData("another route", 0)]
+    public async Task Phase_TheChangeIsSentOnlyWithinTheTimeTheParentsMayBeUsed(string change, int secondsPast)
+    {
+        PhaseWorld(onPhase: change != "type", PctOne, "2023-06-01");
+        var first = true;
+        _caller.OnGet = path =>
+        {
+            if (first && path.StartsWith($"sprk_ipfilingtype_refs({(change == "type" ? FilingType : PhaseType):D})?$select=sprk_route", StringComparison.Ordinal))
+            {
+                first = false;
+                _clock.Advance(IpInternationalFilingDateRule.MaxParentAge / 2);
+            }
+
+            return null;
+        };
+        _jobs.BeforeCreate = _ => _clock.Advance((IpInternationalFilingDateRule.MaxParentAge / 2) + TimeSpan.FromSeconds(secondsPast));
+
+        var result = await Change(change switch
+        {
+            "parent" => Body(Parent(PctTwo)),
+            "type" => Body(Type(PhaseType)),
+            _ => Body(Type(FilingType), Filed("2023-06-01")),
+        });
+
+        first.Should().BeFalse();
+        if (secondsPast < 0)
+        {
+            result.Should().BeOfType<NoContent>();
+            _caller.Patches.Should().ContainSingle();
+            return;
+        }
+
+        Refused(result, IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)
+            .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
+        _jobs.Stored.Should().ContainSingle("the follow-up closes it by its own rule");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Phase_AWriteThatMetItsOwnLimit_IsNotConfirmed_AndIsNotSentAgain(bool raises)
+    {
+        PhaseWorld(onPhase: !raises, PctOne, "2023-06-01", active: raises);
+        var sent = 0;
+        _caller.OnSend = token =>
+        {
+            sent++;
+            _clock.Advance(Sprk.Bff.Api.Services.Dataverse.WriteTimeLimit.MaxCommitTime);
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult(DataverseUserResponse.Ok(204, null));
+        };
+
+        var result = await Change(raises ? Body(Type(PhaseType)) : Body(Parent(PctTwo)));
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        problem.ProblemDetails.Detail.Should().StartWith("The change could not be confirmed.");
+        sent.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Phase_AChangeOfAnotherField_HasNoLimit()
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        _caller.OnGet = _ =>
+        {
+            _clock.Advance(TimeSpan.FromHours(1));
+            return null;
+        };
+        var sentWith = new CancellationToken(true);
+        _caller.OnSend = token =>
+        {
+            sentWith = token;
+            return Task.FromResult(DataverseUserResponse.Ok(204, null));
+        };
+
+        (await Change(new { sprk_applicationnumber = "EP 23 123 456.7" })).Should().BeOfType<NoContent>();
+
+        sentWith.CanBeCanceled.Should().BeFalse();
     }
 }

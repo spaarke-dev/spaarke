@@ -41,7 +41,7 @@ public class IpFilingDateWriterGuardTests
         ["Sprk.Bff.Api.Services.Ip.IpInternationalFilingDateRule::CheckCreateAsync"] =
             "The create's pre-write rule (CreateRule): every create of a right, a wizard's member included. IpInternationalFilingDate.Decide.",
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
-            "The base-date change: PhaseFilingDateRefusalAsync (IpInternationalFilingDate.Decide and AgainstEntry), then the base-date rule on a clear.",
+            "The base-date change: PhaseFilingDateAsync (IpInternationalFilingDate.Decide and AgainstEntry), then the base-date rule on a clear.",
         ["Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection::CopyAsync"] =
             "The corrected date of a PCT application, to one phase right below it: read again, on the replaced date or none. IpInternationalFilingDate.Decide.",
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::ApplyAsync"] =

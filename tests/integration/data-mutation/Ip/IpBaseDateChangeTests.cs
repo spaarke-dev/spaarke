@@ -93,9 +93,11 @@ public sealed partial class IpBaseDateChangeTests
 
     private void Code(string? code) => _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = code;
 
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _clock = new();
+
     private Task<IResult> Change(string json, bool wired = true) =>
         IpBaseDateChange.ApplyAsync(RightId, JsonDocument.Parse(json).RootElement.Clone(), _caller, _app.Object, IpJobRows.Configuration,
-            wired ? new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token") : null, NullLogger.Instance, "trace-b4", CancellationToken.None);
+            wired ? new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token") : null, NullLogger.Instance, "trace-b4", CancellationToken.None, _clock);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
     {

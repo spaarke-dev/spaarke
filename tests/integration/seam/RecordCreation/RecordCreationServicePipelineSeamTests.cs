@@ -86,6 +86,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     /// <summary>The request the service's create runs in (none by default: a caller's right then raises nothing after its create).</summary>
     private readonly HttpContextAccessor _requests = new();
 
+    /// <summary>The create's clock; it stands still unless a test moves it.</summary>
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _clock = new();
+
     public RecordCreationServicePipelineSeamTests()
     {
         _user = new JournalingUserClient(_scripted, _journal);
@@ -911,7 +914,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return new RecordCreationService(
             resolver, _appOnly.Object, _readBack.Object, SecureRootFilingGateFixtures.NothingSecure(), restamper, shares,
             new JournalingScopes(new ServiceCollection().AddSingleton(_recordTypes.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _journal),
-            _publisher, _logger, _telemetry, _requests)
+            _publisher, _logger, _telemetry, _requests, _clock)
         {
             TableRules = t => _tableRules(t),
         };

@@ -8,6 +8,7 @@ using Spaarke.Dataverse.Ip.Registration;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Engine;
 
 namespace Sprk.Bff.Api.Services.Ip;
@@ -57,22 +58,24 @@ public sealed class IpFactsChangedJob : IScheduledJob
     /// <summary>The per-attempt heartbeat.</summary>
     public static readonly EventId Heartbeat = new(9497, "IpFactsChangedHeartbeat");
 
+    /// <summary>The longest time one call that is on its way can take: the default of the Dataverse client, which the server keeps. The Web API calls take less.</summary>
+    internal static readonly TimeSpan LongestCall = TimeSpan.FromMinutes(4);
+
     /// <summary>
-    /// The longest time a create of a right can take from its read of the PCT application to its commit, from the timeouts of its calls: two calls as the
-    /// caller at <see cref="CallerCallTimeout"/> and six as the application at <see cref="ApplicationCallTimeout"/> are just over 27 minutes, rounded up.
+    /// The longest time from before a right's parent is read to the moment the write that was decided on it is stored: the read may be used for
+    /// <see cref="IpInternationalFilingDateRule.MaxParentAge"/>, the send may take <see cref="WriteTimeLimit.MaxCommitTime"/>, and the one call that is on its way
+    /// then may still be stored. The same for a change request row that is stored before its own change.
     /// </summary>
-    internal static readonly TimeSpan LongestCreate = TimeSpan.FromMinutes(30);
+    internal static readonly TimeSpan LongestWrite = IpInternationalFilingDateRule.MaxParentAge + WriteTimeLimit.MaxCommitTime + LongestCall;
 
-    /// <summary>The time limit of one call as the caller: the default of <see cref="HttpClient"/>, which the caller's client keeps.</summary>
-    internal static readonly TimeSpan CallerCallTimeout = TimeSpan.FromSeconds(100);
+    /// <summary>How far the clocks of this server and of Dataverse may be apart.</summary>
+    internal static readonly TimeSpan ClockMargin = TimeSpan.FromMinutes(2);
 
-    /// <summary>The time limit of one call as the application: the default of the Dataverse client, which the server keeps.</summary>
-    internal static readonly TimeSpan ApplicationCallTimeout = TimeSpan.FromMinutes(4);
-
-    private static readonly TimeSpan LeastLateAfter = TimeSpan.FromMinutes(10);
-
-    /// <summary>How long after its row's creation the pass that closes the row starts at the earliest.</summary>
-    internal static readonly TimeSpan LateAfter = LongestCreate > LeastLateAfter ? LongestCreate : LeastLateAfter;
+    /// <summary>
+    /// How long after its row's creation the pass that closes the row starts at the earliest. It is at least twice <see cref="LongestWrite"/> and
+    /// <see cref="ClockMargin"/>: the change itself may be stored after its row, and a right that was checked just before that is written later still.
+    /// </summary>
+    internal static readonly TimeSpan LateAfter = TimeSpan.FromMinutes(30);
 
     /// <summary>From this age on a new pass over an open row starts at most once in <see cref="RareInterval"/>.</summary>
     internal static readonly TimeSpan RareAfter = TimeSpan.FromHours(24);
@@ -328,6 +331,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
         try
         {
             // The right as it is now: only a PCT application's date is copied, and only the one it has.
+            var limit = WriteTimeLimit.Starting(_time, IpInternationalFilingDateRule.MaxParentAge);
             var (state, right) = await IpFilingTypeReader.ReadRowAsync(run.Read, IpFamilyInvariant.RightTable, change.RightId,
                 [typeColumn, IpBaseDateMap.FilingDateColumn], ct).ConfigureAwait(false);
             if (state == IpRecordReadState.Missing)
@@ -369,7 +373,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
                 if (run.Copies >= MaxCopiesPerRun || run.TimeIsUp())
                     return CopyStep.LimitReached;
-                switch (await IpPctFilingDateCorrection.CopyAsync(run.Read, run.Entities, row.Id, copy, _logger, ct).ConfigureAwait(false))
+                switch (await IpPctFilingDateCorrection.CopyAsync(run.Read, run.Entities, row.Id, copy, limit, _logger, ct).ConfigureAwait(false))
                 {
                     case IpDateCopyOutcome.Followed:
                         run.Copies++;

@@ -303,7 +303,7 @@ internal static class IpKeyFieldChange
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         string table, Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, ILogger logger,
-        string traceId, CancellationToken ct, FamilyMove? move = null, CreatingActionStep? creatingAction = null)
+        string traceId, CancellationToken ct, FamilyMove? move = null, CreatingActionStep? creatingAction = null, TimeProvider? clock = null)
     {
         var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
         var (change, shapeRefusal) = ParseChange(entity, body);
@@ -340,11 +340,15 @@ internal static class IpKeyFieldChange
         // ── A new parent or filing type can move the filing date; a person who can't open the stored parent of a right on a phase route changes
         // neither, and is told so before any other check ──────────────────────────────────────────────────────────────────────
         PhaseChange? phase = null;
+        WriteTimeLimit? limit = null;
         if (entity == IpFamilyInvariant.RightTable)
         {
             var named = NamedFilingDate(body);
             if (FilingTypeChanged(change!, stored.Values) || Changed(change!, stored.Values, IpClassificationRules.ParentColumn))
             {
+                // From before the first read of a parent to the write, whatever the route: the change request row is stored before the write, and the
+                // follow-up counts on the write not coming later than this after it (IpFactsChangedJob.LateAfter).
+                limit = WriteTimeLimit.Starting(clock ?? TimeProvider.System, IpInternationalFilingDateRule.MaxParentAge);
                 (phase, var phaseRefusal) = await PhaseBeforeAsync(id, stored, named.Named, named.Date, user, logger, traceId, ct).ConfigureAwait(false);
                 if (phaseRefusal is not null)
                     return phaseRefusal;
@@ -571,7 +575,16 @@ internal static class IpKeyFieldChange
             try
             {
                 // A change that calls for a creating Action is not cut off by the request ending: once it is saved, the raise is made.
-                written = await user.PatchAsync(path, patch.ToJsonString(), version, action.Raises ? CancellationToken.None : ct).ConfigureAwait(false);
+                var token = action.Raises ? CancellationToken.None : ct;
+                using var send = limit?.StartSend(token);
+                written = await user.PatchAsync(path, patch.ToJsonString(), version, send?.Token ?? token).ConfigureAwait(false);
+            }
+            catch (WriteTooLateException)
+            {
+                logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: not written, the parent was read too long ago | Code: {Code} (traceId={TraceId})",
+                    entity, id, IpInternationalFilingDateRule.TooLateCode, traceId);
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "A check could not be completed, so nothing was changed.", traceId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {

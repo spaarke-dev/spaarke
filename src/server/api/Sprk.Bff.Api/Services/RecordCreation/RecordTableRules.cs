@@ -1310,10 +1310,18 @@ internal sealed record NamedRule
 /// fails closed.</param>
 /// <param name="ActingUser">spaarke-ip-module-r1: the caller's <c>systemuserid</c>, as the create resolved it before step 5, for a rule that
 /// names the caller on the row. Null: such a rule fails closed.</param>
+/// <param name="Clock">spaarke-ip-module-r1: the create's clock, for a rule whose answer holds for a limited time (<see cref="PreWriteResult.Limit"/>).
+/// Null: the system's.</param>
 internal sealed record PreWriteRow(
     IDataverseUserClient Caller, string Table, DataverseWriteItemMapper.MappedItem Item,
     InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null,
-    Guid? ActingUser = null);
+    Guid? ActingUser = null, TimeProvider? Clock = null);
+
+/// <summary>
+/// spaarke-ip-module-r1: how long a rule's answer holds. The create sends nothing once <paramref name="Time"/> is past; it answers with
+/// <paramref name="Past"/>, and nothing was created. Of several rules' limits the earliest counts.
+/// </summary>
+internal sealed record PreWriteTimeLimit(WriteTimeLimit Time, PreWriteRefusal Past);
 
 /// <summary>
 /// Task 045d (owner ruling Q8 (a)): a pre-write rule's answer — a <see cref="PreWriteRefusal"/> (nothing is created), or the
@@ -1337,6 +1345,9 @@ internal sealed record PreWriteResult
 
     /// <summary>The columns the rule sets on the row (empty for a refusal, and for a rule that adds nothing).</summary>
     public IReadOnlyDictionary<string, object?> AdditionalColumns { get; }
+
+    /// <summary>How long the answer holds; <c>null</c> (almost every rule): no limit. Read for an answer that lets the row be written.</summary>
+    public PreWriteTimeLimit? Limit { get; init; }
 
     /// <summary>The row may be written as it is.</summary>
     public static PreWriteResult Admit { get; } = new(null, NoColumns);

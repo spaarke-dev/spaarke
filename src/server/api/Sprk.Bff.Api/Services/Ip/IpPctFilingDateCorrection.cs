@@ -6,6 +6,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
@@ -36,7 +37,8 @@ internal sealed record IpDateToCopy(Guid PctRightId, DateOnly? Date, DateOnly? R
 /// <para><b>One right</b> (<see cref="CopyAsync"/>, the request and <see cref="IpFactsChangedJob"/> alike). The right is read again; it gets the date only
 /// when it is still below the application, still on a phase route and holds the replaced date or none. The write is the application's, conditional on
 /// the version read, with the person who corrected the date (<see cref="IpKeyChangePerson"/>). The right's creating Action runs from the entry date
-/// and stays as it is.</para>
+/// and stays as it is. The date is sent within the limit the caller of the copy gives, which starts before the date was read or written
+/// (<see cref="IpInternationalFilingDateRule.MaxParentAge"/>); after it the right is <see cref="IpDateCopyOutcome.NotYet"/>.</para>
 /// <para><b>The request</b> (<see cref="ReadablePhaseRightsAsync"/>, <see cref="CopyForCallerAsync"/>). The rights are listed and read as the caller, in the
 /// order of their ids, up to <see cref="MaxRightsPerRequest"/> rights and <see cref="RequestTimeLimit"/>. No read of the application reaches the answer.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpBaseDateChange"/> changes the dates of the one right a request names.
@@ -138,11 +140,11 @@ internal static class IpPctFilingDateCorrection
     /// <see cref="IpDateCopyOutcome.NotYet"/>, and one the caller can't read any more, or that is no phase right below the application any more, is left out.
     /// </summary>
     internal static async Task<IReadOnlyList<PhaseRightOutcome>> CopyForCallerAsync(
-        IDataverseUserClient user, IGenericEntityService entities, IReadOnlyList<Guid> phaseRights, IpDateToCopy copy, TimeProvider clock,
+        IDataverseUserClient user, IGenericEntityService entities, IReadOnlyList<Guid> phaseRights, IpDateToCopy copy, WriteTimeLimit limit, TimeProvider clock,
         ILogger logger, CancellationToken ct)
     {
-        using var limit = new CancellationTokenSource(RequestTimeLimit, clock);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, ct);
+        using var requestLimit = new CancellationTokenSource(RequestTimeLimit, clock);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(requestLimit.Token, ct);
         var read = WithTypesOnce(IpInternationalFilingDateRule.CallerReads(user));
         var outcomes = new List<PhaseRightOutcome>();
         for (var i = 0; i < phaseRights.Count; i++)
@@ -152,7 +154,7 @@ internal static class IpPctFilingDateCorrection
             {
                 try
                 {
-                    outcome = await CopyAsync(read, entities, phaseRights[i], copy, logger, stop.Token).ConfigureAwait(false);
+                    outcome = await CopyAsync(read, entities, phaseRights[i], copy, limit, logger, stop.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -172,7 +174,7 @@ internal static class IpPctFilingDateCorrection
     /// not on a phase route. A read or a write that faults is <see cref="IpDateCopyOutcome.NotYet"/>; only a cancellation of <paramref name="ct"/> throws.
     /// </summary>
     internal static async Task<IpDateCopyOutcome?> CopyAsync(
-        IpRecordLookup read, IGenericEntityService entities, Guid rightId, IpDateToCopy copy, ILogger logger, CancellationToken ct)
+        IpRecordLookup read, IGenericEntityService entities, Guid rightId, IpDateToCopy copy, WriteTimeLimit limit, ILogger logger, CancellationToken ct)
     {
         try
         {
@@ -205,8 +207,9 @@ internal static class IpPctFilingDateCorrection
                 [IpBaseDateMap.FilingDateColumn] = decision.Date!.Value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified),
             };
             IpKeyChangePerson.Set(fields, copy.PersonId);
+            using var send = limit.StartSend(ct);
             await entities.UpdateIfRowVersionMatchesAsync(
-                IpFamilyInvariant.RightTable, rightId, version.ToString(CultureInfo.InvariantCulture), fields, ct).ConfigureAwait(false);
+                IpFamilyInvariant.RightTable, rightId, version.ToString(CultureInfo.InvariantCulture), fields, send.Token).ConfigureAwait(false);
             return IpDateCopyOutcome.Followed;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

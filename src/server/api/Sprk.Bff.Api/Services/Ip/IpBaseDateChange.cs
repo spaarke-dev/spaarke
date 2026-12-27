@@ -174,7 +174,9 @@ internal static class IpBaseDateChange
             return pctRefusal;
 
         // ── The filing date of a right on a phase route comes from its PCT application ──────────────────────────────────
-        if (await PhaseFilingDateRefusalAsync(id, stored!, change!, user, logger, traceId, ct).ConfigureAwait(false) is { } filingDateRefusal)
+        clock ??= TimeProvider.System;
+        var (limit, filingDateRefusal) = await PhaseFilingDateAsync(id, stored!, change!, user, clock, logger, traceId, ct).ConfigureAwait(false);
+        if (filingDateRefusal is not null)
             return filingDateRefusal;
 
         // ── The rule: only a clear of an active right's date is checked; a set needs nothing more ──────────────────────
@@ -237,12 +239,16 @@ internal static class IpBaseDateChange
 
         // ── One write, as the application: the right's two date columns and that name only, conditional on the version read; with an Action to keep in step
         //    or a change request, the right's update, the Action's sprk_basedate and the row in ONE transaction (all or none) ──────────────────
+        // The date to copy is as old as this write: a copy is sent within the same limit as any other use of a PCT application's date.
+        var copyLimit = WriteTimeLimit.Starting(clock, IpInternationalFilingDateRule.MaxParentAge);
         var rowVersion = stored.Version.ToString(CultureInfo.InvariantCulture);
         try
         {
+            using var send = limit?.StartSend(ct);
+            var token = send?.Token ?? ct;
             if (actions.Count == 0 && changeRow is null)
             {
-                await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, rowVersion, fields, ct).ConfigureAwait(false);
+                await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, rowVersion, fields, token).ConfigureAwait(false);
             }
             else
             {
@@ -251,8 +257,15 @@ internal static class IpBaseDateChange
                     requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate, actionVersion));
                 if (changeRow is not null)
                     requests.Add(changeRow);
-                await entities.ExecuteTransactionAsync(requests, ct).ConfigureAwait(false);
+                await entities.ExecuteTransactionAsync(requests, token).ConfigureAwait(false);
             }
+        }
+        catch (WriteTooLateException)
+        {
+            logger.LogWarning("{Tag} {Id}: not written, its parent was read too long ago | Code: {Code} (traceId={TraceId})",
+                Tag, id, IpInternationalFilingDateRule.TooLateCode, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
         }
         catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
@@ -274,7 +287,7 @@ internal static class IpBaseDateChange
 
         // ── The date is saved: the phase rights the caller can read follow it now, the others and the rest with the follow-up ─────────
         var outcomes = await IpPctFilingDateCorrection.CopyForCallerAsync(user, entities, phaseRights,
-            pctCorrection with { PersonId = actingUser }, clock ?? TimeProvider.System, logger, ct).ConfigureAwait(false);
+            pctCorrection with { PersonId = actingUser }, copyLimit, clock, logger, ct).ConfigureAwait(false);
         return Results.Ok(new IpPctFilingDateCorrection.CorrectionAnswer(outcomes, IpPctFilingDateCorrection.Notices));
     }
 
@@ -353,12 +366,15 @@ internal static class IpBaseDateChange
     }
 
     /// <summary>
-    /// The filing date rule on the right as it will be (<see cref="IpInternationalFilingDate"/>); <c>null</c> = allowed, or the right is on no phase
-    /// route. The route and the stored parent are read as the caller; the parent is never read as the application.
+    /// The filing date rule on the right as it will be (<see cref="IpInternationalFilingDate"/>); no refusal = allowed, or the right is on no phase
+    /// route. The route and the stored parent are read as the caller; the parent is never read as the application. A right on a phase route with a
+    /// parent is written within the limit that starts before the parent is read.
     /// </summary>
-    private static async Task<IResult?> PhaseFilingDateRefusalAsync(
-        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+    private static async Task<(WriteTimeLimit? Limit, IResult? Refusal)> PhaseFilingDateAsync(
+        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, TimeProvider clock, ILogger logger, string traceId,
+        CancellationToken ct)
     {
+        WriteTimeLimit? limit = null;
         IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "A check could not be completed, so nothing was changed.", traceId);
 
@@ -370,15 +386,17 @@ internal static class IpBaseDateChange
             phaseRight = await IpInternationalFilingDateRule.IsPhaseRightAsync(
                 read, stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
             if (phaseRight == false)
-                return null;
-            parent = await IpInternationalFilingDateRule.ParentAsync(
-                read, stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
+                return (null, null);
+            var parentId = stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?;
+            if (parentId is not null)
+                limit = WriteTimeLimit.Starting(clock, IpInternationalFilingDateRule.MaxParentAge);
+            parent = await IpInternationalFilingDateRule.ParentAsync(read, parentId, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning("{Tag} {Id}: the filing type or the parent could not be read ({ExceptionType}); nothing was changed (traceId={TraceId})",
                 Tag, id, ex.GetType().Name, traceId);
-            return CheckFailed();
+            return (null, CheckFailed());
         }
 
         if (phaseRight is null || parent is null
@@ -386,7 +404,7 @@ internal static class IpBaseDateChange
             || !WillHold(stored.Row, change, IpBaseDateMap.NationalPhaseEntryDateColumn, out var entryDate))
         {
             logger.LogWarning("{Tag} {Id}: the filing date could not be checked; nothing was changed (traceId={TraceId})", Tag, id, traceId);
-            return CheckFailed();
+            return (null, CheckFailed());
         }
 
         IpFilingDateDecision decision;
@@ -404,10 +422,10 @@ internal static class IpBaseDateChange
             _ => (decision.Code, $"{IpInternationalFilingDate.Detail(decision.Code!)} Nothing was changed."),
         };
         if (code is null)
-            return null;
+            return (limit, null);
 
         logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", Tag, id, code, traceId);
-        return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, code, detail!, traceId);
+        return (null, IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, code, detail!, traceId));
     }
 
     /// <summary>The date <paramref name="column"/> holds on the right as it will be; <c>false</c> when the stored value is not a date.</summary>

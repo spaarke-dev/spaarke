@@ -141,9 +141,11 @@ public partial class IpKeyFieldChangeTests
         ["sprk_treatypct"] = true,
     };
 
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _clock = new();
+
     private Task<IResult> Change(object body, string table = "sprk_ipright") =>
         IpKeyFieldChange.ApplyAsync(table, RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, IpJobRows.Configuration,
-            NullLogger.Instance, "trace-021", CancellationToken.None);
+            NullLogger.Instance, "trace-021", CancellationToken.None, clock: _clock);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
     {
@@ -937,6 +939,9 @@ public partial class IpKeyFieldChangeTests
         /// <summary>The write's own answer (a failure without a status included); <c>null</c>: <see cref="PatchStatus"/> decides.</summary>
         public DataverseUserResponse? PatchAnswer { get; set; }
 
+        /// <summary>Answers the write, given the token it was sent with; <c>null</c>: the script does.</summary>
+        public Func<CancellationToken, Task<DataverseUserResponse>>? OnSend { get; set; }
+
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             Reads.Add(relativePath);
@@ -997,6 +1002,8 @@ public partial class IpKeyFieldChangeTests
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, long expectedVersion, CancellationToken cancellationToken)
         {
             OnPatch?.Invoke();
+            if (OnSend is { } send)
+                return send(cancellationToken);
             if (PatchAnswer is { } answer)
                 return Task.FromResult(answer);
             if (PatchStatus >= 400)

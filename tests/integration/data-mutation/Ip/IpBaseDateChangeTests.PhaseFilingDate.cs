@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
@@ -203,5 +204,77 @@ public sealed partial class IpBaseDateChangeTests
 
         (await Change("""{"sprk_filingdate":"2025-01-10"}""")).Should().BeOfType<NoContent>();
         _caller.Reads.Should().NotContain(r => r.StartsWith(PctPath, StringComparison.Ordinal));
+    }
+
+    // ── The write's time limit ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The date of the right changes, so its change request rides in the transaction; or only the entry day does.</summary>
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task Phase_TheChangeIsSentOnlyWithinTheTimeTheParentMayBeUsed_MeasuredFromBeforeItsRead(int secondsPast)
+    {
+        PhaseWorld(stored: null);
+        _caller.OnGet = path =>
+        {
+            if (path.StartsWith(PctPath, StringComparison.Ordinal))
+                _clock.Advance(IpInternationalFilingDateRule.MaxParentAge + TimeSpan.FromSeconds(secondsPast));
+            return null;
+        };
+
+        var result = await Change("""{"sprk_filingdate":"2023-06-01"}""");
+
+        if (secondsPast < 0)
+        {
+            result.Should().BeOfType<NoContent>();
+            Written().Should().ContainKey("sprk_filingdate");
+            return;
+        }
+
+        Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
+        NothingStored();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Phase_AWriteThatMetItsOwnLimit_CouldNotBeConfirmed_AndIsNotSentAgain(bool transaction)
+    {
+        PhaseWorld(stored: transaction ? null : "2023-06-01");
+        var sent = 0;
+        Task NoAnswer(CancellationToken token)
+        {
+            sent++;
+            _clock.Advance(Sprk.Bff.Api.Services.Dataverse.WriteTimeLimit.MaxCommitTime);
+            token.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+
+        _app.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> _, CancellationToken token) => NoAnswer(token));
+        _app.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", RightId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid _, string _, Dictionary<string, object> _, CancellationToken token) => NoAnswer(token));
+
+        // The recorded date sent as it is stored asks for no change request: the right's update goes on its own.
+        Problem(await Change("""{"sprk_filingdate":"2023-06-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().StartWith("The change could not be confirmed.");
+
+        sent.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(659490000L, true)]
+    [InlineData(659490002L, false)]
+    public async Task ARightOnAnotherRoute_OrWithNoParent_HasNoLimit(long route, bool parent)
+    {
+        PhaseWorld(recorded: null, stored: null, route: route, parent: parent);
+        _caller.OnGet = _ =>
+        {
+            _clock.Advance(TimeSpan.FromHours(1));
+            return null;
+        };
+
+        (await Change("""{"sprk_filingdate":"2023-06-01"}""")).Should().BeOfType<NoContent>();
     }
 }

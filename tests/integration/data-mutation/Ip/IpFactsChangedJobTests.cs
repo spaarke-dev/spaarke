@@ -14,6 +14,7 @@ using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
@@ -255,16 +256,66 @@ public sealed partial class IpFactsChangedJobTests
         _rows.Updates.Should().OnlyContain(u => u.Fields.Keys.Order().SequenceEqual(new[] { "sprk_payload", "sprk_status" }), "never an owner or another column");
     }
 
-    /// <summary>The time a pass must wait covers the longest create, whose calls have these limits today.</summary>
+    /// <summary>
+    /// The time a pass must wait, from the limits of the writes it waits for. A right is written with a date that was read up to
+    /// <see cref="IpFactsChangedJob.LongestWrite"/> before. A change request can be stored that long before its own change. The two in a row, and the clocks' margin.
+    /// </summary>
     [Fact]
-    public void TheLateWindow_CoversTheLongestCreate_AndIsAtLeastTenMinutes()
+    public void TheLateWindow_CoversTheWritesItWaitsFor_AndIsAtLeastTenMinutes()
     {
-        using var http = new HttpClient();
-        IpFactsChangedJob.CallerCallTimeout.Should().Be(http.Timeout);
-        IpFactsChangedJob.ApplicationCallTimeout.Should().Be(ServiceClient.MaxConnectionTimeout);
-        IpFactsChangedJob.LongestCreate.Should().BeGreaterThanOrEqualTo((2 * IpFactsChangedJob.CallerCallTimeout) + (6 * IpFactsChangedJob.ApplicationCallTimeout));
-        IpFactsChangedJob.LateAfter.Should().BeGreaterThanOrEqualTo(IpFactsChangedJob.LongestCreate).And.BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(10));
-        IpFactsChangedJob.LateAfter.Should().BeLessThan(IpFactsChangedJob.OldAfter);
+        var longestWrite = IpInternationalFilingDateRule.MaxParentAge + WriteTimeLimit.MaxCommitTime + ServiceClient.MaxConnectionTimeout;
+        IpFactsChangedJob.LongestWrite.Should().Be(longestWrite);
+        IpFactsChangedJob.LateAfter.Should().BeGreaterThanOrEqualTo((2 * longestWrite) + IpFactsChangedJob.ClockMargin)
+            .And.BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(10)).And.BeLessThan(IpFactsChangedJob.OldAfter);
+
+        IpFactsChangedJob.LongestCall.Should().Be(ServiceClient.MaxConnectionTimeout);
+        using var webApi = new HttpClient();
+        webApi.Timeout.Should().BeLessThanOrEqualTo(IpFactsChangedJob.LongestCall, "the Web API clients keep this default");
+    }
+
+    /// <summary>The date read of the PCT application may be copied for a limited time, measured from before it was read.</summary>
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task ACopy_IsSentOnlyWithinTheTimeTheDateMayBeUsed(int secondsPast)
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Changed();
+        foreach (var (right, passes) in new[] { (Pct, TimeSpan.FromMinutes(2)), (N(1), IpInternationalFilingDateRule.MaxParentAge - TimeSpan.FromMinutes(2)) })
+        {
+            _app.Setup(a => a.RetrieveAsync("sprk_ipright", right, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, string[] columns, CancellationToken _) =>
+                {
+                    _time.Advance(passes + (right == Pct ? TimeSpan.Zero : TimeSpan.FromSeconds(secondsPast)));
+                    return Task.FromResult(Only(_rights[id], columns));
+                });
+        }
+
+        await Run();
+
+        DateOf(N(1)).Should().Be(secondsPast < 0 ? New : Old);
+        _writes.Should().HaveCount(secondsPast < 0 ? 1 : 0);
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+    }
+
+    [Fact]
+    public async Task ACopyThatMetItsOwnLimit_IsLeftForALaterPass()
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        _app.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", N(1), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid _, string _, Dictionary<string, object> _, CancellationToken token) =>
+            {
+                _time.Advance(WriteTimeLimit.MaxCommitTime);
+                token.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            });
+
+        var result = await Run();
+
+        (Count(result, "copied"), Count(result, "closed"), Count(result, "faulted")).Should().Be((0, 0, 0));
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
     }
 
     // ── A stop at any point ──────────────────────────────────────────────────────────────────────────────────────
@@ -380,7 +431,7 @@ public sealed partial class IpFactsChangedJobTests
     {
         Changed();
         await Run();
-        _time.Advance(IpFactsChangedJob.LongestCreate - TimeSpan.FromMinutes(1));
+        _time.Advance(IpFactsChangedJob.LateAfter - TimeSpan.FromMinutes(1));
         await Run();
 
         Right(N(1), Pct, NationalType, Old);

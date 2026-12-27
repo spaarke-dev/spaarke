@@ -21,8 +21,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// classification, which refuses a parent that is missing or not read; a read that faults here is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
 /// <para><b>Not in <see cref="IpRightChecks"/></b>: the key-field change runs that list on every change, and it asks this rule only for a change of
 /// the parent or the filing type.</para>
-/// <para><b>Limit.</b> The PCT application is read before the right is written. One whose date changes in between is found by the comparison that
-/// follows a changed PCT date, not here.</para>
+/// <para><b>Limit.</b> The PCT application is read before the right is written. What was read may be used for <see cref="MaxParentAge"/>, measured from before the
+/// read (<see cref="WriteTimeLimit"/>): the create, the typed changes and the copy of a corrected date send nothing later than that. A right that is written
+/// within it with a date that changed in between is found by the follow-up (<see cref="IpFactsChangedJob.LateAfter"/>), not here. A right on another route, or
+/// with no parent, has no limit on the create.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpBaseDateRule"/> asks which date an active right needs.
 /// (2) Extension: this rule sets a value, holds in every stage and reads the parent, none of which that rule does. (3) Cost of doing nothing: a
 /// right entered from the PCT is created with no filing date, or with one that is not the international one.</para>
@@ -46,6 +48,12 @@ internal static class IpInternationalFilingDateRule
     /// <summary>The server-log code of a read that faulted on the create (<see cref="PreWriteRefusal.LogCode"/>, Warning).</summary>
     internal const string ReadFaultCode = "ip_filing_date.read_fault";
 
+    /// <summary>The server-log code of a create that came to its write later than <see cref="MaxParentAge"/> after the read of the parent.</summary>
+    internal const string TooLateCode = "ip_filing_date.parent_read_too_long_ago";
+
+    /// <summary>How long what was read of a right's parent may be used for a write, from before the read to directly before the send.</summary>
+    internal static readonly TimeSpan MaxParentAge = TimeSpan.FromMinutes(5);
+
     private const string RouteColumn = "sprk_route";
 
     /// <summary>The create path's pre-write rule over <see cref="CheckCreateAsync"/>: registered on the right after its checks, before the base-date rule.</summary>
@@ -67,12 +75,16 @@ internal static class IpInternationalFilingDateRule
 
         bool? phaseRight;
         IpPctParent? parent;
+        PreWriteTimeLimit? limit = null;
         try
         {
             phaseRight = await IsPhaseRightAsync(read.ToShared(), filingTypeId, ct).ConfigureAwait(false);
             if (phaseRight == false)
                 return PreWriteResult.Admit;
-            parent = await ParentAsync(read.ToShared(), row.Lookup(IpClassificationRules.ParentColumn), ct).ConfigureAwait(false);
+            var parentId = row.Lookup(IpClassificationRules.ParentColumn);
+            if (parentId is not null)
+                limit = new(WriteTimeLimit.Starting(row.Clock, MaxParentAge), Undecided(TooLateCode));
+            parent = await ParentAsync(read.ToShared(), parentId, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -90,19 +102,22 @@ internal static class IpInternationalFilingDateRule
         var decision = IpInternationalFilingDate.Decide(phaseRight: true, parent, namesFilingDate: filingDate is not null, filingDate, entryDate);
         return decision.Kind switch
         {
-            IpFilingDateDecisionKind.Admit => PreWriteResult.Admit,
+            IpFilingDateDecisionKind.Admit => PreWriteResult.Admit with { Limit = limit },
             IpFilingDateDecisionKind.Set => PreWriteResult.Add(new Dictionary<string, object?>
             {
                 [IpBaseDateMap.FilingDateColumn] = Text(decision.Date!.Value),
-            }),
+            }) with
+            { Limit = limit },
             IpFilingDateDecisionKind.Refuse => PreWriteResult.Refuse(PreWriteRefusal.Refused(decision.Code!,
                 $"{IpInternationalFilingDate.Detail(decision.Code!)} Nothing was created.")),
             _ => CheckFailed(null),
         };
     }
 
-    private static PreWriteResult CheckFailed(string? logCode) =>
-        PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, IpBaseDateRule.CreateCheckFailedDetail) with { LogCode = logCode });
+    private static PreWriteResult CheckFailed(string? logCode) => PreWriteResult.Refuse(Undecided(logCode));
+
+    private static PreWriteRefusal Undecided(string? logCode) =>
+        PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, IpBaseDateRule.CreateCheckFailedDetail) with { LogCode = logCode };
 
     /// <summary>A date as the Web API takes a date-only column.</summary>
     internal static string Text(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

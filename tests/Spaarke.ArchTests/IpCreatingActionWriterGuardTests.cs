@@ -101,7 +101,8 @@ public class IpCreatingActionWriterGuardTests
     /// <summary>The typed key-field change (<c>PATCH /api/ip/{table}/{id}/key-fields</c>).</summary>
     internal static readonly MemberSig KeyFieldChangeApply = Sig(KeyFieldChange, "ApplyAsync",
         "System.String", "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, Configuration,
-        "Microsoft.Extensions.Logging.ILogger", "System.String", Ct, KeyFieldChange + "/FamilyMove", KeyFieldChange + "/CreatingActionStep");
+        "Microsoft.Extensions.Logging.ILogger", "System.String", Ct, KeyFieldChange + "/FamilyMove", KeyFieldChange + "/CreatingActionStep",
+        "System.TimeProvider");
 
     /// <summary>Each entry point and its allowed callers.</summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> EntryPoints =

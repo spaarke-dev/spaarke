@@ -347,4 +347,24 @@ public sealed partial class IpBaseDateChangeTests
         Written().Should().ContainKey("sprk_filingdate");
         _jobs.Single().Change.ReplacedDate.Should().Be(new DateOnly(2026, 3, 14));
     }
+
+    /// <summary>The date to copy is as old as the write that stored it: after a write that took too long the follow-up makes the copies.</summary>
+    [Theory]
+    [InlineData(-1, "FOLLOWED")]
+    [InlineData(0, "NOT_YET")]
+    public async Task PctCorrection_CopiesWithinTheTimeTheDateMayBeUsed_MeasuredFromBeforeItsWrite(int secondsPast, string outcome)
+    {
+        PctWorld();
+        Below(Phase(1));
+        _app.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+            {
+                _clock.Advance(IpInternationalFilingDateRule.MaxParentAge + TimeSpan.FromSeconds(secondsPast));
+                return Transaction(requests);
+            });
+
+        Saved(await Correct(clock: _clock)).Rights.Should().Equal(Row(Phase(1), outcome));
+
+        _phaseWrites.Should().HaveCount(secondsPast < 0 ? 1 : 0);
+    }
 }
