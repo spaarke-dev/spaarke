@@ -44,6 +44,6 @@ public static class StageCodes
     /// <summary>The batch has no extract summary.</summary>
     public const string ExtractSummaryMissing = "ONBOARDING_EXTRACT_SUMMARY_MISSING";
 
-    /// <summary>Staging holds another number of rows than the extract summary states.</summary>
+    /// <summary>Staging holds another number of rows than the stage that wrote them states.</summary>
     public const string StagedRowsDiffer = "ONBOARDING_STAGED_ROWS_DIFFER";
 }
