@@ -110,7 +110,7 @@ The examples now use only facts that the catalog declares, today none, and the i
 
 - **Better:** the refusals for undeclared facts are gone but for one, so more than twice as many answers pass every check.
 - **Not better:** the number of right answers.
-- **Worse: the scores.** 16 right answers fell below 0.999, to between 0.9950 and 0.9990; none rose above it. All 16 still name the right type. The baseline of the ratchet is therefore lower than before for these types. The threshold was not changed. Whether the shorter examples cause the lower scores is not known: each version ran once.
+- **Worse: the scores.** 16 right answers fell below 0.999, to between 0.9950 and 0.9990; none rose above it. All 16 still name the right type. The baseline of the ratchet is therefore lower than before: for seven types in the answers at or above 0.999, and for three more in the right answers (one each). The threshold was not changed. Whether the shorter examples cause the lower scores is not known: each version ran once.
 - **Consequence for U-11:** 72 right of the 299 needed. The larger corpus needs more notices than planned below: 72 of the 96 notices of offered types reached 0.999, so 299 need about 400, and more for types with low scores.
 
 | Offered type | Right of 8 | At or above 0.999, first run | Second run |
