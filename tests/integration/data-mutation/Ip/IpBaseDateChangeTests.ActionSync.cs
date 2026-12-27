@@ -150,6 +150,25 @@ public sealed partial class IpBaseDateChangeTests
             "ids and codes only, never a date");
     }
 
+    [Theory]
+    [InlineData(FilingCode, "sprk_filingdate")]
+    [InlineData(NpeCode, "sprk_nationalphaseentrydate")]
+    public async Task TheDateTheRightAlreadyHas_SentAgain_MovesAnActionThatRunsFromAnother_InOneTransaction(string code, string column)
+    {
+        Code(code);
+        AddAction(IpCreatingTrigger.Created, code: code);
+        StoredRight[column] = "2026-04-01";
+
+        (await ChangeLogged($$"""{"{{column}}":"2026-04-01"}""")).Should().BeOfType<NoContent>();
+
+        var date = new DateTime(2026, 4, 1);
+        var requests = _committed.Should().ContainSingle("the right and the Action are one transaction").Subject.Cast<UpdateRequest>().ToList();
+        requests.Select(r => r.Target.Id).Should().Equal(RightId, ActionId(IpCreatingTrigger.Created, code));
+        requests[0].Target[column].Should().Be(date);
+        requests[1].Target["sprk_basedate"].Should().Be(date);
+        _actionRows.Values.Should().ContainSingle().Which["sprk_basedate"].Should().Be(date);
+    }
+
     [Fact]
     public async Task SettingBothDates_CopiesOnlyTheMatchingOne_ToTheAction()
     {

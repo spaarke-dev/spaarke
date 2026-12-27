@@ -31,6 +31,8 @@ public partial class IpKeyFieldChangeTests
         "No Action was created for the new filing type, so its Tasks are missing. Please check them.";
     private const string LeftNoneNeeded = "The Action and Tasks of the earlier filing type are still there and aren't recalculated. Please check them.";
     private const string DeletedEarlier = "The Action for this filing type was deleted earlier. Please record it by hand.";
+    private const string OtherDate = "The Action of this filing type runs from another date than the one on this record. " +
+        "Please set the date again, so that its Tasks can be checked.";
     private const long PlannedLifecycle = 659490000, ActiveLifecycle = 659490001, ClosedLifecycle = 659490003;
 
     private static readonly Guid EntryType = Guid.Parse("a0260000-0000-4000-8000-0000000000e1");
@@ -190,6 +192,83 @@ public partial class IpKeyFieldChangeTests
         _actions.Keys.Should().Equal(id);
         _actionEngine.Calls.Should().OnlyContain(c => c.ActionEventId == id);
         Counted().Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(IpCreatingTrigger.Created, "2024-06-02", ActiveLifecycle)]
+    [InlineData(IpCreatingTrigger.Confirmed, "2024-06-02", ActiveLifecycle)]
+    [InlineData(IpCreatingTrigger.Created, "2024-06-02", ClosedLifecycle)]
+    [InlineData(IpCreatingTrigger.Created, null, PlannedLifecycle)]
+    internal async Task TheTypeChangedBack_AfterItsDateWasChanged_SaysTheActionRunsFromAnotherDate(IpCreatingTrigger trigger, string? date, long lifecycle)
+    {
+        ActionWorld(FilingType);
+        var id = await HeldAction(trigger);
+        await ChangeType(EntryType);
+        ActionWorld(EntryType, lifecycle);
+        StoredRightRow["sprk_filingdate"] = date;
+
+        Says(await ChangeType(FilingType, refuses: true), ("ip_filing_type.action_other_date", OtherDate));
+
+        _actions.Keys.Should().Equal(id);
+        _actions[id]["sprk_basedate"].Should().Be(new DateTime(2024, 6, 1), "nothing else is written");
+        _actionEngine.Calls.Should().ContainSingle();
+        var line = _changeLog.Entries.Single(e => e.Message.Contains("ip_filing_type.own_action_other_date", StringComparison.Ordinal));
+        line.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
+        line.Message.Should().Contain(RightId.ToString()).And.Contain(id.ToString()).And.NotContain("2024");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(23, false)] // a time of the same day
+    public async Task AnOwnAction_IsComparedByDay_AndOneWithoutADate_IsOnAnother(int? hour, bool said)
+    {
+        ActionWorld(FilingType);
+        var id = await HeldAction(IpCreatingTrigger.Created);
+        await ChangeType(EntryType);
+        _actions[id]["sprk_basedate"] = hour is { } h ? new DateTime(2024, 6, 1, h, 0, 0) : null;
+
+        var result = await ChangeType(FilingType);
+
+        if (said)
+            Says(result, ("ip_filing_type.action_other_date", OtherDate));
+        else
+            result.Should().BeOfType<NoContent>();
+    }
+
+    [Fact]
+    public async Task ATypeThatCreatesNoAction_AfterTheDateWasChanged_SaysNothingOfADate()
+    {
+        ActionWorld(FilingType);
+        await HeldAction(IpCreatingTrigger.Created);
+        StoredRightRow["sprk_filingdate"] = "2024-06-02";
+
+        Says(await ChangeType(NoneType), ("ip_filing_type.action_left", LeftNoneNeeded));
+        Says(await ChangeType(EntryType), ("ip_filing_type.action_left", Left));
+    }
+
+    [Fact]
+    public async Task ATypeWhoseActionRunsFromTheEntryDate_WithTheFilingDateMovingInTheSameChange_SaysNothingOfADate()
+    {
+        PhaseWorld(onPhase: false, PctOne, "2025-01-09", active: true);
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Created, EntryActionCode);
+        _actions[id] = new Entity("sprk_event", id)
+        {
+            ["createdby"] = new EntityReference("systemuser", Application),
+            ["sprk_regardingipright"] = new EntityReference("sprk_ipright", RightId),
+            ["sprk_eventtypecode"] = EntryActionCode,
+            ["sprk_basedate"] = new DateTime(2025, 1, 10),
+        };
+        _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => ActionRows(query));
+
+        (await ChangeType(PhaseType)).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2023-06-01", "the filing date moved in the same change");
+
+        // The same change beside an Action on another entry date.
+        _caller.Patches.Clear();
+        StoredRightRow["_sprk_filingtypeid_value"] = FilingType.ToString("D");
+        _actions[id]["sprk_basedate"] = new DateTime(2025, 1, 11);
+        Says(await ChangeType(PhaseType), ("ip_filing_type.action_other_date", OtherDate));
     }
 
     [Fact]
@@ -409,7 +488,7 @@ public partial class IpKeyFieldChangeTests
     [Fact]
     public void TwoHeldActions_AreSpokenOfWithoutAMissingOne()
     {
-        var decided = IpKeyFieldChange.DecideAction(FilingActionCode, EntryActionCode, [FilingActionCode, EntryActionCode], true, false, false)!;
+        var decided = IpKeyFieldChange.DecideAction(FilingActionCode, EntryActionCode, [FilingActionCode, EntryActionCode], [], true, false, false)!;
         decided.Notices.Select(n => n.Message).Should().Equal(LeftNoneNeeded);
         (decided.LeftCode, decided.Raises).Should().Be((IpKeyFieldChange.LeftNoneNeededCode, false));
     }

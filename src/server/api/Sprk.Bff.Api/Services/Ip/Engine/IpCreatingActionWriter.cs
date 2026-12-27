@@ -293,6 +293,13 @@ internal sealed class IpCreatingActionWriter
         return held.GetAttributeValue<string>(TypeCodeColumn)?.Trim() is { Length: > 0 } code ? code : null;
     }
 
+    /// <summary>The day the Action runs from, as stored on it, without a time; <c>null</c> when it has none.</summary>
+    internal static DateOnly? BaseDateOf(Entity held)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+        return held.GetAttributeValue<DateTime?>(BaseDateColumn) is { } date ? DateOnly.FromDateTime(date) : null;
+    }
+
     /// <summary>
     /// The Action's id: derived from (right, trigger, code), so every delivery of the same raise names the same row, and the Action of a corrected
     /// filing type never takes the id of the earlier one's (version 8, RFC 9562; the link writer's derivation, under its own namespace text). A code
@@ -343,8 +350,8 @@ internal sealed class IpCreatingActionWriter
 
     /// <summary>
     /// The rows at the right's four ids (<see cref="ActionIdsOf"/>), read as the application by primary key only, in one query (never a query on a
-    /// user-writable column): the creator, on-behalf-of, right and code columns the trust check and the code comparison read, and the row version
-    /// (<see cref="VersionOf"/>) a later update is conditional on. Empty when no row is there.
+    /// user-writable column): the creator, on-behalf-of, right and code columns the trust check and the code comparison read, the base date
+    /// (<see cref="BaseDateOf"/>), and the row version (<see cref="VersionOf"/>) a later update is conditional on. Empty when no row is there.
     /// </summary>
     internal static async Task<IReadOnlyList<Entity>> ReadActionsOfAsync(IGenericEntityService entities, Guid rightId, CancellationToken ct)
     {
@@ -352,7 +359,7 @@ internal sealed class IpCreatingActionWriter
         var ids = ActionIdsOf(rightId);
         var query = new QueryExpression(Table)
         {
-            ColumnSet = new ColumnSet(CreatedByColumn, CreatedOnBehalfByColumn, RightColumn, TypeCodeColumn, VersionColumn),
+            ColumnSet = new ColumnSet(CreatedByColumn, CreatedOnBehalfByColumn, RightColumn, TypeCodeColumn, BaseDateColumn, VersionColumn),
             TopCount = ids.Count,
         };
         query.Criteria.AddCondition(IdColumn, ConditionOperator.In, [.. ids.Select(a => (object)a.Id)]);

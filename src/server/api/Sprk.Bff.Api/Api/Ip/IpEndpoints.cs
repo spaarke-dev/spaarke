@@ -63,8 +63,10 @@ public static class IpEndpoints
                 "of a right on a phase route needs its PCT application to be open to the caller (400 ip_filing_date_from_pct). A right whose creating " +
                 "Action runs from the filing date gets no other one here (400 ip_filing_date_has_action), unless the new filing type's creating Action " +
                 "code is another one. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
-                "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated) and " +
-                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand). " +
+                "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated), " +
+                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand) and " +
+                "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
+                "the base-date route). " +
                 "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces<IpKeyFieldChange.KeyChangeNotices>(StatusCodes.Status200OK)

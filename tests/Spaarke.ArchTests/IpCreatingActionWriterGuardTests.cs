@@ -148,8 +148,8 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The key-field change's question which creating Action the right has. It writes none: it refuses the change or words its answer.</summary>
     internal static readonly MemberSig KeyFieldChangeAsksActions = Sig(KeyFieldChange, "CreatingActionAsync",
-        "System.Guid", "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>",
-        "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", "System.Boolean", KeyFieldChange + "/CreatingActionStep",
+        "System.Guid", KeyFieldChange + "/StoredRow", "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>",
+        KeyFieldChange + "/FilingDateWrite", KeyFieldChange + "/CreatingActionStep",
         UserClient, Entities, Logger, "System.String", Ct);
 
     /// <summary>The one caller of <see cref="BaseDateUpdate"/>.</summary>
