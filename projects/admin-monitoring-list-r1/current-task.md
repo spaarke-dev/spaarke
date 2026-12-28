@@ -6,15 +6,15 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 017 - Step 1 review and merge |
-| **Step** | 3 of 9: uac-r2 reviews the head commit. The own review, its fixes, tests, publish size and package check are done (notes/017-step-1-review.md) |
-| **Status** | In progress. The merge is the owner's decision |
-| **Next Action** | Settle what uac-r2 finds, wait for green checks, then ask the owner for the merge. Giving the role to people is a separate yes (018) |
+| **Task** | none active. 13 of 27 done; step 1 goes to master with PR 4688 |
+| **Step** | - |
+| **Status** | 018 waits for the owner: switch the alerts on for dev, name the administrator group, give the role to people. Each is a separate yes |
+| **Next Action** | Wave 7 on a new branch from master: tasks 020, 021, 022, 030 |
 
 ## State
 
-- Done: 001, 002, 003, 004, 005, 010, 011, 012, 013, 014, 015, 016.
-- Branch `work/admin-monitoring-list-r1`, draft PR 4688. Not merged; the merge is part of task 017.
+- Done: 001, 002, 003, 004, 005, 010, 011, 012, 013, 014, 015, 016, 017.
+- Step 1: PR 4688 (owner yes to the merge 2026-12-28).
 - Rights in `notes/002-role-rights.md`: reviewed by uac-r2, agreed with conditions on order and texts; the conditions are in tasks 004, 005, 013 and 017.
 - For the uac-r2 code review: the entry for `SystemAlertService::WriteRowAsync` in `ExternalDocumentNarrowingGuardTests.cs`, and the one for `SystemAlertRecipients.cs` in `NoticeGroupGrantsNothingGuardTests.cs`.
 - Known failure outside this project: `GetAgreementReviewToolKeyTermsTests` can hit a 100 ms pattern time-out under load (#4594).

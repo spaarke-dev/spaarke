@@ -4,7 +4,7 @@
     <title>Step 1 review and merge</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>uac-r2 reviews the code of step 1</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth</rigor-reason>
     <model-tier>opus</model-tier>
@@ -91,6 +91,8 @@
     <criterion testable="true">The tests of the held-e-mail bell are unchanged and pass.</criterion>
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
   </acceptance-criteria>
+  <notes>Review, fixes, known limits, sizes and the uac-r2 agreement in notes/017-step-1-review.md. The owner said yes to the merge on 2026-12-28. The live check of step 1 is task 018.
+rework: fix-round-2 task 017</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

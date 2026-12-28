@@ -19,7 +19,7 @@
 | 014 | Wrapper around IBackgroundJobStore | 2 | ✅ [done] | 010, 012, 013 | D | opus | FULL | FR-08, FR-09, FR-10 | after 010, 012, 013 |
 | 015 | Guard: nothing decides from this table | 2 | ✅ [done] | 012 | C | sonnet | STANDARD | FR-19 | after 012 |
 | 016 | Update the guides | 2 | ✅ [done] | 014 | — | sonnet | MINIMAL | FR-06, FR-20 | after 014 |
-| 017 | Step 1 review and merge | 2 | 🔲 [open] | 002, 005, 013, 014, 015, 016 | — | opus | FULL | all of step 1 | uac-r2 reviews the code of step 1 |
+| 017 | Step 1 review and merge | 2 | ✅ [done] | 002, 005, 013, 014, 015, 016 | — | opus | FULL | all of step 1 | uac-r2 reviews the code of step 1 |
 | 018 | Step 1 on dev | 2 | 🔲 [open] | 004, 005, 017 | — | sonnet | STANDARD | FR-16 to FR-18, FR-20; success criteria 1 to 9 | owner: give the role to people on dev; name the administrator group |
 | 020 | Sweep of failed messages per queue | 3 | 🔲 [open] | 017 | F | sonnet | FULL | FR-21 | after 017 |
 | 021 | E-mail for Critical alerts | 3 | 🔲 [open] | 017 | F | opus | FULL | FR-25 | after 017 |

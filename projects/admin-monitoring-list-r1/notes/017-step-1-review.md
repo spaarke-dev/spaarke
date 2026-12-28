@@ -34,3 +34,9 @@ Every criterion of FR-02 to FR-15, FR-19 and FR-20 has a test, except FR-10 "no 
 ## Publish size and packages
 
 Fresh master `7c8fe6bcde` against the branch at `78aae9ae7b`, both zipped with `Compress-Archive`: 45.786 MB and 45.807 MB, +0.021 MB, 185 files each. No vulnerable packages.
+
+## Agreement and merge
+
+uac-r2 agreed at `aca86a425d` for access, on condition that the full CI run passes. The later merges of master had no conflict in the role files, the guards, `SystemAlertRecipients` or `WriteRowAsync`. The owner said yes to the merge on 2026-12-28.
+
+uac-r2 reads again: each new producer that counts business records, and the rights on the table before anyone who is not an administrator gets Write.
