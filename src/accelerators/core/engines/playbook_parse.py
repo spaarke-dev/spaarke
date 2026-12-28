@@ -52,6 +52,8 @@ as not verified. Anything else is a violation: new wording or words added around
 of order or repeated, a heading, a changed county or jurisdiction with no state swapped, a literal placeholder such
 as "<state>". Sentences break at . ! or ? before a capital letter; U.S.C., e.g., i.e., Inc., Ltd., St. and the like,
 a leading enumeration, "§" and "(a)" do not end one.
+An insertion of a full sentence on a topic whose model language is "n/a" (no clause is meant to exist) is listed in
+"warnings": it may only narrow the document's own clause.
 A whole clause with no topic, or a topic the playbook does not have, is listed in "unchecked". With --profile, a
 topic that has a house position is not held to the playbook's model language: its edits are listed in "skipped".
 Surgical find/replace edits are not checked.
@@ -421,8 +423,9 @@ def _roles(text):
     return ROLE_RE.sub(lambda m: ROLE_TOKEN[m.group(1)], text)
 
 
-# A playbook's "If missing" line may direct the home state of a party in place of the model language's state. Only
-# these names count as a jurisdiction (a fixed list, never any proper noun); a county counts next to a state name.
+# A playbook's Preferred or "If missing" line may direct the home state of a party in place of the model language's
+# state. Only these names count as a jurisdiction (a fixed list, never any proper noun); a county counts next to a
+# state name.
 US_STATES = (
     "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida",
     "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland",
@@ -549,13 +552,15 @@ def swap_reason(swap):
     """The warning for a jurisdiction swap; a county the clause names beside the new state is not verified."""
     a, b, county = swap
     where = f" (county '{county}' not verified)" if county else ""
-    return (f"jurisdiction swapped: {a} -> {b}{where}; confirm the playbook's If missing line directs the home-state "
-            "change")
+    return (f"jurisdiction swapped: {a} -> {b}{where}; confirm it is the home state the playbook's Preferred or "
+            "If missing line names")
 
 
 ROLE_WARNING = ("the clause uses the model language with other party role names; confirm they are the agreement's own "
                 "defined terms")
 PARTIAL_WARNING = "partial model language: confirm the playbook's If missing allows it"
+NO_CLAUSE_WARNING = ("the playbook's model language is n/a, so no clause is meant to exist: remove the insertion unless "
+                     "it only narrows the document's own clause")
 
 
 def check_plan_report(plan, topics, house_topics=()):
@@ -573,6 +578,7 @@ def check_plan_report(plan, topics, house_topics=()):
     known = {t["id"] for t in topics}
     raw_model = {t["id"]: t["model_language"] for t in topics if t.get("model_language")}
     model = {t["id"]: _model_key(t["model_language"]) for t in topics if t.get("model_language")}
+    no_clause = {t["id"] for t in topics if t.get("model_language_na")}
     house = set(house_topics)
     rep = {"checked": 0, "violations": [], "warnings": [], "unchecked": [], "skipped": []}
     for i, edit in enumerate(plan.get("edits", [])):
@@ -589,7 +595,11 @@ def check_plan_report(plan, topics, house_topics=()):
                                      "the clause's wording cannot be checked against model language"})
             continue
         if topic not in model or not model[topic]:
-            continue  # no model language for the topic: drafted wording is allowed (the comment says so)
+            # No model language: drafted wording is allowed (the comment says so). On an n/a topic it may only narrow the
+            # document's own clause, which a script cannot judge, so an insertion there is a warning.
+            if topic in no_clause and topic not in house and edit.get("after"):
+                rep["warnings"].append({"edit": i, "topic": topic, "reason": NO_CLAUSE_WARNING})
+            continue
         if topic in house:
             rep["skipped"].append({"edit": i, "topic": topic, "reason": "the topic has a house position, which "
                                    "replaces the playbook's position and its model language"})
