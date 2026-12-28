@@ -74,7 +74,7 @@ internal enum RenewalInputsAnswer
     NeighbourUnknown,
 
     /// <summary>
-    /// An earlier period of the right is cancelled and nothing at or after it is settled (<see cref="IpRenewalRowReader.CancelledBefore"/>): a cancelled period
+    /// An earlier period of the right is cancelled and nothing at or after it is settled (<c>RenewalInputsReader.CancelledBefore</c>): a cancelled period
     /// has no agreed meaning for the next one. Nothing is written, in both positions of the renewal switch. Another read would say the same.
     /// </summary>
     CancelledBefore,
@@ -532,13 +532,40 @@ internal class RenewalInputsReader
     private static List<Guid>? UnknownNeighbours(RenewalInputsRead read, int period) =>
         read.Rows.Where(r => r.Period != period && IpRenewalRowReader.OutcomeOf(r.Row) is null).OrderBy(r => r.Period).Select(r => r.Row.Id).ToList() is { Count: > 0 } ids ? ids : null;
 
-    /// <summary><see cref="IpRenewalRowReader.CancelledBefore"/> for one read: its rows, what its facts say is settled, and its skip limit.</summary>
-    private static List<Guid>? CancelledBefore(RenewalInputsRead read, int period) => IpRenewalRowReader.CancelledBefore(
+    /// <summary>The rule below for one read: its rows, what its facts say is settled, and its skip limit.</summary>
+    private static List<Guid>? CancelledBefore(RenewalInputsRead read, int period) => CancelledBefore(
         period,
         read.Rows.Select(r => (r.Row.Id, r.Period, r.Row.PeriodsCovered, IpRenewalRowReader.OutcomeOf(r.Row))),
         // What the planner counts as done, and the last paid, which is among the recorded.
         new[] { LastRecordedFact, LastPaidFact, ParentPaidFact, LastNotPayableFact }.Max(name => read.Facts.TryGet(name, out var value) ? value.Integer : null),
         read.SkippedThroughPeriod);
+
+    /// <summary>
+    /// The ids, by period, of the cancelled periods that hold <paramref name="period"/> back; null when none does. A cancelled period has no agreed meaning
+    /// for the next one, so a later period is not written until the last period the cancelled row covers, or a later one, is settled. A cancelled row that the right's
+    /// reinstatements leave behind holds nothing back. THE one rule, for a write and for the daily check.
+    /// </summary>
+    /// <param name="period">The period that would be written, by its first term.</param>
+    /// <param name="rows">The right's TRUSTED rows.</param>
+    /// <param name="settledThrough">The last period that is recorded, paid at the parent or not payable; null when none is.</param>
+    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements; null when there is none.</param>
+    internal static List<Guid>? CancelledBefore(
+        int period, IEnumerable<(Guid Id, int Period, int? PeriodsCovered, RenewalPeriodOutcome? Outcome)> rows, long? settledThrough, int? skippedThroughPeriod) =>
+        rows.Select(r => (r.Id, r.Period, r.Outcome, Through: IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered)))
+            .Where(r => r.Outcome is { } outcome && IsCancelled(outcome) && r.Period < period && !(r.Through <= settledThrough)
+                        && !IpRenewalRowReader.IsPeriodSkipped(r.Period, r.Through, skippedThroughPeriod))
+            .OrderBy(r => r.Period).Select(r => r.Id).ToList() is { Count: > 0 } ids ? ids : null;
+
+#pragma warning disable CS8524 // Unnamed enum values only, which IpRenewalRowReader.OutcomeOf never gives. A new member does not build (CS8509) until it is named here (task 405ah).
+    /// <summary>The period's own outcome is Cancelled, which has no agreed meaning for a later period.</summary>
+    internal static bool IsCancelled(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.Cancelled => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel
+            or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned
+            or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid => false,
+    };
+#pragma warning restore CS8524
 
     /// <summary>
     /// The inputs of <paramref name="plan"/> from one read; null when a fingerprint cannot be computed or <paramref name="slotOf"/> gives a rule no slot. A

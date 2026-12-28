@@ -42,7 +42,9 @@ public sealed class RenewalOutcomeReadersGuardTests
         (Fingerprint, "IsRecorded(RenewalPeriodOutcome outcome)"),
         (Fingerprint, "IsNotPayable(RenewalPeriodOutcome outcome)"),
         (Fingerprint, "IsOpen(RenewalPeriodOutcome outcome)"),
+        (InputsReader, "IsCancelled(RenewalPeriodOutcome outcome)"),
         (Comparison, "IsOpen(RenewalPeriodOutcome outcome)"),
+        (Comparison, "IsNotPayable(RenewalPeriodOutcome outcome)"),
         (Comparison, "Against(RenewalPeriodOutcome outcome, List<RenewalTaskRow> work)"),
     ];
 

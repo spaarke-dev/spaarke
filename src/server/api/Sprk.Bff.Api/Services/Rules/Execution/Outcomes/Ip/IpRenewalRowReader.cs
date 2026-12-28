@@ -331,22 +331,6 @@ internal static class IpRenewalRowReader
     internal static bool IsPeriodSkipped(int period, int throughPeriod, int? skippedThroughPeriod) =>
         IpRenewalHistory.IsSkipped(new IpRenewalDecisionRow { Id = Guid.Empty, PeriodNumber = period, PeriodsCovered = throughPeriod - period + 1 }, skippedThroughPeriod);
 
-    /// <summary>
-    /// The ids, by period, of the cancelled periods that hold <paramref name="period"/> back; null when none does. A cancelled period has no agreed meaning
-    /// for the next one, so a later period is not written until the last period the cancelled row covers, or a later one, is settled. A cancelled row that the right's
-    /// reinstatements leave behind holds nothing back. THE one rule, for a write and for the daily check.
-    /// </summary>
-    /// <param name="period">The period that would be written, by its first term.</param>
-    /// <param name="rows">The right's TRUSTED rows.</param>
-    /// <param name="settledThrough">The last period that is recorded, paid at the parent or not payable; null when none is.</param>
-    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements; null when there is none.</param>
-    internal static List<Guid>? CancelledBefore(
-        int period, IEnumerable<(Guid Id, int Period, int? PeriodsCovered, RenewalPeriodOutcome? Outcome)> rows, long? settledThrough, int? skippedThroughPeriod) =>
-        rows.Select(r => (r.Id, r.Period, r.Outcome, Through: IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered)))
-            .Where(r => r.Outcome == RenewalPeriodOutcome.Cancelled && r.Period < period && !(r.Through <= settledThrough)
-                        && !IsPeriodSkipped(r.Period, r.Through, skippedThroughPeriod))
-            .OrderBy(r => r.Period).Select(r => r.Id).ToList() is { Count: > 0 } ids ? ids : null;
-
     private static bool HoldsStandingAbandon(IpRenewalDecisionRow row) => row is
     {
         Outcome: IpFactCodes.OutcomeAbandoned,

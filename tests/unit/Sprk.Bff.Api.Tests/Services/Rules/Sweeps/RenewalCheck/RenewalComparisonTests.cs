@@ -1334,6 +1334,21 @@ public sealed class RenewalComparisonTests
         Assert.DoesNotContain(Compare(input).Results, r => r.Reason == ExecutorCodes.NeighbourOutcomeUnknown);
     }
 
+    [Fact(DisplayName = "Row 135: of every outcome only Cancelled holds a later period back, and of an earlier period's own outcomes only Not payable settles it")]
+    public void EveryOutcome_HoldsBackOrSettles_AsItsOwn()
+    {
+        foreach (var outcome in Enum.GetValues<RenewalPeriodOutcome>())
+        {
+            bool HeldBack(params RenewalRowState[] rows) =>
+                Compare(Whole with { Rows = [.. rows, Row], LastRecordedPeriod = null }).Results.Any(r => r.Reason == ExecutorCodes.NeighbourOutcomeUnknown);
+
+            Assert.Equal((outcome, outcome == RenewalPeriodOutcome.Cancelled), (outcome, HeldBack(CancelledBelow with { Outcome = outcome })));
+
+            var block = Row with { Id = Id(102), Period = 0, PeriodsCovered = N, Outcome = outcome };
+            Assert.Equal((outcome, outcome != RenewalPeriodOutcome.NotPayable), (outcome, HeldBack(CancelledBelow, block)));
+        }
+    }
+
     [Theory(DisplayName = "Row 135: a cancelled row that covers several periods holds back until the last one it covers is settled")]
     [InlineData(1, 2, true)]
     [InlineData(1, 1, false)]

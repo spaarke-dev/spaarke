@@ -4,6 +4,7 @@ using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
@@ -113,7 +114,7 @@ internal static class RenewalCheckCodes
     /// evaluation gives for the same state: <see cref="ExecutorCodes.RenewalFactNotCounted"/> with the rule and the fact,
     /// <see cref="ExecutorCodes.PeriodOutcomeUnknown"/> or <see cref="ExecutorCodes.NeighbourOutcomeUnknown"/> with the ids of the rows (task 405n).
     /// The expected period's own cancelled row is said as <see cref="ExecutorCodes.PeriodOutcomeUnknown"/> too, beside what else is found, and a cancelled
-    /// period before it that nothing settles (<see cref="IpRenewalRowReader.CancelledBefore"/>) as <see cref="ExecutorCodes.NeighbourOutcomeUnknown"/>.
+    /// period before it that nothing settles (<see cref="RenewalInputsReader.CancelledBefore"/>) as <see cref="ExecutorCodes.NeighbourOutcomeUnknown"/>.
     /// </summary>
     internal const string CouldNotPlan = "could_not_plan";
 
@@ -623,6 +624,14 @@ internal static class RenewalComparison
                 or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled
                 or RenewalPeriodOutcome.NotPaid => false,
         };
+
+        private static bool IsNotPayable(RenewalPeriodOutcome outcome) => outcome switch
+        {
+            RenewalPeriodOutcome.NotPayable => true,
+            RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel
+                or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned
+                or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.NotPaid => false,
+        };
 #pragma warning restore CS8524
 
         /// <summary>IP's own rule about a row (<see cref="IpRenewalHistory.IsSkipped"/>), with the last period it covers.</summary>
@@ -819,19 +828,19 @@ internal static class RenewalComparison
         }
 
         /// <summary>
-        /// The cancelled periods that hold the expected one back, by the evaluation's rule (<see cref="IpRenewalRowReader.CancelledBefore"/>); null when
+        /// The cancelled periods that hold the expected one back, by the evaluation's rule (<see cref="RenewalInputsReader.CancelledBefore"/>); null when
         /// none does, and when the expected period's own row is cancelled, which is said by itself.
         /// </summary>
         private List<Guid>? CancelledBefore(int period)
         {
             var rows = input.Rows.Where(r => r.Trusted).ToList();
-            if (rows.Any(r => r.Period == period && r.Outcome == RenewalPeriodOutcome.Cancelled))
+            if (rows.Any(r => r.Period == period && r.Outcome is { } outcome && RenewalInputsReader.IsCancelled(outcome)))
             {
                 return null;
             }
 
-            var notPayable = rows.Where(r => r.Outcome == RenewalPeriodOutcome.NotPayable).Max(r => (int?)IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered));
-            return IpRenewalRowReader.CancelledBefore(
+            var notPayable = rows.Where(r => r.Outcome is { } outcome && IsNotPayable(outcome)).Max(r => (int?)IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered));
+            return RenewalInputsReader.CancelledBefore(
                 period,
                 rows.Select(r => (r.Id, r.Period, r.PeriodsCovered, r.Outcome)),
                 new[] { input.LastRecordedPeriod, input.ParentLastPaidPeriod, notPayable }.Max(),
@@ -869,7 +878,7 @@ internal static class RenewalComparison
             if (Settled(period))
             {
                 // A cancelled period is finished, but it has no agreed meaning for the next one: a person is shown it, as by the evaluation.
-                if (stored is { Trusted: true, Outcome: RenewalPeriodOutcome.Cancelled })
+                if (stored is { Trusted: true, Outcome: { } outcome } && RenewalInputsReader.IsCancelled(outcome))
                 {
                     Add(new RenewalCheckResult(RenewalCheckCodes.CouldNotPlan) { Reason = ExecutorCodes.PeriodOutcomeUnknown, Period = period, RowIds = [stored.Id] });
                 }
