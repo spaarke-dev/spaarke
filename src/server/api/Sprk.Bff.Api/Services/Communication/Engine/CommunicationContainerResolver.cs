@@ -70,7 +70,8 @@ public sealed class CommunicationContainerResolver
     /// nothing the communication's row names leads to a secure project, matter or work assignment.
     /// </param>
     /// <returns>
-    /// The container to write into, or <c>null</c> when none is available AND no root above the communication is
+    /// The container to write into (task 172: for a filed email, its record's container when
+    /// <c>Communication:FiledEmailContainerSince</c> is on), or <c>null</c> when none is available AND no root above the communication is
     /// secure — which preserves the existing "log a warning and skip" behaviour for an unconfigured archive container.
     /// </returns>
     /// <exception cref="Infrastructure.Exceptions.SdapProblemException">
@@ -102,6 +103,13 @@ public sealed class CommunicationContainerResolver
                 "[SECURE-CONTAINER] Communication {CommunicationId} routed to a SECURE record's own container "
                 + "instead of the shared archive container.",
                 communicationId);
+        }
+
+        // word-add-in-r1 task 172: nothing above it is secure, so a filed email's files go to its record's container when that is on.
+        if (decision.Outcome == ContainerDecisionOutcome.ResolvedFallback
+            && await _containerResolver.PreferredContainerOfFiledEmailAsync(communicationId, ct).ConfigureAwait(false) is { } filedTo)
+        {
+            return filedTo;
         }
 
         // ResolvedFallback → the archive container; Unresolved → null (unconfigured archive: the caller skips).

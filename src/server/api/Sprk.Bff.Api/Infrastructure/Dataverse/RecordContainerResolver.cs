@@ -160,13 +160,16 @@ public sealed partial class RecordContainerResolver
         CoreAncestorRestampQueue? restampQueue = null,
         Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Configuration.CommunicationOptions>? communicationOptions = null,
         Sprk.Bff.Api.Infrastructure.Graph.ISpeFileOperations? speFiles = null,
-        Microsoft.Extensions.Configuration.IConfiguration? configuration = null)
+        Microsoft.Extensions.Configuration.IConfiguration? configuration = null,
+        CoreAncestorResolver? coreAncestors = null)
     {
         _securableEntities = securableEntities ?? throw new ArgumentNullException(nameof(securableEntities));
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _restampQueue = restampQueue;
         _archiveContainerId = communicationOptions?.Value?.ArchiveContainerId;
+        _filedEmailContainerSince = communicationOptions?.Value?.FiledEmailContainerSinceUtc();
+        _coreAncestors = coreAncestors;
         _speFiles = speFiles;
         _bffApplicationIds = BffApplicationIdsFrom(configuration);
         _strictDerivedContainer = StrictDerivedContainerFrom(configuration);

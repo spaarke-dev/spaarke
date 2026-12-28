@@ -3229,7 +3229,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             return false;
         }
 
-        var archive = await _containerResolver.DeriveCommunicationContainersAsync(communication, cancellationToken);
+        var archive = await _containerResolver.DeriveCommunicationContainersAsync(
+            communication, cancellationToken, archiveOnly: true);
         return archive is { Decided: true, IsSecure: false }
             && archive.Allows(plan.DriveId)
             && !await AddsChildrenMayBeSecureOwnedAsync(request, plan, communication, userId, cancellationToken);
