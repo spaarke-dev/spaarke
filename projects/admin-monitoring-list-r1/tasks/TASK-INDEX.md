@@ -21,7 +21,7 @@
 | 016 | Update the guides | 2 | ✅ [done] | 014 | — | sonnet | MINIMAL | FR-06, FR-20 | after 014 |
 | 017 | Step 1 review and merge | 2 | ✅ [done] | 002, 005, 013, 014, 015, 016 | — | opus | FULL | all of step 1 | uac-r2 reviews the code of step 1 |
 | 018 | Step 1 on dev | 2 | 🔲 [open] | 004, 005, 017 | — | sonnet | STANDARD | FR-16 to FR-18, FR-20; success criteria 1 to 9 | owner: give the role to people on dev; name the administrator group |
-| 020 | Sweep of failed messages per queue | 3 | 🔲 [open] | 017 | F | sonnet | FULL | FR-21 | after 017 |
+| 020 | Sweep of failed messages per queue | 3 | ✅ [done] | 017 | F | sonnet | FULL | FR-21 | after 017 |
 | 021 | E-mail for Critical alerts | 3 | 🔲 [open] | 017 | F | opus | FULL | FR-25 | after 017 |
 | 022 | Held e-mail: settle the two open questions | 3 | ✅ [done] | 017 | F | opus | FULL | FR-22, FR-23 | after 017 |
 | 023 | Held e-mail: the row in the list | 3 | 🔲 [open] | 020, 022 | — | opus | FULL | FR-22 | 022 settled |

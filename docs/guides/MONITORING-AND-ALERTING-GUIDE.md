@@ -170,7 +170,7 @@ If the count is zero after the API has received traffic, check:
 
 ## Alert Rules
 
-All alerts are deployed via `infrastructure/bicep/modules/alerts.bicep`. The action group sends email notifications to the configured admin address.
+The AI and ontology alerts are defined in `infrastructure/bicep/modules/alerts.bicep` (see [AI-MONITORING-DASHBOARD.md](AI-MONITORING-DASHBOARD.md) for where it is deployed), the Redis alerts in `infrastructure/bicep/alerts.bicep` and the notification playbook alerts in `infrastructure/bicep/notification-playbook-alerts.bicep`. The action group sends email notifications to the configured admin address.
 
 ### Alert Summary
 
@@ -320,6 +320,7 @@ Alerts in the code today:
 | Code | Severity | Opens or counts one more when | Closes when |
 |---|---|---|---|
 | `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
+| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in one of the BFF's queues. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
 
 This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
