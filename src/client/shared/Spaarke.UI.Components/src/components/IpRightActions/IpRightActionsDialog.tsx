@@ -11,7 +11,8 @@
  *
  * A right on a PCT phase route has the filing date of its PCT application, and a validation or a unitary patent that of its European
  * patent: a date the person can read there is shown and not edited (Set dates), and shown as what a filing type or parent change brings
- * (Change key fields). A filing type change after which the date comes from elsewhere (the right itself, a PCT application, a European
+ * (Change key fields). In Set dates, a right that holds another date or none takes it only while "Save this as the filing date of this
+ * right" is ticked, as it is at first. A filing type change after which the date comes from elsewhere (the right itself, a PCT application, a European
  * patent), on a right with a filing date, otherwise asks for the filing date for the new type; on a PCT phase route, and for a right
  * that is not in an active stage, it can also be left without one. A PCT application or European patent the person can't read is not
  * mentioned: the server's refusal is all they see.
@@ -350,7 +351,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         stageId: right.stage.id,
         closedReasonId: isLapsedRight(right, next.reasons) ? '' : right.closedReason.id,
       });
-      // The parent's date is the right's filing date: a right that holds another one is corrected by saving the dates.
+      // The parent's date is the right's filing date: for a right that holds another one, saving it starts ticked (`DatesSection`).
       setDatesForm({
         ...currentDates(right),
         ...(next.parentFilingDate ? { sprk_filingdate: next.parentFilingDate } : {}),
@@ -502,7 +503,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     if (!current || busy) return;
     setBusy(true);
     setProblem(null);
-    setSentParentDate(tab === 'dates' && loaded?.parentFilingDate != null);
+    setSentParentDate(tab === 'dates' && loaded?.parentFilingDate != null && datesBody?.sprk_filingdate != null);
     let said: string[] = [];
     let rights: IIpFollowedRight[] = [];
     try {

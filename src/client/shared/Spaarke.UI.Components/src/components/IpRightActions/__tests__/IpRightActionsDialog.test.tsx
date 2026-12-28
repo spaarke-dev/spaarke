@@ -666,6 +666,82 @@ describe('IpRightActionsDialog: the international filing date', () => {
       expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingdate: '2024-05-06' }]);
     });
 
+    const SAVE_PARENT = 'Save this as the filing date of this right';
+    const saveParent = () => screen.getByRole('checkbox', { name: SAVE_PARENT });
+    const changeEntryDate = () =>
+      fireEvent.change(screen.getByLabelText('National-phase entry date'), { target: { value: '2026-02-02' } });
+
+    describe.each<[string, string | null, string]>([
+      ['another date', '2026-02-01', 'The filing date stays 2026-02-01.'],
+      ['no date', null, 'This right stays without a filing date.'],
+    ])('a right with %s than its PCT application', (_how, stored, stays) => {
+      async function openSetDates(patchAnswer?: () => Promise<Response>) {
+        const rendered = renderRight({ ...PHASE_ROW, sprk_filingdate: stored }, PCT, { patchAnswer });
+        await ready();
+        openTab('Set dates');
+        await shownDate();
+        return rendered;
+      }
+      async function saved(rendered: { bff: ReturnType<typeof fakeBff>; onClose: jest.Mock }) {
+        fireEvent.click(applyButton('Save dates'));
+        await waitFor(() => expect(rendered.onClose).toHaveBeenCalled());
+        return rendered.bff.patches().map(c => c.body);
+      }
+
+      test('the box starts ticked: the entry date is saved with the application date', async () => {
+        const rendered = await openSetDates();
+        expect(saveParent()).toBeChecked();
+        expect(screen.queryByText(stays)).not.toBeInTheDocument();
+        changeEntryDate();
+        expect(await saved(rendered)).toEqual([
+          { sprk_filingdate: '2024-05-06', sprk_nationalphaseentrydate: '2026-02-02' },
+        ]);
+      });
+
+      test('unticked: the entry date is saved alone, and what the right keeps is said', async () => {
+        const rendered = await openSetDates();
+        fireEvent.click(saveParent());
+        expect(saveParent()).not.toBeChecked();
+        expect(screen.getByText(stays)).toBeInTheDocument();
+        expect(screen.queryByRole('checkbox', { name: /filing date again/ })).toBeNull();
+        changeEntryDate();
+        expect(await saved(rendered)).toEqual([{ sprk_nationalphaseentrydate: '2026-02-02' }]);
+      });
+
+      test('unticked with nothing else changed there is nothing to save; ticked again there is', async () => {
+        const rendered = await openSetDates();
+        expect(applyButton('Save dates')).toBeEnabled();
+        fireEvent.click(saveParent());
+        expect(applyButton('Save dates')).toBeDisabled();
+        fireEvent.click(saveParent());
+        expect(await saved(rendered)).toEqual([{ sprk_filingdate: '2024-05-06' }]);
+      });
+
+      test('unticked: a refusal is not taken to be about the application date', async () => {
+        await openSetDates(async () =>
+          response({ title: 'Invalid request', detail: 'Refused.', errorCode: 'ip_filing_date_not_pct' }, 400)
+        );
+        fireEvent.click(saveParent());
+        changeEntryDate();
+        fireEvent.click(applyButton('Save dates'));
+        const alert = await screen.findByRole('alert');
+        expect(alert).not.toHaveTextContent(/changed since this dialog read it/);
+        expect(within(alert).queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+      });
+    });
+
+    test('a right that holds the date of its PCT application: no box, and the filing date is not sent', async () => {
+      const { bff, onClose } = renderRight(PHASE_ROW, PCT);
+      await ready();
+      openTab('Set dates');
+      await shownDate();
+      expect(screen.queryByRole('checkbox', { name: SAVE_PARENT })).not.toBeInTheDocument();
+      changeEntryDate();
+      fireEvent.click(applyButton('Save dates'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_nationalphaseentrydate: '2026-02-02' }]);
+    });
+
     test("the PCT application's date, shown and not editable, can be set again", async () => {
       const { bff, onClose } = renderRight(PHASE_ROW, PCT);
       await ready();
@@ -1193,7 +1269,9 @@ describe('IpRightActionsDialog: the filing date of a validation or a unitary pat
     );
     await openDates();
     expect((screen.getByLabelText('Filing date') as HTMLInputElement).value).toBe('2026-01-15');
-    expect(screen.getByText(/Setting or correcting a date is always allowed/)).toBeInTheDocument();
+    expect(
+      screen.getByText('Clearing the date the filing type needs while the right is in an active stage is refused.')
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
     await screen.findByRole('option', { name: 'Validation' });
     choose(/^Filing type/, VAL);

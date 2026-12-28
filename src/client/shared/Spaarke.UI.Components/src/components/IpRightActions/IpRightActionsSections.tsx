@@ -200,7 +200,10 @@ export interface IDatesSectionProps {
   /** Where the right's filing type takes the filing date from; `null` when it is the right's own. */
   source: IpFilingDateSource | null;
   dateTypesError: string | null;
-  /** The date recorded on the right's PCT application or European patent, when the person can read it: it is then shown, not edited. */
+  /**
+   * The date recorded on the right's PCT application or European patent, when the person can read it: it is then shown, not edited.
+   * When the right holds another date or none, a ticked box says that saving makes it the right's filing date.
+   */
   parentFilingDate: string | null;
 }
 
@@ -225,6 +228,10 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
     sprk_filingdate: current.filingDate,
     sprk_nationalphaseentrydate: current.nationalPhaseEntryDate,
   };
+  /** The right holds another date than its PCT application or European patent, or none. */
+  const differs = parentFilingDate !== null && was.sprk_filingdate !== parentFilingDate;
+  /** The box is the form's value: the parent's date while ticked, the stored one (so nothing is sent) while not. */
+  const saveParentDate = form.sprk_filingdate === parentFilingDate;
   /** Offered for a date that is set and unchanged: a changed one is sent anyway. */
   const setAgain = (column: IpBaseDateColumn) =>
     form[column] !== '' &&
@@ -246,10 +253,29 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
           label={labels.sprk_filingdate}
           source={source}
           date={parentFilingDate}
-          currently={was.sprk_filingdate === parentFilingDate ? undefined : orNone(was.sprk_filingdate)}
+          currently={differs ? orNone(was.sprk_filingdate) : undefined}
         />
       )}
-      {parentFilingDate && setAgain('sprk_filingdate')}
+      {parentFilingDate && source && differs && (
+        <>
+          <Checkbox
+            label="Save this as the filing date of this right"
+            checked={saveParentDate}
+            disabled={disabled}
+            onChange={(_, data) =>
+              onChange({ ...form, sprk_filingdate: data.checked === true ? parentFilingDate : was.sprk_filingdate })
+            }
+          />
+          {!saveParentDate && (
+            <Text className={styles.hint}>
+              {was.sprk_filingdate
+                ? `The filing date stays ${was.sprk_filingdate}.`
+                : 'This right stays without a filing date.'}
+            </Text>
+          )}
+        </>
+      )}
+      {parentFilingDate && !differs && setAgain('sprk_filingdate')}
       {(Object.keys(labels) as IpBaseDateColumn[])
         .filter(column => !(parentFilingDate && column === 'sprk_filingdate'))
         .map(column => (
@@ -278,8 +304,7 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
         ))}
       {problem && <Text className={styles.hint}>{problem}</Text>}
       <Text className={styles.hint}>
-        {source ? '' : 'Setting or correcting a date is always allowed. '}Clearing the date the filing type needs while
-        the right is in an active stage is refused.
+        Clearing the date the filing type needs while the right is in an active stage is refused.
       </Text>
     </div>
   );
