@@ -9,7 +9,6 @@
 // Doubles are module boundaries only (ADR-038 §4): the REAL RecordContainerResolver and relocator over task 166's
 // document-pointer world.
 
-using System.Diagnostics;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Models;
@@ -269,17 +268,36 @@ public class RelocationTerminalAndHomeRuleTests
         return (world, new T.Rig(world), ids);
     }
 
+    /// <summary>A clock that moves only by the waits asked of it: each is over at once and counted, so no result depends on the machine's load.</summary>
+    private sealed class WaitingClock : TimeProvider
+    {
+        private static readonly DateTimeOffset Start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
+        /// <summary>All waits together.</summary>
+        public TimeSpan Waited { get; private set; }
+
+        public override DateTimeOffset GetUtcNow() => Start + Waited;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Waited += dueTime;
+            return System.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
+    }
+
     [Fact(DisplayName = "slice 4 must fire: busy locks share ONE wait budget — past it a busy document gets one attempt and no wait")]
     public async Task BusyDescendants_ShareOneBudget()
     {
         var (_, rig, ids) = RefiledToS2(3);
         rig.Locks.Held.Add(DocumentContainerRelocator.RelocationLockKey(ids[0]));
         rig.Locks.Held.Add(DocumentContainerRelocator.RelocationLockKey(ids[1]));
-        var clock = Stopwatch.StartNew();
+        var clock = new WaitingClock();
 
-        var outcomes = await rig.Relocator.RecordReleasesAsync(ids, Permit(), TimeSpan.FromMilliseconds(600), CancellationToken.None);
+        var outcomes = await rig.NewRelocator(time: clock)
+            .RecordReleasesAsync(ids, Permit(), TimeSpan.FromMilliseconds(600), CancellationToken.None);
 
-        clock.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(1800), "the second busy document waited for nothing");
+        clock.Waited.Should().Be(3 * DocumentContainerRelocator.ReleaseLockRetryInterval,
+            "the first busy document used the 600 ms up in three waits, the second waited for nothing");
         outcomes.Select(o => o.DocumentId).Should().Equal(ids);
         outcomes.Select(o => o.Outcome.State).Should().Equal(
             RelocationReleaseState.LockHeld, RelocationReleaseState.LockHeld, RelocationReleaseState.Recorded);
@@ -290,13 +308,11 @@ public class RelocationTerminalAndHomeRuleTests
     {
         var (_, rig, ids) = RefiledToS2(2);
         rig.Locks.Held.Add(DocumentContainerRelocator.RelocationLockKey(ids[0]));
-        var clock = Stopwatch.StartNew();
+        var clock = new WaitingClock();
 
-        var outcomes = await rig.Relocator.RecordReleasesAsync(ids, Permit());
+        var outcomes = await rig.NewRelocator(time: clock).RecordReleasesAsync(ids, Permit());
 
-        clock.Elapsed.Should().BeGreaterThanOrEqualTo(DocumentContainerRelocator.ReleaseLockWait - TimeSpan.FromMilliseconds(50));
-        clock.Elapsed.Should().BeLessThan(DocumentContainerRelocator.DescendantReleaseLockBudget - TimeSpan.FromMilliseconds(500),
-            "one busy document waits ReleaseLockWait, not the whole budget");
+        clock.Waited.Should().Be(DocumentContainerRelocator.ReleaseLockWait, "one busy document waits ReleaseLockWait, not the whole budget");
         outcomes.Select(o => o.Outcome.State).Should().Equal(RelocationReleaseState.LockHeld, RelocationReleaseState.Recorded);
     }
 
