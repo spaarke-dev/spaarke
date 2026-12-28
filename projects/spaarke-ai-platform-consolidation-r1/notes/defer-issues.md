@@ -170,6 +170,18 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 ---
 
+### ISS-007: Four direct IRagService uses have no owner after task 050
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-27 |
+| **Source** | `McpAndAssistantFacadesOnlyRatchetTests.cs` baseline, read on master |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4782 |
+
+**Description**: The guard's baseline names finished task 050 as the remover of four entries (`DocumentSearchHandler.SearchDocuments`, `KnowledgeRetrievalHandler`, `RecallSessionFileHandler`, `DocumentClassifierHandler`). Move each to the shared component or record it as a permanent exception.
+
+---
+
 ## In Progress
 
 *None.*

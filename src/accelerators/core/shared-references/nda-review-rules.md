@@ -1,5 +1,5 @@
 # Rules: NDA review
-Version: 0.1 | Side: mutual | Owner: skill text: accelerator; server prompts: intake pipeline | Status: draft, both owners to agree
+Version: 0.1 | Side: mutual | Owner: skill text: accelerator; server prompts: intake pipeline | Status: agreed by both owners
 
 The review rules that the NDA review skill (standalone edition) and the server's NDA review prompts (connected edition) both
 follow. The build compares this list with the texts: `tests/Spaarke.ArchTests/D7ReviewRuleListGuardTests.cs`. Not shipped in any package.
@@ -125,7 +125,7 @@ Plan: "add one comment-only edit on that text"
 Replan: n/a: a replacement adds no new finding
 
 ## rule: nda.review.fallback-passes
-Rule: A clause that meets the standard's Fallback is accepted and not edited.
+Rule: A clause that meets the standard's Fallback is accepted and not edited. Skill only: when the attorney chose the Aggressive approach, the plan may move it to the Preferred, and the comment says it is a request.
 Skill: SKILL.md "**A clause at the playbook's fallback passes.**"
 Plan: conflicts: "or to the Fallback where the position says the Preferred cannot be reached by a small edit and the Fallback is acceptable"
 Replan: n/a: the first pass decides which clauses are edited

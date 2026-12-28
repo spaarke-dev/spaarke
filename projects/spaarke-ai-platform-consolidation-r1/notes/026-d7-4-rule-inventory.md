@@ -37,7 +37,7 @@ parts that also state a shared rule, so the check cannot see them until the list
 
 Intake agrees the list with two corrections, both applied: the fallback rule is a conflict, not a gap, and "gives no legal advice" does
 not state the no-outside-authority rule. It may merge with the prompt side as baseline entries. Its prompt PR follows the owner's NDA test.
-The accelerator has not answered for the skill side.
+The accelerator's answer is below.
 
 | Difference | Intake's view |
 |---|---|
@@ -50,6 +50,16 @@ The accelerator has not answered for the skill side.
 Intake saw a few lines of the nda-01 expectations by accident, so someone else judges the nda-01 output check for its prompt PR.
 This project's session saw one line of the same file in a search on 2026-12-25 (the governing-law line), so it does not judge that check
 either. The state rule is the owner's own decision and was already worded before that.
+
+## The accelerator's answer (2026-12-27, skill side)
+
+The accelerator agrees the list and the skill side, with one wording change, applied: the fallback rule now names the skill's exception
+for the Aggressive approach (`SKILL.md` step 4). The server has no such setting, so the owner's decision C2 stands for the prompts.
+It confirmed all 21 skill quotes. Read in its session's closing report; the message itself had not arrived.
+
+Three skill corrections follow in the accelerator's own pull request, and this merge does not wait for them: the governing-law state
+rule, no inserted clause for topics that have none by design, and business confirmations that also cover notice details and
+signatory authority. The owner decides there whether they go in before or after the RC1 install test.
 
 ## Limits of the check
 
