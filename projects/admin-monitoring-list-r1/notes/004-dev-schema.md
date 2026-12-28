@@ -1,6 +1,6 @@
 # Task 004: table, role and menu entry on dev
 
-**State (2026-12-27): A is live on dev; B is not applied.** The owner said yes to A and to B on 2026-12-27, for dev and for the commit below. A: run by the release coordinator. B: uac-r2 agreed with the role script at this commit on 2026-12-27; after the table exists it gets a new dry run and asks the owner for the role step itself.
+**State (2026-12-27): A and B are live on dev.** The owner said yes to A and to B on 2026-12-27, for dev and for the commit below. A: run by the release coordinator. B: uac-r2 agreed with the role script at this commit on 2026-12-27; after a new dry run it had the owner's yes for the role step in its own session as well; then the release coordinator ran it.
 
 Commit for the live run: `c0c97731af9581f2eb1239893c150fc7a2c1851f`. Another commit needs a new dry run. `-Apply` runs from a clean export of that commit, by the release coordinator.
 
@@ -18,8 +18,15 @@ After each step: the script's read-back, then `-Verify`, and a second `-Apply` t
 - The call that adds the table to the app did nothing, so the release coordinator added it in the app designer. The app gained this one table; the menu gained one entry and the 113 others are unchanged.
 - The app designer switched change tracking of the table on. Task 005 takes that value into the source, and the schema script gets it too.
 - The first read-back of the screens script reported two differences that were gone after publishing had finished. For the next change to that script: wait and repeat the read-back.
-- Not looked at in the running app yet.
+- The release coordinator opened the list in the app: "Active system alerts" shows, without rows.
 - New dry run of the role script after the table existed: exit 0, nothing blocks `-Apply`.
+
+## Result of B
+
+- Dry run as agreed (exit 0), `-Apply` exit 0, `-Verify` PASS, a second `-Apply` wrote nothing. This session repeated `-Verify`: PASS.
+- The new role holds its five rights and the nine that Dataverse adds by itself. The application's role went from 65 to 69 rights: the four of this task.
+- Nobody was given the role. No setting changed, and no other environment was touched.
+- uac-r2 counts the business-unit copies of the role.
 
 ## Choices in the role script
 

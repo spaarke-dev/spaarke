@@ -4,7 +4,7 @@
     <title>Create table, screen and role on dev</title>
     <phase>1 Table, screen and role</phase>
     <gate>owner yes for dev; uac-r2 review of 002 done</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -85,6 +85,8 @@
     <criterion testable="true">The live role holds exactly the pinned rights, and the other menu entries are unchanged.</criterion>
     <criterion testable="true">No other environment was touched.</criterion>
   </acceptance-criteria>
+  <notes>Table, screens, role and rights are on dev, from commit c0c97731af; results in notes/004-dev-schema.md. Deviations: the owner's yes for the role step was given twice, here and to uac-r2; the table was added to the app in the app designer, because the call for it did nothing, and that switched its change tracking on (goes to task 005).
+rework: none task 004</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
