@@ -3718,3 +3718,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 rules 405ap slice 1: one point of 2026-12-24 replaced and two readings answered by message (private note). SHA to uac-r2 after two Opus passes.
 - 2026-12-28 IP base-date columns slice: two additions (points h and i of the private note) agreed with conditions by message; two Opus passes, SHA to uac-r2. Build 108 (7d5e4db55a) deploy started ~19:50Z; no schema or settings step on dev until the coordinator's LIVE.
 - 2026-12-28 rules 511: ships the match step alone, without the interpret step; terms for an exact match agreed by message (private note). One scoped Opus pass, then SHA to uac-r2.
+- 2026-12-28 PR 4844: AGREE moved to 61c1113f8bc4247b4c5fff21ddc46c1ad81a7a82 on clean checks. Build 108 (7d5e4db55a) live on dev since 19:50:37Z; watch until ~20:21Z, then the dev schema is free for steps.
