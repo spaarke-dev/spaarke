@@ -453,7 +453,7 @@ public class IntakeMailboxStep
 
     /// <summary>
     /// The records the request is filed under, at any depth; null when the request or one of them is Restricted. The walk of
-    /// <see cref="IsRestrictedAsync"/>, but every record on the way is ranked, not only the last one, and is named to the caller.
+    /// <see cref="IsRestrictedAsync"/>, but the stored level of every record on the way is ranked, an inherited one too, and each is named to the caller.
     /// </summary>
     private async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadUnrestrictedFilingAsync(Guid communicationId, Guid requestId, CancellationToken ct)
     {

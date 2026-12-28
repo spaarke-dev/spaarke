@@ -659,11 +659,21 @@ internal static class InheritedAccessPermission
             return new Answer(tops.Status, null, tops.Tops, tops.Reason);
 
         var ofTheTops = tops.Tops.Select(t => LiftedHoldOn(t, holdsBeingLifted) is { } lifted ? lifted.FloorPermission : StoredOn(t)).ToList();
-        var onTheWay = tops.OnTheWay.Where(n => RecordsOwnNarrowing(n.Table))
-            .Select(n => (Record: n, Own: OwnLevelOnTheWay(n, holdsBeingLifted)))
-            .ToList();
+        var topThreads = tops.Tops.Where(t => IsThread(t.Table)).Select(t => t.Id).ToHashSet();
+        var onTheWay = new List<(ParentTop Record, int? Own)>();
+        foreach (var record in tops.OnTheWay.Where(n => RecordsOwnNarrowing(n.Table)))
+        {
+            // #3707: a message with no parent but a thread with no regarding is filed under nothing, so its stored level is its own,
+            // also while its record still says that the level came from a filing it has left.
+            var filedUnderNothing = topThreads.Count > 0
+                && string.Equals(record.Table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
+                && (await walk.ParentsOfAsync(record.Row, ct).ConfigureAwait(false)).All(p => IsThread(p.Table) && topThreads.Contains(p.Id));
+            onTheWay.Add((record, filedUnderNothing ? StoredOn(record) : OwnLevelOnTheWay(record, holdsBeingLifted)));
+        }
+
         var topsGive = MostRestrictive(ofTheTops);
-        var value = MostRestrictive(ofTheTops.Concat(onTheWay.Select(n => n.Own)));
+        // An unknown level on the way leaves the answer open, except below a Restricted top: nothing is stricter than that.
+        var value = MostRestrictive(ofTheTops.Concat(onTheWay.Select(n => n.Own))) ?? (topsGive == Restricted ? Restricted : null);
         var anyRestricted = ofTheTops.Concat(onTheWay.Select(n => n.Own)).Any(RanksAsRestricted);
         if (value is null)
         {
@@ -716,6 +726,9 @@ internal static class InheritedAccessPermission
             ? held
             : null;
 
+    private static bool IsThread(string table) =>
+        string.Equals(table, Spaarke.Dataverse.Invariants.RecordFilingLookups.ThreadTable, StringComparison.OrdinalIgnoreCase);
+
     private static int? StoredOn(ParentTop record) => record.Row.GetAttributeValue<OptionSetValue>(Column)?.Value;
 
     /// <summary>A short "table id" list of records of a filing, for logs and the job report.</summary>
@@ -738,7 +751,7 @@ internal static class InheritedAccessPermission
     /// <para>Known limit (#4311, accepted 2026-12-15, as task 189's): a communication created before its record column existed
     /// has no record, so the first decision reads a stored value stricter than its parents as the communication's OWN
     /// (<see cref="AccessInheritance.OwnPermissionOf"/>), including one that was only inherited from a stricter parent it
-    /// has since left. It then stays at that level until someone lowers it by hand. Fail closed: too strict, never too open.</para>
+    /// has since left. It then stays at that level until someone lowers it by hand, and so do the records filed below it. Fail closed: too strict, never too open.</para>
     /// <para>The record column is field-secured to the BFF's writer profile on communications (scripts/Set-AccessInheritanceSchema.ps1),
     /// so it is written only as the app: the app-only creates (RecordCreationService, CommunicationService, the inbound create
     /// fields of IncomingAssociationResolver) and the refresh and reconcile writers. A caller's payload naming it is refused

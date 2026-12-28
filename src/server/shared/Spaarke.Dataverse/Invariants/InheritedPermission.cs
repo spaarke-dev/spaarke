@@ -25,12 +25,15 @@ public enum InheritedPermissionState
 /// records' values AND the own narrowing of every communication or document (<see cref="RecordColumnSets.NarrowingRecordTables"/>) on
 /// the way, the asked parent included, by the same rule as the BFF's <c>InheritedAccessPermission.ResolveAsync</c>: the narrowing its
 /// access record holds, not a level it only inherited; its stored level when it has no record and that level is stricter than what
-/// its own parents give, or when the record cannot be read. A <see cref="RecordFilingLookups.ThreadTable"/> row with no regarding record is <see cref="NoParent"/>. A walk
+/// its own parents give, or when the record cannot be read. A stored level that differs from the stricter of its record's own and last
+/// inherited level was set by hand: it counts when it is stricter than Standard, and otherwise the row gives nothing. A communication
+/// filed under nothing (its only parent is a thread with no regarding record) gives its stored level, whatever its record says. A <see cref="RecordFilingLookups.ThreadTable"/> row with no regarding record is <see cref="NoParent"/>. A walk
 /// that cannot finish is <see cref="Undetermined"/>. A parent that does not exist is not an answer: the loader returns no entry, so
 /// the fact is absent.</para>
 /// <para><b>Every key gets an answer.</b> A pair can name a record that files nothing (a contact, an organization, a service
 /// request): the loader answers for it, and never throws, because a throw ends the whole call.</para>
-/// <para><b>An unknown level</b> at any top, or stored on a communication or document on the way, is <see cref="Undetermined"/>, never Standard.</para>
+/// <para><b>An unknown level</b> at any top, or stored on a communication or document on the way, is <see cref="Undetermined"/>, never Standard. (The BFF
+/// answers Restricted when a top is Restricted and only a record on the way holds the unknown level; a load may refuse the row instead.)</para>
 /// <para><b>Row version.</b> An answer that is <see cref="InheritedPermissionState.Found"/> carries the version of the parent it was read
 /// from, always. <see cref="NoParent"/> carries it when the parent was read, and <see cref="Undetermined"/> may carry none. A row that
 /// takes its level from an answer without one is refused by the rules that read another fact of the same parent; an answer the row does

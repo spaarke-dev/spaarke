@@ -142,6 +142,34 @@ public partial class ChildAccessPermissionReconcileTests
     }
 
     [Fact]
+    public async Task OnTheWay_ALevelStoredOnAnEvent_GivesNothing_AnEventRecordsNoNarrowingOfItsOwn()
+    {
+        var job = new Harness();
+        var matter = job.Root("sprk_matter", Standard);
+        var evt = job.Child("sprk_event", Restricted, ("sprk_regardingmatter", "sprk_matter", matter));
+        var todo = job.Child("sprk_todo", Restricted, ("sprk_regardingevent", "sprk_event", evt));
+
+        await job.RunAsync();
+
+        job.World.ValueOf<OptionSetValue>("sprk_todo", todo, Column)!.Value.Should().Be(Standard);
+    }
+
+    [Fact]
+    public async Task OnTheWay_AnIdenticalCopyInAnotherMatter_TakesTheOwnLevelOfTheDocumentItIsACopyOf()
+    {
+        var job = new Harness();
+        var original = job.Child("sprk_document", Restricted, ("sprk_matter", "sprk_matter", job.Root("sprk_matter", Standard)));
+        job.World.Set("sprk_document", original, Record, AccessInheritance.OwnNarrowing(Restricted).Serialize());
+        var copy = job.Child("sprk_document", Standard,
+            ("sprk_matter", "sprk_matter", job.Root("sprk_matter", Standard)), ("sprk_canonicaldocument", "sprk_document", original));
+
+        await job.RunAsync();
+
+        ValueOf(job, copy).Should().Be(Restricted, "it is the same content, and it already took the level of the original's matter");
+        RecordOf(job, copy).OwnPermission.Should().BeNull();
+    }
+
+    [Fact]
     public async Task OnTheWay_ACommunicationWhoseRecordCannotBeRead_GivesItsStoredLevel()
     {
         var job = WithCommunicationRecords();
@@ -169,6 +197,21 @@ public partial class ChildAccessPermissionReconcileTests
         job.World.AccessPermissionWrites.Should().BeEmpty();
         report.GetProperty("problems").EnumerateArray().Select(p => p.GetString()).Should().ContainSingle(p =>
             p!.StartsWith($"sprk_document {document:D}") && p.Contains($"{Communication} {message:D}") && p.Contains("not Standard, Limited or Restricted"));
+    }
+
+    [Fact]
+    public async Task OnTheWay_AnUnknownStoredLevel_BelowARestrictedMatter_IsStillRestricted()
+    {
+        var job = WithCommunicationRecords();
+        var matter = job.Root("sprk_matter", Restricted);
+        var message = MessageUnder(job, matter, 100000099, OnlyInherited(Standard));
+        var evt = job.Child("sprk_event", Standard, ("sprk_regardingcommunication", Communication, message));
+        var document = DocumentOf(job, message);
+
+        await job.RunAsync();
+
+        ValueOf(job, document).Should().Be(Restricted, "nothing is stricter than what the matter gives");
+        job.World.ValueOf<OptionSetValue>("sprk_event", evt, Column)!.Value.Should().Be(Restricted);
     }
 
     [Theory]
@@ -200,6 +243,24 @@ public partial class ChildAccessPermissionReconcileTests
         await job.RunAsync();
 
         ValueOf(job, document).Should().Be(Restricted);
+    }
+
+    [Fact]
+    public async Task OnTheWay_AMessageUnfiledFromARestrictedRecord_KeepsItsDocumentRestricted_InEveryRun()
+    {
+        // Un-filed outside the BFF: only the thread is left, and the message's record still says its level was inherited.
+        var job = WithCommunicationRecords();
+        var (message, _) = SharedThreadedDirectMessage(job, Restricted);
+        job.World.Set(Communication, message, AccessInheritance.Column, OnlyInherited(Restricted).Serialize());
+        var document = DocumentOf(job, message, Restricted);
+        job.World.Set("sprk_document", document, Record, OnlyInherited(Restricted).Serialize());
+
+        await job.RunAsync();
+        ValueOf(job, document).Should().Be(Restricted, "a message filed under nothing holds its level itself");
+
+        await job.RunAsync();
+        ValueOf(job, document).Should().Be(Restricted);
+        job.World.AccessPermissionWrites.Where(w => w.Id == document).Should().BeEmpty("it never went looser in between");
     }
 
     [Fact]

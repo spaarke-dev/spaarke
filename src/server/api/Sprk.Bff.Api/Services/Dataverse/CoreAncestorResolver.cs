@@ -876,7 +876,8 @@ public sealed class CoreAncestorResolver
             if (!columns.Contains(InheritedAccessPermission.Column))
                 return NewDocumentAccessPermission.Undecided; // the environment lacks the column (the schema script adds it)
 
-            var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false);
+            var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false)
+            && columns.Contains(AccessInheritance.Column); // only a record the read below asks for
             var row = await _entityService.RetrieveAsync(table, recordId, [.. columns], ct) // the record too, where the table has it
                 .ConfigureAwait(false);
             var after = new Entity(table, recordId);
@@ -1082,7 +1083,8 @@ public sealed class CoreAncestorResolver
     private async Task<int?> RefreshDocumentAccessPermissionAsync(
         string table, Guid recordId, ParentLineageWalk walk, IReadOnlyList<string> columns, CancellationToken ct)
     {
-        var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false);
+        var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false)
+            && columns.Contains(AccessInheritance.Column); // only a record the read below asks for
         var row = await _entityService.RetrieveAsync(table, recordId, [.. columns], ct) // the record too, where the table has it
             .ConfigureAwait(false);
         var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
