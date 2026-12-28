@@ -113,6 +113,9 @@ public static class QueueFeedItemKinds
 /// <param name="RequestExists">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether the email already has a request.
 /// Null when not known, and for other kinds. A dismissed suggestion is returned only while Accept can still finish its email's request, and
 /// then with true. An open one whose email's request Accept did not make is not returned.</param>
+/// <param name="HasUnstoredAttachment">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether an attachment row of the
+/// email names no stored document (Accept is refused while one does). Read with <paramref name="AttachmentNames"/>; null when not known, and
+/// for other kinds.</param>
 public sealed record QueueFeedItem(
     Guid CommunicationId,
     string Kind,
@@ -148,7 +151,8 @@ public sealed record QueueFeedItem(
     // ── "Submit as request" (spaarke-intake-pipeline-r1 task 041) group — populated only for QueueFeedItemKinds.SubmitAsRequest ──
     IReadOnlyList<string>? AttachmentNames = null,
     int? AttachmentCount = null,
-    bool? RequestExists = null);
+    bool? RequestExists = null,
+    bool? HasUnstoredAttachment = null);
 
 /// <summary>
 /// FR-17 queue-feed result (task 032): the caller's ranked exceptions for the requested scope, already ranked by

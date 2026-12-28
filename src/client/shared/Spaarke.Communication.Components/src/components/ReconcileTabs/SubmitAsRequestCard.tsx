@@ -10,8 +10,9 @@
  *   • Dismiss → `POST /communications/proposals/{reviewLogId}/dismiss`. Not offered while the email has a request (the
  *     server refuses it), until Accept answers that the request has ended.
  *
- * Accept is not offered where the server refuses the submission for the files it can see: none stored for an email with
- * (or possibly with) attachments, or more than the server's limit. With a request the server alone decides.
+ * Accept is not offered where the server refuses the submission for the files it can see: an attachment that is not
+ * stored, none stored for an email with (or possibly with) attachments, or more than the server's limit. With a request
+ * the server alone decides.
  *
  * Never optimistic: the card changes only on the server's answer. `authenticatedFetch` THROWS on a non-2xx answer, so every
  * refusal is handled in a `catch`. Each email gets its own instance (keyed by id), so a late answer for the previous email can
@@ -50,7 +51,7 @@ const MAX_FILES = 20;
 const NOT_STORED = 'This email cannot be submitted until its files are stored in Spaarke.';
 const TOO_MANY = `This email cannot be submitted: it has more than ${MAX_FILES} stored files, and at most ${MAX_FILES} can be submitted.`;
 
-/** The subset of the queue-feed item this card reads. The last three are null (or absent) when not known. */
+/** The subset of the queue-feed item this card reads. The last four are null (or absent) when not known. */
 interface RawSuggestionItem {
   communicationId: string;
   kind: string;
@@ -58,6 +59,7 @@ interface RawSuggestionItem {
   attachmentNames?: string[] | null;
   attachmentCount?: number | null;
   requestExists?: boolean | null;
+  hasUnstoredAttachment?: boolean | null;
 }
 
 interface Suggestion {
@@ -65,6 +67,7 @@ interface Suggestion {
   fileNames: string[] | null;
   attachmentCount: number | null;
   requestExists: boolean;
+  hasUnstoredAttachment: boolean;
 }
 
 type Decision = 'accept' | 'dismiss';
@@ -127,9 +130,16 @@ function refusalText(err: unknown): string | null {
 }
 
 /** Why Accept cannot succeed, as far as the card can tell; null when it can, or when only the server knows. */
-function blockedReason({ requestExists, fileNames, attachmentCount }: Suggestion): string | null {
+function blockedReason({
+  requestExists,
+  hasUnstoredAttachment,
+  fileNames,
+  attachmentCount,
+}: Suggestion): string | null {
   // With a request, Accept can be all that closes the suggestion: the server decides.
-  if (requestExists || fileNames === null) return null;
+  if (requestExists) return null;
+  if (hasUnstoredAttachment) return NOT_STORED;
+  if (fileNames === null) return null;
   if (fileNames.length > MAX_FILES) return TOO_MANY;
   return fileNames.length === 0 && attachmentCount !== 0 ? NOT_STORED : null;
 }
@@ -169,7 +179,7 @@ const SubmittableFiles: React.FC<{ suggestion: Suggestion; blocked: boolean }> =
         </Text>
       )}
       {fileNames.length === 0 && attachmentCount === 0 && (
-        <Text>It has no saved files. The request goes to manual triage.</Text>
+        <Text>{blocked ? 'It has no saved files.' : 'It has no saved files. The request goes to manual triage.'}</Text>
       )}
       {fileNames.length === 0 && attachmentCount === null && <Text>It has no saved files.</Text>}
       {attachmentCount === null && <Text>Spaarke cannot tell how many files the email came with.</Text>}
@@ -209,6 +219,7 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
           fileNames: item.attachmentNames ?? null,
           attachmentCount: item.attachmentCount ?? null,
           requestExists: item.requestExists === true,
+          hasUnstoredAttachment: item.hasUnstoredAttachment === true,
         });
       } catch {
         /* a failed read shows no card */

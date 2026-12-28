@@ -158,11 +158,40 @@ describe('SubmitAsRequestCard', () => {
   });
 
   it.each([
+    ['some of the files are stored', ['contract.docx'], 2, '1 of 2 files are stored in Spaarke.'],
+    ['the count is 0', [], 0, 'It has no saved files.'],
+    ['the list of files could not be read', null, null, 'The list of files could not be read.'],
+  ])('offers no Accept when a file is not stored and %s', async (_when, attachmentNames, attachmentCount, known) => {
+    render(tree(fetchWith([item({ hasUnstoredAttachment: true, attachmentNames, attachmentCount })])));
+    const region = await card();
+    expect(region).toHaveTextContent(known);
+    expect(region).toHaveTextContent(NOT_STORED);
+    expect(region).not.toHaveTextContent('manual triage');
+    expect(region).not.toHaveTextContent('the others are not submitted');
+    expect(region).not.toHaveTextContent('Accepting creates');
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+    expect(dismiss()).toBeInTheDocument();
+  });
+
+  it.each([
+    ['false', false],
+    ['null', null],
+    ['absent', undefined],
+  ])('offers Accept when hasUnstoredAttachment is %s', async (_how, hasUnstoredAttachment) => {
+    render(tree(fetchWith([item({ hasUnstoredAttachment })])));
+    const region = await card();
+    expect(accept()).toBeInTheDocument();
+    expect(region).toHaveTextContent(COPIES);
+    expect(region).not.toHaveTextContent('cannot be submitted');
+  });
+
+  it.each([
     ['no file is stored', [], 2],
     ['the number of files is not known', [], null],
     ['more than 20 files are stored', names(21), 21],
   ])('leaves it to the server when the request exists and %s', async (_when, attachmentNames, attachmentCount) => {
-    render(tree(fetchWith([item({ requestExists: true, attachmentNames, attachmentCount })])));
+    const hasUnstoredAttachment = true;
+    render(tree(fetchWith([item({ requestExists: true, attachmentNames, attachmentCount, hasUnstoredAttachment })])));
     const region = await card();
     expect(accept()).toBeInTheDocument();
     expect(region).toHaveTextContent('Accept completes the submission');

@@ -558,7 +558,9 @@ public class CommunicationQueueFeedServiceTests
         item.AttachmentCount.Should().Be(3);
         item.RequestExists.Should().BeFalse();
         var other = result.Items.Single(i => i.Kind == QueueFeedItemKinds.AssociationException);
-        new object?[] { other.AttachmentNames, other.AttachmentCount, other.RequestExists }.Should().OnlyContain(v => v == null);
+        item.HasUnstoredAttachment.Should().BeFalse();
+        new object?[] { other.AttachmentNames, other.AttachmentCount, other.RequestExists, other.HasUnstoredAttachment }
+            .Should().OnlyContain(v => v == null);
     }
 
     [Fact]
@@ -595,6 +597,44 @@ public class CommunicationQueueFeedServiceTests
         var item = await SuggestionItemAsync(world, new WorldQuery(world));
 
         item.AttachmentNames.Should().Equal(SubmitAsRequestWorld.FirstName, SubmitAsRequestWorld.SecondName);
+    }
+
+    public enum RowKind
+    {
+        Plain,
+        Inactive,
+        AnotherAttachmentType,
+    }
+
+    // The refusal of Accept and the field must agree, whatever else the row without a document says.
+    [Theory]
+    [InlineData(RowKind.Plain)]
+    [InlineData(RowKind.Inactive)]
+    [InlineData(RowKind.AnotherAttachmentType)]
+    public async Task GetQueueFeedAsync_AttachmentRowWithoutADocument_IsReported_AndAcceptIsRefused(RowKind kind)
+    {
+        var world = WorldWithNamedAttachments();
+        var row = new Entity(SubmitAsRequestWorld.Attachment, Guid.NewGuid())
+        {
+            ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+            ["sprk_name"] = "not-stored.bin",
+        };
+        if (kind == RowKind.Inactive) row["statecode"] = new OptionSetValue(1);
+        if (kind == RowKind.AnotherAttachmentType) row["sprk_attachmenttype"] = new OptionSetValue(100000001);
+        world.Dataverse.Seed(row);
+        var other = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, other));
+        world.Dataverse.Seed(SubmitRequestRow(other));
+        var query = new WorldQuery(world);
+
+        var items = (await Feed(world, query).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None)).Items;
+
+        var item = items.Single(i => i.CommunicationId == SubmitAsRequestWorld.Email);
+        item.HasUnstoredAttachment.Should().BeTrue();
+        item.AttachmentNames.Should().Equal(SubmitAsRequestWorld.FirstName, SubmitAsRequestWorld.SecondName);
+        items.Single(i => i.CommunicationId == other).HasUnstoredAttachment.Should().BeFalse("it is told per email");
+        query.Calls.Count(c => c.Set == AttachmentSet).Should().Be(1, "the rows are read once");
+        (await SubmitAsRequestProposalTests.RefusalOf(() => world.AcceptAsync())).Code.Should().Be(SubmitAsRequestAccept.FilesRefusedCode);
     }
 
     [Fact]
@@ -682,6 +722,7 @@ public class CommunicationQueueFeedServiceTests
 
         item.ReviewLogId.Should().Be(SubmitAsRequestWorld.Suggestion);
         (item.AttachmentNames is not null).Should().Be(hasNames);
+        item.HasUnstoredAttachment.Should().Be(hasNames ? false : null);
         item.AttachmentCount.Should().Be(hasCount ? 3 : null);
         item.RequestExists.Should().Be(hasRequest ? false : null);
     }
@@ -762,7 +803,8 @@ public class CommunicationQueueFeedServiceTests
         var result = await Feed(world, query, isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
 
         var item = result.Items.Single(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
-        new object?[] { item.AttachmentNames, item.AttachmentCount, item.RequestExists }.Should().OnlyContain(v => v == null);
+        new object?[] { item.AttachmentNames, item.AttachmentCount, item.RequestExists, item.HasUnstoredAttachment }
+            .Should().OnlyContain(v => v == null);
         query.Calls.Should().NotContain(c => c.Set == AttachmentSet || c.Set == DocumentSet || c.OData.Contains("sprk_attachmentcount"));
         RequestQueries(world).Should().Be(0);
     }

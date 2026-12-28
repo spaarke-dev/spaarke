@@ -453,10 +453,10 @@ public sealed class CommunicationQueueFeedService
     // ── what the "Submit as request" card shows beside its suggestion (intake-pipeline-r1 task 041) ─────────────
 
     /// <summary>
-    /// Adds the stored file names, the attachment count and whether a request exists to the page's submit-as-request items. One batched read
-    /// each, only when the page holds such an item. A read that fails leaves its field null ("not known") and never fails the feed. An item
-    /// whose email has a request that Accept did not make is taken off the page. An external caller, who cannot submit, gets none of the
-    /// three.
+    /// Adds the stored file names, whether an attachment is not stored, the attachment count and whether a request exists to the page's
+    /// submit-as-request items. One batched read each (the first two share theirs), only when the page holds such an item. A read that fails
+    /// leaves its fields null ("not known") and never fails the feed. An item whose email has a request that Accept did not make is taken off
+    /// the page. An external caller, who cannot submit, gets none of the four.
     /// </summary>
     private async Task AddSubmitAsRequestFactsAsync(List<QueueFeedItem> page, Guid callerSystemUserId, bool isExternal, CancellationToken ct)
     {
@@ -466,7 +466,7 @@ public sealed class CommunicationQueueFeedService
             return;
         }
 
-        var names = await TryReadFactAsync("attachment names", () => ReadStoredFileNamesAsync(emails, callerSystemUserId, ct), ct).ConfigureAwait(false);
+        var files = await TryReadFactAsync("attachment files", () => ReadAttachmentFilesAsync(emails, callerSystemUserId, ct), ct).ConfigureAwait(false);
         var counts = await TryReadFactAsync("attachment counts", () => ReadAttachmentCountsAsync(emails, callerSystemUserId, ct), ct).ConfigureAwait(false);
         var unasked = page.Where(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest && i.RequestExists is null)
             .Select(i => i.CommunicationId).Distinct().ToList();
@@ -488,7 +488,8 @@ public sealed class CommunicationQueueFeedService
             {
                 page[index] = item with
                 {
-                    AttachmentNames = names is null ? null : names.GetValueOrDefault(item.CommunicationId) ?? [],
+                    AttachmentNames = files is null ? null : files.Names.GetValueOrDefault(item.CommunicationId) ?? [],
+                    HasUnstoredAttachment = files?.WithAnUnstoredRow.Contains(item.CommunicationId),
                     AttachmentCount = counts?.GetValueOrDefault(item.CommunicationId),
                     RequestExists = item.RequestExists ?? withARequest?.Contains(item.CommunicationId),
                 };
@@ -511,20 +512,25 @@ public sealed class CommunicationQueueFeedService
         }
     }
 
+    /// <summary>What the attachment rows say: by email, the stored file names; and the emails with a row that names no document.</summary>
+    private sealed record AttachmentFiles(Dictionary<Guid, IReadOnlyList<string>> Names, HashSet<Guid> WithAnUnstoredRow);
+
     /// <summary>
     /// By email, the name of each stored attachment document, once. Both reads run AS the caller: the name is the document's file name where
-    /// the caller's read returns the document, else the attachment row's own name (the names the attachment-text route shows them).
+    /// the caller's read returns the document, else the attachment row's own name (the names the attachment-text route shows them). A row
+    /// without a document, of any kind or state, is what Accept refuses (<see cref="IntakeMailboxStep.ReadAttachmentDocumentsAsync"/>).
     /// </summary>
-    private async Task<Dictionary<Guid, IReadOnlyList<string>>> ReadStoredFileNamesAsync(
+    private async Task<AttachmentFiles> ReadAttachmentFilesAsync(
         IReadOnlyList<Guid> emails, Guid callerSystemUserId, CancellationToken ct)
     {
         var rows = await QueryByIdsAsync(
             "sprk_communicationattachments", "$select=_sprk_communication_value,_sprk_document_value,sprk_name&$orderby=createdon asc",
             "_sprk_communication_value", emails, callerSystemUserId, ct).ConfigureAwait(false);
-        var stored = rows
+        var attachments = rows
             .Select(r => (Email: TryGuid(r, "_sprk_communication_value"), Document: TryGuid(r, "_sprk_document_value"), Name: TryString(r, "sprk_name")))
-            .Where(a => a.Email.HasValue && a.Document.HasValue)
+            .Where(a => a.Email.HasValue)
             .ToList();
+        var stored = attachments.Where(a => a.Document.HasValue).ToList();
 
         var documents = await QueryByIdsAsync(
             "sprk_documents", "$select=sprk_documentid,sprk_filename", "sprk_documentid",
@@ -534,12 +540,14 @@ public sealed class CommunicationQueueFeedService
             .Where(d => d.Id.HasValue && !string.IsNullOrWhiteSpace(d.Name))
             .ToDictionary(d => d.Id!.Value, d => d.Name!);
 
-        return stored.GroupBy(a => a.Email!.Value).ToDictionary(
-            email => email.Key,
-            email => (IReadOnlyList<string>)email
-                .DistinctBy(a => a.Document)
-                .Select(a => fileNames.GetValueOrDefault(a.Document!.Value) ?? (string.IsNullOrWhiteSpace(a.Name) ? "Attachment" : a.Name))
-                .ToList());
+        return new AttachmentFiles(
+            stored.GroupBy(a => a.Email!.Value).ToDictionary(
+                email => email.Key,
+                email => (IReadOnlyList<string>)email
+                    .DistinctBy(a => a.Document)
+                    .Select(a => fileNames.GetValueOrDefault(a.Document!.Value) ?? (string.IsNullOrWhiteSpace(a.Name) ? "Attachment" : a.Name))
+                    .ToList()),
+            attachments.Where(a => !a.Document.HasValue).Select(a => a.Email!.Value).ToHashSet());
     }
 
     /// <summary>
