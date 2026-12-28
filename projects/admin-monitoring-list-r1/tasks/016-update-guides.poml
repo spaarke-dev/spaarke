@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="016" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Update the guides</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>after 014</gate>
+    <status>completed</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation only</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Documentation</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>014</deps>
+    <tags>config</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Describe the list, its setting and how to add a producer in the existing guides.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>The monitoring guide and the job guide describe the list as built.</goal>
+  <context>
+    <background>Administrators and later producers need one description (spec.md "Affected Areas"). Requirements: FR-06, FR-20.</background>
+    <relevant-files>
+      <file role="modify">docs/guides/MONITORING-AND-ALERTING-GUIDE.md</file>
+      <file role="modify">docs/guides/BACKGROUND-JOBS-ADMIN-GUIDE.md</file>
+      <file role="modify">.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file role="canonical-reference">docs/data-model/sprk_systemalert.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="014" status="pending">Wrapper around IBackgroundJobStore</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">The monitoring guide gets one section: what the list shows, what the three statuses mean, who gets the bell, how to switch it on, how to add an alert code, and that the Azure e-mail stays the alarm for "the whole service is down".</constraint>
+    <constraint source="CLAUDE.md §3">The row for SystemAlertService in .claude/patterns/CAPABILITY-INDEX.md is written by the main session, not by a sub-agent.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/MONITORING-AND-ALERTING-GUIDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="sprk_systemalert.md" location="docs/data-model/sprk_systemalert.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the code as merged.</step>
+    <step order="2">Write the section, and one line with a link in the job guide.</step>
+    <step order="3">Add the capability row.</step>
+    <step order="4">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="5">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <outputs>
+    <output type="docs">docs/guides/MONITORING-AND-ALERTING-GUIDE.md</output>
+    <output type="docs">docs/guides/BACKGROUND-JOBS-ADMIN-GUIDE.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Every setting name and code in the text exists in the code.</criterion>
+    <criterion testable="true">Every link resolves.</criterion>
+    <criterion testable="true">The text names no person and no member of a role.</criterion>
+  </acceptance-criteria>
+  <notes>One section in the monitoring guide, one line in the job guide, row 74 in the capability index. No deviations from the plan. The new-code steps also name the tests a producer needs.
+rework: none task 016</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

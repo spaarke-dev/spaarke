@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Read fired Azure alerts in the sweep</title>
+    <phase>4 Azure alerts</phase>
+    <gate>after 020, 030</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Adds one check to an existing job</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Changes the sweep</parallel-reason>
+    <deps>020, 030</deps>
+    <tags>bff-api, job, azure</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Let the sweep read fired Azure alerts and show each known kind as a row that closes when Azure reports it resolved.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Fired Azure alerts show in the list, and a failed read changes nothing.</goal>
+  <context>
+    <background>The owner chose Azure alerts as step 3 (design.md §10, decision 5). Requirements: FR-26.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/AzureAlertReader.cs</file>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/AzureAlertSweepTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertOptions.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/SystemAlertsModule.cs</file>
+      <file role="modify">projects/admin-monitoring-list-r1/spec.md</file>
+      <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/030-azure-alerts.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">Sweep of failed messages per queue</dependency>
+      <dependency task="030" status="pending">Azure alerts: names, codes and permission</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-26">Known rule names map to alert codes from note 030. All unknown ones share one general code, with their number as affected; the rule's own name goes to the log only, never into the row.</constraint>
+    <constraint source="FR-26">A row is resolved when no alert of its kind is still fired. A failed or incomplete read changes no Azure row and does not stop the queue checks.</constraint>
+    <constraint source="FR-20">A second setting, SystemAlerts:AzureResourceGroupId, turns this part on; without it nothing is read.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="030-azure-alerts.md" location="projects/admin-monitoring-list-r1/notes/030-azure-alerts.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Record the mapping of note 030 in spec.md and close its open question there.</step>
+    <step order="2">Write the reader with the BFF's existing credential.</step>
+    <step order="3">Add the codes and the check.</step>
+    <step order="4">Write the tests with recorded answers, including paging.</step>
+    <step order="5">Measure the publish size.</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before adding a package, because the spec expects none in steps 1 and 2 and a plain call should do. Build with the plain call meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>CAPABILITY-INDEX: no row; grep -rn "AlertsManagement" src/server</existing>
+    <extension>No. No code in the BFF reads Azure alerts.</extension>
+    <cost-of-doing-nothing>Administrators without Azure access do not see alerts that fired.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/AzureAlertReader.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/AzureAlertSweepTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests for a known, an unknown and a resolved alert.</criterion>
+    <criterion testable="true">Negative: a refused, failed or half-read answer changes no row, and the queue checks still run.</criterion>
+    <criterion testable="true">Without the setting no call is made.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

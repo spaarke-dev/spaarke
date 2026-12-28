@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="017" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Step 1 review and merge</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>uac-r2 reviews the code of step 1</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api and auth</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive review of the whole step</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Reviews the whole change set</parallel-reason>
+    <deps>002, 005, 013, 014, 015, 016</deps>
+    <tags>bff-api, auth, testing</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Review the code of step 1 as one change set, get uac-r2's review, fix what is found and bring it to master.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Step 1 is on master with every fix-now finding closed and uac-r2's agreement at the merged commit.</goal>
+  <context>
+    <background>uac-r2 reviews the code of step 1 once (design.md §8). Other projects start sending only after this is on master. Requirements: all of step 1.</background>
+    <relevant-files>
+      <file role="new">projects/admin-monitoring-list-r1/notes/017-step-1-review.md</file>
+      <file role="canonical-reference">projects/admin-monitoring-list-r1/spec.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Role for the alerts table, pinned in the guard</dependency>
+      <dependency task="005" status="pending">Bring the created parts into the SpaarkeMaster source: the roles and their table reach master together</dependency>
+      <dependency task="013" status="pending">Recipients and bell</dependency>
+      <dependency task="014" status="pending">Wrapper around IBackgroundJobStore</dependency>
+      <dependency task="015" status="pending">Guard: nothing decides from this table</dependency>
+      <dependency task="016" status="pending">Update the guides</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="CLAUDE.md §8.5">One adversarial-reviewer pass over the whole diff, two because the tags include auth; later rounds cover only the fix and its direct callers.</constraint>
+    <constraint source="CLAUDE.md §6">The pull request merges only with every check green, a unit-test verdict of pass, no open fix-now finding and uac-r2's review done at the head commit.</constraint>
+    <constraint source="project">The review answer itself stays out of git; the notes hold the resulting changes in neutral words.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="spec.md" location="projects/admin-monitoring-list-r1/spec.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Run /conflict-check.</step>
+    <step order="2">Run code-review, adr-check and the adversarial-reviewer.</step>
+    <step order="3">Ask uac-r2 for the review of the head commit.</step>
+    <step order="4">Fix the findings and re-check the fixes.</step>
+    <step order="5">Check the publish size of the whole step against a fresh master.</step>
+    <step order="6">Compare the scripts, the table and both roles with the commit that task 004 applied on dev. If anything differs, run -Verify on dev again and tell uac-r2. Then merge with /merge-to-master when the conditions hold.</step>
+    <step order="7">Tell the rules-engine session that step 1 is on master.</step>
+    <step order="8">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="9">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before merging with a finding that changes one of the six decisions in design.md §10, because those are the owner's. Fix everything else meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>No new component: the notes file records the review</existing>
+    <extension>No existing notes file covers it.</extension>
+    <cost-of-doing-nothing>The result of the review is lost between sessions.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/017-step-1-review.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">No fix-now finding is open.</criterion>
+    <criterion testable="true">uac-r2's agreement names the merged commit.</criterion>
+    <criterion testable="true">Each acceptance criterion of FR-02 to FR-15, FR-19 and FR-20 is matched to a passing test in the notes.</criterion>
+    <criterion testable="true">The tests of the held-e-mail bell are unchanged and pass.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+  </acceptance-criteria>
+  <notes>Review, fixes, known limits, sizes and the uac-r2 agreement in notes/017-step-1-review.md. The owner said yes to the merge on 2026-12-28. The live check of step 1 is task 018.
+rework: fix-round-2 task 017</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>
