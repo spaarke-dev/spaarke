@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "status": "notCalibrated",
   "actionCode": "docket-interpret",
-  "actionVersion": "3e9844033faf7945",
+  "actionVersion": "9577b73a8f913656",
   "model": "gpt-4o-mini",
   "answeringModel": null,
   "modelTier": "Fast",
