@@ -1,0 +1,393 @@
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using NodaTime;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.SignalMap;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Intake.Engine;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
+
+namespace Sprk.Bff.Api.Services.Intake.Harnesses.Docketing;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 511: the deterministic step of the docketing harness. It reads the subject document's text, matches the
+/// numbers and references it names to IP rights, places each right's own text on an Action type through the office-notice rule and stages
+/// the items. No AI and no write to Dataverse. A fault (office list, Dataverse, SPE, no release loaded) throws, so the run tries again.
+/// </summary>
+internal sealed class DocketingMatchStep
+{
+    private readonly DocketingReading _reading;
+    private readonly IntakeEngineStaging _staging;
+    private readonly UsableRights _usable;
+    private readonly SecureSetupIsKnown _setupIsKnown;
+    private readonly ILogger<DocketingMatchStep> _logger;
+
+    public DocketingMatchStep(
+        IntakeContentTextReader content,
+        IpRightNumberMatcher matcher,
+        IGenericEntityService entities,
+        OfficeSignalMapSource maps,
+        OfficeReleaseLoad load,
+        IOptions<OfficeNoticeOptions> options,
+        IntakeEngineStaging staging,
+        UsableRights usable,
+        SecureSetupIsKnown setupIsKnown,
+        ILogger<DocketingMatchStep> logger,
+        OfficeNoticePatterns? patterns = null)
+    {
+        _reading = new DocketingReading(content, matcher, entities, maps, load, options, patterns ?? OfficeNoticePatterns.Default);
+        _staging = staging ?? throw new ArgumentNullException(nameof(staging));
+        _usable = usable ?? throw new ArgumentNullException(nameof(usable));
+        _setupIsKnown = setupIsKnown ?? throw new ArgumentNullException(nameof(setupIsKnown));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public async Task<IntakeHarnessStepOutcome> RunAsync(IntakeHarnessRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Content.FirstOrDefault()?.DocumentId is not { } documentId || documentId == Guid.Empty)
+        {
+            _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, IntakeRunCodes.ContentInvalid);
+            return IntakeHarnessStepOutcome.Held(IntakeRunCodes.ContentInvalid);
+        }
+
+        // Asked before the text is read, so that the answer does not depend on what the text names.
+        if (!await _setupIsKnown(ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, DocketingReasons.SecureSetupUnknown);
+            return IntakeHarnessStepOutcome.Held(DocketingReasons.SecureSetupUnknown);
+        }
+
+        var receivedOn = await _reading.ReceivedOnAsync(documentId, ct).ConfigureAwait(false);
+        var items = await ItemsAsync(documentId, receivedOn, ct).ConfigureAwait(false);
+        var blob = await DocketingStaging.WriteAsync(
+            _staging, request.RunId, DocketingStaging.MatchStep, request.Subject,
+            new DocketingResult(DocketingResult.CurrentVersion, documentId, receivedOn, items), ct).ConfigureAwait(false);
+        if (blob is null)
+        {
+            _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, IntakeRunCodes.HarnessContract);
+            return IntakeHarnessStepOutcome.Held(IntakeRunCodes.HarnessContract);
+        }
+
+        _logger.LogInformation(
+            "Intake run {RunId}: docketing match staged for {DocumentId} ({ItemCount} items, {OpenCount} left for a person)",
+            request.RunId, documentId, items.Count, items.Count(i => i.Reason is not null));
+        return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = DocketingStaging.MatchKind, Reference = blob });
+    }
+
+    private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(Guid documentId, DateOnly? receivedOn, CancellationToken ct)
+    {
+        var text = await _reading.TextAsync(documentId, ct).ConfigureAwait(false);
+        if (text is null)
+        {
+            return [new DocketingItem { Number = 1, Reason = DocketingReasons.RightNotFound }];
+        }
+
+        var resolver = await _reading.ReleaseAsync(ct).ConfigureAwait(false);
+        var received = receivedOn ?? throw new InvalidOperationException($"Document {documentId:D} has text but no created date.");
+        try
+        {
+            return await ReadAsync(text, received, resolver, ct).ConfigureAwait(false);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // What was read so far is dropped: half a text can name the wrong right or the wrong date.
+            return [NotReadWhole(1)];
+        }
+    }
+
+    private async Task<IReadOnlyList<DocketingItem>> ReadAsync(string text, DateOnly receivedOn, SignalMapResolver resolver, CancellationToken ct)
+    {
+        var scan = await _reading.ScanAsync(text, ct).ConfigureAwait(false);
+        if (scan.TimedOut)
+        {
+            return [NotReadWhole(1)];
+        }
+
+        var numbers = new List<DocketingNumber>();
+        foreach (var number in scan.Mentions.Numbers)
+        {
+            var rights = await _reading.RightsOfAsync(number, ct).ConfigureAwait(false);
+            numbers.Add(number with { Rights = rights ?? [] });
+        }
+
+        var references = new List<DocketingReference>();
+        foreach (var reference in scan.Mentions.References)
+        {
+            var rights = await _reading.RightsOfAsync(reference, _usable, ct).ConfigureAwait(false);
+            references.Add(reference with { Rights = rights ?? [] });
+        }
+
+        // A holder that is not usable is left out, as if it did not hold the number.
+        var matched = numbers.SelectMany(n => n.Rights).Distinct().ToList();
+        if (matched.Count > 0)
+        {
+            var usable = await _usable(matched, ct).ConfigureAwait(false);
+            numbers = numbers.Select(n => n with { Rights = [.. n.Rights.Where(usable.Contains)] }).ToList();
+        }
+
+        var mentions = new DocketingMentions(numbers, references);
+        var items = new List<DocketingItem>();
+        foreach (var found in DocketingItemFinder.Find(mentions))
+        {
+            var number = items.Count + 1;
+            if (found.RightId is not { } rightId)
+            {
+                items.Add(new DocketingItem { Number = number, Reason = found.Reason });
+                continue;
+            }
+
+            var right = await _reading.RightAsync(rightId, ct).ConfigureAwait(false);
+            var own = DocketingItemFinder.TextOf(scan.Text, mentions, rightId, scan.ReadWhole);
+            var officeDate = right.Office is null ? null : OfficeNoticeReader.OfficeDate(right.Office, own, _reading.Patterns).Date;
+            var placed = _reading.Place(resolver, right, receivedOn, own);
+            var decided = placed is { Resolution.IsAmbiguous: false } ? placed : null;
+            items.Add(new DocketingItem
+            {
+                Number = number,
+                Reason = decided is null ? DocketingReasons.ActionUnresolved : officeDate is null ? DocketingReasons.NoOfficeDate : null,
+                RightId = rightId,
+                Office = right.Office,
+                ActionTypeCode = decided?.Resolution.ActionTypeCode,
+                Method = decided?.Method,
+                Trust = decided?.Resolution.Trust,
+                OfficeDate = officeDate,
+            });
+        }
+
+        if (!scan.ReadWhole)
+        {
+            items.Add(NotReadWhole(items.Count + 1));
+        }
+
+        return items;
+    }
+
+    private static DocketingItem NotReadWhole(int number) => new() { Number = number, Reason = DocketingReasons.NotReadWhole };
+}
+
+/// <summary>The scanned text of a document and what it names.</summary>
+internal sealed record DocketingScan(string Text, DocketingMentions Mentions, bool ReadWhole, bool TimedOut);
+
+/// <summary>What placing needs to know of a right.</summary>
+internal sealed record DocketingRight(string? Office, ContentIpType? IpType);
+
+/// <summary>What the match step reads: the document, the rights its text names and the placing.</summary>
+internal sealed class DocketingReading
+{
+    /// <summary>The most rows with an earlier reference that are read.</summary>
+    internal const int MaxAliases = 500;
+
+    private const string AliasColumn = "sprk_referencenumberalias";
+    private const string RightTable = "sprk_ipright";
+
+    private readonly IntakeContentTextReader _content;
+    private readonly IpRightNumberMatcher _matcher;
+    private readonly IGenericEntityService _entities;
+    private readonly OfficeSignalMapSource _maps;
+    private readonly OfficeReleaseLoad _load;
+    private readonly IOptions<OfficeNoticeOptions> _options;
+
+    public DocketingReading(
+        IntakeContentTextReader content,
+        IpRightNumberMatcher matcher,
+        IGenericEntityService entities,
+        OfficeSignalMapSource maps,
+        OfficeReleaseLoad load,
+        IOptions<OfficeNoticeOptions> options,
+        OfficeNoticePatterns patterns)
+    {
+        _content = content ?? throw new ArgumentNullException(nameof(content));
+        _matcher = matcher ?? throw new ArgumentNullException(nameof(matcher));
+        _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _maps = maps ?? throw new ArgumentNullException(nameof(maps));
+        _load = load ?? throw new ArgumentNullException(nameof(load));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        Patterns = patterns;
+    }
+
+    internal OfficeNoticePatterns Patterns { get; }
+
+    internal Task<string?> TextAsync(Guid documentId, CancellationToken ct) => _content.ReadTextAsync(documentId, ct);
+
+    /// <summary>When the document was filed; null when there is no such document.</summary>
+    internal async Task<DateOnly?> ReceivedOnAsync(Guid documentId, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _entities.RetrieveAsync("sprk_document", documentId, ["createdon"], ct).ConfigureAwait(false);
+            return row.GetAttributeValue<DateTime?>("createdon") is { } created ? DateOnly.FromDateTime(created) : null;
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The release in force. Throws when none is loaded.</summary>
+    internal async Task<SignalMapResolver> ReleaseAsync(CancellationToken ct)
+    {
+        var load = await _load(ct).ConfigureAwait(false);
+        return _maps.Publish(load) ?? throw new InvalidOperationException("No rules release is loaded.");
+    }
+
+    /// <summary>The numbers and references of the text, up to the extractor's limits. An office list that cannot be read throws.</summary>
+    internal async Task<DocketingScan> ScanAsync(string text, CancellationToken ct)
+    {
+        var unreadable = false;
+        var offices = await _matcher.KnownOfficeCodesAsync(ct, () => unreadable = true).ConfigureAwait(false);
+        if (unreadable)
+        {
+            throw new InvalidOperationException("The office list could not be read.");
+        }
+
+        var scan = DocketingText.Fold(text.Length > IpOfficeNumberExtractor.MaxScanLength ? text[..IpOfficeNumberExtractor.MaxScanLength] : text);
+        var reports = 0;
+        var candidates = IpOfficeNumberExtractor.Extract(scan, null, offices, () => reports++);
+
+        // The extractor reports a cut-off list once, when the list is full. Any other report is its time-out.
+        var full = candidates.Count == IpOfficeNumberExtractor.MaxCandidates;
+        var mentions = DocketingItemFinder.Mentions(scan, candidates, offices, Patterns);
+        return new DocketingScan(
+            scan,
+            mentions,
+            ReadWhole: reports == 0 && scan.Length == text.Length && !mentions.IsCut,
+            TimedOut: reports > (full ? 1 : 0));
+    }
+
+    /// <summary>The active rights that carried the reference before they were renumbered; null when there are more such rows than are read.</summary>
+    private async Task<IReadOnlyList<Guid>?> OfEarlierReferenceAsync(string key, CancellationToken ct)
+    {
+        var query = new QueryExpression(RightTable) { ColumnSet = new ColumnSet(AliasColumn), TopCount = MaxAliases + 1 };
+        query.Criteria.AddCondition(AliasColumn, ConditionOperator.NotNull);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+
+        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        return rows.Count > MaxAliases
+            ? null
+            : [.. rows.Where(row => (row.GetAttributeValue<string>(AliasColumn) ?? string.Empty).Split(';').Any(a => IpNumberPattern.Normalize(a) == key))
+                .Select(row => row.Id)];
+    }
+
+    /// <summary>The active rights holding the number; null when there are more than the matcher returns.</summary>
+    internal async Task<IReadOnlyList<Guid>?> RightsOfAsync(DocketingNumber number, CancellationToken ct)
+    {
+        var rights = new List<Guid>();
+        foreach (var candidate in number.Candidates)
+        {
+            var more = false;
+            var match = await _matcher
+                .MatchAsync(candidate.OfficeSt3Code, candidate.PrintedNumber, candidate.Kind, ct, () => more = true)
+                .ConfigureAwait(false);
+            if (match.Code == IpRightNumberMatcher.OfficesUnreadableCode)
+            {
+                throw new InvalidOperationException("The office list could not be read.");
+            }
+
+            if (more)
+            {
+                return null;
+            }
+
+            rights.AddRange(match.RightIds);
+        }
+
+        return rights.Distinct().ToList();
+    }
+
+    /// <summary>
+    /// The active rights holding our reference number, now or before a renumbering; null when there are more than are read. A holder that
+    /// <paramref name="usable"/> does not name is left out. The next way to read the reference is tried when no holder is left.
+    /// </summary>
+    internal async Task<IReadOnlyList<Guid>?> RightsOfAsync(
+        DocketingReference reference, UsableRights usable, CancellationToken ct)
+    {
+        async Task<IReadOnlyList<Guid>?> UsableOfAsync(IReadOnlyList<Guid>? held)
+        {
+            if (held is not { Count: > 0 })
+            {
+                return held;
+            }
+
+            var named = await usable(held, ct).ConfigureAwait(false);
+            return [.. held.Where(named.Contains)];
+        }
+
+        foreach (var key in new[] { reference.Key, reference.ShortKey }.OfType<string>())
+        {
+            var held = await UsableOfAsync(await RightsOfReferenceAsync(key, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            if (held is not { Count: 0 })
+            {
+                return held;
+            }
+
+            var earlier = await UsableOfAsync(await OfEarlierReferenceAsync(key, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            if (earlier is not { Count: 0 })
+            {
+                return earlier;
+            }
+        }
+
+        return [];
+    }
+
+    private async Task<IReadOnlyList<Guid>?> RightsOfReferenceAsync(string key, CancellationToken ct)
+    {
+        var query = new QueryExpression(RightTable)
+        {
+            ColumnSet = new ColumnSet(false),
+            TopCount = IpRightNumberMatcher.MaxCandidates + 1,
+        };
+        query.Criteria.AddCondition(IpNumbering.NormColumn, ConditionOperator.Equal, key);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return rows.Entities.Count > IpRightNumberMatcher.MaxCandidates ? null : rows.Entities.Select(e => e.Id).Distinct().ToList();
+    }
+
+    /// <summary>The office and type of a right.</summary>
+    internal async Task<DocketingRight> RightAsync(Guid rightId, CancellationToken ct)
+    {
+        var row = await _entities.RetrieveAsync(
+            RightTable, rightId,
+            ["sprk_officeid", "sprk_iptype"],
+            ct).ConfigureAwait(false);
+
+        var office = await CodeAsync(row, "sprk_officeid", IpNumbering.OfficeTable, IpNumbering.OfficeCodeColumn, ct).ConfigureAwait(false);
+        ContentIpType? ipType = row.GetAttributeValue<OptionSetValue>("sprk_iptype")?.Value switch
+        {
+            659490000 => ContentIpType.Patent,
+            659490001 => ContentIpType.UtilityModel,
+            659490002 => ContentIpType.Design,
+            659490003 => ContentIpType.Trademark,
+            659490004 => ContentIpType.Spc,
+            _ => null,
+        };
+
+        return new DocketingRight(office?.Trim().ToUpperInvariant(), ipType);
+    }
+
+    /// <summary>The office-notice rule over a right's own text; null when the right has no office or nothing places the text.</summary>
+    internal OfficeNoticeDetector.Picked? Place(SignalMapResolver resolver, DocketingRight right, DateOnly receivedOn, string text) =>
+        right.Office is null
+            ? null
+            : OfficeNoticeDetector.PlaceText(
+                resolver, right.Office, new LocalDate(receivedOn.Year, receivedOn.Month, receivedOn.Day), right.IpType,
+                subject: null, text, _options.Value.MaxSignalLines, Patterns);
+
+    private async Task<string?> CodeAsync(Entity row, string lookup, string table, string column, CancellationToken ct)
+    {
+        if (row.GetAttributeValue<EntityReference>(lookup) is not { } reference)
+        {
+            return null;
+        }
+
+        var target = await _entities.RetrieveAsync(table, reference.Id, [column], ct).ConfigureAwait(false);
+        return target.GetAttributeValue<string>(column);
+    }
+}

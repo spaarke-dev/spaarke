@@ -303,7 +303,7 @@ function codeText(code: string | null): string | null {
 }
 
 const BAND_REASON_TEXT: Readonly<Record<string, string>> = {
-  'rules.review.check_right_and_type': 'Check the right and the event type.',
+  'rules.review.check_right_and_type': 'Compare the right, the event type and the date with the source before you confirm.',
   'rules.gate.post_check_failed': 'A check of the values failed.',
   'rules.gate.facts_conflict': 'The sources do not agree.',
   'rules.gate.ai_below_threshold': 'The event type was suggested with low confidence.',

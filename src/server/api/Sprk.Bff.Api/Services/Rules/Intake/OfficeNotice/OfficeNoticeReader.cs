@@ -123,7 +123,7 @@ internal static class OfficeNoticeReader
     internal const int MaxNumbers = 8;
 
     /// <summary>True when the words just before a label on the same line say the number is another right's ("Parent Application No.").</summary>
-    private static bool NamesAnotherRight(string text, int labelAt, OfficeNoticePatterns patterns)
+    internal static bool NamesAnotherRight(string text, int labelAt, OfficeNoticePatterns patterns)
     {
         var lineStart = text.LastIndexOf('\n', Math.Max(labelAt - 1, 0)) + 1;
         var before = text[Math.Max(lineStart, labelAt - 24)..labelAt];
