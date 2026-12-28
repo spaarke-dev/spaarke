@@ -270,9 +270,17 @@ internal static class IpPctFilingDateCorrection
             var version = versionRead.ToString(CultureInfo.InvariantCulture);
             using var send = limit.StartSend(ct);
             if (action is null)
+            {
                 await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, rightId, version, fields, send.Token).ConfigureAwait(false);
+            }
             else
-                await entities.ExecuteTransactionAsync([IpBaseDateChange.RightUpdate(rightId, version, fields), action], send.Token).ConfigureAwait(false);
+            {
+                var right = new Entity(IpFamilyInvariant.RightTable, rightId) { RowVersion = version };
+                right.Attributes.AddRange(fields);
+                await entities.ExecuteTransactionAsync(
+                    [new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, action], send.Token).ConfigureAwait(false);
+            }
+
             return (IpDateCopyOutcome.Followed, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

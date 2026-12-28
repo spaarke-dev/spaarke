@@ -440,9 +440,8 @@ internal static class IpBaseDateChange
     private static bool WillHold(JsonElement storedRow, Change change, string column, out DateOnly? date) =>
         change.Dates.TryGetValue(column, out date) || IpInternationalFilingDateRule.TryReadStoredDate(storedRow, column, out date);
 
-    /// <summary>The right's update inside a transaction with its Action's: the named date columns and who changed them (a cleared one null), conditional on
-    /// <paramref name="rowVersion"/>. Shared with the copy of a corrected date (<see cref="IpPctFilingDateCorrection"/>).</summary>
-    internal static UpdateRequest RightUpdate(Guid id, string rowVersion, IReadOnlyDictionary<string, object> fields)
+    /// <summary>The right's update inside the transaction: the named date columns and who changed them (a cleared one null), conditional on <paramref name="rowVersion"/>.</summary>
+    private static UpdateRequest RightUpdate(Guid id, string rowVersion, IReadOnlyDictionary<string, object> fields)
     {
         var right = new Entity(IpFamilyInvariant.RightTable, id) { RowVersion = rowVersion };
         foreach (var (column, value) in fields)
