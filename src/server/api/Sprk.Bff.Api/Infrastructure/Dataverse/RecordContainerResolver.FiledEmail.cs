@@ -239,7 +239,7 @@ public sealed partial class RecordContainerResolver
     /// secure walk follows such a pair, the level walk follows lookups only), one that is no id, or a type without an id. An id that a
     /// lookup names is complete without a type: the email sender writes none. An empty pair names nothing.
     /// </summary>
-    private static bool NamesARecordOnlyInItsPair(Entity row, Func<Guid, bool> aLookupNames) =>
+    internal static bool NamesARecordOnlyInItsPair(Entity row, Func<Guid, bool> aLookupNames) =>
         row.GetAttributeValue<string>(RegardingRecordIdColumn) is { } pair && !string.IsNullOrWhiteSpace(pair)
             ? !(Guid.TryParse(pair, out var named) && aLookupNames(named))
             : row.GetAttributeValue<EntityReference>(RegardingRecordTypeColumn) is not null;
