@@ -1169,6 +1169,12 @@ public sealed partial class RecordContainerResolver
 
         /// <summary>Set when an Office-carrier row's carrier names a root its direct link does not (task 156).</summary>
         public string? CarrierDisagreement { get; set; }
+
+        /// <summary>
+        /// Task 172: a read that FAILED while a held link was being checked. The refusal keeps its code and carries this as its inner
+        /// exception, so a caller that acts on the code (<see cref="IsUnverifiable"/>) can tell a verdict from a fault.
+        /// </summary>
+        public Exception? ReadFault { get; set; }
     }
 
     /// <summary>
@@ -1314,7 +1320,7 @@ public sealed partial class RecordContainerResolver
         {
             throw Unverifiable(
                 walkRecordEntity, walkRecordId, Via(viaPrefix, rowEntity, string.Join(", ", held)),
-                heldBy: viaPrefix is null ? null : rowEntity);
+                heldBy: viaPrefix is null ? null : rowEntity, fault: walk.ReadFault);
         }
 
         var own = rowLinks.FollowedLinks
@@ -1514,6 +1520,7 @@ public sealed partial class RecordContainerResolver
                 "[SECURE-CONTAINER] Could not read service request {ServiceRequestId} on {Entity} {RecordId}; "
                 + "the service request stays held ({Code}).",
                 request.Id, walk.RecordEntity, walk.RecordId, AncestorUnverifiableCode);
+            walk.ReadFault = ex;
             return setIntermediates;
         }
 
@@ -1611,8 +1618,13 @@ public sealed partial class RecordContainerResolver
             pairEntity = await ReadRegardingTypeAsync(typeRefId, walk.RecordEntity, walk.RecordId, pairId, ct)
                 .ConfigureAwait(false);
         }
-        catch (SdapProblemException)
+        catch (SdapProblemException ex)
         {
+            if (ex.StatusCode != 409)
+            {
+                walk.ReadFault = ex;
+            }
+
             return Held("its regarding pair's type could not be read");
         }
 
@@ -1921,7 +1933,9 @@ public sealed partial class RecordContainerResolver
     /// <see langword="null"/> when the record's OWN row is filed under the intermediate; otherwise the type of the record
     /// ABOVE it that is (task 155 f4) — the advice then names that record, since the record itself is filed correctly.
     /// </param>
-    private SdapProblemException Unverifiable(string normalizedEntity, Guid recordId, string via, string? heldBy = null)
+    /// <param name="fault">The failed read that left the link held, or <see langword="null"/>: the filing itself cannot be verified.</param>
+    private SdapProblemException Unverifiable(
+        string normalizedEntity, Guid recordId, string via, string? heldBy = null, Exception? fault = null)
     {
         _logger.LogWarning(
             "[SECURE-CONTAINER] REFUSED {Entity} {RecordId}: {Holder} is filed under another record that belongs to a "
@@ -1944,7 +1958,8 @@ public sealed partial class RecordContainerResolver
             code: AncestorUnverifiableCode,
             title: "Cannot resolve a storage container",
             detail: detail,
-            statusCode: 409);
+            statusCode: 409,
+            innerException: fault);
     }
 
     /// <summary>The polymorphic regarding pair's record id column (a STRING, no referential integrity).</summary>

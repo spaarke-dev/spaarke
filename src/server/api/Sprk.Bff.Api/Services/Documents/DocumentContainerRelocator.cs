@@ -922,6 +922,13 @@ public sealed class DocumentContainerRelocator
                     .With(prior);
         }
 
+        // word-add-in-r1 task 172: decided, but not where a move goes (a filed email whose Access Permission could not be told).
+        if (string.IsNullOrWhiteSpace(expectedTargetContainer) && string.IsNullOrWhiteSpace(derivation.PrimaryContainer))
+        {
+            return DocumentRelocationOutcome.Of(
+                documentId, RelocationState.Undecidable, sourceDrive, sourceItem, null, null, derivation.Reason).With(prior);
+        }
+
         var target = string.IsNullOrWhiteSpace(expectedTargetContainer)
             ? derivation.PrimaryContainer!
             : expectedTargetContainer.Trim();
@@ -1718,7 +1725,8 @@ public sealed class DocumentContainerRelocator
         else
         {
             var derivation = await _resolver.DeriveDocumentContainersAsync(documentId, ct).ConfigureAwait(false);
-            if (derivation.Decided && !RecordContainerResolver.IsSameContainerId(release.TargetContainer, derivation.PrimaryContainer))
+            if (derivation is { Decided: true, PrimaryContainer: not null }
+                && !RecordContainerResolver.IsSameContainerId(release.TargetContainer, derivation.PrimaryContainer))
             {
                 why = $"the row derives to another container now ({derivation.PrimaryContainer})";
             }

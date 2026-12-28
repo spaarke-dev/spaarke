@@ -13,10 +13,12 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.Startup;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Documents;
 using Xunit;
 using World = TestRecordContainerResolver.DocumentPointerWorld;
 
@@ -34,6 +36,7 @@ public sealed class FiledEmailContainerTests
     private const string UnitTwo = "b!unit-two";
     private const string SecureContainer = "b!secure-matter";
     private const string Since = "2026-12-01T00:00:00Z";
+    private const string Unverifiable = "container_ancestor_unverifiable";
     private const int EmailArchiveSource = 659490003;
     private const int EmailAttachmentSource = 659490004;
 
@@ -49,6 +52,7 @@ public sealed class FiledEmailContainerTests
     private static readonly Guid WorkAssignment = Guid.Parse("17200000-0000-4000-8000-0000000000a6");
     private static readonly Guid Contact = Guid.Parse("17200000-0000-4000-8000-0000000000a7");
     private static readonly Guid Event = Guid.Parse("17200000-0000-4000-8000-0000000000a8");
+    private static readonly Guid ServiceRequest = Guid.Parse("17200000-0000-4000-8000-0000000000aa");
     private static readonly Guid Thread = Guid.Parse("17200000-0000-4000-8000-0000000000a9");
     private static readonly Guid MatterType = Guid.Parse("17200000-0000-4000-8000-0000000000f1");
     private static readonly Guid Email = Guid.Parse("17200000-0000-4000-8000-0000000000e1");
@@ -66,7 +70,7 @@ public sealed class FiledEmailContainerTests
         "own Limited", "own Restricted", "matter Limited", "matter Restricted", "second record Limited", "unknown level",
         "invoice's matter Limited", "work assignment's matter Limited", "a pair no lookup repeats", "no column probe", "probe faults",
         "level read faults", "a file narrowed itself", "thread's matter Restricted", "event's matter Limited, named in its pair only",
-        "the thread does not exist");
+        "the thread does not exist", "event's pair has a type and no id");
 
     [Theory]
     [MemberData(nameof(StaysInTheArchive))]
@@ -125,6 +129,10 @@ public sealed class FiledEmailContainerTests
             case "event's matter Limited, named in its pair only":
                 FileToEvent(world, withLookup: false);
                 Level(matter, InheritedAccessPermission.Limited);
+                break;
+            case "event's pair has a type and no id":
+                FileToEvent(world, withLookup: true);
+                world.Rows[("sprk_event", Event)].Attributes.Remove("sprk_regardingrecordid");
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(missing), missing, null);
         }
@@ -209,6 +217,78 @@ public sealed class FiledEmailContainerTests
         await FluentActions.Awaiting(() => WriteAsync(world)).Should().ThrowAsync<Exception>();
     }
 
+    // ── A record whose filing cannot be verified ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task FiledToAWorkAssignmentMadeFromTheEmailItself_TheFilesGoToTheArchive_AndMayBeThere()
+    {
+        var world = Environment();
+        FileToOwnWorkAssignment(world);
+        AddDocument(world, EmailArchiveSource, matter: null);
+        world.Rows[("sprk_document", Document)]["sprk_workassignment"] = new EntityReference("sprk_workassignment", WorkAssignment);
+
+        await FluentActions.Awaiting(() => world.Build().ResolveForRecordAsync("sprk_workassignment", WorkAssignment))
+            .Should().ThrowAsync<SdapProblemException>("the record itself stays refused").Where(e => e.Code == Unverifiable);
+        (await WriteAsync(world)).Should().Be(Archive);
+
+        var derived = await world.Build().DeriveDocumentContainersAsync(Document);
+        derived.Decided.Should().BeTrue(derived.Reason);
+        derived.AllowedContainers.Should().Equal(Archive);
+        derived.PrimaryContainer.Should().Be(Archive);
+    }
+
+    [Fact]
+    public async Task ADocumentNotOfTheEmail_LinkedToSuchAWorkAssignment_StaysRefused()
+    {
+        var world = Environment();
+        FileToOwnWorkAssignment(world);
+        AddDocument(world, source: null, matter: null);
+        world.Rows[("sprk_document", Document)]["sprk_workassignment"] = new EntityReference("sprk_workassignment", WorkAssignment);
+
+        (await world.Build().DeriveDocumentContainersAsync(Document)).Decided.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ASecureMatterAboveSuchAWorkAssignment_TheFilesNeverGoToTheArchive()
+    {
+        var world = Environment();
+        FileToOwnWorkAssignment(world);
+        world.Rows[("sprk_workassignment", WorkAssignment)]["sprk_regardingmatter"] = new EntityReference("sprk_matter", SecureMatter);
+        AddDocument(world, EmailArchiveSource, matter: null);
+
+        (await WriteAsync(world)).Should().Be(SecureContainer);
+        (await world.Build().DeriveDocumentContainersAsync(Document)).AllowedContainers.Should().Equal(SecureContainer);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedReadUnderTheRecord_IsNotTakenForAFilingThatCannotBeVerified(bool fails)
+    {
+        // The event names a service request beside its matter, which is read live. When that read fails, the resolver refuses with the
+        // same code as for a filing it cannot verify.
+        var world = Environment();
+        FileToEvent(world, withLookup: true);
+        world.Rows[("sprk_event", Event)]["sprk_regardingservicerequest"] = new EntityReference("sprk_servicerequest", ServiceRequest);
+        world.Rows[("sprk_servicerequest", ServiceRequest)] =
+            new Entity("sprk_servicerequest", ServiceRequest) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter) };
+        var reads = 0;
+        world.RetrieveFault = (entity, _) => fails && entity == "sprk_servicerequest" && ++reads > 1
+            ? new TimeoutException("Dataverse unavailable")
+            : null;
+
+        if (!fails)
+        {
+            (await WriteAsync(world)).Should().Be(UnitOne);
+            return;
+        }
+
+        var refusal = (await FluentActions.Awaiting(() => WriteAsync(world)).Should().ThrowAsync<SdapProblemException>()).Which;
+        refusal.Code.Should().Be(Unverifiable);
+        refusal.InnerException.Should().BeOfType<TimeoutException>();
+        reads.Should().Be(2, "the email's own walk read it, and the record's own read failed");
+    }
+
     // ── Where a file may be, and where it belongs ─────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -280,6 +360,69 @@ public sealed class FiledEmailContainerTests
         AddDocument(world, EmailArchiveSource, carriesTheRecord ? Matter : null);
 
         (await world.Build().DeriveDocumentContainersAsync(Document)).PrimaryContainer.Should().Be(primary);
+    }
+
+    [Theory]
+    [InlineData(Since)]
+    [InlineData(null)]
+    public async Task ANarrowedEmailDocument_BelongsInTheArchive_AlsoWithTheSettingOff(string? since)
+    {
+        var world = Environment();
+        world.FiledEmailContainerSince = since;
+        Level(world.Rows[("sprk_matter", Matter)], InheritedAccessPermission.Limited);
+        AddDocument(world, EmailAttachmentSource, Matter);
+
+        var derived = await world.Build().DeriveDocumentContainersAsync(Document);
+
+        derived.PrimaryContainer.Should().Be(Archive);
+        derived.AllowedContainers.Should().BeEquivalentTo(Archive, UnitOne);
+    }
+
+    [Theory]
+    [InlineData(false, UnitTwo)]
+    [InlineData(true, Archive)]
+    public async Task AnEmailOlderThanTheStartDate_RefiledToAnotherUnit_ItsEmlAndItsAttachmentBelongTogether(bool narrowed, string primary)
+    {
+        var world = Environment();
+        world.Rows[("sprk_communication", Email)]["createdon"] = After.AddDays(-2);
+        FileTo(world, "sprk_matter", MatterTwo);
+        if (narrowed)
+        {
+            Level(world.Rows[("sprk_matter", MatterTwo)], InheritedAccessPermission.Restricted);
+        }
+
+        foreach (var source in new[] { EmailArchiveSource, EmailAttachmentSource })
+        {
+            AddDocument(world, source, MatterTwo);
+            var derived = await world.Build().DeriveDocumentContainersAsync(Document);
+
+            derived.PrimaryContainer.Should().Be(primary);
+            derived.Allows(UnitOne).Should().BeFalse("the unit it left");
+        }
+    }
+
+    [Theory]
+    [InlineData("the matter cannot be read")]
+    [InlineData("the document's own level cannot be read")]
+    public async Task ALevelThatCannotBeRead_MovesNothing_AndRefusesNoFileWhereItMayBe(string fault)
+    {
+        var world = Environment();
+        FileTo(world, "sprk_matter", MatterTwo);
+        AddDocument(world, EmailArchiveSource, MatterTwo);
+        var row = world.Rows[("sprk_document", Document)];
+        row["sprk_graphdriveid"] = UnitOne;
+        row["sprk_graphitemid"] = "01ITEM";
+        world.FaultQueriesOf = fault == "the matter cannot be read" ? "sprk_matter" : "sprk_document";
+
+        var derived = await world.Build().DeriveDocumentContainersAsync(Document);
+        derived.Decided.Should().BeTrue("the containers it may be in are known");
+        derived.AllowedContainers.Should().BeEquivalentTo(Archive, UnitTwo);
+        derived.PrimaryContainer.Should().BeNull();
+
+        var rig = new DocumentContainerRelocatorTests.Rig(world);
+        var outcome = await rig.Relocator.RelocateIfMisplacedAsync(Document, apply: true, RelocationPurpose.Refile);
+        outcome.State.Should().Be(RelocationState.Undecidable, outcome.Detail);
+        rig.Steps.Should().BeEmpty();
     }
 
     [Fact]
@@ -438,6 +581,13 @@ public sealed class FiledEmailContainerTests
         world.Rows[("sprk_communicationthread", Thread)] =
             new Entity("sprk_communicationthread", Thread) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter) };
         world.Rows[("sprk_communication", Email)]["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", Thread);
+    }
+
+    /// <summary>Files the email to a work assignment that was made from it: the work assignment names the email back.</summary>
+    private static void FileToOwnWorkAssignment(World world)
+    {
+        FileTo(world, "sprk_workassignment", WorkAssignment);
+        world.Rows[("sprk_workassignment", WorkAssignment)]["sprk_regardingcommunication"] = new EntityReference("sprk_communication", Email);
     }
 
     private static void Level(Entity row, int level) => row["sprk_accesspermission"] = new OptionSetValue(level);
