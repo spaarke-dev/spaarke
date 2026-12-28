@@ -24,6 +24,7 @@
  */
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
+import { isDateOnlyString } from '../../utils/dateLocal';
 import { bareGuidOrEmpty, cleanGuid } from '../../utils/guid';
 import { createRecordViaBffWithWarnings, ChildRecordWriteError } from '../../utils/adapters/bffChildWriteAdapter';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
@@ -54,6 +55,8 @@ export const IP_LIFECYCLE = { Planned: 659490000, Pending: 659490001, InForce: 6
  */
 export const IP_BASE_DATE_COLUMNS = {
   filing: { column: 'sprk_filingdate', label: 'Filing Date' },
+  /** The same column on a right of a PCT phase route ({@link isIpPhaseRoute}). */
+  internationalFiling: { column: 'sprk_filingdate', label: 'International Filing Date' },
   nationalPhaseEntry: { column: 'sprk_nationalphaseentrydate', label: 'National Phase Entry Date' },
 } as const;
 
@@ -62,6 +65,17 @@ export type IpBaseDate = (typeof IP_BASE_DATE_COLUMNS)[keyof typeof IP_BASE_DATE
 
 /** One of the base-date column names. */
 export type IpBaseDateColumn = IpBaseDate['column'];
+
+/** `sprk_ipfilingtype_ref.sprk_route`: the national and the regional phase of a PCT application (the server's `IpInternationalFilingDate`). */
+const IP_PHASE_ROUTES: readonly unknown[] = [659490002, 659490004];
+
+/** Whether a filing type's route enters a phase of a PCT application: the filing date of its rights is the international filing date. */
+export function isIpPhaseRoute(route: unknown): boolean {
+  return IP_PHASE_ROUTES.includes(route);
+}
+
+/** The filing type code of a PCT application (`IpInternationalFilingDate.PctApplicationCode`). */
+const PCT_APPLICATION_CODE = 'WO-PAT-PCT';
 
 /** The creating Action codes the server maps to a base date (`IpCreatingActionRaiser.FilingCode`, `NationalPhaseEntryCode`). */
 const FILING_ACTION_CODE = 'ASSET.FILING.RECORDED';
@@ -346,20 +360,55 @@ export function isActiveIpLifecycle(lifecycle: number): boolean {
   return lifecycle !== IP_LIFECYCLE.Planned && lifecycle !== IP_LIFECYCLE.Closed;
 }
 
+/** What decides the dates a filing type asks for. */
+export interface IIpFilingTypeDates {
+  /** The creating Action code; `null` when the row has none. */
+  actionCode: string | null;
+  /** Its route is a PCT phase route ({@link isIpPhaseRoute}). */
+  phase: boolean;
+}
+
 /**
- * The filing type's creating Action code (`sprk_creatingactioncode`), read as the caller: the `filing-types` lookup returns the
- * filing type's own code, not this one, and the server reads the same column the same way for its check. `null` when the row has
- * no value. A failed read rejects (the caller shows it and does not guess a date).
+ * The filing type's creating Action code (`sprk_creatingactioncode`) and whether its route is a PCT phase route, read as the caller:
+ * the `filing-types` lookup returns neither, and the server reads the same columns the same way for its checks. A failed read rejects
+ * (the caller shows it and does not guess a date).
  */
-export async function fetchIpFilingTypeActionCode(
+export async function fetchIpFilingTypeDates(
   dataService: IDataService,
   filingTypeId: string
-): Promise<string | null> {
+): Promise<IIpFilingTypeDates> {
   // An id that is not exactly one GUID sends nothing (it could carry a path into the read); the caller shows this and blocks Create.
   const id = bareGuidOrEmpty(filingTypeId);
   if (!id) throw new IpRightApiError('The filing type is not one the wizard can read.', 0);
-  const row = await dataService.retrieveRecord('sprk_ipfilingtype_ref', id, '?$select=sprk_creatingactioncode');
-  return text(row['sprk_creatingactioncode']) ?? null;
+  const row = await dataService.retrieveRecord(
+    'sprk_ipfilingtype_ref',
+    id,
+    '?$select=sprk_creatingactioncode,sprk_route'
+  );
+  return { actionCode: text(row['sprk_creatingactioncode']) ?? null, phase: isIpPhaseRoute(row['sprk_route']) };
+}
+
+/**
+ * The filing date recorded on the PCT application that is a right's parent, `yyyy-MM-dd`, read as the caller. `null` for every other
+ * parent and for one that can't be read: that answer says nothing more, and the server decides.
+ */
+export async function readPctFilingDate(dataService: IDataService, parentId: string): Promise<string | null> {
+  const id = bareGuidOrEmpty(parentId);
+  if (!id) return null;
+  try {
+    const parent = await dataService.retrieveRecord(
+      'sprk_ipright',
+      id,
+      '?$select=sprk_filingdate,_sprk_filingtypeid_value'
+    );
+    const date = (text(parent['sprk_filingdate']) ?? '').slice(0, 10);
+    const filingTypeId = bareGuidOrEmpty(text(parent['_sprk_filingtypeid_value']) ?? '');
+    if (!isDateOnlyString(date) || !filingTypeId) return null;
+    const filingType = await dataService.retrieveRecord('sprk_ipfilingtype_ref', filingTypeId, '?$select=sprk_code');
+    return filingType['sprk_code'] === PCT_APPLICATION_CODE ? date : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The stage a new right starts in unless the user chooses another: the first one in order (Draft, a Planned stage). */
@@ -390,6 +439,8 @@ export interface IIpRightCreateInput {
    * Absent = none is sent (Planned, no stage, or a `NONE` code).
    */
   baseDate?: { column: IpBaseDateColumn; value: string };
+  /** The international filing date a person entered, `yyyy-MM-dd`. Absent = none is sent (the server takes the PCT application's). */
+  internationalFilingDate?: string;
 }
 
 /**
@@ -411,6 +462,7 @@ export function buildIpRightPayload(input: IIpRightCreateInput): Record<string, 
   if (input.parentId) payload['sprk_ParentRightId@odata.bind'] = `/sprk_iprights(${cleanGuid(input.parentId)})`;
   if (input.matterId) payload['sprk_MatterId@odata.bind'] = `/sprk_matters(${cleanGuid(input.matterId)})`;
   if (input.baseDate?.value) payload[input.baseDate.column] = input.baseDate.value;
+  if (input.internationalFilingDate) payload['sprk_filingdate'] = input.internationalFilingDate;
   return payload;
 }
 

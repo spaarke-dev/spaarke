@@ -28,7 +28,7 @@ public static class IpRuleFacts
     /// <summary>An office (<c>sprk_countryregion_ref</c>): its ST.3 code, kind and treaty flags, keyed by its id.</summary>
     public static readonly ReferenceFactKind<Guid, IpCallerRead<IpOffice>> Office = new("ip.office");
 
-    /// <summary>A right's procedural parent: its filing type, its office and its filing type's code, keyed by the parent's id.</summary>
+    /// <summary>A right's procedural parent: its filing type, its office, its filing type's code and its filing date, keyed by the parent's id.</summary>
     public static readonly ReferenceFactKind<Guid, IpCallerRead<IpParentFacts>> ParentRight = new("ip.parent-right");
 
     /// <summary>Whether a stage (<c>sprk_ipstage_ref</c>) is a Planned one, keyed by the stage's id.</summary>
@@ -191,4 +191,10 @@ public sealed record IpStageLifecycle(bool IsPlanned);
 /// A right's procedural parent as the parent rule reads it: the parent's filing type and office, and the parent's filing type's
 /// code (<see cref="IpCallerRead{T}.Of"/> <c>null</c> when the parent names no filing type).
 /// </summary>
-public sealed record IpParentFacts(Guid? FilingTypeId, Guid? OfficeId, IpCallerRead<string> FilingTypeCode);
+/// <param name="FilingDate">The parent's filing date, for the filing date of a right on a phase route (<see cref="IpInternationalFilingDate"/>).
+/// <c>null</c>: a loader that does not read it, which that rule takes as not read, never as "no date".</param>
+public sealed record IpParentFacts(
+    Guid? FilingTypeId, Guid? OfficeId, IpCallerRead<string> FilingTypeCode, IpCallerRead<IpRecordedDate>? FilingDate = null);
+
+/// <summary>A date column that was read; <c>null</c> when it is empty.</summary>
+public sealed record IpRecordedDate(DateOnly? Date);

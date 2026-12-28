@@ -46,6 +46,39 @@ internal sealed record IpRaiseOutcome(IpRaiseOutcomeKind Kind, string Code)
     internal static IpRaiseOutcome NoEngine { get; } = new(IpRaiseOutcomeKind.NoEngine, NoEngineCode);
 }
 
+/// <summary>What the engine did with a changed fact of a right.</summary>
+internal enum IpFactsChangedOutcomeKind
+{
+    /// <summary>The engine did not take the change, or could not answer. The default: an answer that nobody made is never an acceptance.</summary>
+    Unavailable = 0,
+
+    /// <summary>The engine took the change over.</summary>
+    Accepted,
+
+    /// <summary>The engine refused the change for good; <see cref="IpFactsChangedOutcome.Code"/> says why.</summary>
+    Refused,
+}
+
+/// <summary>The engine's answer to <see cref="IIpRulesEngineGateway.FactsChangedAsync"/>: a kind, and a stable code for a refusal (never content).</summary>
+internal readonly record struct IpFactsChangedOutcome
+{
+    private IpFactsChangedOutcome(IpFactsChangedOutcomeKind kind, string? code) => (Kind, Code) = (kind, code);
+
+    public IpFactsChangedOutcomeKind Kind { get; }
+
+    public string? Code { get; }
+
+    internal static IpFactsChangedOutcome Unavailable => default;
+
+    internal static IpFactsChangedOutcome Accepted { get; } = new(IpFactsChangedOutcomeKind.Accepted, null);
+
+    internal static IpFactsChangedOutcome Refused(string code)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        return new(IpFactsChangedOutcomeKind.Refused, code);
+    }
+}
+
 /// <summary>Whether a person deleted one Action. <see cref="CannotTell"/> is the default on purpose: an answer nobody gave is never "not deleted".</summary>
 internal enum IpActionDeletedAnswer
 {
@@ -116,6 +149,21 @@ internal interface IIpRulesEngineGateway
     /// <summary>Says that a person stated that a period was closed by mistake, or recorded its true outcome (<see cref="IpClosedByMistakeRaise.Kind"/>). The
     /// one caller is <see cref="IpPeriodCloseRaise"/>, after the write.</summary>
     Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>
+    /// Says that a fact of right <paramref name="rightId"/> changed (<see cref="IpFactsChangeKind"/>): its filing date, its national-phase entry date, its parent,
+    /// its filing type, or the base date of its creating Action while both dates stay; or that the right descends from one whose filing date, parent or filing
+    /// type changed.
+    /// <paramref name="changeId"/> is the change request (<see cref="IpProcessingJobStore"/>), the same for every right of one change and on every repeat.
+    /// <paramref name="passStartedOn"/> is when the pass started that tells of the right: UTC, a whole second, the same value on every repeat in that pass.
+    /// <paramref name="actingUserId"/> is the person who made the change, for the engine's record only. An implementation reads the right itself. Neither
+    /// implementation takes a change yet. The one caller is <see cref="IpFactsChangedJob"/>.
+    /// </summary>
+    /// <remarks>
+    /// The same right, change and pass start is the same request. A later pass has another start, and an implementation reads the right's facts again for it.
+    /// <see cref="IpFactsChangedOutcome.Accepted"/> means that the request is stored durably, and that a read of the facts that starts after it will follow.
+    /// </remarks>
+    Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct);
 
     /// <summary>
     /// Rules-engine task 405an: whether a person deleted these Actions, by the mark the engine writes with such a deletion. The one read of this seam: it raises and writes nothing.

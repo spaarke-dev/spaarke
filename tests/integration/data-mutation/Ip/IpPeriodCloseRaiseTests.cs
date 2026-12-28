@@ -95,6 +95,7 @@ public sealed class IpPeriodCloseRaiseTests
     {
         { "Enqueued", "test.enqueued", "test.enqueued", false, false },
         { "AlreadyEnqueued", "test.already", "test.already", false, false },
+        { "Enqueued", "rules.ip_completion.switched_off", "rules.ip_completion.switched_off", false, false },
         { "NoEngine", IpRaiseOutcome.NoEngineCode, IpRaiseOutcome.NoEngineCode, false, false },
         { "NoEngine", RulesEngineIpGateway.PeriodCompletedNotTakenCode, RulesEngineIpGateway.PeriodCompletedNotTakenCode, false, false },
         { "Refused", "rules.ip_completion.period_never_raised", "rules.ip_completion.period_never_raised", false, true },
@@ -112,7 +113,7 @@ public sealed class IpPeriodCloseRaiseTests
 
     [Theory]
     [MemberData(nameof(Answers))]
-    public async Task EveryAnswer_KeepsItsCode_NeverFailsTheCaller_AndOnlyALostRaiseIsAnError(
+    public async Task EveryAnswer_KeepsItsCode_NeverFailsTheCaller_AndOnlyALostRaiseIsAnError_AWarningWhileTheSwitchIsOff(
         string answer, string code, string expected, bool closeIsLost, bool statementIsLost)
     {
         _answer = answer switch
@@ -144,7 +145,8 @@ public sealed class IpPeriodCloseRaiseTests
         outcomes.Should().OnlyContain(o => o.Code == expected);
         outcomes.Zip(kinds, (o, kind) => IpPeriodCloseRaise.IsLost(kind, o)).Should().Equal(lost);
         IpPeriodCloseRaise.IsLost(IpPeriodClosedRaise.NotPayableKind, outcomes[0]).Should().Be(closeIsLost, "both closes are judged alike");
-        _log.Entries.Select(e => e.Level).Should().Equal(lost.Select(l => l ? LogLevel.Error : LogLevel.Information));
+        _log.Entries.Select(e => e.Level).Should().Equal(lost.Select(l =>
+            code == "rules.ip_completion.switched_off" ? LogLevel.Warning : l ? LogLevel.Error : LogLevel.Information));
         foreach (var ((entry, facts), isLost) in _log.Entries.Zip(new IpPeriodRecordFacts[] { close, statement, settled }).Zip(lost))
         {
             entry.Message.Should().Contain(expected).And.Contain(facts.RenewalId.ToString("D")).And.Contain(facts.RightId.ToString("D"))

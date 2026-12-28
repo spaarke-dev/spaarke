@@ -99,6 +99,10 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
         Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ClosedByMistakeNotTakenCode));
 
     /// <inheritdoc />
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpFactsChangedOutcome.Unavailable);
+
+    /// <inheritdoc />
     public async Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(actionIds);

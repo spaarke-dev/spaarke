@@ -85,7 +85,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 
 | Display name | Logical name | Notes |
 |---|---|---|
-| Filing Date | `sprk_filingdate` | |
+| Filing Date | `sprk_filingdate` | On the two PCT phase routes: the filing date of the PCT application (the parent right), set and checked by the server (`IpInternationalFilingDate`) |
 | Earliest Priority Date | `sprk_earliestprioritydate` | |
 | Publication Date | `sprk_publicationdate` | |
 | Grant Date | `sprk_grantdate` | Patents |

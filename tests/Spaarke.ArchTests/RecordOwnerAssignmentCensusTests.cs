@@ -267,6 +267,8 @@ public partial class RecordOwnerAssignmentCensusTests
             + "(spaarke-intake-pipeline-r1 task 041): the same CreateReviewLogAsync, so the same owner and refusal."),
         new CensusEntry("CommunicationProposalApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Apply / dismiss / undo audit rows — owner resolved BEFORE the target write; a refusal is a 409."),
+        new CensusEntry("SubmitAsRequestAccept.cs", "sprk_emailreviewlog", 1, Disposition.Routed,
+            "The accepted \"Submit as request\" audit row (spaarke-intake-pipeline-r1 task 041) — owner resolved BEFORE the request is created; a refusal is a 409."),
         new CensusEntry("CommunicationCreateTaskApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Create-task / ad-hoc / undo audit rows — owner resolved BEFORE the task is created; a refusal is a 409."),
         new CensusEntry("ThreadResolver.cs", "sprk_communicationthread", 3, Disposition.Routed,
@@ -314,6 +316,11 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-rules-engine-r1 task 401: StartAsync, the run record of one rules evaluation (job type RulesEvaluation, deterministic id). "
             + "Owned through RecordOwnershipContext.ContentOf over its source Action (sprk_event): the Action's team, the teams of the records it is filed under, or the "
             + "creator only while the Action is unfiled; a refusal throws RulesRunOwnerRefusedException and creates nothing. No person asked (the engine)."),
+        new CensusEntry("IpProcessingJobStore.cs", "sprk_processingjob", 2, Disposition.Waived,
+            "spaarke-ip-module-r1 (PCT filing date, slice 3): the change request of a right's filing date, parent or filing type (job type 10), owned by the "
+            + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, created before the change it is about. "
+            + "RowForTransaction: in the transaction of the base-date change it is about. Without exactly one team nothing is written.",
+            WaiverKind.Permanent),
         new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
             "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
             + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
@@ -661,7 +668,7 @@ public partial class RecordOwnerAssignmentCensusTests
         // Slice C2c: that create is the binder's guarded invite create (the invite service calls it).
         new OwnerSeam("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", Refusal),
         // spaarke-data-onboarding-r1 task 014 (invariant registry contract rev. 4.1 §2.8): the onboarding bulk writer builds its
-        // Create target ONLY here. It refuses a row with no team/systemuser owner (BulkWriteRow.Owner, the caller's answer; the row is then
+        // Create target ONLY here. It refuses a row with no team as owner (BulkWriteRow.Owner, the caller's answer; the row is then
         // rejected onboarding.owner_unbound and never sent) and binds the owner as given. The writer's table is the request's
         // (computed), so the child census and the task 061 registry scan cannot see this create; this entry and
         // BulkRecordWriterSendGuardTests (every send only after the registry ran on the chunk) are what pin it.
@@ -833,8 +840,8 @@ public partial class RecordOwnerAssignmentCensusTests
             + "refused the same way when it does not resolve; a binder over ANOTHER environment binds none. The rule is "
             + "plane-independent (the CIAM plane creates nothing today); CreatePayload throws on an empty team on any plane."),
         new OwnerWriteEntry("BulkRecordWriter.cs", "BuildCreateTarget", 1, OwnerWriteKind.Seam,
-            "spaarke-data-onboarding-r1 task 014: the owner the caller answered for the onboarding row (BulkWriteRow.Owner, a team "
-            + "or system user) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
+            "spaarke-data-onboarding-r1 task 014: the owner the caller answered for the onboarding row (BulkWriteRow.Owner, a "
+            + "team) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
         new OwnerWriteEntry("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", 1, OwnerWriteKind.Seam,
             "ISS-005 (#1673 review F1; slice C2c moved the create into the binder's guarded invite create, which checks for a "
             + "removal immediately before it writes): the invite's new contact is owned by the default team of the customer business unit "
@@ -853,6 +860,10 @@ public partial class RecordOwnerAssignmentCensusTests
             + "rule returned (the configured approver team, by id only); CreateAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("RunRecorder.cs", "StartAsync", 1, OwnerWriteKind.Routed,
             "spaarke-rules-engine-r1 task 401: a rules run is owned over its source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the change request of a key-field change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the change request of a base-date change, owned by the Secure Record owner team its caller asked for in the same method."),
         new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
         new OwnerWriteEntry("RunRecorder.Deletion.cs", "DeletionMarkRequest", 1, OwnerWriteKind.SecureTeamRunRow,
@@ -861,7 +872,8 @@ public partial class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
             + "acting user (ActingUserTeam; the caller is an internal user with no contact), and the email door's (task 040) by the team it returned for the mailbox's "
-            + "business unit; CreateRequestAsync refuses when the resolution is not owned."),
+            + "business unit; an email a person accepted (task 041) by the acting user's team, as the Console door's. CreateRequestAsync refuses when "
+            + "the resolution is not owned."),
         new OwnerWriteEntry("DocumentCheckoutService.cs", "CreateFileVersionAsync", 1, OwnerWriteKind.Routed,
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,
@@ -3116,11 +3128,11 @@ public partial class RecordOwnerAssignmentCensusTests
         @"\b(?:if|else|switch|case|when|while|for|foreach|do|goto|return|yield|throw|try|catch|finally|lock|using)\b|\?";
 
     /// <summary>spaarke-data-onboarding-r1 task 014: the bulk writer's owner check, pinned WHOLE (uac-r2 review round 1 item 5):
-    /// it reads the owner captured at classification (a <c>CapturedOwner?</c> value), accepts only a team or system user AND a
+    /// it reads the owner captured at classification (a <c>CapturedOwner?</c> value), accepts only a team AND a
     /// non-empty id, answers a NEW <c>EntityReference</c> built from that value, and otherwise answers the stable refusal code.</summary>
     private static Regex RefusesAnUnboundOwner => new(
         @"(?s)^[^{(]*\(\s*CapturedOwner\s*\?\s*(?<in>\w+)\s*,\s*out\s+EntityReference\s+owner\s*\)\s*\{\s*"
-        + @"if\s*\(\s*\k<in>\s+is\s*\{\s*Table\s*:\s*""team""\s+or\s+""systemuser""\s*\}\s*(?<b>\w+)\s*&&\s*\k<b>\s*\.\s*Id\s*!=\s*Guid\s*\.\s*Empty\s*\)\s*"
+        + @"if\s*\(\s*\k<in>\s+is\s*\{\s*Table\s*:\s*""team""\s*\}\s*(?<b>\w+)\s*&&\s*\k<b>\s*\.\s*Id\s*!=\s*Guid\s*\.\s*Empty\s*\)\s*"
         + @"\{\s*owner\s*=\s*new\s+EntityReference\s*\(\s*\k<b>\s*\.\s*Table\s*,\s*\k<b>\s*\.\s*Id\s*\)\s*;\s*return\s+null\s*;\s*\}\s*"
         + @"owner\s*=\s*null!\s*;\s*return\s+BulkWriteCodes\s*\.\s*OwnerUnbound\s*;\s*\}\s*$");
 
@@ -3161,19 +3173,19 @@ public partial class RecordOwnerAssignmentCensusTests
         Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("RequireOwner(row.Owner,", "RequireOwner(row.Attributes,"));
 
         const string check = "private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)\n    {\n"
-            + "        if (captured is { Table: \"team\" or \"systemuser\" } bound && bound.Id != Guid.Empty)\n        {\n"
+            + "        if (captured is { Table: \"team\" } bound && bound.Id != Guid.Empty)\n        {\n"
             + "            owner = new EntityReference(bound.Table, bound.Id);\n            return null;\n        }\n\n"
             + "        owner = null!;\n        return BulkWriteCodes.OwnerUnbound;\n    }";
         Assert.Matches(RefusesAnUnboundOwner, check);                                                         // must not fire
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace(" && bound.Id != Guid.Empty", ""));            // must fire
-        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ Table: \"team\" or \"systemuser\" } ", "{ } "));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ Table: \"team\" } ", "{ } "));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("return BulkWriteCodes.OwnerUnbound;", "return null;"));
 
-        // uac-r2 review round 1 item 5. Must fire: `||` for `&&`; one principal dropped or another added; the shared object handed
+        // uac-r2 review round 1 item 5. Must fire: `||` for `&&`; another principal beside the team, a system user included, or in its place; the shared object handed
         // back instead of a new reference; a second exit; the check reading something other than the captured value.
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("&& bound.Id", "|| bound.Id"));
-        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\" or \"systemuser\"", "\"team\" or \"systemuser\" or \"contact\""));
-        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\" or \"systemuser\"", "\"team\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\"", "\"team\" or \"systemuser\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\"", "\"systemuser\""));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("new EntityReference(bound.Table, bound.Id)", "fallback"));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("        owner = null!;", "        if (lenient) { owner = fallback; return null; }\n        owner = null!;"));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("if (captured is", "if (other is"));
@@ -4807,6 +4819,7 @@ public partial class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("MessageAttachmentMaterializer.cs", "MaterializeAsync", "the message's sender, when the caller knows them"),
         new PersonBearingWriter("ThreadResolver.cs", "CreateRecordThreadAsync", "the caller creating a record thread"),
         new PersonBearingWriter("CommunicationProposalApplyService.cs", "ResolveAuditRowOwnerAsync", "the confirming user"),
+        new PersonBearingWriter("SubmitAsRequestAccept.cs", "ResolveAuditOwnerAsync", "the accepting user"),
         new PersonBearingWriter("CommunicationCreateTaskApplyService.cs", "ResolveAuditRowOwnerAsync", "the confirming user"),
         new PersonBearingWriter("CommunicationCreateTaskApplyService.cs", "ApplyAsync", "the confirming user, on the task it creates"),
         new PersonBearingWriter("TaskActionCore.cs", "CreateAsync", "the person who asked for the task (RequestedBySystemUserId)"),

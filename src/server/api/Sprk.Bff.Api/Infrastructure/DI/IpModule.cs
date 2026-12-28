@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Spaarke.Scheduling;
 using Sprk.Bff.Api.Api.Filters;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
@@ -89,6 +90,10 @@ public static class IpModule
                 : sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>());
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();
+
+        // PCT filing date, slice 3: the follow-up of a changed right (ADR-036 scheduled job, every five minutes). Registered DISABLED, and each run also asks
+        // the setting Ip:PctFilingDateCorrection:Enabled. Justification (CLAUDE.md section 11) in the type's remarks.
+        services.AddScheduledJob<Sprk.Bff.Api.Services.Ip.IpFactsChangedJob>(Sprk.Bff.Api.Services.Ip.IpFactsChangedJob.DefaultCronSchedule, enabled: false);
 
         // Task 063 (slice 063a; contract §3.3 W3, owner decisions 2026-12-17): THE app-only writer of the rules engine's renewal period row and
         // the right's next renewal date, one transaction. Concrete and scoped, no interface; its callers are pinned (empty until rules task 405's

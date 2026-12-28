@@ -9,6 +9,7 @@
 import * as React from 'react';
 import {
   Button,
+  Checkbox,
   Field,
   Input,
   MessageBar,
@@ -27,6 +28,8 @@ import {
   type IIpOffice,
   type IIpParentOption,
 } from '../CreateIpRightWizard/ipRightService';
+import { IpPctFilingDate } from '../CreateIpRightWizard/IpPctFilingDate';
+import { NO_INTERNATIONAL_DATE_HINT } from '../CreateIpRightWizard/ipRightRules';
 import {
   IP_ENTITY_SIZE_OPTIONS,
   IP_KIND_OF_MARK_OPTIONS,
@@ -39,6 +42,7 @@ import {
   type IIpStageChoice,
   type IIpStageForm,
   type IpBaseDateColumn,
+  type IpFilingDateWithType,
 } from './ipRightActionsService';
 
 const useStyles = makeStyles({
@@ -171,52 +175,110 @@ export const StageSection: React.FC<IStageSectionProps> = ({ current, stages, re
 // Set dates
 // ---------------------------------------------------------------------------
 
-const DATE_LABELS: Record<IpBaseDateColumn, string> = {
-  sprk_filingdate: 'Filing date',
-  sprk_nationalphaseentrydate: 'National-phase entry date',
-};
+/** The filing date of a right on a PCT phase route is the international filing date. */
+function filingDateLabel(phase: boolean): string {
+  return phase ? 'International filing date' : 'Filing date';
+}
+
+/** Why it is not known which filing types are on a PCT phase route. */
+const PhaseTypesError: React.FC<{ error: string | null }> = ({ error }) =>
+  error ? (
+    <MessageBar intent="error">
+      <MessageBarBody>{error}</MessageBarBody>
+    </MessageBar>
+  ) : null;
 
 export interface IDatesSectionProps {
   current: IIpRightCurrent;
   form: IIpDatesForm;
   onChange: (form: IIpDatesForm) => void;
+  /** The unchanged dates to send again. */
+  again: readonly IpBaseDateColumn[];
+  onAgainChange: (again: readonly IpBaseDateColumn[]) => void;
   problem: string | null;
   disabled: boolean;
+  /** The right's filing type is on a PCT phase route. */
+  phase: boolean;
+  phaseTypesError: string | null;
+  /** The date recorded on the right's PCT application, when the person can read it: the filing date is then shown, not edited. */
+  pctFilingDate: string | null;
 }
 
-export const DatesSection: React.FC<IDatesSectionProps> = ({ current, form, onChange, problem, disabled }) => {
+export const DatesSection: React.FC<IDatesSectionProps> = ({
+  current,
+  form,
+  onChange,
+  again,
+  onAgainChange,
+  problem,
+  disabled,
+  phase,
+  phaseTypesError,
+  pctFilingDate,
+}) => {
   const styles = useStyles();
+  const labels: Record<IpBaseDateColumn, string> = {
+    sprk_filingdate: filingDateLabel(phase),
+    sprk_nationalphaseentrydate: 'National-phase entry date',
+  };
   const was: IIpDatesForm = {
     sprk_filingdate: current.filingDate,
     sprk_nationalphaseentrydate: current.nationalPhaseEntryDate,
   };
+  /** Offered for a date that is set and unchanged: a changed one is sent anyway. */
+  const setAgain = (column: IpBaseDateColumn) =>
+    form[column] !== '' &&
+    form[column] === was[column] && (
+      <Checkbox
+        label={`Set the ${labels[column].toLowerCase()} again without changing it`}
+        checked={again.includes(column)}
+        disabled={disabled}
+        onChange={(_, data) =>
+          onAgainChange(data.checked === true ? [...again, column] : again.filter(other => other !== column))
+        }
+      />
+    );
   return (
     <div className={styles.section}>
-      {(Object.keys(DATE_LABELS) as IpBaseDateColumn[]).map(column => (
-        <div key={column} className={styles.dateRow}>
-          <Field className={styles.dateField} label={DATE_LABELS[column]} hint={`Currently: ${orNone(was[column])}`}>
-            <Input
-              type="date"
-              min="1753-01-01"
-              value={form[column]}
-              disabled={disabled}
-              onChange={(_, data) => onChange({ ...form, [column]: data.value })}
-            />
-          </Field>
-          <Button
-            appearance="secondary"
-            disabled={disabled || form[column] === ''}
-            aria-label={`Clear the ${DATE_LABELS[column].toLowerCase()}`}
-            onClick={() => onChange({ ...form, [column]: '' })}
-          >
-            Clear
-          </Button>
-        </div>
-      ))}
+      <PhaseTypesError error={phaseTypesError} />
+      {pctFilingDate && (
+        <IpPctFilingDate
+          label={labels.sprk_filingdate}
+          date={pctFilingDate}
+          currently={was.sprk_filingdate === pctFilingDate ? undefined : orNone(was.sprk_filingdate)}
+        />
+      )}
+      {pctFilingDate && setAgain('sprk_filingdate')}
+      {(Object.keys(labels) as IpBaseDateColumn[])
+        .filter(column => !(pctFilingDate && column === 'sprk_filingdate'))
+        .map(column => (
+          <React.Fragment key={column}>
+            <div className={styles.dateRow}>
+              <Field className={styles.dateField} label={labels[column]} hint={`Currently: ${orNone(was[column])}`}>
+                <Input
+                  type="date"
+                  min="1753-01-01"
+                  value={form[column]}
+                  disabled={disabled}
+                  onChange={(_, data) => onChange({ ...form, [column]: data.value })}
+                />
+              </Field>
+              <Button
+                appearance="secondary"
+                disabled={disabled || form[column] === ''}
+                aria-label={`Clear the ${labels[column].toLowerCase()}`}
+                onClick={() => onChange({ ...form, [column]: '' })}
+              >
+                Clear
+              </Button>
+            </div>
+            {setAgain(column)}
+          </React.Fragment>
+        ))}
       {problem && <Text className={styles.hint}>{problem}</Text>}
       <Text className={styles.hint}>
-        Setting or correcting a date is always allowed. Clearing the date the filing type needs while the right is in an
-        active stage is refused.
+        {phase ? '' : 'Setting or correcting a date is always allowed. '}Clearing the date the filing type needs while
+        the right is in an active stage is refused.
       </Text>
     </div>
   );
@@ -235,6 +297,11 @@ export interface IKeyFieldsSectionProps {
   onChange: (form: IIpKeyFieldsForm) => void;
   problem: string | null;
   disabled: boolean;
+  phaseTypesError: string | null;
+  /** What the change does to the filing date, and the date entered for the new filing type (`null` = no filing date yet). */
+  filingDateNeed: IpFilingDateWithType;
+  filingDate: string | null;
+  onFilingDateChange: (value: string | null) => void;
 }
 
 function ChoiceSelect({
@@ -273,6 +340,10 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
   onChange,
   problem,
   disabled,
+  phaseTypesError,
+  filingDateNeed,
+  filingDate,
+  onFilingDateChange,
 }) => {
   const styles = useStyles();
   const set = (field: keyof IIpKeyFieldsForm, value: string) => onChange({ ...form, [field]: value });
@@ -383,6 +454,43 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
         <MessageBar intent="error">
           <MessageBarBody>{parents.error}</MessageBarBody>
         </MessageBar>
+      )}
+      <PhaseTypesError error={phaseTypesError} />
+      {filingDateNeed.kind === 'fromPct' && (
+        <IpPctFilingDate
+          label={filingDateLabel(true)}
+          date={filingDateNeed.date}
+          currently={current.filingDate === filingDateNeed.date ? undefined : orNone(current.filingDate)}
+        />
+      )}
+      {filingDateNeed.kind === 'ask' && (
+        <div className={styles.dateRow}>
+          <Field
+            className={styles.dateField}
+            label={filingDateLabel(filingDateNeed.international)}
+            required={filingDate !== null}
+            hint={`For the new filing type. Currently: ${current.filingDate}`}
+          >
+            <Input
+              type="date"
+              min="1753-01-01"
+              value={filingDate ?? ''}
+              disabled={disabled || filingDate === null}
+              onChange={(_, data) => onFilingDateChange(data.value)}
+            />
+          </Field>
+          {filingDateNeed.noneYet && (
+            <Checkbox
+              label="No filing date yet"
+              checked={filingDate === null}
+              disabled={disabled}
+              onChange={(_, data) => onFilingDateChange(data.checked ? null : '')}
+            />
+          )}
+        </div>
+      )}
+      {filingDateNeed.kind === 'ask' && filingDateNeed.international && !filingDate && (
+        <Text className={styles.hint}>{NO_INTERNATIONAL_DATE_HINT}</Text>
       )}
       <div className={styles.row}>
         <Field label="Application number">

@@ -117,6 +117,9 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     /// </summary>
     internal IpClassDesignRules.Siblings? ClassDesignSiblings { get; init; }
 
+    /// <summary>The clock of a check whose answer holds for a limited time (<see cref="PreWriteResult.Limit"/>): the create's, or the system's.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>Whether the row writes <paramref name="column"/> (a value, a bind or a clear).</summary>
     internal bool Names(string column) => Values.ContainsKey(column);
 
@@ -151,6 +154,7 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
                 FilingTypeSiblings = row.Caller is null ? null : IpCallerFilingTypeReads.CallerSiblings(row.Caller),
                 PartySiblings = row.Caller is null ? null : IpPartyChange.CallerSiblings(row.Caller),
                 ClassDesignSiblings = row.Caller is null ? null : IpClassDesignRules.CallerSiblings(row.Caller),
+                Clock = row.Clock ?? TimeProvider.System,
             }, row.Records, ct));
     }
 

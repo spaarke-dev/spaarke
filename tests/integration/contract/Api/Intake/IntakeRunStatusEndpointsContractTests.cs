@@ -92,6 +92,22 @@ public sealed class IntakeRunStatusEndpointsContractTests
     private static Guid[] OutputIds(JsonObject run) => run["outputDocumentIds"]!.AsArray().Select(n => n!.GetValue<Guid>()).ToArray();
 
     [Fact]
+    public async Task GetRuns_LeavesOutAnIpChangeRequest_EvenOneThatNamesTheRequest()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Rights[Alice.Token] = AccessRights.Read;
+        var ipChange = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId);
+        ipChange.Id = Guid.NewGuid();
+        ipChange[IntakeRunStore.RunJobType] = new Microsoft.Xrm.Sdk.OptionSetValue((int)ProcessingJobType.IpFactsChanged);
+        bed.Run.Dataverse.Seed(ipChange);
+
+        var (status, body, _) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        OnlyRun(body!)["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+    }
+
+    [Fact]
     public async Task GetRuns_WithRead_AwaitingApproval_Is200_WithTheStagesAndNoOutputIds()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();

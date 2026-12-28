@@ -42,6 +42,8 @@ public partial class IpStageChangeTests
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
+                if (q.EntityName == "sprk_event")
+                    return new EntityCollection([.. _raiseActions.Where(a => IpCreatingActionRaiseTests.EventIdsAsked(q).Contains(a.Id))]);
                 var id = (Guid)q.Criteria.Conditions.Single().Values.Single();
                 Entity? row = q.EntityName switch
                 {
@@ -50,7 +52,6 @@ public partial class IpStageChangeTests
                     {
                         ["sprk_creatingactioncode"] = IpCreatingActionRaiser.FilingCode,
                     },
-                    "sprk_event" => _raiseActions.SingleOrDefault(a => a.Id == id),
                     _ => null,
                 };
                 return row is null ? new EntityCollection() : new EntityCollection([row]);
@@ -109,7 +110,7 @@ public partial class IpStageChangeTests
         _writes.Should().ContainSingle();
         _raiseSteps.Should().ContainSingle().Which.Should().Be("action after 1 write(s)", "the Action is written after the commit, never before");
         _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(
-            IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed), RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
+            IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed, IpCreatingActionRaiser.FilingCode), RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
     }
 
     [Fact]
@@ -149,7 +150,7 @@ public partial class IpStageChangeTests
         _writes.Should().HaveCount(2);
         _raiseActions.Should().ContainSingle("the Action's id is the right's and the trigger's");
         // The existing Action is handed to the engine again (idempotent there): same id both times.
-        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed, IpCreatingActionRaiser.FilingCode);
         _raiseEngine.Calls.Should().HaveCount(2).And.OnlyContain(c => c.ActionEventId == id);
     }
 
@@ -293,7 +294,7 @@ public partial class IpStageChangeTests
 
         result.Should().BeOfType<NoContent>();
         _writes.Should().ContainSingle();
-        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed, IpCreatingActionRaiser.FilingCode);
         _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
         _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(id, RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
     }
@@ -412,7 +413,7 @@ public partial class IpStageChangeTests
 
         result.Should().BeOfType<NoContent>();
         _writes.Should().ContainSingle();
-        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed, IpCreatingActionRaiser.FilingCode);
         _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
         _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(id, RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
     }
@@ -422,7 +423,7 @@ public partial class IpStageChangeTests
     {
         var raiser = RaiserForStage();
         (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser)).Should().BeOfType<NoContent>();
-        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
+        var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed, IpCreatingActionRaiser.FilingCode);
         _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
 
         // Closed later, then reopened, twice (the script keeps the stored row, so each reopen starts from Closed).

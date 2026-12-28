@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
@@ -42,6 +43,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// ABSENT, exactly as if the row did not exist (uac-r2 §3c, ruling 2a): the chain ends before it, a child or link is not listed, and every
 /// derived value (<c>dates.earliestPriority</c>, <c>parentChain</c>, <c>renewalInstruction.source</c>) is computed from what is left. Nothing
 /// in the document, a flag, count, note or list, appears only because something was hidden.</para>
+/// <para><b>Parents read only for a filing date (contract 1.11.0).</b> A filing date on a PCT route is judged by the right's parent, which the document may not show
+/// (<see cref="FilingDateParentsAsync"/>). A person is asked about each first, and one they cannot read is not read: their answer is the one for a right without
+/// a parent. These parents, and the filing types only they name, are in no list, link or release of the document. A fault of the read fails the whole read.</para>
 /// <para><b>An unanswered access question</b> (no answer, as against "no") on the subject, its family or any related right refuses the
 /// whole read: <see cref="IpFactReadResult.Forbidden"/> for a single read, and the whole batch FAILS (<see cref="IpFactAccessUnansweredException"/>)
 /// for <see cref="ReadManyAsync"/>. A document that silently lacks a neighbour would read as "no parent / no link".</para>
@@ -244,18 +248,34 @@ internal sealed class IpFactSource : IIpFactSource
         // A user sees a related right (an ancestor, a child or designation, the other end of a link), in this family or another, only when
         // the person may read THAT right: reading the subject and its family says nothing about a sibling whose inherited share was removed.
         // One answer per right (the verdicts), the subject's own already established by the caller path. A background run shows everything.
+        // The question is asked by id, BEFORE the row is read: a row the person may not read is not requested, so nothing about it can fail
+        // or change their document.
         var verdicts = new Dictionary<Guid, bool> { [subject.Id] = true };
-        async Task<bool> MayShowAsync(IpFactRight other)
+        async Task<bool> MayShowIdAsync(Guid otherId)
         {
             if (userSystemUserId is not { } person)
                 return true;
-            if (!verdicts.TryGetValue(other.Id, out var allowed))
+            if (!verdicts.TryGetValue(otherId, out var allowed))
             {
-                allowed = await MayReadAsync(person, RightEntitySet, other.Id, ct).ConfigureAwait(false);
-                verdicts[other.Id] = allowed;
+                allowed = await MayReadAsync(person, RightEntitySet, otherId, ct).ConfigureAwait(false);
+                verdicts[otherId] = allowed;
             }
 
             return allowed;
+        }
+
+        // The rows of the rights this reader may read, in the order asked.
+        async Task<List<Entity>> ReadableRowsAsync(IEnumerable<Guid> ids)
+        {
+            var readable = new List<Guid>();
+            foreach (var id in ids)
+            {
+                if (await MayShowIdAsync(id).ConfigureAwait(false))
+                    readable.Add(id);
+            }
+
+            var rows = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, readable, ct).ConfigureAwait(false)).ToDictionary(e => e.Id);
+            return readable.Where(rows.ContainsKey).Select(id => rows[id]).ToList();
         }
 
         // A user must also be able to read the family (uac-r2 §1: every right and family the operation reads). One answer, fail closed.
@@ -267,32 +287,27 @@ internal sealed class IpFactSource : IIpFactSource
 
         // The procedural ancestors, nearest first (the chain ends at a cycle or at the depth bound).
         var rights = new Dictionary<Guid, IpFactRight> { [subject.Id] = subject };
-        var shownChain = new HashSet<Guid> { subject.Id };
         IpFactRight? parent = null;
         var nextParent = subject.ParentId;
         for (var depth = 0; depth < 25 && nextParent is { } pid && !rights.ContainsKey(pid); depth++)
         {
+            if (!await MayShowIdAsync(pid).ConfigureAwait(false))
+                break; // the chain ends where the person cannot read: nothing of it, and nothing above it, is shown
             var row = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, [pid], ct).ConfigureAwait(false)).FirstOrDefault();
             if (row is null)
                 break;
             var ancestor = RightOf(row);
-            if (!await MayShowAsync(ancestor).ConfigureAwait(false))
-                break; // the chain ends where the person cannot read: nothing of it, and nothing above it, is shown
             rights[ancestor.Id] = ancestor;
-            shownChain.Add(ancestor.Id);
             parent ??= ancestor;
             nextParent = ancestor.ParentId;
         }
 
-        // Children (the designations of an international registration).
-        var childRows = await WhereAsync(RightTable, RightColumns, q => q.Criteria.AddCondition("sprk_parentrightid", ConditionOperator.Equal, rightId), ct)
-            .ConfigureAwait(false);
-        var children = new List<IpFactRight>();
-        foreach (var child in childRows.Select(RightOf))
-        {
-            if (await MayShowAsync(child).ConfigureAwait(false))
-                children.Add(child);
-        }
+        // Children (the designations of an international registration). For a person the query gives the ids only; the rows they may read come after.
+        var childRows = await WhereAsync(RightTable, userSystemUserId is null ? RightColumns : [RightIdColumn],
+            q => q.Criteria.AddCondition("sprk_parentrightid", ConditionOperator.Equal, rightId), ct).ConfigureAwait(false);
+        if (userSystemUserId is not null)
+            childRows = await ReadableRowsAsync(childRows.Select(c => c.Id)).ConfigureAwait(false);
+        var children = childRows.Select(RightOf).ToList();
 
         // Links: from the subject or its parent (the parent's own priority claims), and into the subject.
         var linkOwners = new List<Guid> { subject.Id };
@@ -309,29 +324,19 @@ internal sealed class IpFactSource : IIpFactSource
             }, ct).ConfigureAwait(false);
         var links = linkRows.Select(LinkOf).ToList();
 
-        // The other ends of the links.
+        // The other ends of the links: those this reader may read.
         var needed = links.SelectMany(l => new[] { l.FromRightId, l.ToRightId }).OfType<Guid>().Where(i => !rights.ContainsKey(i)).Distinct().ToList();
-        foreach (var row in await ByIdsAsync(RightTable, RightIdColumn, RightColumns, needed, ct).ConfigureAwait(false))
+        foreach (var row in await ReadableRowsAsync(needed).ConfigureAwait(false))
             rights[row.Id] = RightOf(row);
 
-        // A user sees a link only when they may read the right at the other end (each end asked once, whatever its family).
+        // A user sees a link only when the right at its other end was read for them (each end asked once, whatever its family).
         if (userSystemUserId is not null)
-        {
-            links = await VisibleLinksAsync(subject, links, rights, MayShowAsync).ConfigureAwait(false);
-
-            // A right loaded only as the end of a link that is not shown is not in the answer at all (the document reads `parent` from it).
-            var shownEnds = links.SelectMany(l => new[] { l.FromRightId, l.ToRightId }).OfType<Guid>().ToHashSet();
-            foreach (var hidden in rights.Keys.Where(k => !shownChain.Contains(k) && !shownEnds.Contains(k)).ToList())
-                rights.Remove(hidden);
-        }
+            links = links.Where(l => IsVisible(subject, l, rights)).ToList();
 
         // Reference rows.
         var allRights = rights.Values.Concat(children).ToList();
-        var filingTypes = (await ByIdsAsync("sprk_ipfilingtype_ref", "sprk_ipfilingtype_refid",
-            ["sprk_code", "sprk_route", "sprk_filingkind", "sprk_subtype", "sprk_iptype", "sprk_contentversion"],
-            allRights.Select(r => r.FilingTypeId), ct).ConfigureAwait(false))
-            .Select(e => new IpFactFilingType(e.Id, Str(e, "sprk_code"), Opt(e, "sprk_route"), Opt(e, "sprk_filingkind"), Opt(e, "sprk_subtype"),
-                Opt(e, "sprk_iptype"), Str(e, "sprk_contentversion"))).ToDictionary(r => r.Id);
+        var filingTypes = await FilingTypesAsync(allRights.Select(r => r.FilingTypeId), ct).ConfigureAwait(false);
+        var filingDateParents = await FilingDateParentsAsync(rights, filingTypes, MayShowIdAsync, ct).ConfigureAwait(false);
         var officeIds = allRights.Select(r => r.OfficeId).Concat(links.Select(l => l.OutsideOfficeId));
         var offices = (await ByIdsAsync("sprk_countryregion_ref", "sprk_countryregion_refid",
             ["sprk_st3code", "sprk_officekind", "sprk_oneclassperapplication", "sprk_onedesignperapplication", "sprk_maxclasses", "sprk_treatypct",
@@ -429,7 +434,9 @@ internal sealed class IpFactSource : IIpFactSource
         var world = new IpFactWorld
         {
             Subject = subject,
+            ReadAsApplication = userSystemUserId is null,
             Rights = rights,
+            FilingDateParents = filingDateParents,
             Children = children,
             Families = families,
             FilingTypes = filingTypes,
@@ -492,33 +499,50 @@ internal sealed class IpFactSource : IIpFactSource
     }
 
     /// <summary>
-    /// The links a user may see: a link is kept only when the person may read the right at its other end (in the subject's family or
-    /// another); an outside-target link (no right at the other end) is kept. A right that was not found is not shown.
+    /// Whether a user may see a link: only when the right at its other end (in the subject's family or another) is among
+    /// <paramref name="rights"/>, which hold what the person may read and was found; an outside-target link (no right at the other end) is kept.
     /// </summary>
-    private static async Task<List<IpFactLink>> VisibleLinksAsync(
-        IpFactRight subject, List<IpFactLink> links, Dictionary<Guid, IpFactRight> rights, Func<IpFactRight, Task<bool>> mayShow)
+    private static bool IsVisible(IpFactRight subject, IpFactLink link, Dictionary<Guid, IpFactRight> rights)
     {
-        var visible = new List<IpFactLink>();
-        foreach (var link in links)
-        {
-            // The end that is not the subject's: a link into the subject names its from-end; every other link here is the subject's or its
-            // parent's outgoing link and names its to-end (the parent's serve its priority date and are held to the same check).
-            var otherId = link.ToRightId == subject.Id ? link.FromRightId : link.ToRightId;
-            if (otherId is not { } other)
-            {
-                visible.Add(link);
-                continue;
-            }
-
-            // An end that was not found cannot be shown (a dangling link has no readable right): the same as a right the person cannot read.
-            if (rights.TryGetValue(other, out var row) && await mayShow(row).ConfigureAwait(false))
-                visible.Add(link);
-        }
-
-        return visible;
+        // The end that is not the subject's: a link into the subject names its from-end; every other link here is the subject's or its
+        // parent's outgoing link and names its to-end (the parent's serve its priority date and are held to the same check).
+        var otherId = link.ToRightId == subject.Id ? link.FromRightId : link.ToRightId;
+        return otherId is not { } other || rights.ContainsKey(other);
     }
 
     // ── Dataverse reads (as the application) ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The parents the document does not show and a filing date on a PCT route is judged by (<see cref="IpFilingDateFact"/>), in one read. Access is asked
+    /// BEFORE the read: the row of a parent the person may not read is never asked for, so nothing about it can fail or change their document.
+    /// </summary>
+    private async Task<IpFactFilingDateParents> FilingDateParentsAsync(
+        Dictionary<Guid, IpFactRight> rights, Dictionary<Guid, IpFactFilingType> filingTypes, Func<Guid, Task<bool>> mayShow, CancellationToken ct)
+    {
+        var ids = new List<Guid>();
+        foreach (var id in rights.Values
+                     .Where(r => r.FilingDate is not null && r.FilingTypeId is { } typeId
+                                 && IpInternationalFilingDate.IsPhaseRoute(filingTypes.GetValueOrDefault(typeId)?.Route))
+                     .Select(r => r.ParentId).OfType<Guid>().Where(id => !rights.ContainsKey(id)).Distinct().ToList())
+        {
+            if (await mayShow(id).ConfigureAwait(false))
+                ids.Add(id);
+        }
+
+        if (ids.Count == 0)
+            return IpFactFilingDateParents.None;
+        var parents = (await ByIdsAsync(RightTable, RightIdColumn, ["sprk_filingtypeid", "sprk_filingdate"], ids, ct).ConfigureAwait(false))
+            .Select(RightOf).ToDictionary(r => r.Id);
+        var types = await FilingTypesAsync(
+            parents.Values.Select(r => r.FilingTypeId).Where(t => t is { } id && !filingTypes.ContainsKey(id)), ct).ConfigureAwait(false);
+        return new IpFactFilingDateParents(parents, types);
+    }
+
+    private async Task<Dictionary<Guid, IpFactFilingType>> FilingTypesAsync(IEnumerable<Guid?> ids, CancellationToken ct) =>
+        (await ByIdsAsync("sprk_ipfilingtype_ref", "sprk_ipfilingtype_refid",
+            ["sprk_code", "sprk_route", "sprk_filingkind", "sprk_subtype", "sprk_iptype", "sprk_contentversion"], ids, ct).ConfigureAwait(false))
+        .Select(e => new IpFactFilingType(e.Id, Str(e, "sprk_code"), Opt(e, "sprk_route"), Opt(e, "sprk_filingkind"), Opt(e, "sprk_subtype"),
+            Opt(e, "sprk_iptype"), Str(e, "sprk_contentversion"))).ToDictionary(r => r.Id);
 
     /// <summary>
     /// The row of the family the right names. A family that cannot be read now is <see cref="IpFamilyUnreadException"/>, never "the right has no family"

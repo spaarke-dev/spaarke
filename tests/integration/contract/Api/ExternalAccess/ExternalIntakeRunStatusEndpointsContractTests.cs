@@ -188,6 +188,21 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
         _data.DocumentListCalls.Should().Be(0, "no run has released outputs, so the document list is not asked");
     }
 
+    [Fact]
+    public async Task GetRuns_LeavesOutAnIpChangeRequest_EvenOneThatNamesTheRequest()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var ipChange = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId);
+        ipChange.Id = Guid.NewGuid();
+        ipChange[IntakeRunStore.RunJobType] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged);
+        bed.Run.Dataverse.Seed(ipChange);
+
+        var (status, body, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["runs"]!.AsArray().Should().ContainSingle().Which!["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+    }
+
     /// <summary>Task 405an: a mark "deleted by a person" of the rules engine, as the application writes it.</summary>
     private static Entity DeletionMark() => Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(
         new Sprk.Bff.Api.Services.Rules.Evaluation.ActionDeletionMark(Guid.NewGuid(), Guid.NewGuid(), 1, [], Guid.NewGuid(), NodaTime.Instant.FromUtc(2026, 12, 26, 9, 0)),

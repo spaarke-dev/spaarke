@@ -34,11 +34,15 @@ public partial class IpKeyFieldChangeTests
     private const long Version = 4711;
     private const long Patent = 100000000;
 
+    /// <summary>The application's own identity.</summary>
+    private static readonly Guid Application = Guid.Parse("a0210000-0000-4000-8000-0000000000ee");
+
     private readonly ScriptedCaller _caller = new();
 
     /// <summary>How many children of the right the app-only count finds (the caller's read finds the scripted ones).</summary>
     private int AppOnlyChildren { get; set; }
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
+    private readonly IpJobRows _jobs;
 
     public IpKeyFieldChangeTests()
     {
@@ -75,11 +79,16 @@ public partial class IpKeyFieldChangeTests
         // Task 023: the app-only count of the right's children (more than the caller read means a hidden child): none hidden by default.
         _appOnly.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection(Enumerable.Range(0, AppOnlyChildren).Select(_ => new Entity("sprk_ipright")).ToList()));
+        // The right's creating Actions, at its ids: none by default.
+        _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection());
+        _appOnly.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Application);
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", MissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<Entity>(null!));
         // DEF-40 (c): before any rule, who the caller is and their Write on the right, then the application's read of the stored status.
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Caller.ToString("D") };
         ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
+        _jobs = new IpJobRows(_appOnly, Application);
     }
 
     /// <summary>The application's read of right <paramref name="id"/>: the row as stored (<see cref="ScriptedCaller.Rows"/>, never what a column
@@ -132,9 +141,11 @@ public partial class IpKeyFieldChangeTests
         ["sprk_treatypct"] = true,
     };
 
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _clock = new();
+
     private Task<IResult> Change(object body, string table = "sprk_ipright") =>
-        IpKeyFieldChange.ApplyAsync(table, RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
-            NullLogger.Instance, "trace-021", CancellationToken.None);
+        IpKeyFieldChange.ApplyAsync(table, RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, IpJobRows.Configuration,
+            NullLogger.Instance, "trace-021", CancellationToken.None, clock: _clock);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
     {
@@ -265,7 +276,7 @@ public partial class IpKeyFieldChangeTests
     }
 
     private Task<IResult> ChangeWith(object body, IpKeyFieldChange.FamilyMove? move, CancellationToken ct = default) =>
-        IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
+        IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, IpJobRows.Configuration,
             NullLogger.Instance, "trace-030", ct, move);
 
     [Fact]
@@ -928,6 +939,9 @@ public partial class IpKeyFieldChangeTests
         /// <summary>The write's own answer (a failure without a status included); <c>null</c>: <see cref="PatchStatus"/> decides.</summary>
         public DataverseUserResponse? PatchAnswer { get; set; }
 
+        /// <summary>Answers the write, given the token it was sent with; <c>null</c>: the script does.</summary>
+        public Func<CancellationToken, Task<DataverseUserResponse>>? OnSend { get; set; }
+
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             Reads.Add(relativePath);
@@ -988,6 +1002,8 @@ public partial class IpKeyFieldChangeTests
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, long expectedVersion, CancellationToken cancellationToken)
         {
             OnPatch?.Invoke();
+            if (OnSend is { } send)
+                return send(cancellationToken);
             if (PatchAnswer is { } answer)
                 return Task.FromResult(answer);
             if (PatchStatus >= 400)

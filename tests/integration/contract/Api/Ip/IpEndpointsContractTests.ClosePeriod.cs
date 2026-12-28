@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
@@ -115,6 +116,50 @@ public partial class IpEndpointsContractTests
             (refusal.Status, refusal.Code).Should().Be((HttpStatusCode.ServiceUnavailable, IpErrorCodes.RenewalCloseNotAvailable), request.Path);
             application.Invocations.Should().ContainSingle(request.Path);
         }
+    }
+
+    /// <summary>The administrators' list through the host: the wire names the page reads, a right by name, and the general mark for the other one.</summary>
+    [Fact]
+    public async Task TheUnfinishedFollowUps_AnswerWithTheWireNamesOfThePage()
+    {
+        var world = new InMemoryEntityWorld();
+        var (pct, shown, hidden) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (pctType, phaseType) = (Guid.NewGuid(), Guid.NewGuid());
+        world.Add("sprk_ipfilingtype_ref", pctType, ("sprk_code", "WO-PAT-PCT"), ("sprk_route", new OptionSetValue(659490001)), ("sprk_creatingactioncode", "NONE"));
+        world.Add("sprk_ipfilingtype_ref", phaseType, ("sprk_code", "US-PAT-NS"), ("sprk_route", new OptionSetValue(659490002)), ("sprk_creatingactioncode", "NONE"));
+        world.Add("sprk_ipright", pct, ("sprk_filingtypeid", new EntityReference("sprk_ipfilingtype_ref", pctType)), ("sprk_filingdate", new DateTime(2026, 1, 10)));
+        foreach (var right in new[] { shown, hidden })
+        {
+            world.Add("sprk_ipright", right, ("sprk_filingtypeid", new EntityReference("sprk_ipfilingtype_ref", phaseType)),
+                ("sprk_parentrightid", new EntityReference("sprk_ipright", pct)), ("sprk_filingdate", new DateTime(2027, 7, 15)));
+        }
+
+        var user = new Mock<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>(MockBehavior.Strict);
+        user.Setup(u => u.GetAsync(It.Is<string>(path => path.StartsWith("sprk_iprights?", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserResponse.Ok(200,
+                JsonSerializer.SerializeToElement(new
+                {
+                    value = new[] { new { sprk_iprightid = shown, sprk_name = "A widget" }, new { sprk_iprightid = pct, sprk_name = "Its PCT application" } },
+                })));
+        _factory.AppSlot.Set(world.Entities.Object);
+        _factory.CallerSlot.Set(user.Object);
+        _factory.ProbeSlot.Set(new IpRenewalDecisionWriterTests.CallerDouble { Token = "test-token" });
+        _factory.MetadataSlot.Set(AnAdministrator());
+
+        var response = await SendAsync(("GET", "/api/ip/admin/unfinished", null));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var text = await response.Content.ReadAsStringAsync();
+        text.Should().NotContain(hidden.ToString("D"));
+        var body = JsonDocument.Parse(text).RootElement;
+        body.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("entries", "othersExist", "notRead", "notComplete");
+        body.GetProperty("othersExist").GetBoolean().Should().BeTrue();
+        var entry = body.GetProperty("entries").EnumerateArray().Should().ContainSingle().Subject;
+        entry.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("kind", "right", "code", "since");
+        (entry.GetProperty("kind").GetString(), entry.GetProperty("code").GetString(), entry.GetProperty("since").ValueKind).Should().Be(
+            (IpUnfinishedList.OtherFilingDate, IpUnfinishedList.OtherDateCode, JsonValueKind.Null));
+        entry.GetProperty("right").EnumerateObject().Select(p => (p.Name, p.Value.GetString())).Should().BeEquivalentTo(
+            new[] { ("id", (string?)shown.ToString("D")), ("name", "A widget") });
     }
 
     /// <summary>On the same host, a caller without access gets the answer for a renewal that does not exist, and is told nothing of the availability.</summary>

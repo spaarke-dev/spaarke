@@ -354,31 +354,31 @@ public class ImportBatchStateMachineTests
     [InlineData(3, 3, "", "", false)]
     [InlineData(3, 3, "aa", null, false)]
     public void ApprovedFieldsMatch_NeedsEveryValueSet_AndEqual(int? version, int? approvedVersion, string? hash, string? approvedHash, bool expected) =>
-        ImportBatchStateMachine.ApprovedFieldsMatch(version, approvedVersion, hash, approvedHash, Policy, PolicyHash, ApprovalRecord).Should().Be(expected);
+        ImportBatchStateMachine.ApprovedFieldsMatch(version, approvedVersion, hash, approvedHash, Policy, PolicyHash, ApprovalRecord, null, null).Should().Be(expected);
 
     [Fact]
     public void ApprovedFieldsMatch_AlsoNeedsTheStoredPolicyToStillHashToTheApprovedHash()
     {
         // Must pass: the policy hashes to the approved hash (the hash may differ in case).
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash.ToUpperInvariant(), ApprovalRecord).Should().BeTrue();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash.ToUpperInvariant(), ApprovalRecord, null, null).Should().BeTrue();
 
         // Must fire, each on its own: the policy changed after approval; no approved hash; no stored policy; an empty policy.
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy + " ", PolicyHash, ApprovalRecord).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, null, ApprovalRecord).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, "", ApprovalRecord).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", null, PolicyHash, ApprovalRecord).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", "", PolicyHash, ApprovalRecord).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy + " ", PolicyHash, ApprovalRecord, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, null, ApprovalRecord, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, "", ApprovalRecord, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", null, PolicyHash, ApprovalRecord, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", "", PolicyHash, ApprovalRecord, null, null).Should().BeFalse();
     }
 
     [Fact]
     public void ApprovedFieldsMatch_AlsoNeedsTheApprovalLinked()
     {
         // Must pass: every approved value equal and the approval's Decision Record linked.
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeTrue();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord, null, null).Should().BeTrue();
 
         // Must fire: everything else equal, but no approval (or an empty id) is linked.
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, null).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, Guid.Empty).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, null, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, Guid.Empty, null, null).Should().BeFalse();
     }
 
     private static readonly Guid ApprovalRecord = Guid.Parse("03600000-0000-4000-8000-0000000000a9");
@@ -400,9 +400,9 @@ public class ImportBatchStateMachineTests
     [MemberData(nameof(MissingTexts))]
     public void ApprovedFieldsMatch_AMissingReportHash_IsFalse(string? own, string? approved)
     {
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, own, "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse("the batch's own is missing");
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", approved, Policy, PolicyHash, ApprovalRecord).Should().BeFalse("the approved one is missing");
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, own, approved, Policy, PolicyHash, ApprovalRecord).Should().BeFalse("both are missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, own, "aa", Policy, PolicyHash, ApprovalRecord, null, null).Should().BeFalse("the batch's own is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", approved, Policy, PolicyHash, ApprovalRecord, null, null).Should().BeFalse("the approved one is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, own, approved, Policy, PolicyHash, ApprovalRecord, null, null).Should().BeFalse("both are missing");
     }
 
     [Theory(DisplayName = "049 (must fire): a trigger policy or policy hash that is null, empty or spaces, on one side or both, never matches")]
@@ -412,22 +412,22 @@ public class ImportBatchStateMachineTests
         // The approved hash of the missing policy itself: only the missing policy can refuse it.
         var hashOfPolicy = ImportBatchStateMachine.PolicyHashOf(policy ?? string.Empty);
 
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", policy, hashOfPolicy, ApprovalRecord).Should().BeFalse("the batch's policy is missing");
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, approvedHash, ApprovalRecord).Should().BeFalse("the approved policy hash is missing");
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", policy, approvedHash, ApprovalRecord).Should().BeFalse("both are missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", policy, hashOfPolicy, ApprovalRecord, null, null).Should().BeFalse("the batch's policy is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, approvedHash, ApprovalRecord, null, null).Should().BeFalse("the approved policy hash is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", policy, approvedHash, ApprovalRecord, null, null).Should().BeFalse("both are missing");
     }
 
     [Fact(DisplayName = "049 (must fire): a missing mapping version, on one side or both, and a missing approval link never match")]
     public void ApprovedFieldsMatch_AMissingVersionOrApproval_IsFalse()
     {
-        ImportBatchStateMachine.ApprovedFieldsMatch(null, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, null, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(null, null, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, null).Should().BeFalse();
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, Guid.Empty).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(null, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, null, "aa", "aa", Policy, PolicyHash, ApprovalRecord, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(null, null, "aa", "aa", Policy, PolicyHash, ApprovalRecord, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, null, null, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, Guid.Empty, null, null).Should().BeFalse();
 
         // Must not fire: the same call with every value set.
-        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeTrue();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord, null, null).Should().BeTrue();
     }
 
     [Fact]
@@ -522,7 +522,8 @@ public class ImportBatchStateMachineTests
     /// unless told otherwise.
     /// </summary>
     private static string StatedFacts(
-        string reportHash = "aaaa", object? mappingVersion = null, string? policyHash = null, DateTime? validatedOn = null) =>
+        string reportHash = "aaaa", object? mappingVersion = null, string? policyHash = null, DateTime? validatedOn = null,
+        object? fallbackTeam = null) =>
         System.Text.Json.JsonSerializer.Serialize(new
         {
             facts = new Dictionary<string, object?>
@@ -532,6 +533,7 @@ public class ImportBatchStateMachineTests
                 [ImportBatchStore.ApprovalFactMappingVersion] = mappingVersion ?? 4,
                 [ImportBatchStore.ApprovalFactTriggerPolicyHash] = policyHash ?? PolicyHash,
                 [ImportBatchStore.ApprovalFactValidatedOn] = (validatedOn ?? ValidatedAt).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                [ImportBatchStore.ApprovalFactFallbackTeam] = fallbackTeam,
                 ["fourEyes"] = "on",
             },
             decidedBy = new { role = "onboarding-batch-approver" },
@@ -646,7 +648,7 @@ public class ImportBatchStateMachineTests
     public async Task Store_TheSnapshotOverload_WritesOnTheVersionTheCallersDecisionWasMadeOn()
     {
         var rig = new Rig(Row(ImportBatchStatus.Validated, rowVersion: "9100"));
-        var snapshot = (await rig.Store.ReadAsync(BatchId, null, CancellationToken.None))!;
+        var snapshot = (await rig.Store.ReadAsync(BatchId, TeamColumns, CancellationToken.None))!;
 
         var result = await rig.Store.TransitionAsync(snapshot, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
 
@@ -754,8 +756,10 @@ public class ImportBatchStateMachineTests
         write["sprk_approval"].Should().Be(DBNull.Value);
         write["sprk_triggerpolicyhash"].Should().Be(DBNull.Value, "D-ON-23: a re-map clears the approved policy hash with the other approved fields");
         write.Keys.Should().BeEquivalentTo(
-            ["sprk_batchstatus", "sprk_statuschangedon", "sprk_stagedby", "sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash"],
-            "a re-map clears exactly the four approval columns: the policy request stays as its author wrote it");
+            ["sprk_batchstatus", "sprk_statuschangedon", "sprk_stagedby", "sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash",
+                "sprk_approvedfallbackteam"],
+            "a re-map clears exactly the five approval columns: the policy request and the chosen team stay as their authors wrote them");
+        write["sprk_approvedfallbackteam"].Should().Be(DBNull.Value);
 
         var load = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa", approval: Guid.NewGuid()));
         await load.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);
@@ -814,6 +818,7 @@ public class ImportBatchStateMachineTests
             ["sprk_approvedreporthash"] = "aaaa",
             ["sprk_approval"] = new EntityReference("sprk_decisionrecord", approval),
             ["sprk_triggerpolicyhash"] = PolicyHash,
+            ["sprk_approvedfallbackteam"] = DBNull.Value,
         }, CancellationToken.None);
 
         var write = rig.Updates.Single().Fields;
@@ -824,13 +829,14 @@ public class ImportBatchStateMachineTests
 
     // ── uac-r2 gate review: the approval must hold to approve and to load ───────────────────────────────────────
 
-    /// <summary>A whole approval of <see cref="Row"/>'s defaults (mapping 4, report hash "aaaa", <see cref="Policy"/>).</summary>
+    /// <summary>A whole approval of <see cref="Row"/>'s defaults (mapping 4, report hash "aaaa", <see cref="Policy"/>, no fallback team).</summary>
     private static Dictionary<string, object> FullApproval() => new()
     {
         ["sprk_approvedmappingversion"] = 4,
         ["sprk_approvedreporthash"] = "aaaa",
         ["sprk_approval"] = new EntityReference("sprk_decisionrecord", ApprovalRecord),
         ["sprk_triggerpolicyhash"] = PolicyHash,
+        ["sprk_approvedfallbackteam"] = DBNull.Value,
     };
 
     [Theory]
@@ -887,6 +893,9 @@ public class ImportBatchStateMachineTests
         yield return ["no approved mapping version", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_approvedmappingversion"))];
         yield return ["no approved report hash", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_approvedreporthash"))];
         yield return ["no approved policy hash", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_triggerpolicyhash"))];
+        yield return ["the approved team is not stated, not even as none", (Action<Dictionary<string, object>>)(f => f.Remove("sprk_approvedfallbackteam"))];
+        yield return ["the approved team is one the batch does not hold", (Action<Dictionary<string, object>>)(f => f["sprk_approvedfallbackteam"] = Team(TeamA))];
+        yield return ["the approved team is a person", (Action<Dictionary<string, object>>)(f => f["sprk_approvedfallbackteam"] = new EntityReference("systemuser", TeamA))];
     }
 
     [Theory]
@@ -920,7 +929,7 @@ public class ImportBatchStateMachineTests
     public static IEnumerable<object[]> PersonColumnSpellings() =>
     [
         ["sprk_releasedby"], ["SPRK_ReleasedBy"], ["sprk_stagedby"], ["sprk_rolledbackby"], ["sprk_createdbyperson"], ["Sprk_CreatedByPerson"],
-        ["OwnerId"], ["SPRK_BATCHSTATUS"],
+        ["sprk_fallbackteamby"], ["Sprk_FallbackTeamBy"], ["OwnerId"], ["SPRK_BATCHSTATUS"],
     ];
 
     [Theory]
@@ -1302,6 +1311,353 @@ public class ImportBatchStateMachineTests
         }
     }
 
+    // ── The fallback team (035) ──────────────────────────────────────────────────────────────────────────────────
+
+    private static readonly Guid TeamA = Guid.Parse("03500000-0000-4000-8000-0000000000a1");
+    private static readonly Guid TeamB = Guid.Parse("03500000-0000-4000-8000-0000000000b1");
+    private static readonly string[] TeamColumns = ["sprk_fallbackteam", "sprk_approvedfallbackteam"];
+
+    public static TheoryData<Guid?, Guid?, bool> TeamPairs() => new()
+    {
+        { null, null, true },
+        { TeamA, TeamA, true },
+        { TeamA, TeamB, false },
+        { TeamA, null, false },
+        { null, TeamA, false },
+        // The empty id stands for a value that is no team reference: it matches nothing, itself included.
+        { Guid.Empty, Guid.Empty, false },
+        { Guid.Empty, null, false },
+        { null, Guid.Empty, false },
+        { Guid.Empty, TeamA, false },
+        { TeamA, Guid.Empty, false },
+    };
+
+    [Theory(DisplayName = "035: the chosen and the approved team match when they are equal or both empty, and in no other case")]
+    [MemberData(nameof(TeamPairs))]
+    public void ApprovedFieldsMatch_ComparesTheFallbackTeams(Guid? chosen, Guid? approved, bool expected) =>
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord, chosen, approved).Should().Be(expected);
+
+    private static Entity TeamRow(ImportBatchStatus status, object? chosen, object? approved, Guid? chosenBy = null)
+    {
+        var approvedBefore = status is ImportBatchStatus.Approved or ImportBatchStatus.Failed;
+        var row = Row(status, approvedMapping: approvedBefore ? 4 : null, approvedHash: approvedBefore ? "aaaa" : null,
+            approval: approvedBefore ? ApprovalRecord : null, failureCode: status == ImportBatchStatus.Failed ? "LOAD_FAILED" : null);
+        if (chosen is not null) row["sprk_fallbackteam"] = chosen;
+        if (approved is not null) row["sprk_approvedfallbackteam"] = approved;
+        if (chosenBy is { } person) row["sprk_fallbackteamby"] = new EntityReference("systemuser", person);
+        return row;
+    }
+
+    private static EntityReference Team(Guid id) => new("team", id);
+
+    /// <summary>What a column may hold that is no reference to a team.</summary>
+    public static TheoryData<string> NoTeams() => new() { "a person", "a team with the empty id", "text", "a bare id" };
+
+    private static object NoTeam(string kind) => kind switch
+    {
+        "a person" => new EntityReference("systemuser", TeamA),
+        "a team with the empty id" => Team(Guid.Empty),
+        "text" => TeamA.ToString("D"),
+        _ => TeamA,
+    };
+
+    [Theory(DisplayName = "035: a value that is no team reference is never read as empty, on one side or on both")]
+    [MemberData(nameof(NoTeams))]
+    public async Task Snapshot_AValueThatIsNoTeam_NeverMatches(string kind)
+    {
+        foreach (var (chosen, approved) in new (object?, object?)[]
+                 {
+                     (NoTeam(kind), null), (null, NoTeam(kind)), (NoTeam(kind), NoTeam(kind)), (NoTeam(kind), Team(TeamA)),
+                 })
+        {
+            var rig = new Rig(TeamRow(ImportBatchStatus.Approved, chosen, approved));
+
+            (await rig.Store.ReadAsync(BatchId, TeamColumns, CancellationToken.None))!.ApprovedFieldsMatch.Should().BeFalse();
+            (await rig.Store.ReadWithLoaderAsync(BatchId, [], CancellationToken.None))!.Batch.ApprovedFieldsMatch.Should().BeFalse();
+            (await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None))
+                .Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
+            rig.Updates.Should().BeEmpty();
+        }
+    }
+
+    [Theory(DisplayName = "035: the approval holds only on a snapshot that was read with both team columns")]
+    [InlineData("", false)]
+    [InlineData("sprk_fallbackteam", false)]
+    [InlineData("sprk_approvedfallbackteam", false)]
+    [InlineData("sprk_fallbackteam,sprk_approvedfallbackteam", true)]
+    public async Task Snapshot_ReadWithoutATeamColumn_NeverMatches(string read, bool expected)
+    {
+        var rig = new Rig(TeamRow(ImportBatchStatus.Approved, null, null));
+
+        var snapshot = (await rig.Store.ReadAsync(BatchId, read.Split(','), CancellationToken.None))!;
+
+        snapshot.ApprovedFieldsMatch.Should().Be(expected);
+        (await rig.Store.TransitionAsync(snapshot, ImportBatchStatus.Loading, null, null, CancellationToken.None))
+            .Outcome.Should().Be(expected ? ImportBatchTransitionOutcome.Applied : ImportBatchTransitionOutcome.WrongState);
+    }
+
+    [Fact(DisplayName = "035: an approval on a snapshot read without the chosen team is refused, also when the batch has none")]
+    public async Task Store_ValidatedToApproved_OnASnapshotReadWithoutTheChosenTeam_IsRefused()
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Validated));
+        var snapshot = (await rig.Store.ReadAsync(BatchId, ["sprk_approvedfallbackteam"], CancellationToken.None))!;
+
+        (await rig.Store.TransitionAsync(snapshot, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None))
+            .Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    private static List<string[]> BatchColumnsRead(Rig rig) =>
+        rig.Entities.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == "sprk_importbatch")
+            .Select(i => (string[])i.Arguments[2]).ToList();
+
+    [Theory(DisplayName = "035: only a move that needs the approval asks for the team columns, so every other move works without them")]
+    [InlineData(ImportBatchStatus.Validated, ImportBatchStatus.Approved, true)]
+    [InlineData(ImportBatchStatus.Approved, ImportBatchStatus.Loading, true)]
+    [InlineData(ImportBatchStatus.Failed, ImportBatchStatus.Loading, true)]
+    [InlineData(ImportBatchStatus.Draft, ImportBatchStatus.Staged, false)]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStatus.Validated, false)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStatus.Loaded, false)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStatus.Failed, false)]
+    [InlineData(ImportBatchStatus.Loaded, ImportBatchStatus.RolledBack, false)]
+    public async Task Store_AMoveById_ReadsTheTeamsOnlyWhenItNeedsTheApproval(ImportBatchStatus from, ImportBatchStatus to, bool reads)
+    {
+        var rig = new Rig(TeamRow(from, null, null));
+
+        var result = await rig.Store.TransitionAsync(
+            BatchId, to, CodeFor(to), to == ImportBatchStatus.Approved ? FullApproval() : null, PersonFor(to), CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        BatchColumnsRead(rig).Should().ContainSingle().Which.Intersect(TeamColumns).Should().HaveCount(reads ? 2 : 0);
+    }
+
+    [Fact(DisplayName = "035: a read without extra columns names none of the three columns; the loader read names both teams")]
+    public async Task Store_ReadAsync_DoesNotNameTheTeamColumns_ReadWithLoaderDoes()
+    {
+        var rig = new Rig(TeamRow(ImportBatchStatus.Approved, Team(TeamA), Team(TeamA)));
+
+        await rig.Store.ReadAsync(BatchId, null, CancellationToken.None);
+        var loader = await rig.Store.ReadWithLoaderAsync(BatchId, [], CancellationToken.None);
+
+        BatchColumnsRead(rig)[0].Should().NotContain(ImportBatchSecuredColumns.FallbackTeam);
+        BatchColumnsRead(rig)[1].Should().Contain(TeamColumns).And.OnlyHaveUniqueItems();
+        loader!.Batch.ApprovedFieldsMatch.Should().BeTrue();
+        loader.Batch.FallbackTeamId.Should().Be(TeamA);
+    }
+
+    [Theory(DisplayName = "035: a load needs the chosen team to be the approved one")]
+    [InlineData(ImportBatchStatus.Approved)]
+    [InlineData(ImportBatchStatus.Failed)]
+    public async Task Store_ALoad_NeedsTheChosenTeamToBeTheApprovedOne(ImportBatchStatus from)
+    {
+        foreach (var (chosen, approved, applied) in new (EntityReference?, EntityReference?, bool)[]
+                 {
+                     (Team(TeamA), Team(TeamA), true), (null, null, true),
+                     (Team(TeamB), Team(TeamA), false), (Team(TeamA), null, false), (null, Team(TeamA), false),
+                 })
+        {
+            var rig = new Rig(TeamRow(from, chosen, approved));
+
+            (await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None))
+                .Outcome.Should().Be(applied ? ImportBatchTransitionOutcome.Applied : ImportBatchTransitionOutcome.WrongState);
+            rig.Updates.Should().HaveCount(applied ? 1 : 0);
+        }
+    }
+
+    private static string WithoutTheTeamFact(string facts) =>
+        facts.Replace($"\"{ImportBatchStore.ApprovalFactFallbackTeam}\"", "\"otherFact\"", StringComparison.Ordinal);
+
+    [Theory(DisplayName = "035: the approval's Decision Record must state the approved team")]
+    [InlineData("the same team", true)]
+    [InlineData("another team", false)]
+    [InlineData("none", false)]
+    [InlineData("upper case", false)]
+    [InlineData("a number", false)]
+    [InlineData("no fact", false)]
+    public async Task Store_ValidatedToApproved_WithATeam_NeedsTheRecordToStateIt(string fact, bool applied)
+    {
+        var rig = new Rig(TeamRow(ImportBatchStatus.Validated, Team(TeamA), null));
+        rig.ApprovalFacts = fact switch
+        {
+            "the same team" => StatedFacts(fallbackTeam: TeamA.ToString("D")),
+            "another team" => StatedFacts(fallbackTeam: TeamB.ToString("D")),
+            "none" => StatedFacts(),
+            "upper case" => StatedFacts(fallbackTeam: TeamA.ToString("D").ToUpperInvariant()),
+            "a number" => StatedFacts(fallbackTeam: 1),
+            _ => WithoutTheTeamFact(StatedFacts(fallbackTeam: TeamA.ToString("D"))),
+        };
+        var fields = FullApproval();
+        fields["sprk_approvedfallbackteam"] = Team(TeamA);
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, fields, CancellationToken.None);
+
+        result.Outcome.Should().Be(applied ? ImportBatchTransitionOutcome.Applied : ImportBatchTransitionOutcome.WrongState, fact);
+        rig.Updates.Should().HaveCount(applied ? 1 : 0);
+        if (applied) rig.Updates[0].Fields["sprk_approvedfallbackteam"].Should().BeEquivalentTo(Team(TeamA));
+    }
+
+    [Theory(DisplayName = "035: an approval without a team needs the record to state that there is none")]
+    [InlineData("none", true)]
+    [InlineData("a team", false)]
+    [InlineData("empty text", false)]
+    [InlineData("no fact", false)]
+    public async Task Store_ValidatedToApproved_WithoutATeam_NeedsTheRecordToStateNone(string fact, bool applied)
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Validated))
+        {
+            ApprovalFacts = fact switch
+            {
+                "none" => StatedFacts(),
+                "a team" => StatedFacts(fallbackTeam: TeamA.ToString("D")),
+                "empty text" => StatedFacts(fallbackTeam: ""),
+                _ => WithoutTheTeamFact(StatedFacts()),
+            },
+        };
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
+
+        result.Outcome.Should().Be(applied ? ImportBatchTransitionOutcome.Applied : ImportBatchTransitionOutcome.WrongState, fact);
+        rig.Updates.Should().HaveCount(applied ? 1 : 0);
+        if (applied) rig.Updates[0].Fields["sprk_approvedfallbackteam"].Should().Be(DBNull.Value, "none is written, never left out");
+    }
+
+    [Fact(DisplayName = "035: a re-map clears the approved team and keeps the chosen one and its author")]
+    public async Task Store_ARemap_KeepsTheChosenTeamAndItsAuthor()
+    {
+        var table = new BatchTable(TeamRow(ImportBatchStatus.Approved, Team(TeamA), Team(TeamA), chosenBy: OtherPerson));
+
+        (await table.Move(ImportBatchStatus.Staged)).Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+
+        table.Stored.Contains("sprk_approvedfallbackteam").Should().BeFalse();
+        table.Stored.GetAttributeValue<EntityReference>("sprk_fallbackteam").Id.Should().Be(TeamA);
+        table.Stored.GetAttributeValue<EntityReference>("sprk_fallbackteamby").Id.Should().Be(OtherPerson);
+    }
+
+    private static async Task<ImportBatchSnapshot> TeamSnapshotAsync(Rig rig) =>
+        (await rig.Store.ReadAsync(BatchId, ImportBatchSecuredColumns.FallbackTeam, CancellationToken.None))!;
+
+    [Fact(DisplayName = "035: choosing a team stores it with the person, in one update on the version that was read")]
+    public async Task SetFallbackTeam_StoresTheTeamAndThePerson_InOneConditionalUpdate()
+    {
+        var rig = new Rig(TeamRow(ImportBatchStatus.Staged, Team(TeamB), null, chosenBy: OtherPerson));
+
+        var result = await rig.Store.SetFallbackTeamAsync(await TeamSnapshotAsync(rig), TeamA, Person, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        var update = rig.Updates.Should().ContainSingle().Subject;
+        update.Entity.Should().Be("sprk_importbatch");
+        update.RowVersion.Should().Be(RowVersion);
+        update.Fields.Should().BeEquivalentTo(new Dictionary<string, object>
+        {
+            ["sprk_fallbackteam"] = Team(TeamA),
+            ["sprk_fallbackteamby"] = new EntityReference("systemuser", Person),
+        });
+    }
+
+    [Fact(DisplayName = "035: clearing the team records the person who cleared it, not the one who chose it")]
+    public async Task SetFallbackTeam_ClearedByAnotherPerson_RecordsThatPerson()
+    {
+        var table = new BatchTable(TeamRow(ImportBatchStatus.Staged, Team(TeamA), null, chosenBy: Person));
+        var snapshot = (await table.Store.ReadAsync(BatchId, ["sprk_fallbackteam"], CancellationToken.None))!;
+
+        (await table.Store.SetFallbackTeamAsync(snapshot, null, OtherPerson, CancellationToken.None))
+            .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+
+        table.Stored.Contains("sprk_fallbackteam").Should().BeFalse();
+        table.Stored.GetAttributeValue<EntityReference>("sprk_fallbackteamby").Id.Should().Be(OtherPerson);
+    }
+
+    [Fact(DisplayName = "035: the stored value again writes nothing, so the recorded person stays")]
+    public async Task SetFallbackTeam_WithTheStoredValue_WritesNothing()
+    {
+        var held = new Rig(TeamRow(ImportBatchStatus.Staged, Team(TeamA), null, chosenBy: Person));
+        var none = new Rig(TeamRow(ImportBatchStatus.Staged, null, null, chosenBy: Person));
+
+        (await held.Store.SetFallbackTeamAsync(await TeamSnapshotAsync(held), TeamA, OtherPerson, CancellationToken.None))
+            .Outcome.Should().Be(ImportBatchTransitionOutcome.NoOp);
+        (await none.Store.SetFallbackTeamAsync(await TeamSnapshotAsync(none), null, OtherPerson, CancellationToken.None))
+            .Outcome.Should().Be(ImportBatchTransitionOutcome.NoOp);
+
+        held.Updates.Should().BeEmpty();
+        none.Updates.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "035: a stored value that is no team is not taken for an empty one: clearing it is written")]
+    [MemberData(nameof(NoTeams))]
+    public async Task SetFallbackTeam_OverAValueThatIsNoTeam_IsWritten(string kind)
+    {
+        var rig = new Rig(TeamRow(ImportBatchStatus.Staged, NoTeam(kind), null));
+
+        (await rig.Store.SetFallbackTeamAsync(await TeamSnapshotAsync(rig), null, Person, CancellationToken.None))
+            .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+
+        rig.Updates.Should().ContainSingle().Which.Fields["sprk_fallbackteam"].Should().Be(DBNull.Value);
+    }
+
+    public static IEnumerable<object?[]> StatusesOtherThanStaged() =>
+        AllStatuses.Where(s => s != ImportBatchStatus.Staged).Select(s => new object?[] { s }).Append([null]);
+
+    [Theory(DisplayName = "035: the team changes only while the batch is Staged, the stored value again included")]
+    [MemberData(nameof(StatusesOtherThanStaged))]
+    public async Task SetFallbackTeam_InAnyOtherStatus_IsRefused(ImportBatchStatus? status)
+    {
+        var row = TeamRow(status ?? ImportBatchStatus.Staged, Team(TeamA), null, chosenBy: Person);
+        if (status is null) row.Attributes.Remove("sprk_batchstatus");
+        var rig = new Rig(row);
+        var snapshot = await TeamSnapshotAsync(rig);
+
+        foreach (var team in new Guid?[] { TeamB, TeamA, null })
+        {
+            var result = await rig.Store.SetFallbackTeamAsync(snapshot, team, OtherPerson, CancellationToken.None);
+            result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
+            result.Code.Should().Be("ONBOARDING_BATCH_WRONG_STATE");
+        }
+
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "035: a lost race is Changed, and is not tried again")]
+    public async Task SetFallbackTeam_ALostRace_IsChanged()
+    {
+        var rig = new Rig(TeamRow(ImportBatchStatus.Staged, null, null)) { UpdateFault = () => new DBConcurrencyException("row changed") };
+
+        var result = await rig.Store.SetFallbackTeamAsync(await TeamSnapshotAsync(rig), TeamA, Person, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Changed);
+        result.Code.Should().Be("ONBOARDING_BATCH_CHANGED");
+        rig.Updates.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "035: no person, the empty team id, a team column that was not read and a missing row version are refused before any I/O")]
+    public async Task SetFallbackTeam_BadInputs_AreRefusedBeforeAnyIo()
+    {
+        var rig = new Rig(TeamRow(ImportBatchStatus.Staged, Team(TeamB), null));
+        var snapshot = await TeamSnapshotAsync(rig);
+        var unread = (await rig.Store.ReadAsync(BatchId, null, CancellationToken.None))!;
+        var noVersion = new Rig(Row(ImportBatchStatus.Staged, rowVersion: null));
+        var unversioned = await TeamSnapshotAsync(noVersion);
+        rig.Entities.Invocations.Clear();
+        noVersion.Entities.Invocations.Clear();
+
+        // No person: refused for the stored value too, which would write nothing.
+        foreach (var team in new Guid?[] { TeamA, TeamB, null })
+        {
+            var act = () => rig.Store.SetFallbackTeamAsync(snapshot, team, Guid.Empty, CancellationToken.None);
+            (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("chosenBy");
+        }
+
+        var emptyTeam = () => rig.Store.SetFallbackTeamAsync(snapshot, Guid.Empty, Person, CancellationToken.None);
+        (await emptyTeam.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("teamId");
+        var notRead = () => rig.Store.SetFallbackTeamAsync(unread, TeamA, Person, CancellationToken.None);
+        (await notRead.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("snapshot");
+        var unconditional = () => noVersion.Store.SetFallbackTeamAsync(unversioned, TeamA, Person, CancellationToken.None);
+        await unconditional.Should().ThrowAsync<InvalidOperationException>();
+
+        rig.Entities.Invocations.Should().BeEmpty();
+        noVersion.Entities.Invocations.Should().BeEmpty();
+    }
+
     // ── Repeats ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -1647,6 +2003,7 @@ public class ImportBatchStateMachineTests
         ["sprk_approvedreporthash", "aaaa"],
         ["sprk_approval", new EntityReference("sprk_decisionrecord", Guid.Parse("03600000-0000-4000-8000-0000000000aa"))],
         ["sprk_triggerpolicyhash", PolicyHash],
+        ["sprk_approvedfallbackteam", DBNull.Value],
     ];
 
     [Theory]
@@ -1720,7 +2077,7 @@ public class ImportBatchStateMachineTests
 
     [Theory]
     [MemberData(nameof(AllPairs))]
-    public async Task Store_OwnerIdOrThePolicyRequest_InFields_IsRefusedOnEveryMove_BeforeAnyIo(ImportBatchStatus from, ImportBatchStatus to)
+    public async Task Store_OwnerIdThePolicyRequestOrTheChosenTeam_InFields_IsRefusedOnEveryMove_BeforeAnyIo(ImportBatchStatus from, ImportBatchStatus to)
     {
         var rig = new Rig(Row(from));
 
@@ -1728,6 +2085,8 @@ public class ImportBatchStateMachineTests
                  {
                      new Dictionary<string, object> { ["ownerid"] = new EntityReference("team", Guid.NewGuid()) },
                      new Dictionary<string, object> { ["sprk_triggerpolicyrequest"] = "{\"preset\":\"initial-import\"}" },
+                     new Dictionary<string, object> { ["sprk_fallbackteam"] = Team(TeamA) },
+                     new Dictionary<string, object> { ["sprk_fallbackteamby"] = new EntityReference("systemuser", Person) },
                  })
         {
             var act = () => rig.Store.TransitionAsync(BatchId, to, CodeFor(to), fields, PersonFor(to), CancellationToken.None);

@@ -219,7 +219,7 @@ public sealed class IpRuleFactLoaders
             var code = parent.Value!.FilingTypeId is { } filingType
                 ? CodeOf(await IpFilingTypeReader.ReadFilingTypeCodeAsync(Owner._read, filingType, ct).ConfigureAwait(false))
                 : IpCallerRead<string>.Of(null);
-            return IpCallerRead<IpParentFacts>.Of(new IpParentFacts(parent.Value.FilingTypeId, parent.Value.OfficeId, code));
+            return IpCallerRead<IpParentFacts>.Of(new IpParentFacts(parent.Value.FilingTypeId, parent.Value.OfficeId, code, parent.Value.FilingDate));
         }
     }
 

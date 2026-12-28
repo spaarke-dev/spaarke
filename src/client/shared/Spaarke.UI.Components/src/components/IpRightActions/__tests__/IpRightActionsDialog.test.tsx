@@ -7,9 +7,14 @@
  *      (set one, clear the other), Change key fields (only the changed fields).
  *   3. Success: `onChanged` then `onClose` (the launcher refreshes the form when the dialog closes).
  *   4. Negative: a 400/403/404/409/500 is shown verbatim (ProblemDetails title and detail), the dialog stays open, and nothing
- *      else is sent; a 409 offers Reload (which reads the right again); a 400 ip_base_date_required on a stage move offers Set dates.
+ *      else is sent; a 409 that says the right changed offers Reload (which reads the right again), no other 409 does; nor does another refusal,
+ *      except the one of a filing date shown as the PCT application's; a change that got no answer may have been saved, and offers Reload; a 400 ip_base_date_required on a stage move offers Set dates.
  *   5. Negative: nothing is written through the data service (`Xrm.WebApi`) at any point; Apply is disabled while nothing changed.
- *   6. Embedded (the code page) renders the same body and footer without a modal.
+ *   6. A right on a PCT phase route: the filing date is the international one, and its PCT application's date is shown, not edited.
+ *      A filing type change into or out of those routes asks for the filing date, or shows the PCT application's.
+ *   7. A change saved with notices keeps the dialog open on them until the person closes it. Saved dates of a PCT application also show
+ *      what each right below it holds, by name, or as a number per outcome when the names can't all be read.
+ *   8. Embedded (the code page) renders the same body and footer without a modal.
  *
  * ADR-038 class: MAINTAIN - the user-visible change flow of an IP right after create.
  */
@@ -228,6 +233,23 @@ describe('IpRightActionsDialog', () => {
     ]);
   });
 
+  test('Set dates sends an unchanged date again only when that is chosen', async () => {
+    const { bff, onClose } = renderDialog();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+    const name = 'Set the national-phase entry date again without changing it';
+    // No date is there to set again.
+    expect(screen.queryByRole('checkbox', { name: 'Set the filing date again without changing it' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    expect(applyButton('Save dates')).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    fireEvent.click(applyButton('Save dates'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bff.patches().map(c => c.body)).toEqual([{ sprk_nationalphaseentrydate: '2026-02-01' }]);
+  });
+
   test('Change key fields sends only the changed fields, in the route shapes', async () => {
     const { bff, onClose } = renderDialog();
     await ready();
@@ -322,6 +344,66 @@ describe('IpRightActionsDialog', () => {
     await waitFor(() => expect(data.retrieveRecord).toHaveBeenCalledTimes(2));
     await ready();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test.each<[string, string | undefined, boolean]>([
+    ['ip_change_conflict', 'ip_change_conflict', true],
+    ['no code', undefined, true],
+    ['ip_identity_duplicate', 'ip_identity_duplicate', false],
+    ['a code this dialog does not know', 'ip_some_other_refusal', false],
+  ])('a 409 with %s: "changed since" and Reload only when the right changed', async (_name, errorCode, changed) => {
+    const detail = 'The words of the server.';
+    renderDialog({ patchAnswer: async () => response({ title: 'Conflict', detail, errorCode }, 409) });
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Application number' }), { target: { value: '16/200' } });
+    fireEvent.click(applyButton('Save key fields'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(detail)).toBeInTheDocument();
+    expect(within(alert).queryAllByText(/changed since this dialog read it/)).toHaveLength(changed ? 1 : 0);
+    expect(within(alert).queryAllByRole('button', { name: 'Reload' })).toHaveLength(changed ? 1 : 0);
+    if (!changed) expect(alert).toHaveTextContent(/^ConflictThe words of the server\.$/);
+  });
+
+  test('a change that got no answer may have been saved: Reload reads the right again, and closing tells the launcher', async () => {
+    const { data, onChanged, onClose } = renderDialog({
+      patchAnswer: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('The change may have been saved')).toBeInTheDocument();
+    expect(alert).toHaveTextContent('The server gave no answer. Reload to see the current values.');
+    expect(alert).not.toHaveTextContent(/could not be sent|Failed to fetch/);
+    expect(onChanged).not.toHaveBeenCalled();
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(data.retrieveRecord).toHaveBeenCalledTimes(2));
+    await ready();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('a change that certainly was not sent says so, without Reload, and closing tells nothing', async () => {
+    const { onChanged, onClose } = renderDialog({
+      patchAnswer: async () => {
+        throw Object.assign(new Error('No access token could be acquired.'), { name: 'AuthError', code: 'no_token' });
+      },
+    });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('The change could not be sent')).toBeInTheDocument();
+    expect(within(alert).queryByRole('button')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onChanged).not.toHaveBeenCalled();
   });
 
   test('a stage move refused for its base date offers Set dates, which opens that section', async () => {
@@ -473,5 +555,515 @@ describe('IpRightActionsDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(bff.patches()).toHaveLength(0);
+  });
+});
+
+describe('IpRightActionsDialog: the international filing date', () => {
+  const NS = G(15);
+  const PCT_TYPE = G(16);
+  const PCT_APPLICATION = G(30);
+  const PHASE_ROW = {
+    ...RIGHT_ROW,
+    _sprk_filingtypeid_value: NS,
+    [`_sprk_filingtypeid_value${F}`]: 'National stage',
+    _sprk_parentrightid_value: PCT_APPLICATION,
+    [`_sprk_parentrightid_value${F}`]: 'PCT-1',
+    sprk_filingdate: '2024-05-06',
+  };
+  const PLAIN_ROW = { ...RIGHT_ROW, sprk_filingdate: '2026-01-15' };
+  type Parent = { code: string; date: string | null } | 'unreadable';
+
+  /** The dialog on `row`; `parent` is what a read of the right P-0001 gives the person. */
+  function renderRight(
+    row: Record<string, unknown>,
+    parent: Parent,
+    over: { patchAnswer?: () => Promise<Response>; embedded?: boolean; typesFail?: boolean } = {}
+  ) {
+    const bff = fakeBff(over.patchAnswer);
+    const lookups = bff.fetch.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    bff.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      url.includes('/api/ip/lookups/filing-types')
+        ? response({
+            items: [
+              { id: G(10), code: 'UTILITY', name: 'Utility', parentRule: 'optional', parentSameOffice: false },
+              { id: NS, code: 'US-PAT-NS', name: 'National stage', parentRule: 'optional', parentSameOffice: false },
+            ],
+          })
+        : lookups(url, init)
+    );
+    const data = fakeDataService();
+    const lists = (data.dataService.retrieveMultipleRecords as jest.Mock).getMockImplementation() as (
+      entity: string
+    ) => Promise<unknown>;
+    (data.dataService.retrieveMultipleRecords as jest.Mock).mockImplementation(async (entity: string) => {
+      if (entity !== 'sprk_ipfilingtype_ref') return lists(entity);
+      if (over.typesFail) throw new Error('Forbidden');
+      return {
+        entities: [
+          { sprk_ipfilingtype_refid: G(10), sprk_route: 659490000 },
+          { sprk_ipfilingtype_refid: NS, sprk_route: 659490002 },
+        ],
+      };
+    });
+    (data.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) => {
+      if (id === RIGHT) return { ...row };
+      if (parent === 'unreadable') throw new Error('You are not allowed to read right P-SECRET.');
+      return table === 'sprk_ipright'
+        ? { sprk_filingdate: parent.date, _sprk_filingtypeid_value: PCT_TYPE }
+        : { sprk_code: parent.code };
+    });
+    const onClose = jest.fn();
+    const onChanged = jest.fn();
+    renderWithProviders(
+      <IpRightActionsDialog
+        open
+        onClose={onClose}
+        onChanged={onChanged}
+        rightId={RIGHT}
+        dataService={data.dataService}
+        authenticatedFetch={bff.fetch}
+        bffBaseUrl="https://bff.test"
+        embedded={over.embedded}
+      />
+    );
+    return { bff, data, onClose, onChanged, write: data.write };
+  }
+  const PCT: Parent = { code: 'WO-PAT-PCT', date: '2024-05-06' };
+  const NO_DATE: Parent = { code: 'WO-PAT-PCT', date: null };
+  const shownDate = () => screen.findByRole('group', { name: 'International filing date' });
+  const openTab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+  async function openKeys() {
+    await ready();
+    openTab('Change key fields');
+    await screen.findByRole('option', { name: 'National stage' });
+  }
+
+  describe('Set dates', () => {
+    test('the date of a PCT application the person can read is shown, not editable; the entry date is still changed alone', async () => {
+      const { bff, onClose } = renderRight(PHASE_ROW, PCT);
+      await ready();
+      openTab('Set dates');
+      expect(await shownDate()).toHaveTextContent('6 May 2024');
+      expect(screen.getByText('From the PCT application')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear the international filing date' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/always allowed/)).not.toBeInTheDocument();
+      expect(applyButton('Save dates')).toBeDisabled();
+
+      fireEvent.change(screen.getByLabelText('National-phase entry date'), { target: { value: '2026-02-02' } });
+      fireEvent.click(applyButton('Save dates'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_nationalphaseentrydate: '2026-02-02' }]);
+    });
+
+    test("a right that holds another date than its PCT application says so, and saving sends the application's", async () => {
+      const { bff, onClose } = renderRight({ ...PHASE_ROW, sprk_filingdate: '2026-02-01' }, PCT);
+      await ready();
+      openTab('Set dates');
+      expect(await shownDate()).toHaveTextContent('6 May 2024');
+      expect(screen.getByText('From the PCT application. Currently: 2026-02-01')).toBeInTheDocument();
+      fireEvent.click(applyButton('Save dates'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingdate: '2024-05-06' }]);
+    });
+
+    test("the PCT application's date, shown and not editable, can be set again", async () => {
+      const { bff, onClose } = renderRight(PHASE_ROW, PCT);
+      await ready();
+      openTab('Set dates');
+      await shownDate();
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: 'Set the international filing date again without changing it' })
+      );
+      fireEvent.click(applyButton('Save dates'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingdate: '2024-05-06' }]);
+    });
+
+    test.each<[string, Parent]>([
+      ['has no date', NO_DATE],
+      ['cannot be read', 'unreadable'],
+    ])(
+      'a parent that %s: the international filing date is a field, and nothing is said about the parent',
+      async (_how, parent) => {
+        const detail = "The filing date comes from the PCT application, which you can't open.";
+        const { bff, onClose } = renderRight(PHASE_ROW, parent, {
+          patchAnswer: async () =>
+            response({ title: 'Invalid request', detail, errorCode: 'ip_filing_date_from_pct' }, 400),
+        });
+        await ready();
+        openTab('Set dates');
+        const field = screen.getByLabelText('International filing date') as HTMLInputElement;
+        expect(field.value).toBe('2024-05-06');
+        expect(screen.queryByLabelText('Filing date')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Clear the international filing date' })).toBeEnabled();
+        expect(screen.queryByText(/PCT application|P-SECRET|could not be/)).not.toBeInTheDocument();
+
+        // The server decides; its words reach the person unchanged.
+        fireEvent.change(field, { target: { value: '2024-07-08' } });
+        fireEvent.click(applyButton('Save dates'));
+        const alert = await screen.findByRole('alert');
+        expect(within(alert).getByText(detail)).toBeInTheDocument();
+        expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingdate: '2024-07-08' }]);
+        expect(onClose).not.toHaveBeenCalled();
+      }
+    );
+
+    test.each<[string, Parent, string, boolean]>([
+      ["the PCT application's date is shown", PCT, 'ip_filing_date_not_pct', true],
+      ['the date is a field', NO_DATE, 'ip_filing_date_not_pct', false],
+      ["the PCT application's date is shown", PCT, 'ip_filing_date_has_action', false],
+    ])('%s (%j) and the server refuses with %s: Reload offered: %s', async (_name, parent, errorCode, offered) => {
+      const detail = 'The filing date must be the filing date of the PCT application.';
+      const { data } = renderRight({ ...PHASE_ROW, sprk_filingdate: '2026-02-01' }, parent, {
+        patchAnswer: async () => response({ title: 'Invalid request', detail, errorCode }, 400),
+      });
+      await ready();
+      openTab('Set dates');
+      if (parent === NO_DATE)
+        fireEvent.change(screen.getByLabelText('International filing date'), { target: { value: '2024-07-08' } });
+      fireEvent.click(applyButton('Save dates'));
+      const alert = await screen.findByRole('alert');
+      expect(within(alert).getByText(detail)).toBeInTheDocument();
+      expect(within(alert).queryAllByText(/changed since this dialog read it/)).toHaveLength(offered ? 1 : 0);
+      expect(within(alert).queryAllByRole('button', { name: 'Reload' })).toHaveLength(offered ? 1 : 0);
+      if (!offered) return;
+
+      const newer = (data.retrieveRecord as jest.Mock).getMockImplementation() as (t: string, id: string) => unknown;
+      (data.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) =>
+        table === 'sprk_ipright' && id === PCT_APPLICATION
+          ? { sprk_filingdate: '2024-06-07', _sprk_filingtypeid_value: PCT_TYPE }
+          : newer(table, id)
+      );
+      fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+      await waitFor(async () => expect(await shownDate()).toHaveTextContent('7 June 2024'));
+      expect(screen.getByRole('tab', { name: 'Set dates', selected: true })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    test('routes that could not be read are said, and the date keeps its plain name', async () => {
+      renderRight(PHASE_ROW, PCT, { typesFail: true });
+      await ready();
+      openTab('Set dates');
+      expect(screen.getByText('The routes of the filing types could not be loaded: Forbidden')).toBeInTheDocument();
+      expect(screen.getByLabelText('Filing date')).toBeInTheDocument();
+    });
+  });
+
+  describe('Change key fields', () => {
+    test('a type that enters the PCT phase asks for the date and sends it with the change', async () => {
+      const { bff, onClose } = renderRight(PLAIN_ROW, PCT);
+      await openKeys();
+      expect(screen.queryByLabelText(/filing date/i)).not.toBeInTheDocument();
+      choose(/^Filing type/, NS);
+      const field = screen.getByLabelText(/^International filing date/) as HTMLInputElement;
+      expect(field.value).toBe('');
+      expect(field).toBeRequired();
+      expect(screen.getByText('For the new filing type. Currently: 2026-01-15')).toBeInTheDocument();
+      expect(screen.getByText('Give the filing date for the new filing type.')).toBeInTheDocument();
+      expect(applyButton('Save key fields')).toBeDisabled();
+
+      fireEvent.change(field, { target: { value: '2024-05-06' } });
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: '2024-05-06' }]);
+    });
+
+    test.each([
+      ['Planned', 659490000],
+      ['Pending', 659490001],
+      ['In force', 659490002],
+      ['Closed', 659490003],
+    ])(
+      '%s: "No filing date yet" on a PCT phase route disables the date and sends null with the change',
+      async (_name, lifecycle) => {
+        const { bff, onClose } = renderRight({ ...PLAIN_ROW, sprk_lifecycle: lifecycle }, NO_DATE);
+        await openKeys();
+        expect(screen.queryByRole('checkbox', { name: 'No filing date yet' })).not.toBeInTheDocument();
+        choose(/^Filing type/, NS);
+        const box = () => screen.getByRole('checkbox', { name: 'No filing date yet' });
+        const field = () => screen.getByLabelText(/^International filing date/) as HTMLInputElement;
+        const hint = () =>
+          screen.queryByText("Without this date, deadlines and renewals that depend on it can't be calculated.");
+        expect(box()).not.toBeChecked();
+        expect(applyButton('Save key fields')).toBeDisabled();
+        expect(hint()).toBeInTheDocument();
+
+        fireEvent.change(field(), { target: { value: '2024-05-06' } });
+        expect(hint()).not.toBeInTheDocument();
+        fireEvent.click(box());
+        expect(hint()).toBeInTheDocument();
+        expect(field()).toBeDisabled();
+        expect(field().value).toBe('');
+        expect(screen.queryByText('Give the filing date for the new filing type.')).not.toBeInTheDocument();
+        // Unchecked again, the date is asked for again.
+        fireEvent.click(box());
+        expect(field()).toBeEnabled();
+        expect(applyButton('Save key fields')).toBeDisabled();
+        // The answer belongs to the filing type it was given for.
+        fireEvent.click(box());
+        choose(/^Filing type/, G(10));
+        choose(/^Filing type/, NS);
+        expect(box()).not.toBeChecked();
+
+        fireEvent.click(box());
+        fireEvent.click(applyButton('Save key fields'));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: null }]);
+      }
+    );
+
+    test('another route asks an active right for the date without "No filing date yet"', async () => {
+      renderRight({ ...PHASE_ROW, sprk_lifecycle: 659490001 }, NO_DATE);
+      await openKeys();
+      choose(/^Filing type/, G(10));
+      expect(screen.getByLabelText(/^Filing date/)).toBeRequired();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Without this date/)).not.toBeInTheDocument();
+      expect(applyButton('Save key fields')).toBeDisabled();
+    });
+
+    test('an active right without the entry date: the refusal of the server is shown', async () => {
+      const detail = 'Nothing was changed: the right needs its national-phase entry date.';
+      const { bff } = renderRight(
+        { ...PLAIN_ROW, sprk_lifecycle: 659490001, sprk_nationalphaseentrydate: null },
+        NO_DATE,
+        {
+          patchAnswer: async () =>
+            response({ title: 'Invalid request', detail, errorCode: 'ip_base_date_required' }, 400),
+        }
+      );
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(screen.getByRole('checkbox', { name: 'No filing date yet' }));
+      fireEvent.click(applyButton('Save key fields'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: null }]);
+    });
+
+    test('a PCT application with a date takes the place of "No filing date yet", also when it was checked', async () => {
+      const { bff, onClose } = renderRight(PLAIN_ROW, PCT);
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(screen.getByRole('checkbox', { name: 'No filing date yet' }));
+      await screen.findByRole('option', { name: /P-0001/ });
+      choose(/^Parent right/, PCT_APPLICATION);
+      await shownDate();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_parentrightid: PCT_APPLICATION }]);
+    });
+
+    test('a type that leaves the PCT phase asks for the Filing date; the stored type again asks for nothing', async () => {
+      const { bff, onClose } = renderRight(PHASE_ROW, PCT);
+      await openKeys();
+      choose(/^Filing type/, G(10));
+      fireEvent.change(screen.getByLabelText(/^Filing date/), { target: { value: '2026-02-01' } });
+      choose(/^Filing type/, NS);
+      expect(screen.queryByLabelText(/filing date/i)).not.toBeInTheDocument();
+      expect(applyButton('Save key fields')).toBeDisabled();
+      choose(/^Filing type/, G(10));
+      const field = screen.getByLabelText(/^Filing date/) as HTMLInputElement;
+      expect(field.value).toBe('');
+      fireEvent.change(field, { target: { value: '2026-02-01' } });
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: G(10), sprk_filingdate: '2026-02-01' }]);
+    });
+
+    test('a PCT application with a date after the change: its date is shown instead, and not sent', async () => {
+      const { bff, onClose } = renderRight(PLAIN_ROW, PCT);
+      await openKeys();
+      choose(/^Filing type/, NS);
+      await screen.findByRole('option', { name: /P-0001/ });
+      choose(/^Parent right/, PCT_APPLICATION);
+      expect(await shownDate()).toHaveTextContent('6 May 2024');
+      expect(screen.getByText('From the PCT application. Currently: 2026-01-15')).toBeInTheDocument();
+      await waitFor(() => expect(applyButton('Save key fields')).toBeEnabled());
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_parentrightid: PCT_APPLICATION }]);
+    });
+
+    test('a parent the person cannot read: the date is asked for, and nothing is said about the parent', async () => {
+      renderRight(PLAIN_ROW, 'unreadable');
+      await openKeys();
+      choose(/^Filing type/, NS);
+      await screen.findByRole('option', { name: /P-0001/ });
+      choose(/^Parent right/, PCT_APPLICATION);
+      expect(await screen.findByLabelText(/^International filing date/)).toBeInTheDocument();
+      expect(screen.queryByText(/PCT application|P-SECRET|could not be/)).not.toBeInTheDocument();
+    });
+
+    test('a right with no filing date is not asked for one', async () => {
+      const { bff, onClose } = renderRight(RIGHT_ROW, PCT);
+      await openKeys();
+      choose(/^Filing type/, NS);
+      expect(screen.queryByLabelText(/filing date/i)).not.toBeInTheDocument();
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS }]);
+    });
+
+    test.each([
+      [400, 'ip_filing_date_required_with_type', 'Give the filing date for the new filing type.'],
+      [
+        400,
+        'ip_filing_date_has_action',
+        'The right has an Action that runs from the filing date. Change the filing date on its own, in a separate change. Nothing was changed.',
+      ],
+      [409, 'ip_filing_date_has_action', 'Refusal A, as the server words it.'],
+      [409, 'ip_filing_type_has_action', 'Refusal B, as the server words it.'],
+    ])('a %i %s is shown verbatim, with no offer to reload', async (status, errorCode, detail) => {
+      const { onClose } = renderRight(RIGHT_ROW, PCT, {
+        patchAnswer: async () => response({ title: 'Refused', detail, errorCode }, status),
+      });
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(applyButton('Save key fields'));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(new RegExp(`^Refused${detail.replace(/\./g, '\\.')}$`));
+      expect(within(alert).queryByRole('button')).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('notices of a saved change', () => {
+    const NOTICES = [
+      { code: 'one', message: 'The first message, as sent.' },
+      { code: 'two', message: 'The second message, as sent.' },
+    ];
+
+    test.each([false, true])('embedded %s: every message stays until the person closes the dialog', async embedded => {
+      const { bff, onClose, onChanged } = renderRight(RIGHT_ROW, PCT, {
+        embedded,
+        patchAnswer: async () => response({ notices: NOTICES }, 200),
+      });
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(applyButton('Save key fields'));
+
+      const warnings = await screen.findAllByRole('alert');
+      expect(warnings.map(w => w.textContent)).toEqual(NOTICES.map(n => n.message));
+      expect(screen.getByText('The change was saved.')).toBeInTheDocument();
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: /^(Save|Cancel)/ })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).pop() as HTMLElement);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(bff.patches()).toHaveLength(1);
+    });
+
+    const FOLLOW = [
+      { code: 'ip_filing_date.others_follow', message: 'What the other rights hold, as sent.' },
+      { code: 'ip_filing_date.tasks_keep_dates', message: 'What the Tasks keep, as sent.' },
+    ];
+
+    test('the two sentences about a corrected PCT filing date are shown for key fields too', async () => {
+      renderRight(RIGHT_ROW, PCT, { patchAnswer: async () => response({ notices: FOLLOW }, 200) });
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(applyButton('Save key fields'));
+      expect((await screen.findAllByRole('alert')).map(w => w.textContent)).toEqual(FOLLOW.map(n => n.message));
+    });
+
+    const RIGHTS = [
+      { id: G(61), outcome: 'NOT_YET' },
+      { id: G(62), outcome: 'FOLLOWED' },
+      { id: G(63), outcome: 'OTHER_DATE' },
+      { id: G(64), outcome: 'FOLLOWED' },
+    ];
+    const NAMES = RIGHTS.map((right, i) => ({ sprk_iprightid: right.id, sprk_name: `Phase right ${i + 1}` }));
+
+    /** Saves dates; the server answers `body`, and the names of the rights below are `names` (a read that fails without them). */
+    async function saveDates(body: unknown, names?: Array<Record<string, unknown>>) {
+      const rendered = renderRight(RIGHT_ROW, PCT, { patchAnswer: async () => response(body, 200) });
+      const retrieve = rendered.data.dataService.retrieveMultipleRecords as jest.Mock;
+      const lists = retrieve.getMockImplementation() as (entity: string, options: string) => Promise<unknown>;
+      retrieve.mockImplementation(async (entity: string, options: string) => {
+        if (entity !== 'sprk_ipright') return lists(entity, options);
+        if (!names) throw new Error('Forbidden');
+        return { entities: names };
+      });
+      await ready();
+      fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+      fireEvent.change(screen.getByLabelText('National-phase entry date'), { target: { value: '2026-03-01' } });
+      fireEvent.click(applyButton('Save dates'));
+      return { ...rendered, retrieve };
+    }
+    const items = async () =>
+      within(await screen.findByRole('list', { name: 'National and regional phase rights' }))
+        .getAllByRole('listitem')
+        .map(item => item.textContent);
+
+    test('saved dates of a PCT application show the sentences and each right by name with its outcome', async () => {
+      const { onClose, onChanged, retrieve } = await saveDates({ rights: RIGHTS, notices: FOLLOW }, NAMES);
+      expect((await screen.findAllByRole('alert')).map(w => w.textContent)).toEqual(FOLLOW.map(n => n.message));
+      await waitFor(async () =>
+        expect(await items()).toEqual([
+          'Phase right 2: Followed',
+          'Phase right 4: Followed',
+          'Phase right 3: Keeps its own date',
+          'Phase right 1: Will follow',
+        ])
+      );
+      const reads = retrieve.mock.calls.filter(([entity]) => entity === 'sprk_ipright');
+      expect(reads).toHaveLength(1);
+      expect(reads[0][1]).toBe(
+        `?$select=sprk_iprightid,sprk_name&$filter=${RIGHTS.map(right => `sprk_iprightid eq ${right.id}`).join(' or ')}`
+      );
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    test.each<[string, Array<Record<string, unknown>> | undefined]>([
+      ['cannot be read', undefined],
+      ['are not all there', NAMES.slice(1)],
+    ])('when the names %s, the number of rights per outcome is shown', async (_, names) => {
+      const { retrieve } = await saveDates({ rights: RIGHTS, notices: FOLLOW }, names);
+      await waitFor(() => expect(retrieve.mock.calls.filter(([entity]) => entity === 'sprk_ipright')).toHaveLength(1));
+      await act(async () => undefined);
+      expect(await items()).toEqual(['Followed: 2', 'Keeps its own date: 1', 'Will follow: 1']);
+    });
+
+    test('saved dates about which the server says nothing close the dialog', async () => {
+      const { onClose } = await saveDates({ rights: [], notices: [] }, NAMES);
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    });
+
+    test.each(['ip_pct_filing_date_not_available', 'ip_change_not_available'])(
+      "a 503 %s shows the server's own text, for dates and for key fields",
+      async errorCode => {
+        const { onClose } = renderRight(RIGHT_ROW, PCT, {
+          patchAnswer: async () =>
+            response({ title: 'Not available', detail: `The text of ${errorCode}.`, errorCode }, 503),
+        });
+        await ready();
+        fireEvent.click(screen.getByRole('tab', { name: 'Set dates' }));
+        fireEvent.change(screen.getByLabelText('National-phase entry date'), { target: { value: '2026-03-01' } });
+        fireEvent.click(applyButton('Save dates'));
+        expect(await screen.findByText(new RegExp(`The text of ${errorCode}`))).toBeInTheDocument();
+        await openKeys();
+        choose(/^Filing type/, NS);
+        fireEvent.click(applyButton('Save key fields'));
+        expect(await screen.findByText(new RegExp(`The text of ${errorCode}`))).toBeInTheDocument();
+        expect(onClose).not.toHaveBeenCalled();
+      }
+    );
+
+    test('a 200 whose body cannot be read is a saved change: the dialog closes', async () => {
+      const { onClose, onChanged } = renderRight(RIGHT_ROW, PCT, {
+        patchAnswer: async () =>
+          ({ ok: true, status: 200, text: async () => '<html>', json: async () => undefined }) as unknown as Response,
+      });
+      await openKeys();
+      choose(/^Filing type/, NS);
+      fireEvent.click(applyButton('Save key fields'));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 });

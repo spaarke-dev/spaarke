@@ -35,8 +35,8 @@ public sealed record IpRecordRead<T>(IpRecordReadState State, T? Value)
     public static IpRecordRead<T> Unreadable { get; } = new(IpRecordReadState.Unreadable, null);
 }
 
-/// <summary>The parent right of a right, as far as classification needs it: its filing type and office.</summary>
-public sealed record IpParentRight(Guid Id, Guid? FilingTypeId, Guid? OfficeId);
+/// <summary>The parent right of a right, as far as classification and the filing date rule need it: its filing type, office and filing date.</summary>
+public sealed record IpParentRight(Guid Id, Guid? FilingTypeId, Guid? OfficeId, IpCallerRead<IpRecordedDate> FilingDate);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 022 (FR-08; design §5.4, §5.5.2): reads the records the classification rules decide on (a filing
@@ -220,17 +220,19 @@ public static class IpFilingTypeReader
             : (IpRecordReadState.Unreadable, false);
     }
 
-    /// <summary>The parent right <paramref name="id"/>: its filing type and office lookups, through <paramref name="read"/>.</summary>
+    /// <summary>The parent right <paramref name="id"/>: its filing type and office lookups and its filing date, through <paramref name="read"/>. A
+    /// filing date in a shape that is not a date is unreadable, and only that.</summary>
     public static async Task<IpRecordRead<IpParentRight>> ReadParentRightAsync(
         IpRecordLookup? read, Guid id, CancellationToken ct)
     {
         var (state, row) = await ReadRowAsync(read, IpNumbering.RightTable, id,
-            [LookupSelect(IpNumbering.FilingTypeColumn), LookupSelect(IpNumbering.OfficeColumn)], ct).ConfigureAwait(false);
+            [LookupSelect(IpNumbering.FilingTypeColumn), LookupSelect(IpNumbering.OfficeColumn), IpBaseDateMap.FilingDateColumn], ct).ConfigureAwait(false);
         return state switch
         {
             IpRecordReadState.Missing => IpRecordRead<IpParentRight>.Missing,
             IpRecordReadState.Read => new IpRecordRead<IpParentRight>(IpRecordReadState.Read,
-                new IpParentRight(id, LookupOf(row!, IpNumbering.FilingTypeColumn), LookupOf(row!, IpNumbering.OfficeColumn))),
+                new IpParentRight(id, LookupOf(row!, IpNumbering.FilingTypeColumn), LookupOf(row!, IpNumbering.OfficeColumn),
+                    DateOf(row!, IpBaseDateMap.FilingDateColumn))),
             _ => IpRecordRead<IpParentRight>.Unreadable,
         };
     }
@@ -370,6 +372,11 @@ public static class IpFilingTypeReader
 
     /// <summary>The Web API's <c>$select</c> name of the lookup <paramref name="column"/> (<c>_column_value</c>).</summary>
     public static string LookupSelect(string column) => $"_{column}_value";
+
+    private static IpCallerRead<IpRecordedDate> DateOf(Entity row, string column) =>
+        IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue(column, out var value) ? value : null, out var date)
+            ? IpCallerRead<IpRecordedDate>.Of(new IpRecordedDate(date))
+            : IpCallerRead<IpRecordedDate>.Unreadable;
 
     public static string? TextOf(Entity row, string column) =>
         row.Attributes.TryGetValue(column, out var value) ? value as string : null;

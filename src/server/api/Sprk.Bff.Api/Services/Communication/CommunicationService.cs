@@ -4617,7 +4617,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         // The embedded bytes must not widen access (uac-r2): the .eml takes its sources' most restrictive own value.
         var embeddedNarrowing = sentSources is { Count: > 0 }
-            ? await EmbeddedSourcesAccessPermissionAsync(sentSources, communicationId, ct)
+            ? await EmbeddedSourcesAccessPermissionAsync(sentSources, ct)
             : null;
 
         var emlResult = _channelDispatcher.ResolveArchiver(request.CommunicationType)
@@ -4671,7 +4671,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Resolved off `speScope` rather than injected: CommunicationContainerResolver is Scoped and
         // this class is not, which is the same reason SpeFileStore is resolved here. The decision
         // therefore had to move BELOW the scope creation — it used to sit above it.
-        var driveId = await ResolveCommunicationContentContainerAsync(speScope, communicationId, ct);
+        var driveId = await ResolveCommunicationContentContainerAsync(speScope, communicationId, ct, contentIsNarrowed: embeddedNarrowing is not null);
 
         if (string.IsNullOrWhiteSpace(driveId))
         {
@@ -4751,7 +4751,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private async Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
         DataverseEntity document, Guid communicationId,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null,
+        bool decideAccessWhenNotFiled = false)
     {
         using var scope = _scopeFactory?.CreateScope();
         var shares = scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>();
@@ -4762,6 +4763,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         return await new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger, shares, mirror)
         {
             OwnerLookups = ownerLookups,
+            DecidesAccessWhenNotFiled = decideAccessWhenNotFiled,
         }
             .CreateAsync(document, communicationId, current: null, requestedBy, ct);
     }
@@ -4773,37 +4775,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// closed). Returns <see langword="null"/> when every source is Standard (nothing is written: the .eml's value stands).
     /// </summary>
     private async Task<int?> EmbeddedSourcesAccessPermissionAsync(
-        IReadOnlyList<OutboundAttachmentSource> sources, Guid communicationId, CancellationToken ct)
+        IReadOnlyList<OutboundAttachmentSource> sources, CancellationToken ct)
     {
-        const int restricted = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
         var values = new List<int?>(sources.Count);
         foreach (var source in sources)
         {
-            if (!Guid.TryParse(source.DocumentId, out var sourceId) || sourceId == Guid.Empty)
-            {
-                values.Add(restricted);
-                continue;
-            }
-
-            try
-            {
-                var row = await _genericEntityService.RetrieveAsync(
-                    "sprk_document", sourceId, [Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column], ct);
-                values.Add(row is null
-                    ? restricted
-                    : row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex,
-                    "An embedded attachment's source document Access Permission could not be read; the archived .eml is " +
-                    "created Restricted (fail closed) | CommunicationId: {CommunicationId}", communicationId);
-                values.Add(restricted);
-            }
+            // An id that names no document is Restricted too.
+            values.Add(await Sprk.Bff.Api.Services.Dataverse.SourceDocumentAccessPermission.ReadAsync(
+                _genericEntityService, Guid.TryParse(source.DocumentId, out var sourceId) ? sourceId : Guid.Empty, _logger, ct));
         }
 
-        // An unknown level is never ranked by guess: it fails closed to Restricted.
-        var level = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(values) ?? restricted;
+        var level = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(values);
         return level == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard ? null : level;
     }
 
@@ -4828,8 +4810,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// The container a communication's archived CONTENT is written to — its <c>.eml</c> and (task 097) the copies of its
-    /// outbound attachments. One decision for both, so an email and its attachments always land together: the
-    /// communication's secure regarding's own container when it has one, else <c>Communication:ArchiveContainerId</c>
+    /// outbound attachments. One decision for both, asked per file only for what that file carries itself: the
+    /// communication's secure regarding's own container when it has one, else (task 172, when switched on) the container of the
+    /// record a filed email is filed to, unless the file is narrowed itself, else <c>Communication:ArchiveContainerId</c>
     /// (INV-7's tier-3 default). This is the same <see cref="Engine.CommunicationContainerResolver"/> call the inbound
     /// attachment archive makes (<c>IncomingCommunicationProcessor.ResolveContainerForContentAsync</c>).
     /// </summary>
@@ -4838,10 +4821,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// (<c>secure_record_container_missing</c>) or ambiguous ownership — fail closed, never the shared archive. Returns
     /// null only when nothing is secure AND no archive container is configured.
     /// </remarks>
-    private Task<string?> ResolveCommunicationContentContainerAsync(IServiceScope speScope, Guid communicationId, CancellationToken ct)
+    private Task<string?> ResolveCommunicationContentContainerAsync(
+        IServiceScope speScope, Guid communicationId, CancellationToken ct, bool contentIsNarrowed = false)
         => speScope.ServiceProvider
             .GetRequiredService<Engine.CommunicationContainerResolver>()
-            .ResolveContainerAsync(communicationId, _options.ArchiveContainerId, ct);
+            .ResolveContainerAsync(communicationId, _options.ArchiveContainerId, ct, contentIsNarrowed);
 
     /// <summary>The 409 code of a post-send archive whose recorded attachment version cannot be read (task 020 review fix,
     /// owner decision #archive-pin): nothing is archived and the job raises the archive bell at once.</summary>
@@ -5177,6 +5161,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new InvalidOperationException("ArchiveContainerId not configured for SPE archival");
         }
 
+        // Task 172: where the copy of a narrowed source goes, as an .eml that embeds one does. Asked once, when the first one comes.
+        string? narrowedDriveId = null;
+
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Task 146: how many of the send's attachments carry each own name (case-insensitive, as the stored names are kept
@@ -5253,7 +5240,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
                 };
 
+                // Task 172: the copy takes over its own source's Access Permission, as the .eml that embeds the same bytes does.
+                var ownNarrowing = await EmbeddedSourcesAccessPermissionAsync([sources[i]], ct);
+                StageEmbeddedAttachmentNarrowing(attachmentDoc, ownNarrowing);
+
                 var driveId = communicationDriveId;
+                if (ownNarrowing is not null && placement.SecureContainerId is null)
+                {
+                    narrowedDriveId ??= await ResolveCommunicationContentContainerAsync(speScope, communicationId, ct, contentIsNarrowed: true);
+                    driveId = !string.IsNullOrWhiteSpace(narrowedDriveId)
+                        ? narrowedDriveId
+                        : throw new InvalidOperationException("ArchiveContainerId not configured for SPE archival");
+                }
+
                 var copyOwner = docOwner;
                 if (placement.SecureContainerId is { } secureContainerId)
                 {
@@ -5294,7 +5293,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
                 // its filing, owner and Access Permission in this one create. A secure source's copy, carrying a record link outside
                 // the email's filing, is left exactly as built here (round 5b; owner ruling 2026-10-06, option A): no filing of C.
-                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, requestedBy, ct, ownerLookups))
+                // Task 172: not filed like it, its Access Permission is still the most restrictive of its own and its parents'.
+                var documentId = (await CreateEmailDocumentAsync(
+                        attachmentDoc, communicationId, requestedBy, ct, ownerLookups, decideAccessWhenNotFiled: true))
                     .DocumentId;
 
                 _logger.LogInformation(

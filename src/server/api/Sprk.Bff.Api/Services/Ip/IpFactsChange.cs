@@ -1,0 +1,140 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>Which fact of a right a change request is about. The JSON name is the stored code.</summary>
+public enum IpFactsChangeKind
+{
+    /// <summary>The filing date (<c>sprk_filingdate</c>).</summary>
+    [JsonStringEnumMemberName("DATE")]
+    FilingDate,
+
+    /// <summary>The parent (<c>sprk_parentrightid</c>).</summary>
+    [JsonStringEnumMemberName("PARENT")]
+    Parent,
+
+    /// <summary>The filing type (<c>sprk_filingtypeid</c>).</summary>
+    [JsonStringEnumMemberName("FILING_TYPE")]
+    FilingType,
+
+    /// <summary>The national-phase entry date (<c>sprk_nationalphaseentrydate</c>).</summary>
+    [JsonStringEnumMemberName("ENTRY_DATE")]
+    EntryDate,
+
+    /// <summary>The base date of the right's creating Action, while neither date of the right changed.</summary>
+    [JsonStringEnumMemberName("ACTION_DATE")]
+    ActionDate,
+}
+
+/// <summary>A right a change was refused for: its id and the code. No text.</summary>
+public sealed record IpRefusedRight(Guid RightId, string Code);
+
+/// <summary>Where the follow-up of a change is: the pass it is in and how far that pass has come.</summary>
+/// <param name="StartedOn">When the pass started, before it read anything: UTC, rounded down to the whole second (<see cref="StartingAt"/>).</param>
+/// <param name="After">The last right the pass came to; null before the first one.</param>
+/// <param name="NotAllCopied">True when the pass left a right without the corrected date; null otherwise.</param>
+/// <param name="NotAllAnswered">True when the pass went past a right the engine did not answer for; null otherwise.</param>
+public sealed record IpFactsPlace(
+    [property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null, bool? NotAllAnswered = null)
+{
+    /// <summary>The place of a pass that starts now. Rounded before its first use, so the engine gets the same start from memory and from the stored row. Down, so
+    /// a pass never counts as started later than it did, and no row closes earlier for it.</summary>
+    internal static IpFactsPlace StartingAt(DateTimeOffset now) => new(new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero));
+}
+
+/// <summary>
+/// What a row of job type <see cref="Models.ProcessingJobType.IpFactsChanged"/> holds: which right changed, what changed, who changed it, the
+/// filing date that was replaced, and how far the follow-up is. Ids, codes, that one date and the time a pass started; no other content (ADR-015), and
+/// no list of the rights already handled.
+/// </summary>
+/// <param name="RightId">The changed right.</param>
+/// <param name="Kinds">What changed: at least one, each once. One request can change the parent, the filing type and the filing date together.</param>
+/// <param name="PersonId">The <c>systemuser</c> of the request's checked identity. Never taken from what a client sends.</param>
+/// <param name="ReplacedDate">The filing date the right had before a change of kind <see cref="IpFactsChangeKind.FilingDate"/>; null when it had none,
+/// and once the row is closed.</param>
+/// <param name="Place">Where the follow-up is; null when its next run starts a new pass, and once the row is closed.</param>
+/// <param name="Refused">The rights refused in the last pass, at most <see cref="MaxRefused"/>; null when there are none.</param>
+/// <param name="MoreRefused">True when more rights were refused than <paramref name="Refused"/> holds; null otherwise.</param>
+/// <param name="LastPassOn">When the last complete pass started, where the next one waits for some time after that: the row is old
+/// (<see cref="IpFactsChangedJob.RareAfter"/>), or the engine did not answer for every right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any
+/// other row, while a pass is under way, and once the row is closed.</param>
+public sealed record IpFactsChange(
+    [property: JsonRequired] Guid RightId,
+    [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,
+    [property: JsonRequired] Guid PersonId,
+    DateOnly? ReplacedDate = null,
+    IpFactsPlace? Place = null,
+    IReadOnlyList<IpRefusedRight>? Refused = null,
+    bool? MoreRefused = null,
+    DateTimeOffset? LastPassOn = null)
+{
+    /// <summary>The most refused rights a row holds. Past it <see cref="MoreRefused"/> says that there are more.</summary>
+    public const int MaxRefused = 100;
+
+    /// <summary>Whether the engine is told about every right that descends from the changed one too: with another filing date, parent or filing type. With another
+    /// entry date or Action date only, it is told about the changed right alone.</summary>
+    [JsonIgnore]
+    public bool ReachesDescendants =>
+        Kinds.Any(k => k is IpFactsChangeKind.FilingDate or IpFactsChangeKind.Parent or IpFactsChangeKind.FilingType);
+
+    /// <summary>The change with one more refused right, or, when it holds as many as it may, with the mark that there are more.</summary>
+    public IpFactsChange WithRefused(Guid rightId, string code) =>
+        Refused is { Count: >= MaxRefused } ? this with { MoreRefused = true } : this with { Refused = [.. Refused ?? [], new IpRefusedRight(rightId, code)] };
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectNullableAnnotations = true,
+        Converters = { new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
+    };
+
+    /// <summary>The stored text (<c>sprk_payload</c>).</summary>
+    public string ToContent()
+    {
+        if (!IsValid(this))
+        {
+            throw new InvalidOperationException("A change request names a right, a person and each changed fact once.");
+        }
+
+        return JsonSerializer.Serialize(this, Json);
+    }
+
+    /// <summary>Reads the stored text. False when it is not exactly this shape: the row is then not used.</summary>
+    public static bool TryRead(string? content, out IpFactsChange? change)
+    {
+        change = null;
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return false;
+        }
+
+        try
+        {
+            change = JsonSerializer.Deserialize<IpFactsChange>(content, Json);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (change is null || !IsValid(change))
+        {
+            change = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsValid(IpFactsChange change) =>
+        change.RightId != Guid.Empty
+        && change.PersonId != Guid.Empty
+        && change.Kinds.Count > 0
+        && change.Kinds.All(Enum.IsDefined)
+        && change.Kinds.Distinct().Count() == change.Kinds.Count
+        && (change.ReplacedDate is null || change.Kinds.Contains(IpFactsChangeKind.FilingDate))
+        && (change.Refused is null || change.Refused.Count <= MaxRefused && change.Refused.All(r => r is not null && r.RightId != Guid.Empty && !string.IsNullOrWhiteSpace(r.Code)));
+}

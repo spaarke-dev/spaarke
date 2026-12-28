@@ -18,6 +18,7 @@
 import type { ILookupItem } from '../../types/LookupTypes';
 import { cleanGuid } from '../../utils/guid';
 import {
+  IP_BASE_DATE_COLUMNS,
   IP_TYPE_OPTIONS,
   EARLIEST_DATAVERSE_DATE,
   baseDateOfCreatingActionCode,
@@ -48,6 +49,8 @@ export interface IIpRightFormState {
   matter: ILookupItem | null;
   /** The base date the filing type needs in an active stage, `yyyy-MM-dd` (`''` = not entered). */
   baseDate: string;
+  /** The international filing date of a right on a PCT phase route, `yyyy-MM-dd` (`''` = not entered). */
+  internationalFilingDate: string;
 }
 
 /** What a launch can tell the wizard (the launch envelope; see {@link readIpLaunchSeed}). */
@@ -70,6 +73,7 @@ export const EMPTY_IP_RIGHT_FORM: IIpRightFormState = {
   applicationNumber: '',
   matter: null,
   baseDate: '',
+  internationalFilingDate: '',
 };
 
 /** The form a launch seed starts from: a launch with a family starts on "Existing family". */
@@ -171,6 +175,7 @@ export function clearAfterFilingTypeChange(
     parentId: '',
     // The date asked for follows the filing type (filing date or national-phase entry date): the old value is not the new one's.
     baseDate: '',
+    internationalFilingDate: '',
     // A filing type that needs a parent cannot start a new family.
     familyMode: requiresExistingFamily(filingType) ? 'existing' : form.familyMode,
   };
@@ -194,17 +199,21 @@ export function clearAfterFamilyChange(
  *   - `pending`: an active stage and a filing type whose code is not known yet (loading, or the read failed): the form cannot be
  *     completed and says why, never a guess;
  *   - `needed`: an active stage and a code that names a date: that ONE field, required.
+ *
+ * The filing date of a right on a PCT phase route is not this one: {@link ipInternationalDateNeed}.
  */
 export type IpBaseDateNeed =
   | { kind: 'none' }
   | { kind: 'pending'; reason: string }
   | { kind: 'needed'; date: IpBaseDate };
 
-/** What the step knows of the filing type's creating Action code. */
+/** What the step knows of the filing type's creating Action code and route. */
 export interface IIpActionCodeRead {
   loading: boolean;
   error: string | null;
   code: string | null;
+  /** The filing type's route is a PCT phase route. */
+  phase?: boolean;
 }
 
 export function ipBaseDateNeed(
@@ -216,7 +225,39 @@ export function ipBaseDateNeed(
   if (read.loading) return { kind: 'pending', reason: 'Checking which date this filing type needs.' };
   if (read.error) return { kind: 'pending', reason: read.error };
   const date = baseDateOfCreatingActionCode(read.code);
-  return date ? { kind: 'needed', date } : { kind: 'none' };
+  if (!date || (read.phase && date === IP_BASE_DATE_COLUMNS.filing)) return { kind: 'none' };
+  return { kind: 'needed', date };
+}
+
+/**
+ * Whether the form shows or asks for the international filing date, in every stage:
+ *   - `none`: the filing type's route is no PCT phase route (or could not be read: the server decides);
+ *   - `pending`: the filing type or the parent is still being read;
+ *   - `fromPct`: the chosen parent is a PCT application with a filing date the person can read: shown, and not sent;
+ *   - `ask`: anything else, a parent the person can't read included: an optional field.
+ */
+export type IpInternationalDateNeed =
+  | { kind: 'none' }
+  | { kind: 'pending'; reason: string }
+  | { kind: 'fromPct'; date: string }
+  | { kind: 'ask' };
+
+export const CHECKING_INTERNATIONAL_DATE = 'Checking the international filing date.';
+
+/** Shown beside an international filing date that is asked for and not given. */
+export const NO_INTERNATIONAL_DATE_HINT =
+  "Without this date, deadlines and renewals that depend on it can't be calculated.";
+
+export function ipInternationalDateNeed(
+  filingType: IIpFilingTypeOption | undefined,
+  read: IIpActionCodeRead,
+  pct: { loading: boolean; date: string | null }
+): IpInternationalDateNeed {
+  if (!filingType) return { kind: 'none' };
+  if (read.loading) return { kind: 'pending', reason: 'Checking which date this filing type needs.' };
+  if (!read.phase) return { kind: 'none' };
+  if (pct.loading) return { kind: 'pending', reason: CHECKING_INTERNATIONAL_DATE };
+  return pct.date ? { kind: 'fromPct', date: pct.date } : { kind: 'ask' };
 }
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -240,13 +281,25 @@ export function ipBaseDateProblem(value: string, date: IpBaseDate): string | nul
   return null;
 }
 
+/** Why the international filing date can't be sent; `null` when it can, or when it is left empty. */
+export function ipInternationalDateProblem(form: IIpRightFormState, baseDate: IpBaseDateNeed): string | null {
+  const value = form.internationalFilingDate;
+  if (!value) return null;
+  const entered = baseDate.kind === 'needed' && baseDate.date === IP_BASE_DATE_COLUMNS.nationalPhaseEntry;
+  if (entered && value === form.baseDate) {
+    return 'This is the entry date. Enter the filing date of the PCT application.';
+  }
+  return ipBaseDateProblem(value, IP_BASE_DATE_COLUMNS.internationalFiling);
+}
+
 /** Why the form cannot be saved yet, in the user's words; `null` when it can. */
 export function ipFormProblem(
   form: IIpRightFormState,
   filingType: IIpFilingTypeOption | undefined,
   parents: readonly IIpParentOption[],
   stages: readonly IIpStageOption[],
-  baseDate: IpBaseDateNeed = { kind: 'none' }
+  baseDate: IpBaseDateNeed = { kind: 'none' },
+  international: IpInternationalDateNeed = { kind: 'none' }
 ): string | null {
   if (form.ipType === null) return 'Choose the type of right.';
   if (!form.officeCode) return 'Choose the office.';
@@ -262,8 +315,10 @@ export function ipFormProblem(
   if (!form.stageId || !stages.some(s => s.id === form.stageId)) return 'Choose the stage.';
   if (!form.name.trim()) return 'Enter the title.';
   if (baseDate.kind === 'pending') return baseDate.reason;
-  if (baseDate.kind === 'needed') return ipBaseDateProblem(form.baseDate, baseDate.date);
-  return null;
+  const baseDateProblem = baseDate.kind === 'needed' ? ipBaseDateProblem(form.baseDate, baseDate.date) : null;
+  if (baseDateProblem) return baseDateProblem;
+  if (international.kind === 'pending') return international.reason;
+  return international.kind === 'ask' ? ipInternationalDateProblem(form, baseDate) : null;
 }
 
 /**
@@ -274,7 +329,8 @@ export function toCreateInput(
   form: IIpRightFormState,
   offices: readonly IIpOffice[],
   filingTypes: readonly IIpFilingTypeOption[],
-  baseDate: IpBaseDateNeed = { kind: 'none' }
+  baseDate: IpBaseDateNeed = { kind: 'none' },
+  international: IpInternationalDateNeed = { kind: 'none' }
 ): IIpRightCreateInput {
   const office = offices.find(o => o.code === form.officeCode);
   const filingType = filingTypes.find(f => f.code === form.filingTypeCode);
@@ -292,5 +348,9 @@ export function toCreateInput(
     applicationNumber: form.applicationNumber,
     // Only a date the form asked for is sent: a Planned stage or a `NONE` code sends none, whatever was typed before.
     ...(baseDate.kind === 'needed' ? { baseDate: { column: baseDate.date.column, value: form.baseDate } } : {}),
+    // The PCT application's own date is the server's to set: only a date a person entered is sent.
+    ...(international.kind === 'ask' && form.internationalFilingDate
+      ? { internationalFilingDate: form.internationalFilingDate }
+      : {}),
   };
 }

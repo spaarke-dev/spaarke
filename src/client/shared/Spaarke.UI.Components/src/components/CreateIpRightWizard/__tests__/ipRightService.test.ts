@@ -21,7 +21,9 @@ import {
   defaultIpStage,
   describeIpParent,
   fetchIpAllowedParents,
-  fetchIpFilingTypeActionCode,
+  fetchIpFilingTypeDates,
+  isIpPhaseRoute,
+  readPctFilingDate,
   fetchIpFilingTypes,
   fetchIpOffices,
   fetchIpStages,
@@ -118,11 +120,26 @@ describe('the base date of an active create (owner decision 2026-12-20)', () => 
     expect(isActiveIpLifecycle(659490003)).toBe(false);
   });
 
+  test('the two PCT phase routes, and no other value, make the filing date the international one', () => {
+    for (const route of [659490002, 659490004]) expect(isIpPhaseRoute(route)).toBe(true);
+    for (const route of [659490000, 659490001, 659490003, 659490005, '659490002', null, undefined]) expect(isIpPhaseRoute(route)).toBe(false);
+    expect(IP_BASE_DATE_COLUMNS.internationalFiling).toEqual({ column: 'sprk_filingdate', label: 'International Filing Date' });
+  });
+
+  test('an international filing date is sent as the filing date beside the entry date; an empty one is not sent', () => {
+    const entry = { column: 'sprk_nationalphaseentrydate', value: '2026-03-04' } as const;
+    expect(buildIpRightPayload(input({ baseDate: entry, internationalFilingDate: '2024-05-06' }))).toMatchObject({
+      sprk_nationalphaseentrydate: '2026-03-04',
+      sprk_filingdate: '2024-05-06',
+    });
+    expect(buildIpRightPayload(input({ baseDate: entry, internationalFilingDate: '' }))).not.toHaveProperty('sprk_filingdate');
+  });
+
   test('must fire: an id that is not exactly one GUID sends nothing (no read) and rejects with a reason', async () => {
     const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'ASSET.FILING.RECORDED' }));
     const ds = { retrieveRecord } as unknown as IDataService;
     for (const bad of [`${G(2)}/../../sprk_ipright`, `x/${G(2)}`, '../x', '', '   ', `${G(2)}?$expand=a`, 'not-a-guid']) {
-      await expect(fetchIpFilingTypeActionCode(ds, bad)).rejects.toBeInstanceOf(IpRightApiError);
+      await expect(fetchIpFilingTypeDates(ds, bad)).rejects.toBeInstanceOf(IpRightApiError);
     }
     expect(retrieveRecord).not.toHaveBeenCalled();
   });
@@ -130,19 +147,56 @@ describe('the base date of an active create (owner decision 2026-12-20)', () => 
   test('must not fire: a braced upper-case GUID is read, as the bare lowercase id', async () => {
     const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'NONE' }));
     await expect(
-      fetchIpFilingTypeActionCode({ retrieveRecord } as unknown as IDataService, `{${G(2).toUpperCase()}}`)
-    ).resolves.toBe('NONE');
+      fetchIpFilingTypeDates({ retrieveRecord } as unknown as IDataService, `{${G(2).toUpperCase()}}`)
+    ).resolves.toEqual({ actionCode: 'NONE', phase: false });
     expect(retrieveRecord).toHaveBeenCalledTimes(1);
-    expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(2), '?$select=sprk_creatingactioncode');
+    expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(2), '?$select=sprk_creatingactioncode,sprk_route');
   });
 
-  test('the creating Action code is read from the filing type row as the caller (bare lowercase id, one column)', async () => {
-    const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'ASSET.FILING.RECORDED' }));
-    const code = await fetchIpFilingTypeActionCode({ retrieveRecord } as unknown as IDataService, `{${G(2).toUpperCase()}}`);
-    expect(code).toBe('ASSET.FILING.RECORDED');
-    expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(2), '?$select=sprk_creatingactioncode');
-    const none = await fetchIpFilingTypeActionCode({ retrieveRecord: async () => ({}) } as unknown as IDataService, G(2));
-    expect(none).toBeNull();
+  test('the creating Action code and the route are read from the filing type row as the caller (bare lowercase id, two columns)', async () => {
+    const retrieveRecord = jest.fn(async () => ({ sprk_creatingactioncode: 'ASSET.FILING.RECORDED', sprk_route: 659490000 }));
+    const dates = await fetchIpFilingTypeDates({ retrieveRecord } as unknown as IDataService, `{${G(2).toUpperCase()}}`);
+    expect(dates).toEqual({ actionCode: 'ASSET.FILING.RECORDED', phase: false });
+    expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(2), '?$select=sprk_creatingactioncode,sprk_route');
+    const none = await fetchIpFilingTypeDates({ retrieveRecord: async () => ({}) } as unknown as IDataService, G(2));
+    expect(none).toEqual({ actionCode: null, phase: false });
+    const phase = await fetchIpFilingTypeDates({ retrieveRecord: async () => ({ sprk_route: 659490004 }) } as unknown as IDataService, G(2));
+    expect(phase.phase).toBe(true);
+  });
+
+  describe('the filing date of the PCT application that is the parent', () => {
+    /** A parent of the filing type `code` with `date`; `fails` names a table whose read is refused. */
+    const reads = (code: string, date: unknown, fails?: string) => {
+      const retrieveRecord = jest.fn(async (table: string) => {
+        if (table === fails) throw new Error('Forbidden');
+        return table === 'sprk_ipright' ? { sprk_filingdate: date, _sprk_filingtypeid_value: G(9).toUpperCase() } : { sprk_code: code };
+      });
+      return { retrieveRecord, ds: { retrieveRecord } as unknown as IDataService };
+    };
+
+    test('a PCT application with a date gives it, read as the caller', async () => {
+      const { ds, retrieveRecord } = reads('WO-PAT-PCT', '2024-05-06');
+      await expect(readPctFilingDate(ds, G(8).toUpperCase())).resolves.toBe('2024-05-06');
+      expect(retrieveRecord.mock.calls).toEqual([
+        ['sprk_ipright', G(8), '?$select=sprk_filingdate,_sprk_filingtypeid_value'],
+        ['sprk_ipfilingtype_ref', G(9), '?$select=sprk_code'],
+      ]);
+    });
+
+    test('another parent, one without a date and one that cannot be read give the same: nothing, and nothing is logged', async () => {
+      const said = (['log', 'warn', 'error', 'info'] as const).map(name => jest.spyOn(console, name).mockImplementation(() => undefined));
+      await expect(readPctFilingDate(reads('US-PAT-UTL', '2024-05-06').ds, G(8))).resolves.toBeNull();
+      await expect(readPctFilingDate(reads('WO-PAT-PCT', null).ds, G(8))).resolves.toBeNull();
+      await expect(readPctFilingDate(reads('WO-PAT-PCT', '2024-05-06', 'sprk_ipright').ds, G(8))).resolves.toBeNull();
+      await expect(readPctFilingDate(reads('WO-PAT-PCT', '2024-05-06', 'sprk_ipfilingtype_ref').ds, G(8))).resolves.toBeNull();
+      const none = reads('WO-PAT-PCT', '2024-05-06');
+      await expect(readPctFilingDate(none.ds, '')).resolves.toBeNull();
+      expect(none.retrieveRecord).not.toHaveBeenCalled();
+      for (const spy of said) {
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+      }
+    });
   });
 });
 

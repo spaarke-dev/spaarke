@@ -8,7 +8,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.10.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.11.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
 /// </summary>
@@ -26,6 +26,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpPartyRules.CurrentOwners"/>: a right's own rows of a
 /// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>), by <see cref="IpFactCodes.InstructionChain"/> (1.6.0, task 064c-1: the resolver W5 also uses; <c>belowFromPeriod</c> is what resolves before the from-period). <c>renewalScope</c>
 /// (1.5.0, task 064h) resolves right, then family, then <c>ENGINE_MANAGED</c> (<c>DEFAULT</c>), by the helper W3 and W5 use; an unknown value is <c>OFF</c>.</para>
+/// <para><b>Filing dates (1.11.0).</b> Every filing date of the document (<c>dates.filing</c>, <c>parent.dates.filing</c>, <c>parentChain[].filingDate</c>, a
+/// link's <c>date</c> and the earliest priority made from it) is the one <see cref="IpFilingDateFact.Judge"/> gives, never the stored column.
+/// <c>dates.filingBasis</c> is given for the right itself only, and left out when there is none.</para>
 /// <para><b>Links pending (task 037b run row).</b> A right created by a family-wizard run whose links are not yet written
 /// (<see cref="IpFactWorld.LinksPending"/>) answers <c>linksPending: true</c>, an empty <c>links</c>, a null <c>dates.earliestPriority</c> and
 /// lists both in <c>unavailableFacts</c>: a half-written link set must never read as "no priority claim". When nothing is pending,
@@ -45,7 +48,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.10.0";
+    internal const string ContractVersion = "1.11.0";
 
     /// <summary>What <c>unavailableFacts</c> holds when the right's latest reinstatement record is not one to be used.</summary>
     internal const string ReinstatementPath = "renewal.reinstatement";
@@ -70,7 +73,8 @@ internal static class IpFactReadModel
         var links = LinksOf(world);
         var earliestPriority = world.LinksPending ? null : EarliestPriority(world, right.Id);
         var parent = right.ParentId is { } pid ? world.Rights.GetValueOrDefault(pid) : null;
-        var nationalPhase = route is "PCT_NATIONAL_PHASE" or "REGIONAL_PCT_PHASE";
+        var nationalPhase = IpInternationalFilingDate.IsPhaseRoute(filingType?.Route);
+        var filing = FilingDateOf(world, right);
 
         var doc = new JsonObject
         {
@@ -107,7 +111,7 @@ internal static class IpFactReadModel
             },
             ["dates"] = new JsonObject
             {
-                ["filing"] = Date(right.FilingDate),
+                ["filing"] = Date(filing.Date),
                 ["earliestPriority"] = Date(earliestPriority),
                 ["publication"] = Date(right.PublicationDate),
                 ["grant"] = Date(right.GrantDate),
@@ -182,6 +186,10 @@ internal static class IpFactReadModel
             ["renewalScope"] = RenewalScopeNode(world),
         };
 
+        // Contract 1.11.0: left out when there is none.
+        if (filing.Basis is { } basis)
+            doc["dates"]!["filingBasis"] = basis;
+
         var unavailable = new JsonArray();
         if (world.LinksPending)
         {
@@ -245,7 +253,7 @@ internal static class IpFactReadModel
             ["stageCode"] = stage?.Code,
             ["dates"] = new JsonObject
             {
-                ["filing"] = Date(parent.FilingDate),
+                ["filing"] = Date(FilingDateOf(world, parent).Date),
                 ["earliestPriority"] = Date(EarliestPriority(world, parent.Id)),
                 ["publication"] = Date(parent.PublicationDate),
                 ["grant"] = Date(parent.GrantDate),
@@ -279,7 +287,7 @@ internal static class IpFactReadModel
                 ["rightId"] = Id(ancestor.Id),
                 ["filingTypeCode"] = ft?.Code,
                 ["officeSt3Code"] = office?.St3Code,
-                ["filingDate"] = Date(ancestor.FilingDate),
+                ["filingDate"] = Date(FilingDateOf(world, ancestor).Date),
             });
             next = ancestor.ParentId;
         }
@@ -364,12 +372,22 @@ internal static class IpFactReadModel
             .Select(r => (JsonNode)r.Node).ToArray());
     }
 
+    /// <summary>The filing date of a right the document shows, as <see cref="IpFilingDateFact"/> judges it (contract 1.11.0).</summary>
+    private static IpFilingDate FilingDateOf(IpFactWorld world, IpFactRight right)
+    {
+        var parent = right.ParentId is { } id ? world.Rights.GetValueOrDefault(id) ?? world.FilingDateParents.Rights.GetValueOrDefault(id) : null;
+        return IpFilingDateFact.Judge(right, TypeOf(right), parent, parent is null ? null : TypeOf(parent), world.ReadAsApplication);
+
+        IpFactFilingType? TypeOf(IpFactRight of) =>
+            of.FilingTypeId is { } typeId ? world.FilingTypes.GetValueOrDefault(typeId) ?? world.FilingDateParents.FilingTypes.GetValueOrDefault(typeId) : null;
+    }
+
     /// <summary>The claimed date of a link: the other right's filing date, or the outside target's date (contract 1.10).</summary>
     private static DateOnly? LinkDate(IpFactWorld world, IpFactLink link, bool outgoing)
     {
         var otherId = outgoing ? link.ToRightId : link.FromRightId;
         if (otherId is { } id)
-            return world.Rights.GetValueOrDefault(id)?.FilingDate;
+            return world.Rights.GetValueOrDefault(id) is { } other ? FilingDateOf(world, other).Date : null;
         return outgoing ? link.OutsideDate : null;
     }
 
@@ -630,6 +648,15 @@ internal sealed record IpFactRenewal(Guid? RightId, int? PeriodNumber, long? Out
 }
 
 /// <summary>
+/// The parents read only to judge a filing date (<see cref="IpFilingDateFact"/>), by id, with the filing types only they name. They are not in the document.
+/// For a person: only those that person may read.
+/// </summary>
+internal sealed record IpFactFilingDateParents(IReadOnlyDictionary<Guid, IpFactRight> Rights, IReadOnlyDictionary<Guid, IpFactFilingType> FilingTypes)
+{
+    internal static readonly IpFactFilingDateParents None = new(new Dictionary<Guid, IpFactRight>(), new Dictionary<Guid, IpFactFilingType>());
+}
+
+/// <summary>
 /// Everything the document of <see cref="Subject"/> is built from. <see cref="Rights"/> holds the subject, its procedural ancestors and the
 /// other ends of its links; <see cref="Children"/> are the rights whose parent is the subject. The reference dictionaries are keyed by row id.
 /// </summary>
@@ -637,9 +664,15 @@ internal sealed class IpFactWorld
 {
     public required IpFactRight Subject { get; init; }
 
+    /// <summary>Whether the application reads (the engine's run); false for a person. It decides what a filing date may say about its parent.</summary>
+    public required bool ReadAsApplication { get; init; }
+
     public IReadOnlyDictionary<Guid, IpFactRight> Rights { get; init; } = new Dictionary<Guid, IpFactRight>();
 
     public IReadOnlyList<IpFactRight> Children { get; init; } = [];
+
+    /// <summary>The parents of <see cref="Rights"/> that are read only to judge a filing date. Never part of the document.</summary>
+    public IpFactFilingDateParents FilingDateParents { get; init; } = IpFactFilingDateParents.None;
 
     public IReadOnlyDictionary<Guid, IpFactFamily> Families { get; init; } = new Dictionary<Guid, IpFactFamily>();
 

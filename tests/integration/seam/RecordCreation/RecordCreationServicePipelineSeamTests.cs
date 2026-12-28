@@ -86,6 +86,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     /// <summary>The request the service's create runs in (none by default: a caller's right then raises nothing after its create).</summary>
     private readonly HttpContextAccessor _requests = new();
 
+    /// <summary>The create's clock; it stands still unless a test moves it.</summary>
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _createClock = new();
+
     public RecordCreationServicePipelineSeamTests()
     {
         _user = new JournalingUserClient(_scripted, _journal);
@@ -810,6 +813,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.OwnerUnresolved);
         outcome.Refusal.Code.Should().Be(RecordOwnerRefusal.NoOwnerSource);
         outcome.Refusal.Detail.Should().Contain("could not be decided consistently").And.Contain("NOT created");
+        outcome.Refusal.OwnerDecision!.NoParentAndNoActingUser.Should().BeFalse("the row names a parent");
         Problem(outcome, "sprk_workassignment").Status.Should().Be(StatusCodes.Status409Conflict);
         _createAttempts.Should().BeEmpty();
     }
@@ -828,6 +832,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.OwnerUnresolved, outcome.Refusal.Detail);
         outcome.Refusal.Code.Should().Be(RecordOwnerRefusal.NoOwnerSource);
         outcome.Refusal.Detail.Should().Contain("cannot be filed under a secure record").And.Contain("NOT created");
+        outcome.Refusal.OwnerDecision!.NoParentAndNoActingUser.Should().BeFalse("the row names a parent");
         Problem(outcome, "task").Status.Should().Be(StatusCodes.Status409Conflict);
         _createAttempts.Should().BeEmpty();
     }
@@ -911,7 +916,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return new RecordCreationService(
             resolver, _appOnly.Object, _readBack.Object, SecureRootFilingGateFixtures.NothingSecure(), restamper, shares,
             new JournalingScopes(new ServiceCollection().AddSingleton(_recordTypes.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _journal),
-            _publisher, _logger, _telemetry, _requests)
+            _publisher, _logger, _telemetry, _requests, _createClock)
         {
             TableRules = t => _tableRules(t),
         };

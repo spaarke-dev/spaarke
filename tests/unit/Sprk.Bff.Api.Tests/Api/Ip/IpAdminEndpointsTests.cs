@@ -205,6 +205,61 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
             _roles.Queries.Should().BeEmpty("no role is read for a caller that was not named, or for a role that has no name");
     }
 
+    /// <summary>The authority with a log to read, over a caller who holds the role.</summary>
+    private IpAdministratorAuthority LoggedAuthority()
+    {
+        _probe.Answer = Admin;
+        _roles.Holders.Add(Admin);
+        return new(_probe, _roles, new IpAdminOptions { AdministratorRoleName = IpAdminOptions.DefaultAdministratorRoleName }, _log);
+    }
+
+    [Fact]
+    public async Task TheAuthority_LogsAGrant_WithTheAdministratorsId()
+    {
+        var decision = await LoggedAuthority().DecideAsync("token", CancellationToken.None);
+
+        decision.Reason.Should().Be(IpAdministratorReason.Granted);
+        _log.Lines.Should().Equal($"[IP-ADMIN] Systemuser {Admin} holds the IP administrator role.");
+    }
+
+    [Fact]
+    public async Task TheAuthority_RefusesAFault_AndLogsIt()
+    {
+        var authority = LoggedAuthority();
+        _roles.Failure = new HttpRequestException("down");
+
+        var decision = await authority.DecideAsync("token", CancellationToken.None);
+
+        (decision.SystemUserId, decision.Reason).Should().Be((Admin, IpAdministratorReason.ReadFault));
+        _log.Lines.Should().Contain($"[IP-ADMIN] The IP administrator check faulted for systemuser {Admin}; refusing (fail closed).");
+    }
+
+    /// <summary>A cancellation the caller did not ask for is the check's own time limit: a refusal, not an exception.</summary>
+    [Fact]
+    public async Task TheAuthority_RefusesACheckThatTimesOut()
+    {
+        var authority = LoggedAuthority();
+        _roles.Failure = new OperationCanceledException("Test: timed out.");
+
+        var decision = await authority.DecideAsync("token", CancellationToken.None);
+
+        (decision.SystemUserId, decision.Reason).Should().Be((Admin, IpAdministratorReason.Timeout));
+    }
+
+    [Fact]
+    public async Task TheAuthority_ACallThatWasCancelled_IsNotAnswered()
+    {
+        var authority = LoggedAuthority();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        _roles.Failure = new OperationCanceledException(cancelled.Token);
+
+        var decide = () => authority.DecideAsync("token", cancelled.Token);
+
+        await decide.Should().ThrowAsync<OperationCanceledException>();
+        _log.Lines.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task TheRoleName_IsReadFromConfiguration_NotHardCoded()
     {
@@ -604,6 +659,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
         ("POST", "families/{0}/renumber"),
         ("POST", "rights/{0}/renumber"),
         ("POST", "renewals/{0}/true-outcome"),
+        ("GET", "unfinished"),
     ];
 
     public static IEnumerable<object[]> AllRoutes() => Routes.Select(r => new object[] { r.Method, r.Path });
@@ -669,7 +725,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     }
 
     [Fact]
-    public void TheAdminRoutes_AreExactlyTheSix_InTheAuthorizedGroup_AndNoneCreatesAFilingType()
+    public void TheAdminRoutes_AreExactlyTheSeven_InTheAuthorizedGroup_AndNoneCreatesAFilingType()
     {
         var admin = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Where(e => e.RoutePattern.RawText!.StartsWith("/api/ip/admin", StringComparison.Ordinal))
@@ -684,6 +740,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
             "POST /api/ip/admin/families/{id:guid}/renumber",
             "POST /api/ip/admin/rights/{id:guid}/renumber",
             "POST /api/ip/admin/renewals/{id:guid}/true-outcome",
+            "GET /api/ip/admin/unfinished",
         ]);
         admin.Should().OnlyContain(a => a.Endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Any());
         admin.Where(a => a.Pattern.Contains("filing-types")).Select(a => a.Method).Should().ContainSingle().Which.Should().Be("PATCH", "a filing type is never created, replaced or deleted here");

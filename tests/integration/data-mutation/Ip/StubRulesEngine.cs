@@ -88,6 +88,22 @@ internal sealed class StubRulesEngine : IIpRulesEngineGateway
     public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
 
+    /// <summary>Every changed right the stub was told about, in order.</summary>
+    internal List<(Guid RightId, Guid ChangeId, Guid? PersonId)> FactsCalls { get; } = [];
+
+    /// <summary>The start of the pass each of <see cref="FactsCalls"/> named, in the same order.</summary>
+    internal List<DateTimeOffset> FactsPassStarts { get; } = [];
+
+    /// <summary>The answer for a changed right. Not set: unavailable.</summary>
+    internal Func<Guid, IpFactsChangedOutcome>? FactsAnswer { get; set; }
+
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct)
+    {
+        FactsCalls.Add((rightId, changeId, actingUserId));
+        FactsPassStarts.Add(passStartedOn);
+        return Task.FromResult(FactsAnswer?.Invoke(rightId) ?? IpFactsChangedOutcome.Unavailable);
+    }
+
     /// <summary>The stub keeps no mark of a deletion, so it cannot tell: the answer that lets nobody act.</summary>
     public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>>(actionIds.Distinct().ToDictionary(id => id, _ => IpActionDeletedAnswer.CannotTell));

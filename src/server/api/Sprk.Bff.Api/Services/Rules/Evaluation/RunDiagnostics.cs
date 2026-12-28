@@ -41,7 +41,9 @@ internal static class RunDiagnostics
     public const string RenewalSupersededKind = "RenewalSuperseded";
 
     /// <summary>
-    /// A run-level kind (task 405n; uac-r2 2026-12-22): a renewal period needs a person: its row is not IP's own or holds an outcome this build does not know,
+    /// A run-level kind (task 405n; uac-r2 2026-12-22): a renewal period needs a person: its row is not IP's own, holds an outcome this build does not know or is
+    /// cancelled (<c>rules.exec.period_outcome_unknown</c>), an earlier period is cancelled and nothing at or after it is settled
+    /// (<c>rules.exec.neighbour_outcome_unknown</c>, one per period with the ids of the cancelled rows),
     /// a Task of it cannot be proven to be its Task or has another Task type than the plan gives, or what the plan was made from cannot be compared. Nothing was created for it, and a retry would find the
     /// same. The intents carry the code (<c>rules.exec.period_row_untrusted</c>, <c>rules.exec.period_outcome_unknown</c>,
     /// <c>rules.exec.period_task_unproven</c>, <c>rules.exec.period_task_other_type</c>, <c>rules.exec.renewal_inputs_not_comparable</c>). For a fact the fingerprint does not count

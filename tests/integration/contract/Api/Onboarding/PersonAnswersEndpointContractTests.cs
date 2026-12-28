@@ -66,6 +66,16 @@ public sealed class PersonAnswersEndpointContractTests
             + $$"""{"id":"{{ids[4]}}","state":"refused","code":"contact-not-found"}]}""");
     }
 
+    /// <summary>These answers name no team, so a batch whose team is not proven is answered here; the owner-answers route is unavailable.</summary>
+    [Fact]
+    public async Task ABatchWhoseFallbackTeamIsNotProven_IsAnswered()
+    {
+        _world.Base.ReadGrants.RemoveAll(g => ImportBatchSecuredColumns.FallbackTeam.Contains(g.Column));
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task ABatchWithoutASourceSystem_IsAnswered_WithItsKeysUndecided()
     {

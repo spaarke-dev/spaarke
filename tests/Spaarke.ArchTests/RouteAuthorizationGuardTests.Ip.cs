@@ -18,7 +18,7 @@ public partial class RouteAuthorizationGuardTests
     private static readonly IReadOnlyDictionary<string, int> KnownIpRoutes = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["Api/Ip/IpEndpoints.cs"] = 12,
-        ["Api/Ip/IpAdminEndpoints.cs"] = 6,
+        ["Api/Ip/IpAdminEndpoints.cs"] = 7,
         ["Api/Ip/IpFactEndpoints.cs"] = 1,
         ["Api/Ip/IpFamilyWizardEndpoints.cs"] = 2,
         ["Api/Ip/IpLookupEndpoints.cs"] = 4,

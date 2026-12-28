@@ -189,7 +189,7 @@ public static class BulkWriteCodes
     /// the refusal is about the call and not about the row.</summary>
     public const string ParentInSameCall = "onboarding.parent_in_same_call";
 
-    /// <summary>A Create row with no <see cref="BulkWriteRow.Owner"/>, or one that is not a team or user with an id: the Create seam refuses it and never sends it (contract §2.8; until task
+    /// <summary>A Create row with no <see cref="BulkWriteRow.Owner"/>, or one that is not a team with an id: the Create seam refuses it and never sends it (contract §2.8; until task
     /// 015's batch owner route exists, every Create row is refused this way). Its chunk is not recorded, because the owner is not a value of the source.</summary>
     public const string OwnerUnbound = "onboarding.owner_unbound";
 

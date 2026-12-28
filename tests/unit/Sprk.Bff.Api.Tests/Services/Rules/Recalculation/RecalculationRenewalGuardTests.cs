@@ -174,6 +174,62 @@ public class RecalculationRenewalGuardTests
         applied.RetryCode.Should().BeNull("another try would say the same");
     }
 
+    [Theory(DisplayName = "Row 135: the renewal period's own row is cancelled when its change set is applied: no renewal date is applied, the items say that a person must look, and no claim is made, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Apply_AfterThePeriodWasCancelled(bool switchedOn)
+    {
+        var (world, set) = await ComputedAsync(switchedOn);
+        End(world, "cancelled");
+
+        var applied = await ApplyAsync(world, set);
+
+        Left(applied, world, ExecutorCodes.PeriodOutcomeUnknown);
+        Dates(world, Member, Before);
+        applied.Claims.Should().ContainSingle("the renewal Task gets no claim of the new version");
+        applied.RetryCode.Should().BeNull("another try would say the same");
+    }
+
+    [Fact(DisplayName = "Row 135 control: the period is paid when its change set is applied and the renewal switch is off: the dates are applied and the answer is shown beside them")]
+    public async Task Apply_AfterThePeriodWasPaid_WithTheSwitchOff()
+    {
+        var (world, set) = await ComputedAsync(switchedOn: false);
+        End(world, "paid");
+
+        var applied = await ApplyAsync(world, set);
+
+        Written(applied, world, note: ExecutorCodes.RenewalSuperseded);
+        Dates(world, Member, After);
+    }
+
+    [Theory(DisplayName = "Row 135: an earlier period is cancelled when the change set is applied: no renewal date is applied, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Apply_AfterAnEarlierPeriodWasCancelled(bool switchedOn)
+    {
+        var (world, set) = await ComputedAsync(switchedOn);
+        world.AddPeriod(3, (int)IpRenewalDecisionRules.OutcomeCancelled);
+
+        var applied = await ApplyAsync(world, set);
+
+        Left(applied, world, ExecutorCodes.NeighbourOutcomeUnknown);
+        Dates(world, Member, Before);
+    }
+
+    [Theory(DisplayName = "Row 135: an earlier period is cancelled when the change set is rolled back: no renewal date is restored, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Rollback_AfterAnEarlierPeriodWasCancelled(bool switchedOn)
+    {
+        var (world, set) = await AppliedAsync(switchedOn);
+        world.AddPeriod(3, (int)IpRenewalDecisionRules.OutcomeCancelled);
+
+        var rolledBack = await RollbackAsync(world, set);
+
+        Left(rolledBack, world, ExecutorCodes.NeighbourOutcomeUnknown);
+        Dates(world, Member, After);
+    }
+
     [Theory(DisplayName = "405n must-fire: a change set that recorded no inputs (a report of an earlier build) is not the same as now: with the renewal switch on no renewal date is applied; off, it is")]
     [InlineData(true)]
     [InlineData(false)]
@@ -1444,6 +1500,7 @@ public class RecalculationRenewalGuardTests
             data.Add(switchedOn, "not paid", ExecutorCodes.PeriodSettled);
             data.Add(switchedOn, "standing", ExecutorCodes.PeriodStandingAbandoned);
             data.Add(switchedOn, "unknown", ExecutorCodes.PeriodOutcomeUnknown);
+            data.Add(switchedOn, "cancelled", ExecutorCodes.PeriodOutcomeUnknown);
             data.Add(switchedOn, "untrusted", ExecutorCodes.PeriodRowUntrusted);
         }
 
@@ -1457,6 +1514,7 @@ public class RecalculationRenewalGuardTests
         {
             case "paid": row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
             case "abandoned": row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned); break;
+            case "cancelled": row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpRenewalDecisionRules.OutcomeCancelled); break;
             case "not paid": row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "standing":
                 row[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
@@ -1604,6 +1662,8 @@ public class RecalculationRenewalGuardTests
             data.Add("another run", switchedOn, RecalculationCodes.RollbackSuperseded);
             data.Add("paid", switchedOn, ExecutorCodes.PeriodSettled);
             data.Add("unknown outcome", switchedOn, ExecutorCodes.PeriodOutcomeUnknown);
+            data.Add("cancelled", switchedOn, ExecutorCodes.PeriodOutcomeUnknown);
+            data.Add("earlier period cancelled", switchedOn, ExecutorCodes.NeighbourOutcomeUnknown);
             data.Add("later release in force", switchedOn, RecalculationCodes.RollbackReleaseInForce);
             data.Add("corrected date", switchedOn, RecalculationCodes.RollbackCorrectedDate);
             data.Add("empty before", switchedOn, RecalculationCodes.RollbackEmptyBefore);
@@ -1630,6 +1690,8 @@ public class RecalculationRenewalGuardTests
             case "another run": await AnotherRunMovesTheRenewalTaskAsync(world); break;
             case "paid": End(world, "paid"); break;
             case "unknown outcome": End(world, "unknown"); break;
+            case "cancelled": End(world, "cancelled"); break;
+            case "earlier period cancelled": world.AddPeriod(3, (int)IpRenewalDecisionRules.OutcomeCancelled); break;
             case "later release in force": world.InForce = W.Release2; break;
             case "empty before": set = set with { Items = set.Items.Select(i => i.TaskId == task ? WithoutBefore(i) : i).ToList() }; break;
             case "closed": world.Edit(task, EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Closed)); break;

@@ -1,0 +1,356 @@
+using System.Data;
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Signals;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>The outcome of <see cref="IpProcessingJobStore"/>'s create or read. The default is a refusal.</summary>
+public enum IpJobRowOutcome
+{
+    /// <summary>Nothing was written, or the row found can't be used. The code says why.</summary>
+    Refused,
+
+    /// <summary>The row was created by this call.</summary>
+    Created,
+
+    /// <summary>The row is there, of the asked job type, created and last modified by this application.</summary>
+    Found,
+
+    /// <summary>There is no such row (a read only).</summary>
+    Missing,
+}
+
+/// <summary>A usable row: its id, status, row version (the guard of every later write) and content.</summary>
+public sealed record IpJobRow(Guid Id, ProcessingJobStatus Status, string RowVersion, string? Content);
+
+/// <summary>One row of the list of open rows: its id, when it was created, and whether this application alone wrote it.</summary>
+public sealed record IpOpenJobRow(Guid Id, DateTime CreatedOn, bool Trusted);
+
+/// <summary>One row of the administrators' list (<see cref="IpProcessingJobStore.UnfinishedRowsAsync"/>).</summary>
+/// <param name="Usable">Whether this application alone wrote the row and it says that it is open, or closed with a refused right. The content of any other row
+/// is not used.</param>
+public sealed record IpUnfinishedJobRow(Guid Id, DateTime CreatedOn, ProcessingJobStatus? Status, bool Usable, string? Content);
+
+/// <summary>An answer of <see cref="IpProcessingJobStore"/>.</summary>
+/// <param name="Outcome">What happened.</param>
+/// <param name="Row">The row, for <see cref="IpJobRowOutcome.Found"/> only.</param>
+/// <param name="Code">Why, for <see cref="IpJobRowOutcome.Refused"/> only: a code of <see cref="IpProcessingJobStore"/>.</param>
+public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = null, string? Code = null);
+
+/// <summary>
+/// The IP module's rows in <c>sprk_processingjob</c>: the one place that creates, reads and updates them. Today the change requests of a right's
+/// dates, parent or filing type (<see cref="ProcessingJobType.IpFactsChanged"/>, content <see cref="IpFactsChange"/>).
+/// </summary>
+/// <remarks>
+/// <para><b>Owner.</b> The Secure Record owner team, set in the create itself. <see cref="KeepBeforeChangeAsync"/> asks for it; the caller of
+/// <see cref="RowForTransaction"/> asks for it and hands it in. No team or several: refused, nothing is written. There is no other source for
+/// the owner and no default. Enforced by <c>RecordOwnerAssignmentCensusTests</c> (<c>SecureTeamRunRow</c>).</para>
+/// <para><b>Id.</b> Made by the server once per request, before anything is written, and handed in: this class never makes one.</para>
+/// <para><b>Trust.</b> A row is used only when this application created it and last modified it (<see cref="RunRecorder.IntegrityOf"/>), and
+/// only as the job type it was asked for. Any other row is answered with <see cref="NotTrusted"/> and left as it is.</para>
+/// <para><b>Two ways to create.</b> <see cref="KeepBeforeChangeAsync"/> writes the row on its own, before a change that another identity
+/// makes. <see cref="RowForTransaction"/> gives the create to a caller that commits it together with the change.</para>
+/// <para><b>Afterwards</b> only the follow-up lists the open rows (<see cref="OpenRowsAsync"/>) and updates one (<see cref="MoveOnAsync"/>: its content and
+/// status only, from Pending to Pending, Completed or Failed, conditional on the version read, never its owner). The administrators' list reads what is not finished (<see cref="UnfinishedRowsAsync"/>).</para>
+/// <para>Neither the initiator nor an idempotency key is set, so no reader of the other job types can select the row by them.</para>
+/// <para>A static class that takes its dependencies, as the other IP writes (ADR-010). A fault is thrown, never answered.</para>
+/// <para><b>Component justification.</b> <i>Existing</i>: <c>RunRecorder</c>, <c>IntakeRunStore</c> and <c>OnboardingStageRunCreator</c> each
+/// write their own job type with their own content and owner. <i>Extension</i>: each belongs to its module and none takes this owner;
+/// <c>RecordCreationService</c> refuses the table and takes no owner. <i>Cost of doing nothing</i>: a change of a right's filing date, parent
+/// or filing type leaves nothing the follow-up can start from.</para>
+/// </remarks>
+public static class IpProcessingJobStore
+{
+    /// <summary>No Secure Record owner team was found. Nothing was written.</summary>
+    public const string NoOwnerTeam = "ip_job_row.no_owner_team";
+
+    /// <summary>More than one team or business unit answers to the configured Secure Record names. Nothing was written.</summary>
+    public const string SeveralOwnerTeams = "ip_job_row.several_owner_teams";
+
+    /// <summary>A row with the id exists that can't be used: another job type, not written by this application alone, or not readable.</summary>
+    public const string NotTrusted = "ip_job_row.not_trusted";
+
+    private const string Table = "sprk_processingjob";
+    private const string JobTypeColumn = "sprk_jobtype";
+    private const string StatusColumn = "sprk_status";
+    private const string ContentColumn = "sprk_payload";
+    private const string OwnerColumn = "ownerid";
+    private const string CreatedOnColumn = "createdon";
+    private const int OpenRowsPage = 5000;
+
+    private static readonly string[] ReadColumns =
+    [
+        JobTypeColumn, StatusColumn, ContentColumn, "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby", "versionnumber",
+    ];
+
+    /// <summary>
+    /// Creates a row before the change it is about. The caller makes the change only on <see cref="IpJobRowOutcome.Created"/>, or on
+    /// <see cref="IpJobRowOutcome.Found"/> when that row is its own and still open.
+    /// </summary>
+    /// <remarks>
+    /// The one method that creates a row of this store outside a transaction. Why it creates the row itself, instead of through
+    /// <c>RecordCreationService</c>: a row of the application's own store, created before the change it is about.
+    /// </remarks>
+    /// <param name="jobType">One of the job types of this store.</param>
+    /// <param name="rowId">The row's id, made by the server. The same id is never created twice: an existing row is read and judged.</param>
+    /// <param name="content">The row's content (<see cref="IpFactsChange.ToContent"/>).</param>
+    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    public static async Task<IpJobRowAnswer> KeepBeforeChangeAsync(
+        IGenericEntityService entities, IConfiguration configuration, ProcessingJobType jobType, Guid rowId, string content, CancellationToken ct)
+    {
+        EnsureOwnRow(jobType, rowId, content);
+
+        var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(entities, configuration, ct).ConfigureAwait(false);
+        if (teamId is not { } team)
+        {
+            return new(IpJobRowOutcome.Refused, Code: NoTeamCode(refusal));
+        }
+
+        var row = new Entity("sprk_processingjob", rowId)
+        {
+            [OwnerColumn] = new EntityReference("team", team),
+            [JobTypeColumn] = new OptionSetValue((int)jobType),
+            ["sprk_name"] = RowName(jobType, rowId),
+            [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.Pending),
+            [ContentColumn] = content,
+        };
+        try
+        {
+            await entities.CreateAsync(row, ct).ConfigureAwait(false);
+            return new(IpJobRowOutcome.Created);
+        }
+        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
+        {
+            // The id is taken, by an earlier try or by a request at the same moment: what is stored decides.
+            var stored = await ReadAsync(entities, jobType, rowId, ct).ConfigureAwait(false);
+            if (stored.Outcome == IpJobRowOutcome.Missing)
+            {
+                throw;
+            }
+
+            return stored;
+        }
+    }
+
+    /// <summary>
+    /// The create of a row that the caller commits in one transaction with the change it is about, so both are stored or neither is.
+    /// Reads and writes nothing.
+    /// </summary>
+    /// <param name="rowId">The row's id, made by the server.</param>
+    /// <param name="content">The row's content (<see cref="IpFactsChange.ToContent"/>).</param>
+    /// <param name="ownerTeam">The Secure Record owner team, as the caller was answered in the same method (<see cref="NoTeamCode"/> without one).</param>
+    public static CreateRequest RowForTransaction(Guid rowId, string content, Guid ownerTeam)
+    {
+        EnsureOwnRow(ProcessingJobType.IpFactsChanged, rowId, content);
+        ArgumentOutOfRangeException.ThrowIfEqual(ownerTeam, Guid.Empty);
+
+        return new CreateRequest
+        {
+            Target = new Entity("sprk_processingjob", rowId)
+            {
+                [OwnerColumn] = new EntityReference("team", ownerTeam),
+                [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.IpFactsChanged),
+                ["sprk_name"] = RowName(ProcessingJobType.IpFactsChanged, rowId),
+                [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.Pending),
+                [ContentColumn] = content,
+            },
+        };
+    }
+
+    /// <summary>The code of a refusal without exactly one owner team, from the resolver's own words: it gives none when there is no team.</summary>
+    public static string NoTeamCode(string? refusal) => refusal is null ? NoOwnerTeam : SeveralOwnerTeams;
+
+    /// <summary>Reads one row. Found only when it can be used (see the class remarks); a row that can't is refused with <see cref="NotTrusted"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    public static async Task<IpJobRowAnswer> ReadAsync(IGenericEntityService entities, ProcessingJobType jobType, Guid rowId, CancellationToken ct)
+    {
+        EnsureOwnType(jobType);
+
+        Entity? row;
+        try
+        {
+            row = await entities.RetrieveAsync(Table, rowId, ReadColumns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            row = null;
+        }
+
+        if (row is null)
+        {
+            return new(IpJobRowOutcome.Missing);
+        }
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var status = row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value;
+        var version = row.RowVersion ?? row.GetAttributeValue<long?>("versionnumber")?.ToString(CultureInfo.InvariantCulture);
+        if (RunRecorder.IntegrityOf(row, app) != RunIntegrity.Intact
+            || row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != (int)jobType
+            || status is not { } known || !Enum.IsDefined((ProcessingJobStatus)known)
+            || string.IsNullOrEmpty(version))
+        {
+            return new(IpJobRowOutcome.Refused, Code: NotTrusted);
+        }
+
+        return new(IpJobRowOutcome.Found, new IpJobRow(rowId, (ProcessingJobStatus)known, version, row.GetAttributeValue<string>(ContentColumn)));
+    }
+
+    /// <summary>
+    /// The open rows of <paramref name="jobType"/>, oldest first, without their content. A row that this application did not create and last modify, or that
+    /// does not say when it was created, is listed as not trusted. For the follow-up only: it reads as the application.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    public static async Task<IReadOnlyList<IpOpenJobRow>> OpenRowsAsync(IGenericEntityService entities, ProcessingJobType jobType, CancellationToken ct)
+    {
+        EnsureOwnType(jobType);
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var query = new QueryExpression(Table)
+        {
+            ColumnSet = new ColumnSet(CreatedOnColumn, "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"),
+            PageInfo = new PagingInfo { Count = OpenRowsPage, PageNumber = 1 },
+        };
+        query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)jobType);
+        query.Criteria.AddCondition(StatusColumn, ConditionOperator.Equal, (int)ProcessingJobStatus.Pending);
+        query.AddOrder(CreatedOnColumn, OrderType.Ascending);
+        query.AddOrder(Table + "id", OrderType.Ascending);
+
+        var open = new List<IpOpenJobRow>();
+        while (true)
+        {
+            var page = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            foreach (var row in page.Entities)
+            {
+                var createdOn = row.GetAttributeValue<DateTime?>(CreatedOnColumn);
+                open.Add(new(row.Id, createdOn ?? DateTime.MaxValue, createdOn is not null && RunRecorder.IntegrityOf(row, app) == RunIntegrity.Intact));
+            }
+
+            if (!page.MoreRecords)
+            {
+                return open;
+            }
+
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
+    }
+
+    /// <summary>
+    /// What is not finished among the rows of <paramref name="jobType"/>, for the administrators' list: every row that is not closed or that someone else wrote,
+    /// oldest first, and the rows closed with a refused right, newest first. Two queries of at most <paramref name="limit"/> rows each; <c>More</c> when there are
+    /// more. It reads as the application and writes nothing.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
+    public static async Task<(IReadOnlyList<IpUnfinishedJobRow> Rows, bool More)> UnfinishedRowsAsync(
+        IGenericEntityService entities, ProcessingJobType jobType, int limit, CancellationToken ct)
+    {
+        EnsureOwnType(jobType);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (app == Guid.Empty)
+        {
+            throw new InvalidOperationException("The application's identity is not known, so no row can be judged.");
+        }
+
+        var open = Query(OrderType.Ascending);
+        var either = new FilterExpression(LogicalOperator.Or);
+        either.AddCondition(StatusColumn, ConditionOperator.NotIn, (int)ProcessingJobStatus.Completed, (int)ProcessingJobStatus.Failed);
+        either.AddCondition(StatusColumn, ConditionOperator.Null);
+        either.AddCondition("createdby", ConditionOperator.NotEqual, app);
+        either.AddCondition("modifiedby", ConditionOperator.NotEqual, app);
+        either.AddCondition("createdonbehalfby", ConditionOperator.NotNull);
+        either.AddCondition("modifiedonbehalfby", ConditionOperator.NotNull);
+        open.Criteria.AddFilter(either);
+
+        var failed = Query(OrderType.Descending);
+        failed.Criteria.AddCondition(StatusColumn, ConditionOperator.Equal, (int)ProcessingJobStatus.Failed);
+
+        var rows = new Dictionary<Guid, IpUnfinishedJobRow>();
+        var more = false;
+        foreach (var query in (QueryExpression[])[open, failed])
+        {
+            var found = (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                         ?? throw new InvalidOperationException("The rows were not answered.")).Entities;
+            more |= found.Count > limit;
+            foreach (var row in found.Take(limit))
+            {
+                var createdOn = row.GetAttributeValue<DateTime?>(CreatedOnColumn);
+                var status = (ProcessingJobStatus?)row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value;
+                rows.TryAdd(row.Id, new(row.Id, createdOn ?? DateTime.MaxValue, status,
+                    createdOn is not null && status is ProcessingJobStatus.Pending or ProcessingJobStatus.Failed
+                        && RunRecorder.IntegrityOf(row, app) == RunIntegrity.Intact,
+                    row.GetAttributeValue<string>(ContentColumn)));
+            }
+        }
+
+        return ([.. rows.Values], more);
+
+        QueryExpression Query(OrderType order)
+        {
+            var query = new QueryExpression(Table) { ColumnSet = new ColumnSet([.. ReadColumns, CreatedOnColumn]), TopCount = limit + 1 };
+            query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)jobType);
+            query.AddOrder(CreatedOnColumn, order);
+            query.AddOrder(Table + "id", OrderType.Ascending);
+            return query;
+        }
+    }
+
+    /// <summary>
+    /// Gives an open row its new content and status, conditional on the version of <paramref name="row"/>. The row as it is stored now, or <c>null</c> when
+    /// someone else changed it: nothing was written, or the row can't be used any more.
+    /// </summary>
+    /// <param name="row">The row as read: its status is Pending.</param>
+    /// <param name="status">Pending, Completed or Failed.</param>
+    /// <exception cref="ArgumentException">The row is not open, the status is another one, or the job type is not one of this store. Nothing was asked or written.</exception>
+    public static async Task<IpJobRow?> MoveOnAsync(
+        IGenericEntityService entities, ProcessingJobType jobType, IpJobRow row, string content, ProcessingJobStatus status, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        EnsureOwnRow(jobType, row.Id, content);
+        if (row.Status != ProcessingJobStatus.Pending)
+            throw new ArgumentException("Only an open row moves on.", nameof(row));
+        if (status is not (ProcessingJobStatus.Pending or ProcessingJobStatus.Completed or ProcessingJobStatus.Failed))
+            throw new ArgumentOutOfRangeException(nameof(status), status, "A row stays open, or is closed as completed or failed.");
+
+        var fields = new Dictionary<string, object>(StringComparer.Ordinal) { [ContentColumn] = content, [StatusColumn] = new OptionSetValue((int)status) };
+        try
+        {
+            await entities.UpdateIfRowVersionMatchesAsync(Table, row.Id, row.RowVersion, fields, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
+        {
+            return null;
+        }
+
+        return (await ReadAsync(entities, jobType, row.Id, ct).ConfigureAwait(false)).Row;
+    }
+
+    /// <summary>The row's name: its kind and its id only.</summary>
+    private static string RowName(ProcessingJobType jobType, Guid rowId) => string.Create(CultureInfo.InvariantCulture, $"{NameOf(jobType)} {rowId:D}");
+
+    private static void EnsureOwnRow(ProcessingJobType jobType, Guid rowId, string content)
+    {
+        EnsureOwnType(jobType);
+        ArgumentOutOfRangeException.ThrowIfEqual(rowId, Guid.Empty);
+        ArgumentException.ThrowIfNullOrWhiteSpace(content);
+    }
+
+    private static void EnsureOwnType(ProcessingJobType jobType) => _ = NameOf(jobType);
+
+    /// <summary>The job types of this store, a closed list, and how their rows are named.</summary>
+    private static string NameOf(ProcessingJobType jobType) => jobType switch
+    {
+        ProcessingJobType.IpFactsChanged => "IP facts changed",
+        _ => throw new ArgumentOutOfRangeException(nameof(jobType), jobType, "Not a job type of the IP store."),
+    };
+}

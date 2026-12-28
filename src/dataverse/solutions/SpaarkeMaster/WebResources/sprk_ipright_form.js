@@ -20,7 +20,8 @@
  *      Opening another right re-runs OnLoad, so the sections follow that right's filing type.
  *   2. PCT DATE. The National Phase Entry Date control is shown only when the filing type's route is "PCT national
  *      phase" or "Regional phase of a PCT" (fact contract 1.4.0: it is null on every other route). The Allowance Date
- *      needs no rule: it is on the form for every filing type that lists the Dates section.
+ *      needs no rule: it is on the form for every filing type that lists the Dates section. On the same two routes the
+ *      Filing Date is labelled "International Filing Date"; on every other one it has its own label.
  *   3. READ-ONLY. Columns the BFF manages (classification, numbers, family, parent, stage, lifecycle, access, base dates) are
  *      disabled. The form XML already carries disabled="true" on these controls; this is the belt-and-braces layer so a
  *      maker re-adding a control, or a form built before this version, cannot leave one editable. A model-driven form
@@ -61,6 +62,8 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   /** sprk_ipfilingtype_ref.sprk_route values for "PCT national phase" and "Regional phase of a PCT". */
   var NATIONAL_PHASE_ROUTES = [659490002, 659490004];
   var NATIONAL_PHASE_DATE_COLUMN = "sprk_nationalphaseentrydate";
+  var FILING_DATE_COLUMN = "sprk_filingdate";
+  var INTERNATIONAL_FILING_DATE_LABEL = "International Filing Date";
 
   /**
    * Columns of sprk_ipright the BFF owns or derives (RecordTableRules.Ip.cs: FixedAfterCreate + WriterOnly + server-owned),
@@ -111,6 +114,8 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   var cache = {};
   /** Latest apply per form, so a slow read for a record the user has already left cannot overwrite the current one. */
   var applyCounter = 0;
+  /** The filing date's label on the form, kept while the international one is shown. */
+  var ownFilingDateLabel = "Filing Date";
 
   // ---------------------------------------------------------------- pure helpers
 
@@ -157,6 +162,30 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     if (control && typeof control.setVisible === "function") { control.setVisible(visible); }
   }
 
+  /** Labels the filing date for the route: every control of the column. The label it had comes back when the filing type leaves the two routes. */
+  function setFilingDateLabel(formContext, international) {
+    var attribute = formContext.getAttribute(FILING_DATE_COLUMN);
+    if (!attribute) { return; }
+    attribute.controls.forEach(function (control) {
+      if (!control || typeof control.setLabel !== "function" || typeof control.getLabel !== "function") { return; }
+      var label = control.getLabel();
+      if (international) {
+        if (label === INTERNATIONAL_FILING_DATE_LABEL) { return; }
+        ownFilingDateLabel = label;
+        control.setLabel(INTERNATIONAL_FILING_DATE_LABEL);
+      } else if (label === INTERNATIONAL_FILING_DATE_LABEL) {
+        control.setLabel(ownFilingDateLabel);
+      }
+    });
+  }
+
+  /** What depends on the route: the PCT date's visibility and the filing date's label. */
+  function applyRoute(formContext, route) {
+    var phase = ns.isNationalPhaseRoute(route);
+    setNationalPhaseDateVisible(formContext, phase);
+    setFilingDateLabel(formContext, phase);
+  }
+
   function filingTypeId(formContext) {
     var attribute = formContext.getAttribute(FILING_TYPE_COLUMN);
     var value = attribute ? attribute.getValue() : null;
@@ -177,14 +206,14 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     });
   }
 
-  /** Applies the filing type's sections and the PCT date rule to the form. Safe to call repeatedly. */
+  /** Applies the filing type's sections, the PCT date rule and the filing date's label to the form. Safe to call repeatedly. */
   ns.refresh = function (formContext) {
     var token = ++applyCounter;
     var id = filingTypeId(formContext);
 
     if (!id) {
       ns.applySections(formContext, BASE_SECTIONS);
-      setNationalPhaseDateVisible(formContext, false);
+      applyRoute(formContext, null);
       return Promise.resolve();
     }
 
@@ -192,12 +221,12 @@ Spaarke.IpRight = Spaarke.IpRight || {};
       if (token !== applyCounter) { return; }
       // A filing type that lists nothing is a data defect, not "hide everything": fall back to the base sections.
       ns.applySections(formContext, entry.sections.length > 0 ? entry.sections : BASE_SECTIONS);
-      setNationalPhaseDateVisible(formContext, ns.isNationalPhaseRoute(entry.route));
+      applyRoute(formContext, entry.route);
     }).catch(function (error) {
       if (token !== applyCounter) { return; }
       console.warn(LOG, "could not read the filing type's form sections; showing the base sections.", error && error.message ? error.message : error);
       ns.applySections(formContext, BASE_SECTIONS);
-      setNationalPhaseDateVisible(formContext, false);
+      applyRoute(formContext, null);
     });
   };
 

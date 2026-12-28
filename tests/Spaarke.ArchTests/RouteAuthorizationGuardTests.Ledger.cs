@@ -190,7 +190,8 @@ public partial class RouteAuthorizationGuardTests
             + "caller's own Read on the batch is asked with their token and a missing or unreadable batch is one 404. Task 048 adds POST "
             + "/api/admin/onboarding/batches (create; membership of the same team, every refusal 403) and PUT "
             + "/api/admin/onboarding/batches/{batchId}/trigger-policy (membership AND the batch owned by that team; a non-member, an unknown "
-            + "batch and a foreign one are the same 404), behind the same filter with OnboardingCapability.OperateBatch."),
+            + "batch and a foreign one are the same 404), behind the same filter with OnboardingCapability.OperateBatch. Task 035 adds PUT "
+            + "/api/admin/onboarding/batches/{batchId}/fallback-team, authorized as the trigger-policy route is."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -736,7 +737,8 @@ public partial class RouteAuthorizationGuardTests
             "The IP administrator routes under /api/ip/admin (their own group, mapped from MapIpEndpoints): PATCH /filing-types/{id:guid} (a firm's name, hidden flag and suffix only; "
             + "any other column is ip_reference_row_protected before a read), GET and PUT /numbering (the family pattern and scope, validated by IpNumberPattern.Parse), "
             + "POST /families/{id:guid}/renumber and POST /rights/{id:guid}/renumber (audited, old number kept as an alias), and POST /renewals/{id:guid}/true-outcome (the true outcome of a period whose statement "
-            + "of a mistake has a record that is not trusted; the administrator's own Read and Write on the right are asked as well). The whole group is for internal users only "
+            + "of a mistake has a record that is not trusted; the administrator's own Read and Write on the right are asked as well), and GET /unfinished (what stays unfinished on IP rights: found as the application, "
+            + "answered with the rights the administrator can read, id and name read as the caller, and one general mark for all others; it writes nothing). The whole group is for internal users only "
             + "(the shared AddEndpointFilter(RequireInternalCallerAsync), first) and sits behind AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration, assigned to the caller directly; one uniform 403)."),
 
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (FR-13, FR-25) ----
@@ -1532,6 +1534,7 @@ public partial class RouteAuthorizationGuardTests
     // through CallerRecordAccessProbe, then one app-only teammembership read), so it passes Rule B.
     // 163 unchanged (2026-12-09, spaarke-data-onboarding-r1 task 048): two routes added to Api/Admin/OnboardingAdminEndpoints.cs
     // (POST /batches, PUT /batches/{batchId:guid}/trigger-policy), no file added. AdminOnlyRoutes and the mechanism text updated.
+    // Unchanged again (2026-12-27, the same project, task 035): PUT /batches/{batchId:guid}/fallback-team added to that file.
     // 162 -> 163 (2026-12-09, spaarke-rules-engine-r1 task 210, FR-13). Net +1: Api/Rules/RulesStoreEndpoints.cs ADDED --
     // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
     // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
@@ -2254,6 +2257,7 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/onboarding/batches/{batchId:guid}/approve",
                 "POST /api/admin/onboarding/batches",
                 "PUT /api/admin/onboarding/batches/{batchId:guid}/trigger-policy",
+                "PUT /api/admin/onboarding/batches/{batchId:guid}/fallback-team",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
@@ -2369,6 +2373,7 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/ip/admin/families/{id:guid}/renumber",
                 "POST /api/ip/admin/rights/{id:guid}/renumber",
                 "POST /api/ip/admin/renewals/{id:guid}/true-outcome",
+                "GET /api/ip/admin/unfinished",
             }),
         new AdminOnlyGroup("Api/Ai/RagEndpoints.cs", RagApiKeyCredential,
             "enqueue-indexing is SERVICE AUTOMATION behind the RagApiKey machine credential (no user acts). The key "
@@ -3161,7 +3166,7 @@ public partial class RouteAuthorizationGuardTests
             new[] { "IpKeyFieldChange.ApplyAsync" },
             "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the shape is refused before any I/O (IpKeyFieldChange.cs:123 ParseChange, a closed set of key "
             + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:207; a 403 or 404 is the one 404); for a right, "
-            + "before any rule, Write (and Append when a lookup is pointed at another record) is asked AS THE CALLER (:218 CallerWriteRefusalAsync, WhoAmI and RetrievePrincipalAccess "
+            + "before any rule, Write (and Append when a lookup is pointed at another record) is asked AS THE CALLER (:218 CallerWriteAsync, WhoAmI and RetrievePrincipalAccess "
             + "under their token; denied, unknown and faulted are one 403), then the stored stage, lifecycle and closed reason are compared with the application's read of them "
             + "(DEF-40 (c), :220 StoredStatusRefusalAsync, app-only read by primary key that reaches no rule and no answer; a difference is 500, a moved version 409, nothing written); the IP "
             + "checks read the records the change names as the caller (:238, OwnedChildWrite.CallerDisplayRecords); the one write is the "
@@ -3169,8 +3174,13 @@ public partial class RouteAuthorizationGuardTests
             + "and AppendTo on the row and on every record it binds. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
             + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
             + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH. B4: a new filing type on "
-            + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (IpKeyFieldChange.cs:297-301; "
-            + "400 ip_base_date_required, nothing written)."),
+            + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (BaseDateRefusalAsync; "
+            + "400 ip_base_date_required, nothing written). Before the write of another filing type or filing date, after the caller's Write is confirmed, the right's creating Action is read app-only by primary key at its four "
+            + "ids (CreatingActionAsync, IpCreatingActionWriter.ReadActionsOfAsync; a fault is 500, nothing written). An Action of the earlier filing type is told in the 200 answer as fixed sentences without an id, a name, a date "
+            + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); it never changes the answer. After every check and before "
+            + "the caller's PATCH, another parent, filing type or filing date creates one change request row app-only (RecordChangeAsync, IpProcessingJobStore.KeepBeforeChangeAsync: ids, codes and the replaced date, "
+            + "owned by the Secure Record owner team, never read back to the caller); without the row nothing is written (503 or 500). Another filing date of a right that is a PCT application before or after the change "
+            + "(PctFilingDateAsync, the filing types' codes read AS THE CALLER) is 503 while the setting Ip:PctFilingDateCorrection:Enabled is off; on, the 200 answer has two fixed sentences and no other right is read or written."),
         new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
             new[] { "IpLinkChange.DeleteAsync" },
             "spaarke-ip-module-r1 task 025 (coordinator 2026-12-09): the link is read AS THE CALLER through IDataverseUserClient "
@@ -3231,15 +3241,20 @@ public partial class RouteAuthorizationGuardTests
             + "answer 500 ip_check_failed, nothing written); the stored stage, lifecycle and closed reason are then compared with the application's read of them (DEF-40 (c), :148 "
             + "IpKeyFieldChange.StoredStatusRefusalAsync; a difference is 500, a moved version 409, nothing written); a clear of an active right's date reads its filing type's creating-action code AS THE CALLER "
             + "(IpBaseDateChange.cs:155, IpStageChange.CallerBaseDateVerdictAsync) and refuses clearing the date the code needs (400 ip_base_date_required). "
-            + "B4 engine base-date sync (IpBaseDateChange.cs:177 ActionsToSyncAsync): when the change SETS the date the right's filing-type code names (the code read AS THE CALLER, "
+            + "B4 engine base-date sync (IpBaseDateChange.cs:177 ActionsToSyncAsync): when the change SETS the date the right's filing-type code names (an Action of another code, from an earlier filing type, is left alone; the code read AS THE CALLER, "
             + "IpStageChange.CallerCreatingActionCodeAsync) and the right has a creating Action, the Action is found only at 062's deterministic ids (:255 "
-            + "IpCreatingActionWriter.ActionIdOf, read app-only by primary key) and must pass 062's trust check (:310 IsAppWrittenActionOf: created by the application, not on a "
+            + "IpCreatingActionWriter.ActionIdsOf, read app-only by primary key) and must pass 062's trust check (:310 IsAppWrittenActionOf: created by the application, not on a "
             + "user's behalf, regarding this right), else 500 ip_check_failed with nothing written (a foreign row beside the real Action is skipped, with a Warning); no filing type is 400 ip_filing_type_required. Only then the application writes: the two date columns alone "
             + "(IpBaseDateChange.cs:188, IGenericEntityService.UpdateIfRowVersionMatchesAsync), or, with an Action to keep in step, the right's version-conditional update and the "
             + "Action's sprk_basedate alone (IpCreatingActionWriter.BaseDateUpdate, the same value, conditional on the Action's version read with the trust check) in ONE ExecuteTransaction (:195); either way conditional on the version read in this "
             + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
-            + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between; the rules engine is "
-            + "not told of a synced Action (Warning ip_base_date.engine_not_told, :218)."),
+            + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between. "
+            + "Another filing date or entry date, or another base date of the Action while both dates stay, adds the create of one change request row to that transaction (ChangeRowAsync, IpProcessingJobStore.RowForTransaction: ids and the replaced date, owned by the Secure Record owner "
+            + "team, never read back to the caller); without an owner team nothing is written (503). Another filing date of a PCT application (PctCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
+            + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off. On, the phase rights below it are listed AS THE CALLER before the write "
+            + "(IpPctFilingDateCorrection.ReadablePhaseRightsAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
+            + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). The 200 answer names those rights by id with an outcome, and always the same two sentences: "
+            + "no application read reaches it, so it is the same with and without rights the caller can't read."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync). IpRenewalByHand.CallerOfAsync (IpRenewalByHand.cs:92) identifies the caller (GetCallerSystemUserIdAsync, OBO WhoAmI), reads app-only the row's "
@@ -4078,9 +4093,9 @@ public partial class RouteAuthorizationGuardTests
             + "the validationToken handshake (ComposeSyncEndpoints.cs:104-110) only echoes the token."),
         Permanent("POST /api/communications/incoming-webhook", PermanentBasis.AnonymousByDesign, "167",
             "Graph mail-notification webhook. Mandatory control: RequireWebhookSignature at "
-            + "CommunicationEndpoints.cs:513, which fails closed with no key or header "
-            + "(WebhookSignatureFilter.cs:93-117), and RequireRateLimiting(\"webhook-graph\") at :517 (defense in depth); "
-            + "the validationToken handshake (CommunicationEndpoints.cs:1291-1301) only echoes the token."),
+            + "CommunicationEndpoints.cs:579, which fails closed with no key or header "
+            + "(WebhookSignatureFilter.cs:93-117), and RequireRateLimiting(\"webhook-graph\") at :583 (defense in depth); "
+            + "the validationToken handshake (CommunicationEndpoints.cs:1433-1443) only echoes the token."),
 
         // ---------- the task-167 UNOWNED-NEW findings — ASSIGNED at the integration (2026-10-05) ----------
         // The 21 of notes/task-167-every-route-authorization-guard.md §3, each given to the task whose surface it is

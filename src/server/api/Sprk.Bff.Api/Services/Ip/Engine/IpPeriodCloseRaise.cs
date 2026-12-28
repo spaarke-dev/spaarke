@@ -132,15 +132,17 @@ internal static class IpPeriodCloseRaise
         }
 
         outcome ??= new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, FaultCode);
+        // The switch is off by decision: the period is met again once it is on, so this is not a fault.
+        var switchedOff = IsSwitchedOff(outcome);
         if (IsLost(kind, outcome))
         {
-            logger.LogError(
+            logger.Log(switchedOff ? LogLevel.Warning : LogLevel.Error,
                 "[IP-ENGINE] period raise not taken | Kind: {Kind} | RenewalId: {RenewalId} | RightId: {RightId} | RecordId: {RecordId} | Code: {Code} | Reason: {Reason}",
                 kind, renewalId, rightId, recordId, FailedCode, outcome.Code);
         }
         else
         {
-            logger.LogInformation(
+            logger.Log(switchedOff ? LogLevel.Warning : LogLevel.Information,
                 "[IP-ENGINE] period raise | Kind: {Kind} | RenewalId: {RenewalId} | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}",
                 kind, renewalId, rightId, recordId, outcome.Code);
         }

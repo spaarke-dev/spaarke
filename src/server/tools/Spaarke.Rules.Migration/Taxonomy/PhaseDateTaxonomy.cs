@@ -117,6 +117,19 @@ public static class PhaseDateTaxonomy
         [3606] = "Check the Notice and Docket the Period It Sets (Observations under Rule 49ter PCT)",
     };
 
+    /// <summary>The months of a tier whose legacy period is wrong, corrected, by the tier's legacy rule id.</summary>
+    public static IReadOnlyDictionary<long, long> CorrectedTierMonths { get; } = new SortedDictionary<long, long>
+    {
+        [172] = 3, // US: the one-month extension of a two-month period ends at three months; the legacy rule had four, the date of the second.
+        [1077] = 4, // TW: two months and the two-month extension end at four months, the final date; the legacy rule had five.
+    };
+
+    /// <summary>The Task of a final date that is not the head's Task again, by the head's legacy rule id: the label of that Task.</summary>
+    public static IReadOnlyDictionary<long, string> FinalDateLabels { get; } = new SortedDictionary<long, string>
+    {
+        [1464] = "File Response to Examiners Report (Final Due Date)", // AU: the 12-month date is not the 6-month reminder; legacy rule 1471 names it.
+    };
+
     /// <summary>Legacy Task labels that name another period than the rule computes, corrected. The date is the rule's own.</summary>
     public static IReadOnlyDictionary<long, string> CorrectedLabels { get; } = new SortedDictionary<long, string>
     {

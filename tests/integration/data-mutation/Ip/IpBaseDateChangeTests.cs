@@ -77,6 +77,7 @@ public sealed partial class IpBaseDateChangeTests
         _app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(AppIdentity);
         _app.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest> requests, CancellationToken _) => Transaction(requests));
+        _jobs = new IpJobRows(_app, AppIdentity);
     }
 
     private static string RightPath => $"sprk_iprights({RightId:D})";
@@ -92,9 +93,11 @@ public sealed partial class IpBaseDateChangeTests
 
     private void Code(string? code) => _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = code;
 
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _clock = new();
+
     private Task<IResult> Change(string json, bool wired = true) =>
-        IpBaseDateChange.ApplyAsync(RightId, JsonDocument.Parse(json).RootElement.Clone(), _caller, _app.Object,
-            wired ? new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token") : null, NullLogger.Instance, "trace-b4", CancellationToken.None);
+        IpBaseDateChange.ApplyAsync(RightId, JsonDocument.Parse(json).RootElement.Clone(), _caller, _app.Object, IpJobRows.Configuration,
+            wired ? new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token") : null, NullLogger.Instance, "trace-b4", CancellationToken.None, _clock);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
     {
@@ -379,7 +382,7 @@ public sealed partial class IpBaseDateChangeTests
     {
         // The stage change (itself a version-conditional write) commits after the stored status was compared: the write's own condition refuses it.
         // (One that commits before the comparison is refused there: IpStoredStatusCheckTests.)
-        _app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+        _app.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
             .Callback(() => StoredRight["versionnumber"] = Version + 1)
             .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
 
@@ -387,13 +390,16 @@ public sealed partial class IpBaseDateChangeTests
         _writes.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task AFaultedWrite_Is500_AndSaysToReload()
+    [Theory]
+    [InlineData("""{"sprk_filingdate":"2026-04-01"}""")]
+    [InlineData("""{"sprk_nationalphaseentrydate":"2026-06-01"}""")]
+    public async Task AFaultedWrite_Is500_AndSaysToReload(string json)
     {
+        _rightTransactionFault = new InvalidOperationException("transport");
         _app.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", RightId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("transport"));
 
-        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+        Problem(await Change(json), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
             .ProblemDetails.Detail.Should().Contain("Reload the record");
     }
 }

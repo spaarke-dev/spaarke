@@ -5,7 +5,8 @@
  * only `Xrm.WebApi` and the form context are replaced.
  *
  * In scope: sections follow the filing type's list (and follow it again when another right is opened); a section the script
- * does not own is never touched; the PCT national-phase date shows on PCT national-phase and regional-phase routes only;
+ * does not own is never touched; the PCT national-phase date shows on PCT national-phase and regional-phase routes only, and
+ * on those the filing date is labelled "International Filing Date";
  * the BFF-managed columns are locked (right and family) and an ordinary column is not; no filing type or an unreadable one
  * falls back to the base sections without throwing; a stale read cannot overwrite the current record; the script makes no
  * write call (a recorded Xrm.WebApi and a scan of the source); every section name the deploy script builds is a name some
@@ -285,6 +286,66 @@ describe('sprk_ipright_form.js: National Phase Entry Date (contract 1.4.0)', () 
     const form = formWith({ sections: ALL_SECTIONS, filingType: null, columns: ['sprk_nationalphaseentrydate'] });
     await ns.onLoad(form.executionContext);
     expect(form.controlsByColumn.sprk_nationalphaseentrydate[0].visible).toBe(false);
+  });
+});
+
+describe('sprk_ipright_form.js: the label of the filing date', () => {
+  const INTERNATIONAL = 'International Filing Date';
+
+  /** A right form whose filing date has a body and a header control, each with a label. */
+  function labelled(filingType: string | null, own = 'Filing Date') {
+    const form = formWith({ sections: ALL_SECTIONS, filingType, columns: ['sprk_filingdate'] });
+    const control = () => {
+      const c = { label: own, getLabel: () => c.label, setLabel(label: string) { c.label = label; }, setDisabled: () => undefined };
+      return c;
+    };
+    const controls = [control(), control()];
+    form.controlsByColumn.sprk_filingdate.splice(0, 1, ...(controls as any[]));
+    const change = async (id: string | null) => {
+      form.formContext.getAttribute('sprk_filingtypeid').getValue = () => (id ? [{ id: `{${id.toUpperCase()}}` }] : null);
+      form.fireChange('sprk_filingtypeid');
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    return { form, change, labels: () => controls.map((c) => c.label) };
+  }
+
+  it.each([[PCT_NATIONAL_PHASE, INTERNATIONAL], [REGIONAL_PCT, INTERNATIONAL], [NATIONAL, 'Filing Date'], [659490001, 'Filing Date']])(
+    'route %i: every control of the column reads "%s" on load',
+    async (r, expected) => {
+      const { ns } = load(jest.fn().mockResolvedValue({ sprk_formsections: 'Core,Dates', sprk_route: r }));
+      const { form, labels } = labelled(FT_NP);
+      await ns.onLoad(form.executionContext);
+      expect(labels()).toEqual([expected, expected]);
+    },
+  );
+
+  it('follows the filing type when it changes, and gives the form its own label back', async () => {
+    const { ns } = load(retrieveFromRows());
+    const { form, change, labels } = labelled(FT_US_CON, 'Date of filing');
+    await ns.onLoad(form.executionContext);
+    expect(labels()).toEqual(['Date of filing', 'Date of filing']);
+    await change(FT_NP);
+    expect(labels()).toEqual([INTERNATIONAL, INTERNATIONAL]);
+    await change(FT_US_CON);
+    expect(labels()).toEqual(['Date of filing', 'Date of filing']);
+    await change(FT_NP);
+    await change(null);
+    expect(labels()).toEqual(['Date of filing', 'Date of filing']);
+  });
+
+  it('a filing type that cannot be read leaves the form its own label', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { ns } = load(jest.fn().mockRejectedValue(new Error('no read privilege')));
+    const { form, labels } = labelled(FT_NP);
+    await ns.onLoad(form.executionContext);
+    expect(labels()).toEqual(['Filing Date', 'Filing Date']);
+    warn.mockRestore();
+  });
+
+  it('the SpaarkeMaster copy is the same script', () => {
+    const copy = path.join(REPO_ROOT, 'src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ipright_form.js');
+    const text = (file: string) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    expect(text(copy) === text(SCRIPT)).toBe(true);
   });
 });
 

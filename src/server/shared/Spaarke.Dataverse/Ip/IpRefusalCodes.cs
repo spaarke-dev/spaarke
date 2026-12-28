@@ -280,6 +280,13 @@ public static class IpRefusalCodes
     /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
     public const string CheckFailed = "ip_check_failed";
 
+    /// <summary>A change of a right's filing date, parent or filing type can't be recorded for the follow-up, because the application's own records have
+    /// no owner team here, or more than one. Nothing was written. 503.</summary>
+    public const string ChangeNotAvailable = "ip_change_not_available";
+
+    /// <summary>The filing date of a PCT application can't be changed in this environment now. Nothing was written. 503.</summary>
+    public const string PctFilingDateNotAvailable = "ip_pct_filing_date_not_available";
+
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
     public const string KeyChangeInvalid = "ip_key_change_invalid";
 
@@ -293,6 +300,34 @@ public static class IpRefusalCodes
     /// 2026-12-17, dateless active create), for a right without the base date its filing type's creating Action code names. The date is the base
     /// date the rules engine runs deadlines from. Nothing was written. 400.</summary>
     public const string BaseDateRequired = "ip_base_date_required";
+
+    // ── The filing date of a right on a phase route (IpInternationalFilingDate) ───────────────────────────────────────────
+
+    /// <summary>The filing date is cleared or is not the one recorded on the right's PCT application. Nothing was written. 400.</summary>
+    public const string FilingDateNotPct = "ip_filing_date_not_pct";
+
+    /// <summary>No filing date is recorded on a PCT application, and the filing date given is the national-phase entry date. Nothing was written. 400.</summary>
+    public const string FilingDateIsEntryDate = "ip_filing_date_is_entry_date";
+
+    /// <summary>No filing date is recorded on a PCT application, and the filing date given is after the national-phase entry date. Nothing was
+    /// written. 400.</summary>
+    public const string FilingDateAfterEntry = "ip_filing_date_after_entry";
+
+    /// <summary>A change of the filing date, the parent or the filing type of a right on a phase route, by a person who can't open its parent.
+    /// Nothing was written. 400.</summary>
+    public const string FilingDateFromPct = "ip_filing_date_from_pct";
+
+    /// <summary>A filing type change into or out of a phase route, on a right that holds a filing date, does not name the filing date. Nothing was
+    /// written. 400.</summary>
+    public const string FilingDateRequiredWithType = "ip_filing_date_required_with_type";
+
+    /// <summary>A filing type or parent change would change the filing date that the right's creating Action runs from. The filing date is changed
+    /// first, on its own route, which changes both. Nothing was written. 400.</summary>
+    public const string FilingDateHasAction = "ip_filing_date_has_action";
+
+    /// <summary>A filing type change to a type with another creating Action code, on a right that has the Action of the earlier type: that Action is
+    /// deleted first. Nothing was written. 409.</summary>
+    public const string FilingTypeHasAction = "ip_filing_type_has_action";
 
     /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned (or a first move into an active stage), or a create straight into an
     /// active stage, for a right with no filing type.

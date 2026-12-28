@@ -43,6 +43,10 @@ internal sealed class NoEngineGateway : IIpRulesEngineGateway
     public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
 
+    /// <inheritdoc />
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpFactsChangedOutcome.Unavailable);
+
     /// <summary>With no engine there is no mark of a deletion: <see cref="IpActionDeletedAnswer.NotDeleted"/>, and an empty id cannot be told, as with one.</summary>
     /// <remarks>This holds while the engine's entry point is registered without a condition. If its registration ever depends on a setting, marks from before could exist, and
     /// this answer must become <see cref="IpActionDeletedAnswer.CannotTell"/>.</remarks>

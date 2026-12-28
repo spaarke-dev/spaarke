@@ -6,6 +6,12 @@ using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
+/// <summary>The rights that <see cref="IpClosedByMistakeReader.RightsWithRecordsAsync"/> found.</summary>
+/// <param name="Rights">Each once, the right of the newest record first.</param>
+/// <param name="More">There are more records or rights than it goes through.</param>
+/// <param name="ChangedNotRead">The records whose action code was changed could not be looked for.</param>
+internal sealed record IpRightsWithMistakes(IReadOnlyList<Guid> Rights, bool More, bool ChangedNotRead);
+
 /// <summary>
 /// spaarke-ip-module-r1, close a renewal period by hand (slice S2): THE reader of the statements "this period was closed by mistake" that are in force, for
 /// everyone who must know that a closed period counts as not settled. When it cannot tell, it throws: an answer is always complete, and "none" always means
@@ -29,6 +35,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>What it throws for</b>, each with one Error that carries its code: the Ontology writer's identity is not known; a query fails or fills its page;
 /// a record cannot be checked now; the right's reinstatement cannot be read. A reinstatement that is not trusted skips nothing, as for every reader of
 /// it.</para>
+/// <para><b>Which rights to ask about</b> (<see cref="RightsWithRecordsAsync"/>), for a caller that has no right yet: the administrators' list.</para>
 /// <para><b>Whatever the right's state is</b>, its statements are returned: a closed right's as well.</para>
 /// <para><b>Read as the application</b>, for a caller that has decided who may ask. Logs ids, codes and the name of an exception's type only (ADR-015).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpReinstatementReader"/> and <see cref="IpRenewalHistorySource"/>.
@@ -59,6 +66,9 @@ internal sealed class IpClosedByMistakeReader
     /// <summary>Not a fault of the read: a trusted true outcome names a statement whose record is not there.</summary>
     internal const string StatementNotFoundCode = "ip_mistake_read.statement_not_found";
 
+    /// <summary>Not a fault of the read: the trusted true outcomes of one statement do not agree (<see cref="IpMistakeAnswerClash"/>). For the administrators' list.</summary>
+    internal const string AnswersDifferCode = "ip_mistake_read.answers_differ";
+
     /// <summary>The reinstatement of a right with a statement in force could not be read or checked.</summary>
     internal const string ReinstatementUnavailableCode = "ip_mistake_read.reinstatement_unavailable";
 
@@ -74,6 +84,42 @@ internal sealed class IpClosedByMistakeReader
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>The most records each of the two queries of <see cref="RightsWithRecordsAsync"/> goes through.</summary>
+    internal const int MaxRecordsLookedAt = 1000;
+
+    /// <summary>
+    /// The rights that a statement "closed by mistake" or a true outcome is about, at most <paramref name="limit"/>: by the record's lookup and by its own facts,
+    /// which differ when one of them was changed. Two queries. It judges nothing: <see cref="ReadAsync"/> does. A record whose action code and facts were both
+    /// changed is not found.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The records, or the Ontology writer's identity, could not be read.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<IpRightsWithMistakes> RightsWithRecordsAsync(int limit, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        if (await _reinstatements.NewIdentities().OntologyWriterAsync(ct).ConfigureAwait(false) is not { } writer)
+            throw NotRead([], WriterUnknownCode);
+        var records = (await RecordsAsync([], IpPeriodCloseRecords.QueryOfMistakes(MaxRecordsLookedAt + 1), ct).ConfigureAwait(false)).ToList();
+        var more = records.Count > MaxRecordsLookedAt;
+        var changedNotRead = false;
+        try
+        {
+            var changed = await RecordsAsync([], IpPeriodCloseRecords.QueryOfMistakesUnderAnotherCode(writer, MaxRecordsLookedAt + 1), ct).ConfigureAwait(false);
+            more |= changed.Count > MaxRecordsLookedAt;
+            // First: such a record is one that is not trusted.
+            records.InsertRange(0, changed);
+        }
+        catch (NotReadException)
+        {
+            changedNotRead = true;
+        }
+
+        var rights = records
+            .SelectMany(r => (Guid?[])[r.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id, IpPeriodCloseRecords.StatedFactsOf(r)?.RightId])
+            .Where(r => r is { } right && right != Guid.Empty).Select(r => r!.Value).Distinct().ToList();
+        return new([.. rights.Take(limit)], more || rights.Count > limit, changedNotRead);
     }
 
     /// <summary>The statements in force of <paramref name="rightIds"/>, oldest first. Empty means that there is none.</summary>
@@ -188,6 +234,18 @@ internal sealed class IpClosedByMistakeReader
 
         settled = settled.OrderBy(s => s.SettledOn is null).ThenBy(s => s.SettledOn).ThenBy(s => s.StatementId).ToList();
 
+        // Every right that what is said of a statement comes from: its own record, the true outcomes of its right that name it, and the rows of both.
+        IReadOnlyList<Guid> OtherRightsOf((Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement)
+        {
+            var from = judgedAnswers.Where(a => a.RightId == statement.RightId && a.Facts is IpTrueOutcomeFacts named && named.StatementId == statement.Row.Id)
+                .Append(statement).ToList();
+            return from.SelectMany(r => new[]
+                {
+                    RightOf(r.Row), IpPeriodCloseRecords.StatedFactsOf(r.Row)?.RightId, r.Facts is { } facts ? rows.GetValueOrDefault(facts.RenewalId)?.RightId : null,
+                })
+                .OfType<Guid>().Where(r => r != Guid.Empty && r != statement.RightId).Distinct().ToList();
+        }
+
         var limits = await SkipLimitsAsync(inForce.Select(s => s.RightId).Distinct().ToList(), identities, ct).ConfigureAwait(false);
         return new IpMistakeStatements(
             inForce.Select(s => AnswerOf(s, s.Facts is { } facts ? rows.GetValueOrDefault(facts.RenewalId) : null, limits[s.RightId]))
@@ -197,6 +255,8 @@ internal sealed class IpClosedByMistakeReader
             OfEarlierRows = ofEarlierRows,
             Settled = settled.Where(s => s.NotTrustedCode is null).ToList(),
             SettledNotTrusted = settled.Where(s => s.NotTrustedCode is not null).ToList(),
+            OtherRights = statements.DistinctBy(s => s.Row.Id).Select(s => (s.Row.Id, Rights: OtherRightsOf(s))).Where(s => s.Rights.Count > 0)
+                .ToDictionary(s => s.Id, s => s.Rights),
         };
     }
 

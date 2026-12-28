@@ -1,6 +1,6 @@
 /**
  * IP Administration (spaarke-ip-module-r1 task 044, FR-27): the page an IP administrator uses to rename, hide or re-suffix a filing type, to
- * set the numbering pattern and scope of IP families, and to renumber a family or right.
+ * set the numbering pattern and scope of IP families, to renumber a family or right, and to see what stays unfinished on IP rights.
  *
  * The gate is the BFF's. On load the page reads `GET /api/ip/admin/numbering` (an admin route): the BFF answers 403 `ip_administrator_required`
  * unless the caller holds the IP Administrator role, and then the page shows only a refusal, with no editable control and no list read. The
@@ -15,6 +15,7 @@ import type { IpAdminReads } from '../services/ipAdminReads';
 import { FilingTypesPanel } from './FilingTypesPanel';
 import { NumberingPanel } from './NumberingPanel';
 import { RenumberPanel } from './RenumberPanel';
+import { UnfinishedPanel } from './UnfinishedPanel';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto', backgroundColor: tokens.colorNeutralBackground1 },
@@ -28,7 +29,7 @@ type Gate =
   | { state: 'refused'; detail: string | null }
   | { state: 'error'; signInFailed: boolean };
 
-type TabName = 'filing-types' | 'numbering' | 'renumber';
+type TabName = 'filing-types' | 'numbering' | 'renumber' | 'unfinished';
 
 export interface IpAdministrationPageProps {
   api: IpAdminApi;
@@ -100,11 +101,13 @@ export const IpAdministrationPage: React.FC<IpAdministrationPageProps> = ({ api,
           <Tab value="filing-types">Filing types</Tab>
           <Tab value="numbering">Numbering</Tab>
           <Tab value="renumber">Renumber</Tab>
+          <Tab value="unfinished">Unfinished follow-ups</Tab>
         </TabList>
       </div>
       {tab === 'filing-types' && <FilingTypesPanel api={api} reads={reads} />}
       {tab === 'numbering' && <NumberingPanel api={api} initial={gate.numbering} now={now} />}
       {tab === 'renumber' && <RenumberPanel api={api} reads={reads} />}
+      {tab === 'unfinished' && <UnfinishedPanel api={api} />}
     </div>
   );
 };

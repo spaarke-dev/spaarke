@@ -35,8 +35,14 @@ internal enum IpRenewalPeriodRowState
     /// <summary>IP's own row, with no outcome or on hold.</summary>
     Open,
 
-    /// <summary>IP's own row, finished: paid, paid by another channel, not payable, cancelled, abandoned by a person, lapsed, or not paid.</summary>
+    /// <summary>IP's own row, finished: paid, paid by another channel, not payable, abandoned by a person, lapsed, or not paid.</summary>
     Finished,
+
+    /// <summary>
+    /// IP's own row with the outcome Cancelled, not left behind by a reinstatement: finished, but it has no agreed meaning for the next period, so a
+    /// person must look.
+    /// </summary>
+    Cancelled,
 
     /// <summary>IP's own row, abandoned under the client's standing instruction.</summary>
     StandingAbandoned,
@@ -295,7 +301,8 @@ internal static class IpRenewalRowReader
 
     /// <summary>
     /// What a TRUSTED row says of its period. Finished is IP's own <see cref="IpRenewalDecisionRules.IsSettled"/>, or any other known outcome than open or on
-    /// hold. An abandonment under the standing instruction has a value of its own, and so has an outcome this build does not know, whatever else the row says.
+    /// hold. An abandonment under the standing instruction has a value of its own, and so have the outcome Cancelled and an outcome this build does not know,
+    /// whatever else the row says.
     /// A row that the right's reinstatements leave behind (<see cref="IpRenewalHistory.IsSkipped"/>) is finished, also when it is open.
     /// </summary>
     /// <param name="row">The row.</param>
@@ -307,6 +314,8 @@ internal static class IpRenewalRowReader
             return IpRenewalPeriodRowState.UnknownOutcome;
         if (IpRenewalHistory.IsSkipped(row, skippedThroughPeriod))
             return IpRenewalPeriodRowState.Finished;
+        if (row.Outcome == IpRenewalDecisionRules.OutcomeCancelled)
+            return IpRenewalPeriodRowState.Cancelled;
         if (IpRenewalDecisionRules.IsSettled(row, new IpRenewalRightStatus(Active: true, Lifecycle: null, ClosedReasonCode: null)))
             return IpRenewalPeriodRowState.Finished;
         if (HoldsStandingAbandon(row))

@@ -138,6 +138,265 @@ public sealed partial class DoNotRenewExecutionTests
         docket.Answers.Should().Equal("evaluate: Completed", "raise period 1: Enqueued", "evaluate: Completed");
     }
 
+    [Theory(DisplayName = "Row 135: when the facts hold the period as paid too, as IP's rows give them, the Action entered again plans the next open period by itself, and IP's raise of the paid period adds no second Task")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnActionEnteredAgain_WhosePeriodIsPaid_PlansTheNextOneOnce(bool raisedToo)
+    {
+        var docket = await ReEntryDocket.CreateAsync(this);
+        await docket.EvaluateTheFirstAsync();
+        await docket.CloseAsync(DueMember);
+        await docket.DeleteTheFirstWithAllUnderItAsync();
+        docket.Path.ChangeFacts = (_, facts) => PaidUpTo(1, facts);
+
+        await docket.EnterAgainAndEvaluateAsync();
+
+        EveryMember().Should().Contain(["period:2", SecondDueMember]).And.NotContain(DueMember).And.NotContain("period:1");
+        SourceOf(_world.Row(SecondDueMember)).Should().Be(EnteredAgain);
+        if (!raisedToo)
+            return;
+
+        var before = EveryMember().Order(StringComparer.Ordinal).ToArray();
+        await docket.RaiseAsync();
+        docket.Answers.Should().Equal(["evaluate: Completed", "raise period 1: " + IpRenewalCompletionCodes.DeletedByPerson], "a final answer: IP does not send it again");
+        EveryMember().Order(StringComparer.Ordinal).Should().Equal(before);
+        EveryMember().Count(member => member == SecondDueMember).Should().Be(1);
+        SourceOf(_world.Row(SecondDueMember)).Should().Be(EnteredAgain);
+    }
+
+    [Theory(DisplayName = "Row 135: an Action entered by hand on a right whose first periods were settled before plans the first period after them, and only that one; evaluating it again adds no second Task or claim")]
+    [InlineData(IpFactCodes.OutcomePaid)]
+    [InlineData(IpRenewalDecisionRules.OutcomeNotPayable)]
+    public async Task AnActionOnARightWithSettledPeriods_PlansTheNextOneOnly(long second)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomePaid);
+        await StoredBeforeAsync(2, second);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.Status.Should().Be(RulesRunStatus.Completed);
+        EveryMember().Should().BeEquivalentTo(["notice-before", "period:3", ThirdDueMember, OtherMember, "notice-after"], "the period's claim and Task, among the other rule's parts");
+        _world.Renewals.Should().Be(3);
+        var made = _world.Rows.Keys.ToList();
+
+        await EvaluateAgainAsync(path);
+
+        path.State.Status.Should().Be(RulesRunStatus.Completed);
+        _world.Rows.Keys.Should().BeEquivalentTo(made);
+        _world.Renewals.Should().Be(3);
+    }
+
+    [Theory(DisplayName = "Row 135: an Action entered by hand on a right whose latest recorded period is abandoned or not paid plans nothing")]
+    [InlineData(IpFactCodes.OutcomeAbandoned, RulesRunStatus.Completed, "Abandoned")]
+    [InlineData(IpFactCodes.OutcomeNotPaid, RulesRunStatus.CompletedWithDiagnostics, "MissingFact")] // IP's fact reader does not give a history that holds Not paid
+    public async Task AnActionOnARightWhoseLatestRecordedPeriodWasNotPaid_PlansNothing(long second, RulesRunStatus status, string kind)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomePaid);
+        await StoredBeforeAsync(2, second);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+        await EvaluateAgainAsync(path);
+
+        path.State.Status.Should().Be(status);
+        path.State.Diagnostics.Should().ContainSingle().Which.Kind.Should().Be(kind);
+        path.Executed.Should().BeNull("the plan holds no intent");
+        _world.Rows.Should().BeEmpty();
+        _world.Renewals.Should().Be(2);
+    }
+
+    [Theory(DisplayName = "Row 135: a period whose own row is cancelled gets no claim and no Task and no later period is planned; the run shows it for a person, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnActionOnARightWhosePeriodIsCancelled_ShowsIt(bool switchedOn)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomeCancelled);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: switchedOn, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+        await EvaluateAgainAsync(path);
+
+        path.State.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+        path.State.Diagnostics.Should().ContainSingle(d => d.Severity == RunDiagnosticSeverity.Review)
+            .Which.Should().BeEquivalentTo(new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review));
+        EveryMember().Should().BeEquivalentTo(["notice-before", OtherMember, "notice-after"], "nothing of the period is claimed or created");
+        _world.Renewals.Should().Be(1, "no period is raised after it");
+    }
+
+    /// <summary>After period 1's grace end (it is due 2026-12-13): the planner plans period 2.</summary>
+    private static readonly DateTimeOffset PastTheFirstPeriod = new(2027, 7, 1, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>After period 2's grace end (it is due 2030-12-13): the planner plans period 3.</summary>
+    private static readonly DateTimeOffset PastTheSecondPeriod = new(2031, 7, 1, 12, 0, 0, TimeSpan.Zero);
+
+    [Theory(DisplayName = "Row 135: once a cancelled period is past its grace end, the next one is not written: no claim, no IP row, no Task, and each run shows one review item, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePeriodAfterACancelledOne_IsHeldBack(bool switchedOn)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomeCancelled);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: switchedOn, source: new IpFacts(_world).Resolver);
+        path.Rig.Time.SetUtcNow(PastTheFirstPeriod);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+        HeldByCancelled(path, "period:2", 1);
+        await EvaluateAgainAsync(path);
+
+        HeldByCancelled(path, "period:2", 1);
+        EveryMember().Should().BeEquivalentTo(["notice-before", OtherMember, "notice-after"], "nothing of the period is claimed or created");
+        _world.Renewals.Should().Be(1, "no IP row of the next period");
+    }
+
+    [Theory(DisplayName = "Row 135: the next period that is already open beside a cancelled one gets no claim and no Task, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOpenPeriodAfterACancelledOne_IsHeldBack(bool switchedOn)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomeCancelled);
+        await StoredBeforeAsync(2, outcome: null);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: switchedOn, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        HeldByCancelled(path, "period:2", 1);
+        EveryMember().Should().BeEquivalentTo(["notice-before", OtherMember, "notice-after"]);
+        _world.Renewals.Should().Be(2);
+    }
+
+    [Theory(DisplayName = "Row 135: on a reinstated right with nothing recorded above its limit, a cancelled period above the limit holds the next one back; one at or below the limit holds nothing back")]
+    [InlineData(1, true, true)]
+    [InlineData(1, false, true)]
+    [InlineData(2, true, false)]
+    [InlineData(2, false, false)]
+    public async Task ACancelledPeriodOfAReinstatedRight_HoldsBackAboveTheLimitOnly(int limit, bool switchedOn, bool heldBack)
+    {
+        await StoredBeforeAsync(2, IpFactCodes.OutcomeCancelled);
+        var facts = new IpFacts(_world) { LapsedPeriod = limit };
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: switchedOn, source: facts.Resolver);
+        path.Rig.Time.SetUtcNow(PastTheSecondPeriod);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        if (heldBack)
+        {
+            HeldByCancelled(path, "period:3", 2);
+            EveryMember().Should().BeEquivalentTo(["notice-before", OtherMember, "notice-after"]);
+            _world.Renewals.Should().Be(1);
+        }
+        else
+        {
+            path.State.Status.Should().Be(RulesRunStatus.Completed);
+            EveryMember().Should().Contain(ThirdDueMember);
+            _world.Renewals.Should().Be(switchedOn ? 2 : 1, "with the switch off no period is raised");
+        }
+    }
+
+    [Theory(DisplayName = "Row 135: once the cancelled row is corrected (paid, not payable, or cleared), the next evaluation plans normally")]
+    [InlineData(IpFactCodes.OutcomePaid, "period:2")]
+    [InlineData(IpRenewalDecisionRules.OutcomeNotPayable, "period:2")]
+    [InlineData(null, "period:1")]
+    public async Task ACorrectedCancelledRow_HoldsNothingBack(long? corrected, string planned)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomeCancelled);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, source: new IpFacts(_world).Resolver);
+        path.Rig.Time.SetUtcNow(PastTheFirstPeriod);
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+        EveryMember().Should().NotContain(["period:1", "period:2"], "the test's premise");
+
+        var row = _world.RenewalOf(1);
+        row[IpRenewalDecisionRules.OutcomeColumn] = corrected is { } outcome ? new OptionSetValue((int)outcome) : null;
+        if (corrected == IpFactCodes.OutcomePaid)
+            row[IpRenewalDecisionRules.PaidOnColumn] = new DateTime(2027, 1, 5);
+        await EvaluateAgainAsync(path);
+
+        path.State.Diagnostics.Should().NotContain(d => d.Severity == RunDiagnosticSeverity.Review);
+        EveryMember().Should().Contain(planned);
+    }
+
+    [Fact(DisplayName = "Row 135: a cancelled row above the planned period changes nothing")]
+    public async Task ACancelledRowAboveThePlannedPeriod_ChangesNothing()
+    {
+        await StoredBeforeAsync(2, IpFactCodes.OutcomeCancelled);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.Status.Should().Be(RulesRunStatus.Completed);
+        EveryMember().Should().Contain(["period:1", DueMember]);
+    }
+
+    [Theory(DisplayName = "Row 135: a cancelled period before a paid or not payable one holds nothing back: the period after it is planned")]
+    [InlineData(IpFactCodes.OutcomePaid)]
+    [InlineData(IpRenewalDecisionRules.OutcomeNotPayable)]
+    public async Task ACancelledPeriodBeforeAPaidOne_IsPassed(long later)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomeCancelled);
+        await StoredBeforeAsync(2, later);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.Status.Should().Be(RulesRunStatus.Completed);
+        EveryMember().Should().BeEquivalentTo(["notice-before", "period:3", ThirdDueMember, OtherMember, "notice-after"]);
+        _world.Renewals.Should().Be(3);
+    }
+
+    [Theory(DisplayName = "Row 135: a cancelled row over periods 1 to 3 holds period 3 back although period 2 is paid; one over 1 to 2 does not")]
+    [InlineData(3, true)]
+    [InlineData(2, false)]
+    public async Task ACancelledRowOverSeveralPeriods_HoldsBackThroughItsLast(int covered, bool heldBack)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomeCancelled);
+        _world.RenewalOf(1)[IpRenewalPeriodWriter.PeriodsCoveredColumn] = covered;
+        await StoredBeforeAsync(2, IpFactCodes.OutcomePaid);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        if (heldBack)
+            HeldByCancelled(path, "period:3", 1);
+        EveryMember().Contains("period:3").Should().Be(!heldBack);
+        _world.Renewals.Should().Be(heldBack ? 2 : 3);
+    }
+
+    /// <summary>The same Action in a run of its own.</summary>
+    private static async Task EvaluateAgainAsync(JobPath path)
+    {
+        var again = EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(EvaluationRig.ActionId, Right, PassKey: "again"), "corr-row135");
+        (await path.DeliverAsync(1, again)).Outcome.Status.Should().Be(JobStatus.Completed);
+        path.Rig.Rows.Runs.Should().HaveCount(2, "the test's premise: a second run");
+    }
+
+    /// <summary>A period's row as IP holds it before any evaluation: the application's own, with its outcome.</summary>
+    private Task StoredBeforeAsync(int period, long? outcome)
+    {
+        var row = new Entity(IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(Right, designItemId: null, period))
+        {
+            [IpRenewalPeriodWriter.RightColumn] = new EntityReference(IpRenewalPeriodWriter.RightTable, Right),
+            [IpRenewalPeriodWriter.PeriodColumn] = period,
+            [IpRenewalDecisionRules.OutcomeColumn] = outcome is { } value ? new OptionSetValue((int)value) : null,
+        };
+        if (outcome == IpFactCodes.OutcomePaid)
+            row[IpRenewalDecisionRules.PaidOnColumn] = new DateTime(2024, 1, period);
+        if (outcome == IpFactCodes.OutcomeAbandoned)
+        {
+            row[IpRenewalDecisionRules.DecisionColumn] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionAbandon);
+            row[IpRenewalDecisionRules.DecisionActorColumn] = new OptionSetValue((int)IpRenewalDecisionRules.ActorUser);
+        }
+
+        return _world.Entities.Object.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.CreateRequest { Target = row }], CancellationToken.None);
+    }
+
+    /// <summary>The run's one review item: <paramref name="period"/> is held back by the cancelled row of period <paramref name="cancelled"/>.</summary>
+    private static void HeldByCancelled(JobPath path, string period, int cancelled)
+    {
+        path.State.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+        var review = path.State.Diagnostics.Should().ContainSingle(d => d.Severity == RunDiagnosticSeverity.Review).Subject;
+        (review.Kind, review.MemberKey, review.Code).Should().Be((RunDiagnostics.RenewalPeriodReviewKind, period, ExecutorCodes.NeighbourOutcomeUnknown));
+        review.RowIds.Should().Equal(IpRenewalRowId.RowIdOf(Right, designItemId: null, cancelled));
+    }
+
     /// <summary>The member keys of every row the world holds (an Action has none).</summary>
     private IEnumerable<string> EveryMember() => _world.Rows.Values.Select(MemberOf).OfType<string>();
 
@@ -201,6 +460,15 @@ public sealed partial class DoNotRenewExecutionTests
                     It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity && q.Criteria.Conditions.Any(c => c.AttributeName == RunRecorder.PayloadColumn)),
                     It.IsAny<CancellationToken>()))
                 .Returns((QueryExpression q, CancellationToken ct) => events.Service.RetrieveMultipleAsync(q, ct));
+
+            // The completion Actions that were kept when their source Action was deleted, asked for when a period has no claim.
+            close.Dataverse.Setup(d => d.RetrieveMultipleAsync(
+                    It.Is<QueryExpression>(q => q.EntityName == EngineEventColumns.Table
+                        && q.Criteria.Conditions.Any(c => c.AttributeName == EngineEventColumns.SourceAction && c.Operator == ConditionOperator.Null)),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                    new EntityCollection(events.Rows.Values.Where(r => r.LogicalName == EngineEventColumns.Table
+                        && r.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id == Right && SourceOf(r) is null && MemberOf(r) is null).ToList()));
             var content = (await path.Rig.Store.Store.LoadCurrentAsync(
                 EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None)).Index!.Content;
             return new ReEntryDocket(world, path, close, options, content);

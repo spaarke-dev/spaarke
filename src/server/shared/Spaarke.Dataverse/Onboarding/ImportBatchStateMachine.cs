@@ -17,7 +17,7 @@ public readonly record struct ImportBatchTransitionCheck(bool Allowed, string? C
 /// approval); Loading to Loaded; Loaded to Verified; Verified to Baselining; every state from Staged through Baselining to Failed;
 /// Loaded, Verified, Baselining and Released to Rolled back. Four moves are conditional. Validated to Approved, Approved to Loading
 /// and Failed to Loading need the approval to hold (<see cref="ApprovedFieldsMatch"/>: the approval is linked and the approved
-/// mapping version, report hash and trigger policy hash equal the batch's own); for Validated to Approved the store asks it of the
+/// mapping version, report hash, trigger policy hash and fallback team equal the batch's own); for Validated to Approved the store asks it of the
 /// row as the move writes it, for the two moves into Loading of the row as stored. Baselining to Released needs the baseline pass to
 /// have completed and the counts the person confirmed to equal the stored ones (<see cref="BaselineConfirmed"/>). Baselining to
 /// Baselining is a repeat, handled by the store (a no-op for equal inputs). Every other pair is refused.</para>
@@ -135,15 +135,22 @@ public static class ImportBatchStateMachine
     /// </summary>
     internal static bool NeedsApproval(ImportBatchStatus from, ImportBatchStatus to) => ApprovalConditionedMoves.Contains((from, to));
 
+    /// <summary>True when some move into <paramref name="target"/> is allowed only while the approval holds: Approved and Loading.</summary>
+    internal static bool NeedsApproval(ImportBatchStatus target) => ApprovalConditionedMoves.Any(move => move.To == target);
+
     /// <summary>
     /// True when the batch still carries the approval its mapping version, report hash and trigger policy were approved under: every
     /// value is set, the approval's Decision Record is linked (<paramref name="approvalId"/>, <c>sprk_approval</c>), each approved
     /// value equals the batch's own, and the stored trigger policy still hashes to the approved <paramref name="triggerPolicyHash"/>.
-    /// Anything missing is false (fail closed), and text of white space only is missing.
+    /// Anything missing is false (fail closed), and text of white space only is missing. The fallback team is the one value that may be
+    /// absent: no chosen team matches no approved team.
     /// </summary>
+    /// <param name="fallbackTeamId">The chosen team; null when the batch has none. The empty id stands for a value that names no team
+    /// (<see cref="ImportBatchSnapshot.FallbackTeamId"/>) and matches nothing.</param>
+    /// <param name="approvedFallbackTeamId">The approved team, in the same form.</param>
     public static bool ApprovedFieldsMatch(
         int? mappingVersion, int? approvedMappingVersion, string? reportHash, string? approvedReportHash,
-        string? triggerPolicy, string? triggerPolicyHash, Guid? approvalId) =>
+        string? triggerPolicy, string? triggerPolicyHash, Guid? approvalId, Guid? fallbackTeamId, Guid? approvedFallbackTeamId) =>
         approvalId is { } approval
         && approval != Guid.Empty
         && mappingVersion is not null
@@ -154,7 +161,9 @@ public static class ImportBatchStateMachine
         && string.Equals(reportHash, approvedReportHash, StringComparison.OrdinalIgnoreCase)
         && !string.IsNullOrWhiteSpace(triggerPolicy)
         && !string.IsNullOrWhiteSpace(triggerPolicyHash)
-        && string.Equals(PolicyHashOf(triggerPolicy), triggerPolicyHash, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(PolicyHashOf(triggerPolicy), triggerPolicyHash, StringComparison.OrdinalIgnoreCase)
+        && fallbackTeamId != Guid.Empty
+        && fallbackTeamId == approvedFallbackTeamId;
 
     /// <summary>
     /// The hash of a stored trigger policy: SHA-256 of the UTF-8 bytes of <paramref name="canonicalPolicy"/> (the batch stores the

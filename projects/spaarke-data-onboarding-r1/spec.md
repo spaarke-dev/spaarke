@@ -119,7 +119,7 @@ Every migrated row carries a source key, a batch and full lineage, so loads are 
    - control totals.
 
    It is stored as a `sprk_storedfile` on the batch, and a row-level CSV is kept in staging. Rejected rows never reach Dataverse. - Acceptance: each planted defect in the synthetic data set appears in the report under the expected check.
-10. **FR-10**: Users and owners. Source users map to Entra users and `systemuser`, or to contacts, under a per-customer policy for departed users. Record ownership is set by the existing ownership rule, not copied from the source. `overriddencreatedon` is set only for tables whose descriptor asks for it (D-ON-12). - Acceptance: no migrated row has an owner that differs from what the ownership resolver returns for the same input.
+10. **FR-10**: Users and owners. Source users map to Entra users and `systemuser`, or to contacts, under a per-customer policy for departed users. Record ownership is set by the existing ownership rule, not copied from the source. `overriddencreatedon` is set only for tables whose descriptor asks for it (D-ON-12). - Acceptance: no migrated row has an owner that differs from what the ownership resolver returns for the same input, with one exception (owner decision A2, `notes/import-staging-plan.md` §D2; conditions in `notes/035-users-owners.md` §9 and §10): a new row that names no record and has no creator who may own it is owned by the batch's approved fallback team, and is counted by reason.
 
 **Extensibility (owner requirement)**
 
