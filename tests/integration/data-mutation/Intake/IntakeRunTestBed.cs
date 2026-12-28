@@ -650,12 +650,13 @@ internal sealed class InMemoryDataverse
 
             foreach (var condition in query.Criteria.Conditions)
             {
-                // Task 040 (the email door) added In, NotNull and GreaterEqual.
+                // Task 040 (the email door) added In, NotNull and GreaterEqual; task 041 added Null.
                 rows = rows.Where(row => condition.Operator switch
                 {
                     ConditionOperator.Equal => Matches(row, condition.AttributeName, condition.Values[0]),
                     ConditionOperator.In => condition.Values.Any(value => Matches(row, condition.AttributeName, value)),
                     ConditionOperator.NotNull => row.Contains(condition.AttributeName) && row[condition.AttributeName] is not null,
+                    ConditionOperator.Null => !row.Contains(condition.AttributeName) || row[condition.AttributeName] is null,
                     ConditionOperator.GreaterEqual => row.GetAttributeValue<DateTime?>(condition.AttributeName) >= (DateTime)condition.Values[0],
                     _ => throw new NotSupportedException($"The in-memory Dataverse does not answer {condition.Operator}."),
                 }).ToList();
