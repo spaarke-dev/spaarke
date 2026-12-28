@@ -49,16 +49,12 @@ public sealed class D7ReviewRuleListGuardTests
     {
         ["nda.review.fallback-passes | Plan"] =
             "Owner decision C2 (2026-12-25): the server accepts a clause at the Fallback. Intake corrects the prompt in its prompt PR.",
-        ["nda.review.governing-law-state | Skill"] =
-            "Owner decision relayed by intake-pipeline-r1, 2026-12-25 (home state only). The skill allows the home state only under the If missing line; the accelerator adds the Preferred line.",
         ["nda.review.governing-law-state | Plan"] =
             "Owner decision relayed by intake-pipeline-r1, 2026-12-25 (home state only). The prompt takes any state the draft names; intake corrects it in its prompt PR.",
         ["nda.review.governing-law-state | Replan"] =
             "Owner decision relayed by intake-pipeline-r1, 2026-12-25 (home state only). The prompt takes any state the draft names; intake corrects it in its prompt PR.",
         ["nda.review.no-outside-authority | Replan"] =
             "Agreed gap (intake, 2026-12-24): intake adds the wording to the re-plan prompt in its own prompt PR.",
-        ["nda.review.no-clause-by-design | Skill"] =
-            "Agreed gap (accelerator, 2026-12-27): the accelerator adds the wording to the skill in its own PR.",
         ["nda.review.no-repeated-wording | Plan"] =
             "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
         ["nda.review.no-repeated-wording | Replan"] =

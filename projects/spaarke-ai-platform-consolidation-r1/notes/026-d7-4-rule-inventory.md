@@ -59,9 +59,9 @@ It confirmed all 21 skill quotes. Differences 1, 3, 4 and 5 above are now rules 
 text does not state it yet. Its optional wording for the governing-law state rule was not taken: the owner's wording stays, and "only
 where the line calls for it" already covers the one-sided standards, which name whose home state.
 
-Three skill corrections follow in the accelerator's own pull request, and this merge does not wait for them: the governing-law state
-rule, no inserted clause for topics that have none by design, and business confirmations that also cover notice details and
-signatory authority. The owner decides there whether they go in before or after the RC1 install test.
+The owner had the three skill corrections made right away (spaarke-dev/spaarke#4785, merged 2026-12-28): the governing-law state rule, no
+inserted clause for topics that have none by design, and wider business confirmations. The list quotes the new words, and no skill
+entry is left in the baseline.
 
 ## Limits of the check
 

@@ -182,6 +182,30 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 ---
 
+### ISS-008: Three AI paths write no run row
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-27 |
+| **Source** | Review of the chat run records (#4635) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4784 |
+
+**Description**: `RefusalCapabilityTool`, `EventRulesService` and `AssistantSuggestionService` call a model without a `sprk_playbookrun` row. The owner decides: record them, or narrow ADR-039.
+
+---
+
+### ISS-009: A chat turn drops the workspace tabs saved with the session
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-28 |
+| **Source** | `ChatSessionManager.MapChatSessionToStoredSession`, read in code, not reproduced |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4791 |
+
+**Description**: The chat-turn write replaces the stored session without its tabs, so a chat opened in another browser shows none until a tab changes.
+
+---
+
 ## In Progress
 
 *None.*

@@ -66,7 +66,7 @@ Replan: "Only party role names may change, to the terms the draft itself defines
 
 ## rule: nda.review.governing-law-state
 Rule: Replace the model language's state only with a party's home state, and only where the topic's Preferred or If missing line calls for it.
-Skill: conflicts: SKILL.md "the jurisdiction when the "If missing" line directs it"
+Skill: SKILL.md "only to the home state that the topic's Preferred or "If missing" line names"
 Plan: conflicts: "Where the draft's governing law or venue names a different U.S. state, that state (and its county) may replace the one in the Model language."
 Replan: conflicts: "Where the draft's governing law or venue names a different U.S. state, that state (and its county) may replace the one in the Model language."
 
@@ -138,7 +138,7 @@ Replan: n/a: the first pass decides which position applies
 
 ## rule: nda.review.no-clause-by-design
 Rule: Where the standard says on purpose that a topic has no model language (n/a), never insert a clause for it: delete or narrow the draft's text, or only comment. The attorney's house position on the topic still wins, and a playbook that merely lacks model language keeps nda.review.drafted-wording-flagged.
-Skill: missing
+Skill: SKILL.md "never insert a clause for it: delete or narrow the agreement's own text, or add a comment-only entry"
 Plan: "never insert a clause for it"
 Replan: "never insert a clause for it"
 
@@ -156,7 +156,7 @@ Replan: missing
 
 ## rule: nda.review.business-confirmations
 Rule: Business facts get a comment that asks for confirmation, never an edit: effective date, legal names, notice details and signatory authority under nda.housekeeping, venue under nda.governing-law-venue.
-Skill: SKILL.md "comment-only entries (omit `replace`) for business confirmations"
+Skill: SKILL.md "comment-only entries (omit `replace`) for business confirmations, never an edit"
 Plan: missing
 Replan: n/a: a replacement adds no new finding
 
