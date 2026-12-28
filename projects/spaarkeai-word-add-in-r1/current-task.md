@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design: `notes/172-filed-email-container-design.md` sections 6 and 7; rulings: private notes folder `filed-email-container-rulings-2026-12-26.md` |
 | **Step** | Part 1 merged (#4780, 348757fa17). NOW: a small separate PR from master, "attachment copies of a sent email take over their source document's Access Permission" (uac-r2 asked for it first). Then part 2 (first write), then part 3 (filed later) |
-| **Status** | Small PR: `C:\wt172c`, branch `work/word-add-in-172-copy-access-level`, 1561370910, base 31aac5e0f6, NOT pushed; full test run (`run172c.sh`, logs in scratchpad `c/`) and one independent review are running. Part 2: `C:\wt172b`, branch `work/word-add-in-172-first-write`, c0acc2eeaa, clean, NOT pushed |
-| **Next Action** | (1) Small PR: read both results, fix, push, open the PR, send uac-r2 the full SHA with the results, merge by the standing rule. (2) Part 2: code the agreed rules below in `C:\wt172b`, targeted tests, merge master (keep the small PR's level-on-copy code plus part 2's container choice), full run, scoped re-check, PR, uac-r2 at the full SHA |
+| **Status** | Small PR: spaarke-dev/spaarke#4790 at cb2e7d1d02 (`C:\wt172c`), review fixes in, 946 targeted tests pass; waits for checks and uac-r2. Part 2: `C:\wt172b`, branch `work/word-add-in-172-first-write`, 75372b3a57, agreed rules coded, 845 targeted tests pass, NOT pushed |
+| **Next Action** | (1) #4790: merge by the standing rule once checks are green and uac-r2 agrees at the SHA. (2) uac-r2 to answer: who takes the shared inheritance-rule finding, and the two readings for part 2. (3) Part 2: remaining required tests and design text, merge master (keep #4790's level-on-copy code plus part 2's container choice), full run, scoped re-check, PR, uac-r2 at the full SHA |
 
 ### Small PR: checks so far
 3,228 email tests passed; the new tests fail without the fix. Changed: `CommunicationService.cs`, `EmailDocumentFilingMirror.CreateFiling.cs` (`DecidesAccessWhenNotFiled`), two test files.
