@@ -123,3 +123,17 @@ Where this differs from sections 4 to 7, this section wins.
 2. The owner's go for that environment, with a dry-run count.
 3. The owner knows the reach limits: a new container on a business unit, or on a record kind other than matter, project or work assignment, reaches a document only when it next changes.
 4. To stop later: a date in the future, not unset.
+
+### Changes after the two reviews (2026-12-28), agreed with uac-r2
+- **Which documents are an email's files.** An Office save marks its `.eml` with `sprk_isemailarchive` only, without a source type. It counts as an email file now, also in slice 1's derivation. Without this no email saved from Outlook would have moved.
+- **An email that is not Resolved** (its filing was undone, or it was saved from Outlook and not confirmed). While the setting is set, a future date included, the document's own stored Access Permission decides: stricter than Standard goes to the archive, Standard stays where it is and never moves to a record's container, not known is asked again. Loosened again, it stays in the archive.
+- **A stored value that is no known level** is not known, for confirmed emails too (slice 1 read it as stricter).
+- **Make Secure backstop.** Its "in place" only means "in an allowed container", so such a document still goes to the re-file pass.
+- **Another email's attachment row** no longer follows a file into a record's container when that email is stricter or its level is not known.
+- **The Office worker** reads the `.eml` where its document says it is, because the pass may have moved it since the save. The attachments still go where the save chose, and nowhere when that container is no longer allowed or is secure. An `.eml` that cannot be read fails the job, which is retried and ends as Failed with the reason (before: reported as done, without attachments).
+
+**Known limits**
+- No document is written, so nothing moves: an email filed by the system without a person that was not filed before; a document on which the person who files has no Write; an email edited directly in Dataverse.
+- Files that can never move are tried again and use part of the 25 moves per run.
+- An index job queued before a move can fail once for the old place; the move queues its own.
+- A level that stays unreadable is dropped after `MaxUndecidableRuns` runs, until the document changes again.
