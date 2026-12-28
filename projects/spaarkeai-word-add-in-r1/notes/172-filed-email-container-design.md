@@ -65,3 +65,22 @@ Where this differs from section 6, this section wins.
 - **E. Reach.** The pass finds documents by modified date. Show by test, or state here, how a change of filing or level on the communication or on a record reaches it. If it does not, name it as a limit, except for A.
 - **Slice 0**: agreed as built. The re-read must include the .eml's communication with its secure walk; one test per refusal, and one where the record becomes secure in between.
 - **Reviews**: slice 0 one independent pass; slices 1 and 2 two each; uac-r2 reads each at a full SHA with complete ArchTests. Slice 2 is not live before slice 1. Moving existing emails stays separate.
+
+## 8. Slice 1 as built (agreed with uac-r2, 2026-12-28)
+Where this differs from sections 4 to 7, this section wins.
+
+- **Emails only.** Section 6 names `EmailDocumentFilingMirror.IsEmail`; that is true for a Message too. The code asks for communication type Email. A Message, or a row with no type, keeps the archive.
+- **Narrowed goes to the archive with the setting on or off.** This holds for the first write and for every mover. A file that is already in an allowed container is not refused because of it.
+- **Every record on the way counts** for the level, not only the top one: the email, all its records, the records above them, and its thread. A document's own level counts too.
+- **Level not known.** First write: the archive. Movers: the allowed containers are known but there is no primary, so the relocator reports `Undecidable` and moves nothing; the next run asks again.
+- **The regarding pair.** An id that one of the row's own lookups names is complete without a type (the email sender writes none). An id no lookup names, an id that is no GUID, or a type without an id counts as narrowed.
+- **A governing record whose filing cannot be verified** (`container_ancestor_unverifiable`, for example a work assignment made from the email itself): the archive. Its email files may be there too, within three limits: only the two email source types, only the email's own governing record, only when nothing on the document is secure. A refusal that carries a failed read is a fault and is thrown.
+- **A copy on the email that no longer fits its record** (stale, or it does not name the secure matter above its service request) is refused. It never falls back to the archive.
+- **Order for a file's primary container:** narrowed: the archive; else setting on, email new enough and record has a container: that one; else the answer before this task.
+- **Setting unreadable** (not a UTC time): unset, one error log at start. Files in the record's container stay openable after the setting is unset.
+
+**Known limits of slice 1**
+- No second check right before a sent email's rows are created. A record made ordinary between the decision and the store keeps its former container's file until the re-file pass.
+- The extra reads for the derivations also happen while the setting is unset.
+- The unlinked document of an unconfirmed email waits for the re-file pass (slice 2).
+- A child document without own links takes its parent's primary (slice 2).
