@@ -21,7 +21,7 @@ import {
   tokens,
 } from '@fluentui/react-components';
 
-import { IP_LIFECYCLE, isActiveIpLifecycle } from '../CreateIpRightWizard/ipRightService';
+import { IP_LIFECYCLE, isActiveIpLifecycle, type IpFilingDateSource } from '../CreateIpRightWizard/ipRightService';
 import {
   describeIpParent,
   type IIpFilingTypeOption,
@@ -176,12 +176,12 @@ export const StageSection: React.FC<IStageSectionProps> = ({ current, stages, re
 // ---------------------------------------------------------------------------
 
 /** The filing date of a right on a PCT phase route is the international filing date. */
-function filingDateLabel(phase: boolean): string {
-  return phase ? 'International filing date' : 'Filing date';
+function filingDateLabel(source: IpFilingDateSource | null): string {
+  return source === 'pct' ? 'International filing date' : 'Filing date';
 }
 
-/** Why it is not known which filing types are on a PCT phase route. */
-const PhaseTypesError: React.FC<{ error: string | null }> = ({ error }) =>
+/** Why it is not known which filing types take their date from the parent. */
+const DateTypesError: React.FC<{ error: string | null }> = ({ error }) =>
   error ? (
     <MessageBar intent="error">
       <MessageBarBody>{error}</MessageBarBody>
@@ -197,11 +197,11 @@ export interface IDatesSectionProps {
   onAgainChange: (again: readonly IpBaseDateColumn[]) => void;
   problem: string | null;
   disabled: boolean;
-  /** The right's filing type is on a PCT phase route. */
-  phase: boolean;
-  phaseTypesError: string | null;
-  /** The date recorded on the right's PCT application, when the person can read it: the filing date is then shown, not edited. */
-  pctFilingDate: string | null;
+  /** Where the right's filing type takes the filing date from; `null` when it is the right's own. */
+  source: IpFilingDateSource | null;
+  dateTypesError: string | null;
+  /** The date recorded on the right's PCT application or European patent, when the person can read it: it is then shown, not edited. */
+  parentFilingDate: string | null;
 }
 
 export const DatesSection: React.FC<IDatesSectionProps> = ({
@@ -212,13 +212,13 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
   onAgainChange,
   problem,
   disabled,
-  phase,
-  phaseTypesError,
-  pctFilingDate,
+  source,
+  dateTypesError,
+  parentFilingDate,
 }) => {
   const styles = useStyles();
   const labels: Record<IpBaseDateColumn, string> = {
-    sprk_filingdate: filingDateLabel(phase),
+    sprk_filingdate: filingDateLabel(source),
     sprk_nationalphaseentrydate: 'National-phase entry date',
   };
   const was: IIpDatesForm = {
@@ -240,17 +240,18 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
     );
   return (
     <div className={styles.section}>
-      <PhaseTypesError error={phaseTypesError} />
-      {pctFilingDate && (
+      <DateTypesError error={dateTypesError} />
+      {parentFilingDate && source && (
         <IpPctFilingDate
           label={labels.sprk_filingdate}
-          date={pctFilingDate}
-          currently={was.sprk_filingdate === pctFilingDate ? undefined : orNone(was.sprk_filingdate)}
+          source={source}
+          date={parentFilingDate}
+          currently={was.sprk_filingdate === parentFilingDate ? undefined : orNone(was.sprk_filingdate)}
         />
       )}
-      {pctFilingDate && setAgain('sprk_filingdate')}
+      {parentFilingDate && setAgain('sprk_filingdate')}
       {(Object.keys(labels) as IpBaseDateColumn[])
-        .filter(column => !(pctFilingDate && column === 'sprk_filingdate'))
+        .filter(column => !(parentFilingDate && column === 'sprk_filingdate'))
         .map(column => (
           <React.Fragment key={column}>
             <div className={styles.dateRow}>
@@ -277,7 +278,7 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({
         ))}
       {problem && <Text className={styles.hint}>{problem}</Text>}
       <Text className={styles.hint}>
-        {phase ? '' : 'Setting or correcting a date is always allowed. '}Clearing the date the filing type needs while
+        {source ? '' : 'Setting or correcting a date is always allowed. '}Clearing the date the filing type needs while
         the right is in an active stage is refused.
       </Text>
     </div>
@@ -297,7 +298,7 @@ export interface IKeyFieldsSectionProps {
   onChange: (form: IIpKeyFieldsForm) => void;
   problem: string | null;
   disabled: boolean;
-  phaseTypesError: string | null;
+  dateTypesError: string | null;
   /** What the change does to the filing date, and the date entered for the new filing type (`null` = no filing date yet). */
   filingDateNeed: IpFilingDateWithType;
   filingDate: string | null;
@@ -340,7 +341,7 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
   onChange,
   problem,
   disabled,
-  phaseTypesError,
+  dateTypesError,
   filingDateNeed,
   filingDate,
   onFilingDateChange,
@@ -455,10 +456,11 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
           <MessageBarBody>{parents.error}</MessageBarBody>
         </MessageBar>
       )}
-      <PhaseTypesError error={phaseTypesError} />
-      {filingDateNeed.kind === 'fromPct' && (
+      <DateTypesError error={dateTypesError} />
+      {filingDateNeed.kind === 'fromParent' && (
         <IpPctFilingDate
-          label={filingDateLabel(true)}
+          label={filingDateLabel(filingDateNeed.source)}
+          source={filingDateNeed.source}
           date={filingDateNeed.date}
           currently={current.filingDate === filingDateNeed.date ? undefined : orNone(current.filingDate)}
         />
@@ -467,7 +469,7 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
         <div className={styles.dateRow}>
           <Field
             className={styles.dateField}
-            label={filingDateLabel(filingDateNeed.international)}
+            label={filingDateLabel(filingDateNeed.source)}
             required={filingDate !== null}
             hint={`For the new filing type. Currently: ${current.filingDate}`}
           >
@@ -489,7 +491,7 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
           )}
         </div>
       )}
-      {filingDateNeed.kind === 'ask' && filingDateNeed.international && !filingDate && (
+      {filingDateNeed.kind === 'ask' && filingDateNeed.source && !filingDate && (
         <Text className={styles.hint}>{NO_INTERNATIONAL_DATE_HINT}</Text>
       )}
       <div className={styles.row}>

@@ -22,7 +22,7 @@ import {
   changeIpRightKeyFields,
   changeIpRightStage,
   currentKeyFields,
-  fetchIpPhaseFilingTypeIds,
+  fetchIpDateSourceTypes,
   fetchIpRightStageChoices,
   filingDateWithType,
   filingDateWithTypeProblem,
@@ -170,7 +170,12 @@ describe('the bodies', () => {
 });
 
 describe('the filing date with a filing type or parent change', () => {
-  const PHASE = new Set([G(12), G(13)]);
+  const TYPES = new Map<string, 'pct' | 'european'>([
+    [G(12), 'pct'],
+    [G(13), 'pct'],
+    [G(14), 'european'],
+    [G(15), 'european'],
+  ]);
   const PCT = { loading: false, date: '2024-05-06' };
   const NOTHING = { loading: false, date: null };
   const plain = current({ filingDate: '2026-01-15' });
@@ -183,22 +188,22 @@ describe('the filing date with a filing type or parent change', () => {
     was: IIpRightCurrent,
     change: Partial<ReturnType<typeof currentKeyFields>>,
     pct: Parameters<typeof filingDateWithType>[3]
-  ) => filingDateWithType(was, { ...currentKeyFields(was), ...change }, PHASE, pct);
+  ) => filingDateWithType(was, { ...currentKeyFields(was), ...change }, TYPES, pct);
 
   it('asks when the type enters or leaves the PCT phase routes on a right with a filing date', () => {
     expect(need(plain, { sprk_filingtypeid: G(12) }, NOTHING)).toEqual({
       kind: 'ask',
-      international: true,
+      source: 'pct',
       noneYet: true,
     });
     expect(need(plain, { sprk_filingtypeid: G(12), sprk_parentrightid: G(30) }, NOTHING)).toEqual({
       kind: 'ask',
-      international: true,
+      source: 'pct',
       noneYet: true,
     });
     expect(need(phase, { sprk_filingtypeid: G(10) }, PCT)).toEqual({
       kind: 'ask',
-      international: false,
+      source: null,
       noneYet: true,
     });
   });
@@ -212,7 +217,7 @@ describe('the filing date with a filing type or parent change', () => {
     expect(stages.map(lifecycle => noneYet(phase, 10, lifecycle))).toEqual([true, true, false, false]);
 
     const form = { ...currentKeyFields(plain), sprk_filingtypeid: G(12) };
-    const ask = (open: boolean) => ({ kind: 'ask', international: true, noneYet: open }) as const;
+    const ask = (open: boolean) => ({ kind: 'ask', source: 'pct', noneYet: open }) as const;
     expect(filingDateWithTypeProblem(ask(true), null)).toBeNull();
     expect(buildKeyFieldChange(plain, form, ask(true), null)).toEqual({
       sprk_filingtypeid: G(12),
@@ -222,16 +227,47 @@ describe('the filing date with a filing type or parent change', () => {
     expect(buildKeyFieldChange(plain, form, ask(true), '')).toBeNull();
     expect(filingDateWithTypeProblem(ask(false), null)).toBe('Give the filing date for the new filing type.');
     expect(buildKeyFieldChange(plain, form, ask(false), null)).toBeNull();
-    expect(buildKeyFieldChange(plain, form, { kind: 'fromPct', date: '2024-05-06' }, null)).toEqual({
+    expect(buildKeyFieldChange(plain, form, { kind: 'fromParent', source: 'pct', date: '2024-05-06' }, null)).toEqual({
       sprk_filingtypeid: G(12),
     });
   });
 
   it('a PCT application with a date gives it instead, for a new type or a new parent', () => {
-    const shown = { kind: 'fromPct', date: '2024-05-06' };
+    const shown = { kind: 'fromParent', source: 'pct', date: '2024-05-06' };
     expect(need(plain, { sprk_filingtypeid: G(12), sprk_parentrightid: G(30) }, PCT)).toEqual(shown);
     expect(need(phase, { sprk_parentrightid: G(31) }, PCT)).toEqual(shown);
-    expect(need(phase, { sprk_filingtypeid: G(13) }, { loading: true, date: null })).toEqual({ kind: 'pending' });
+    expect(need(phase, { sprk_filingtypeid: G(13) }, { loading: true, date: null })).toEqual({
+      kind: 'pending',
+      source: 'pct',
+    });
+  });
+
+  it('a validation or unitary patent: asks on the crossing, shows the date of its European patent, and offers no date only when not active', () => {
+    expect(need(plain, { sprk_filingtypeid: G(14) }, NOTHING)).toEqual({
+      kind: 'ask',
+      source: 'european',
+      noneYet: true,
+    });
+    expect(need({ ...plain, lifecycle: PENDING }, { sprk_filingtypeid: G(14) }, NOTHING)).toEqual({
+      kind: 'ask',
+      source: 'european',
+      noneYet: false,
+    });
+    // From a PCT phase route to a validation the date comes from elsewhere too.
+    expect(need(phase, { sprk_filingtypeid: G(14) }, NOTHING)).toEqual({
+      kind: 'ask',
+      source: 'european',
+      noneYet: true,
+    });
+    expect(need(plain, { sprk_filingtypeid: G(14), sprk_parentrightid: G(30) }, PCT)).toEqual({
+      kind: 'fromParent',
+      source: 'european',
+      date: '2024-05-06',
+    });
+    const validation = current({ filingType: { id: G(14), name: 'Validation' }, filingDate: '2019-03-04' });
+    expect(need(validation, { sprk_filingtypeid: G(15) }, NOTHING)).toEqual({ kind: 'none' });
+    const loading = need(plain, { sprk_filingtypeid: G(14), sprk_parentrightid: G(30) }, { loading: true, date: null });
+    expect(filingDateWithTypeProblem(loading, '')).toBe('Checking the filing date of the European patent.');
   });
 
   it('must not ask: no crossing, no stored filing date, no type chosen, or another field changed', () => {
@@ -245,7 +281,7 @@ describe('the filing date with a filing type or parent change', () => {
 
   it('the asked date is sent with the change; without it, or while the parent is read, nothing is sent', () => {
     const form = { ...currentKeyFields(plain), sprk_filingtypeid: G(12) };
-    const ask = { kind: 'ask', international: true, noneYet: false } as const;
+    const ask = { kind: 'ask', source: 'pct', noneYet: false } as const;
     expect(buildKeyFieldChange(plain, form, ask, '2024-05-06')).toEqual({
       sprk_filingtypeid: G(12),
       sprk_filingdate: '2024-05-06',
@@ -253,23 +289,32 @@ describe('the filing date with a filing type or parent change', () => {
     expect(buildKeyFieldChange(plain, form, ask, '')).toBeNull();
     expect(filingDateWithTypeProblem(ask, '')).toBe('Give the filing date for the new filing type.');
     expect(filingDateWithTypeProblem(ask, '1752-12-31')).toBe('A date must be on or after 1 January 1753.');
-    expect(buildKeyFieldChange(plain, form, { kind: 'pending' }, '2024-05-06')).toBeNull();
-    expect(buildKeyFieldChange(plain, form, { kind: 'fromPct', date: '2024-05-06' }, '2020-01-01')).toEqual({
+    expect(buildKeyFieldChange(plain, form, { kind: 'pending', source: 'pct' }, '2024-05-06')).toBeNull();
+    expect(
+      buildKeyFieldChange(plain, form, { kind: 'fromParent', source: 'pct', date: '2024-05-06' }, '2020-01-01')
+    ).toEqual({
       sprk_filingtypeid: G(12),
     });
   });
 
-  it('the filing types on the two routes are read once, whatever their state', async () => {
+  it('the filing types that take their date from the parent are read once, whatever their state', async () => {
     const retrieveMultipleRecords = jest.fn(async () => ({
       entities: [
         { sprk_ipfilingtype_refid: G(12).toUpperCase(), sprk_route: 659490002 },
         { sprk_ipfilingtype_refid: G(13), sprk_route: 659490004 },
         { sprk_ipfilingtype_refid: G(10), sprk_route: 659490000 },
         { sprk_ipfilingtype_refid: G(14), sprk_route: null },
+        { sprk_ipfilingtype_refid: G(15), sprk_route: 659490005 },
+        { sprk_ipfilingtype_refid: G(16), sprk_route: 659490006 },
       ],
     }));
-    const ids = await fetchIpPhaseFilingTypeIds({ retrieveMultipleRecords } as unknown as IDataService);
-    expect([...ids]).toEqual([G(12), G(13)]);
+    const types = await fetchIpDateSourceTypes({ retrieveMultipleRecords } as unknown as IDataService);
+    expect([...types]).toEqual([
+      [G(12), 'pct'],
+      [G(13), 'pct'],
+      [G(15), 'european'],
+      [G(16), 'european'],
+    ]);
     expect(retrieveMultipleRecords.mock.calls).toEqual([
       ['sprk_ipfilingtype_ref', '?$select=sprk_ipfilingtype_refid,sprk_route'],
     ]);
