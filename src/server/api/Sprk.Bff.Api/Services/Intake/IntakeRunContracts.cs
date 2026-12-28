@@ -223,7 +223,18 @@ public sealed record IntakePersistedOutputs(
 }
 
 /// <summary>Why a run stopped for an administrator.</summary>
-public sealed record IntakeRunHold(string Stage, string Code, DateTimeOffset At);
+/// <param name="AwaitsDecision">The run is held at Return and waits for a decision
+/// (<see cref="IntakeDoorReturnBase.DecisionHolds"/>): return again, or finish without documents.</param>
+/// <param name="DecidedBy">Who decided, until a delivery takes the run up and the hold ends.</param>
+/// <param name="DecidedAt">When.</param>
+public sealed record IntakeRunHold(
+    string Stage, string Code, DateTimeOffset At,
+    [property: JsonPropertyName("ad"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AwaitsDecision = false,
+    [property: JsonPropertyName("db")] string? DecidedBy = null,
+    [property: JsonPropertyName("da")] DateTimeOffset? DecidedAt = null);
+
+/// <summary>An administrator's decision to finish a run without documents: who (the Entra object id) and when.</summary>
+public sealed record IntakeWithoutDocuments(string By, DateTimeOffset At);
 
 /// <summary>
 /// Task 021c-5: what a door that lets the requester pick the documents writes into a new run's state at create
@@ -453,6 +464,11 @@ public sealed class IntakeRunState
     public Dictionary<string, string> Markers { get; set; } = new(StringComparer.Ordinal);
 
     public IntakeRunHold? Held { get; set; }
+
+    /// <summary>Set by an administrator's re-drive of a run that waits for this decision (<see cref="IntakeRunHold.AwaitsDecision"/>): Return
+    /// releases nothing and tells the requester so. Kept with the run, over every retry.</summary>
+    [JsonPropertyName("wd")]
+    public IntakeWithoutDocuments? WithoutDocuments { get; set; }
 
     /// <summary>
     /// Task 020 (FR-12): the status emails that could not be sent, keyed <c>status-email-failed:{stage}</c> (the request stage the email
@@ -894,6 +910,9 @@ public enum IntakeRedriveMarkOutcome
 
     /// <summary>The marker was asked for a held run only, and the run is not held (it is running, waiting or was resumed): nothing was written.</summary>
     NotHeld = 4,
+
+    /// <summary>The run was to finish without documents, but its hold does not wait for that decision: nothing was written.</summary>
+    NotAwaitingDecision = 5,
 }
 
 /// <summary>The answer of <c>IntakeRunStore.RecordRedriveAsync</c>; <see cref="RedriveCount"/> is the count after a <see cref="IntakeRedriveMarkOutcome.Marked"/>.</summary>
@@ -978,6 +997,10 @@ public sealed record IntakeReturnContext
     /// <summary>The documents the run reviewed: its subjects, or all its content documents when its state names no subject. The returned
     /// outputs are never looser than the strictest of them; with none here nothing is released.</summary>
     public IReadOnlyList<Guid> SubjectDocumentIds { get; init; } = Array.Empty<Guid>();
+
+    /// <summary>An administrator decided to finish the run without documents (<see cref="IntakeRunState.WithoutDocuments"/>): the door
+    /// releases nothing and tells the requester that none are returned.</summary>
+    public bool WithoutDocuments { get; init; }
 
     /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
     /// document id → version id). A document with no entry was not approved.</summary>

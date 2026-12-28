@@ -22,9 +22,13 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// nothing. Task 021c-3: a run with several subject documents returns those roles for EVERY subject, in the one release.</para>
 /// <para><b>The release</b> is uac-r2's shape (notes/021b-release-shape-uac-r2.md): the decision is
 /// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, to the parents' floor or the strictest
-/// own level of the run's subject documents, whichever is stricter; with a Restricted subject it is not lifted), and the write is
+/// own level of the run's subject documents, whichever is stricter), and the write is
 /// <see cref="CoreAncestorResolver.ExecuteReturnReleaseAsync"/> (one transaction, If-Match on each row). A held plan or a failed write holds
 /// the run and releases nothing. A re-run counts rows already released as done. No grant, share or SPE permission is written.</para>
+/// <para><b>An administrator's decision.</b> With a Restricted subject, or when a person's narrowing keeps every output, nothing is
+/// returned and the run waits for an administrator (<see cref="DecisionHolds"/>): return again once an Access Permission was changed (every
+/// level is read again; the return changes none itself), or finish without documents (<see cref="IntakeReturnContext.WithoutDocuments"/>:
+/// nothing is released and the requester is told that no documents are returned).</para>
 /// <para>Logs carry ids and codes only (ADR-015). <paramref name="label"/> is the door as a log line names it.</para>
 /// <para>§11: <i>Existing</i> - the code of <c>FrontDoorReturn</c> steps 1 and 2, moved here unchanged. <i>Extension</i> - this IS the
 /// extension: a Console return without it would copy the release (an F2 finding). <i>Cost of doing nothing</i> - a Console run is held
@@ -33,6 +37,35 @@ namespace Sprk.Bff.Api.Services.Intake;
 public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
 {
     private const string CreatedByColumn = "createdby";
+
+    /// <summary>What the requester is told when the run finishes without documents (ADR-015: no content).</summary>
+    internal const string WithoutDocumentsText = "Your request has been reviewed. No documents are returned with it.";
+
+    /// <summary>The run marker a hold sets when the release landed but the message after it did not.</summary>
+    internal const string ReleasedMarker = "released";
+
+    /// <summary>The sub-codes of the holds that wait for an administrator's decision: the documents' Access Permission keeps every output
+    /// from being returned. Only from one of these may a run finish without documents.</summary>
+    internal static readonly IReadOnlySet<string> DecisionHolds = new HashSet<string>(StringComparer.Ordinal)
+    {
+        CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted,
+        CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown,
+        CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand,
+        EmailReturn.Holds.OutputKeptRestricted,
+    };
+
+    /// <summary>Which of the run's outputs are on the request once the release is done.</summary>
+    protected enum Returned
+    {
+        /// <summary>Every output.</summary>
+        All,
+
+        /// <summary>At least one, and at least one is kept by a person's narrowing.</summary>
+        Some,
+
+        /// <summary>None: the run finishes without documents.</summary>
+        None,
+    }
 
     private readonly string _label;
     private readonly IntakeRunStore _store;
@@ -67,35 +100,46 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
     public abstract Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Releases the run's approved outputs to the requester (select, plan, execute). Null when the outputs are released (or were already);
-    /// otherwise the held outcome the door returns, with nothing released.
+    /// Releases the run's approved outputs to the requester (select, plan, execute), or, for a run that finishes without documents, checks
+    /// that none is open. No held outcome when that is done (or was already); otherwise the outcome the door returns, with nothing released.
     /// </summary>
     /// <param name="context">The run's return context.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="beforeRelease">Optional (task 043), a door's own last check before anything is written: it is given the selected
     /// outputs, each with the file that was compared with the approval, and how many of them do not have the ordinary level (Standard) after
     /// the release, whether a person, a parent or a subject document of the run narrowed them. A held outcome from it stops the release.</param>
-    protected async Task<IntakeDoorReturnOutcome?> ReleaseOutputsAsync(
+    protected async Task<(IntakeDoorReturnOutcome? Held, Returned Documents)> ReleaseOutputsAsync(
         IntakeReturnContext context, CancellationToken cancellationToken,
         Func<IReadOnlyList<ApprovedOutput>, int, Task<IntakeDoorReturnOutcome?>>? beforeRelease = null)
     {
+        if (context.WithoutDocuments)
+        {
+            return (await CheckNothingReturnedAsync(context, cancellationToken).ConfigureAwait(false), Returned.None);
+        }
+
         var selected = await SelectOutputsAsync(context, cancellationToken).ConfigureAwait(false);
         if (selected.Refusal is { } refusal)
         {
-            return HoldRelease(context, refusal);
+            return (HoldRelease(context, refusal), Returned.None);
         }
 
         var plan = await _release.PlanReturnReleaseAsync(
             [.. selected.Outputs.Select(o => o.DocumentId)], context.SubjectDocumentIds, cancellationToken).ConfigureAwait(false);
         if (plan.Held is { } held)
         {
-            return HoldRelease(context, held);
+            return (HoldRelease(context, held), Returned.None);
         }
 
         if (beforeRelease is not null
             && await beforeRelease(selected.Outputs, plan.Rows.Count(IsNarrowedAfterRelease)).ConfigureAwait(false) is { } stopped)
         {
-            return stopped;
+            return (stopped, Returned.None);
+        }
+
+        var withheld = plan.Rows.Count(r => r.Withheld);
+        if (withheld == plan.Rows.Count && !context.Markers.ContainsKey(ReleasedMarker))
+        {
+            return (HoldRelease(context, CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand), Returned.None);
         }
 
         int released;
@@ -107,16 +151,32 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
         {
             _logger.LogWarning("{Door} return of run {RunId}: the release write failed ({ExceptionType}); nothing was released",
                 _label, context.RunId, ex.GetType().Name);
-            return HoldRelease(context, "release_write_failed");
+            return (HoldRelease(context, "release_write_failed"), Returned.None);
         }
 
         _logger.LogInformation(
-            "{Door} return of run {RunId}: {Released} output(s) released, {Done} already released, {Kept} kept narrowed by hand, "
-            + "{KeptWithSubject} kept restricted with a subject document",
+            "{Door} return of run {RunId}: {Released} output(s) released, {Done} already released, {Kept} kept narrowed by hand",
             _label, context.RunId, released,
             plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.AlreadyReleased),
-            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand),
-            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptWithSubject));
+            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand));
+        return (null, withheld == 0 ? Returned.All : Returned.Some);
+    }
+
+    /// <summary>The run's returnable outputs, as it stored them, are all still closed; or the held outcome.</summary>
+    private async Task<IntakeDoorReturnOutcome?> CheckNothingReturnedAsync(IntakeReturnContext context, CancellationToken ct)
+    {
+        var outputs = context.DocumentIdsByRole
+            .Where(o => NdaIntakeHarness.ReturnRoles.Contains(IntakeSubjectKeys.Split(o.Key).Name, StringComparer.OrdinalIgnoreCase))
+            .Select(o => o.Value).ToList();
+        var refusal = context.Markers.ContainsKey(ReleasedMarker)
+            ? CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned
+            : await _release.CheckNothingReturnedAsync(outputs, context.SubjectDocumentIds, ct).ConfigureAwait(false);
+        if (refusal is not null)
+        {
+            return HoldRelease(context, refusal);
+        }
+
+        _logger.LogInformation("{Door} return of run {RunId}: finishes without documents, by an administrator's decision", _label, context.RunId);
         return null;
     }
 

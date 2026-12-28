@@ -1402,7 +1402,7 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordRedriveAsync"] =
-            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time (task 023), under the row version read.",
+            "Writes sprk_processingjob only (RunEntity), three keys: the re-drive count, the last re-drive time (task 023) and, for an administrator's decision at Return, the run state, under the row version read.",
         // Task 014: the engine plumbing's two further run writes - the end of a wait (hold or fail) and the continuation marker.
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::StopAwaitedStepAsync"] =
             "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",

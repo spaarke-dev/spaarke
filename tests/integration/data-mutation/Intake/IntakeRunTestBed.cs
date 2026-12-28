@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.ServiceModel;
 using System.Text.Json;
+using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -272,6 +273,17 @@ internal sealed class IntakeRunTestBed
         Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
     }
 
+    /// <summary>An approved run held at Return with this sub-code, through the real handler.</summary>
+    public async Task<Guid> HeldAtReturnAsync(string code, string? detail)
+    {
+        var runId = await CreateRunAsync();
+        await CreateHandler().ProcessAsync(Job(runId), CancellationToken.None);
+        Approve(runId);
+        (Door.HoldWith, Door.HoldDetail) = (code, detail);
+        (await CreateHandler().ProcessAsync(Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+        return runId;
+    }
+
     /// <summary>What the approval endpoint (task 017) will do: record the approval and enqueue the run again.</summary>
     public void Approve(Guid runId)
     {
@@ -427,6 +439,12 @@ internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
     /// <summary>Task 021b: when set, the door answers Held with this code (and records the key first).</summary>
     public string? HoldWith { get; set; }
 
+    /// <summary>The sub-code of <see cref="HoldWith"/>.</summary>
+    public string? HoldDetail { get; set; }
+
+    /// <summary>The <see cref="IntakeReturnContext.WithoutDocuments"/> of each call, in order.</summary>
+    public List<bool> WithoutDocuments { get; } = new();
+
     public Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         lock (Keys)
@@ -434,9 +452,10 @@ internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
             Keys.Add(context.IdempotencyKey);
             SubjectCounts.Add(context.SubjectCount);
             Subjects.Add(context.SubjectDocumentIds);
+            WithoutDocuments.Add(context.WithoutDocuments);
         }
 
-        return Task.FromResult(HoldWith is { } code ? IntakeDoorReturnOutcome.Held(code) : IntakeDoorReturnOutcome.Returned);
+        return Task.FromResult(HoldWith is { } code ? IntakeDoorReturnOutcome.Held(code, HoldDetail) : IntakeDoorReturnOutcome.Returned);
     }
 }
 
