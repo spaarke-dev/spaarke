@@ -50,7 +50,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718` (2026-12-27 19:15Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-28 07:53Z)
+## Open for the owner (survey of the sessions, 2026-12-28 11:16Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -73,7 +73,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 17. system-monitor: answered 03:31Z: stop the stuck Python script; keep folders of open projects; NO restart of the PC until all running work is complete, the owner looks in the morning. Program starts on the PC hang or are slow since ~04:00Z, cause not proven.
 
 
-07:53Z: two nudges: mcp-r3 (#4797, merged since), ci-self-hosting (#4786: new head `5221e65b32`, it merges when green; my agreement stands; at the next check tell it if green and not merged). Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
+11:16Z: one nudge, ci-self-hosting (#4786 green on `5221e65b32`, its own merge). New for the owner: admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`, mark #4688 ready and merge when the full run is green (recommend yes; stays off, NOT in the ACME cut: merge only after the cut commit is named, or provisioning leaves it in on purpose); messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`, one marked test post from the external site to test users (recommend yes, needs a sign-in); spa-r4, the signed-in portal checks (recommend: the owner signs in, it checks; one sign-in serves both); mcp-r3, attached-file changes arrive ticked in Copilot: add to #4624 (recommend yes). ai-consolidation's question now covers all five pull requests (recommend all). uac-r2: #4196 on dev checked, good; no longer holds up ACME. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
 ## Pull request
 
