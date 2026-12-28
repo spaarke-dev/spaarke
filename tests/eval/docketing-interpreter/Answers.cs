@@ -76,17 +76,21 @@ internal static class Answers
 /// <summary>The model answers of one live run, one line per item. An answer is reused only for exactly the request it was given for.</summary>
 internal sealed class Recording : IDisposable
 {
-    private sealed record Line(string Id, string Request, string Model, string Json, int[] Bytes, double[] LogProbs, string? AnsweredBy = null);
+    private sealed record Line(string Id, string Request, string Model, string Json, int[] Bytes, double[] LogProbs, string? AnsweredBy = null, string? ActionVersion = null, string? LineEndings = null);
 
     private readonly Dictionary<string, Line> _lines = new(StringComparer.Ordinal);
     private readonly StreamWriter? _writer;
     private readonly Lock _gate = new();
     private readonly HashSet<string> _answeredBy = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _actionVersions = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _lineEndings = new(StringComparer.Ordinal);
+    private readonly string? _actionVersion;
     private int _stale;
     private int _missing;
 
-    private Recording(string path, bool append)
+    private Recording(string path, bool append, string? actionVersion)
     {
+        _actionVersion = actionVersion;
         if (File.Exists(path))
         {
             foreach (var line in File.ReadLines(path).Where(l => l.Length > 0).Select(l => JsonSerializer.Deserialize<Line>(l)!))
@@ -110,18 +114,28 @@ internal sealed class Recording : IDisposable
     /// <summary>The models that gave the answers used in this run, as the service named them; "" for an answer recorded without one.</summary>
     public IReadOnlyList<string> AnsweredBy => [.. _answeredBy.Order(StringComparer.Ordinal)];
 
-    public static Recording Open(string path, bool append) =>
-        append || File.Exists(path) ? new Recording(path, append) : throw new FileNotFoundException("no recording", path);
+    /// <summary>The Action versions the answers used in this run were given for; "" for an answer recorded without one.</summary>
+    public IReadOnlyList<string> ActionVersions => [.. _actionVersions.Order(StringComparer.Ordinal)];
+
+    /// <summary>The line endings of the requests the answers used in this run were given for: "linux", as a server sends them, or "windows".</summary>
+    public IReadOnlyList<string> LineEndings => [.. _lineEndings.Order(StringComparer.Ordinal)];
+
+    /// <param name="path">The recording.</param>
+    /// <param name="append">Whether new answers may be added.</param>
+    /// <param name="actionVersion">The version of the Action that runs now, stored with each new answer.</param>
+    public static Recording Open(string path, bool append, string? actionVersion) =>
+        append || File.Exists(path) ? new Recording(path, append, actionVersion) : throw new FileNotFoundException("no recording", path);
 
     public bool Has(string id) => _lines.ContainsKey(id);
 
     /// <summary>The recorded answer, else the live one (recorded at once, so a stopped run continues without paying twice), else no answer.</summary>
-    public async Task<StructuredCompletion> AnswerAsync(string id, string request, string model, Func<Task<StructuredCompletion>>? live)
+    public async Task<StructuredCompletion> AnswerAsync(string id, ModelRequest request, string model, Func<Task<StructuredCompletion>>? live)
     {
-        var hash = Corpus.Hash(request);
         if (_lines.TryGetValue(id, out var line))
         {
-            if (line.Request != hash || line.Model != model)
+            // Only an answer that is marked is compared with the Windows form; it never supports a threshold (gate.py).
+            var windows = line.LineEndings == "windows";
+            if (line.Request != Corpus.Hash(windows ? request.WindowsText : request.Text) || line.Model != model)
             {
                 Interlocked.Increment(ref _stale);
                 throw new InvalidOperationException("stale recording");
@@ -136,7 +150,7 @@ internal sealed class Recording : IDisposable
                 position += length;
             }
 
-            Note(line.AnsweredBy);
+            Note(line.AnsweredBy, line.ActionVersion, windows ? "windows" : "linux");
             return new StructuredCompletion(line.Json, tokens, line.AnsweredBy);
         }
 
@@ -151,45 +165,81 @@ internal sealed class Recording : IDisposable
             throw;
         }
 
-        var recorded = new Line(id, hash, model, answer.Json, answer.Tokens.Select(t => t.Utf8.Length).ToArray(), answer.Tokens.Select(t => t.LogProbability).ToArray(), answer.Model);
+        var recorded = new Line(id, Corpus.Hash(request.Text), model, answer.Json, answer.Tokens.Select(t => t.Utf8.Length).ToArray(), answer.Tokens.Select(t => t.LogProbability).ToArray(), answer.Model, _actionVersion);
         lock (_gate)
         {
             _writer!.WriteLine(JsonSerializer.Serialize(recorded));
         }
 
-        Note(answer.Model);
+        Note(answer.Model, _actionVersion, "linux");
 
         return answer;
     }
 
-    private void Note(string? answeredBy)
+    private void Note(string? answeredBy, string? actionVersion, string lineEndings)
     {
         lock (_gate)
         {
             _answeredBy.Add(answeredBy ?? "");
+            _actionVersions.Add(actionVersion ?? "");
+            _lineEndings.Add(lineEndings);
         }
     }
 
     public void Dispose() => _writer?.Dispose();
 }
 
+/// <summary>
+/// Everything one request holds except the model. The prompt has Linux line endings on every system: the scored run of the
+/// Action runner sees to that, and the eval refuses any other.
+/// </summary>
+internal sealed record ModelRequest(string Prompt, string Rest)
+{
+    public string Text => $"{Prompt}\n{Rest}";
+
+    /// <summary>The request as the first recording was made on Windows: CRLF everywhere but in the Input section, which is always LF.</summary>
+    public string WindowsText
+    {
+        get
+        {
+            var start = Prompt.IndexOf("\n## Input\n\n{", StringComparison.Ordinal) + 1;
+            var end = Prompt.IndexOf("\n}\n", start, StringComparison.Ordinal) + 3;
+            return start == 0 || end < start ? Text : $"{Crlf(Prompt[..start])}{Prompt[start..end]}{Crlf(Prompt[end..])}\n{Rest}";
+
+            static string Crlf(string text) => text.Replace("\n", "\r\n", StringComparison.Ordinal);
+        }
+    }
+}
+
 /// <summary>A model client that answers only the scored structured completion; anything else the interpreter might call is a failure.</summary>
 internal class ModelStub : DispatchProxy
 {
-    private Func<string, Func<IOpenAiClient, Task<StructuredCompletion>>, Task<StructuredCompletion>> _answer = null!;
+    private Func<ModelRequest, Func<IOpenAiClient, Task<StructuredCompletion>>, Task<StructuredCompletion>> _answer = null!;
 
-    /// <param name="answer">Gets everything the request holds except the model, and the same call to make on a real client.</param>
-    public static IOpenAiClient Create(Func<string, Func<IOpenAiClient, Task<StructuredCompletion>>, Task<StructuredCompletion>> answer)
+    /// <param name="answer">Gets the request, and the same call to make on a real client.</param>
+    public static IOpenAiClient Create(Func<ModelRequest, Func<IOpenAiClient, Task<StructuredCompletion>>, Task<StructuredCompletion>> answer)
     {
         var proxy = Create<IOpenAiClient, ModelStub>();
         ((ModelStub)(object)proxy)._answer = answer;
         return proxy;
     }
 
-    protected override object? Invoke(MethodInfo? method, object?[]? args) =>
-        method?.Name == nameof(IOpenAiClient.GetStructuredCompletionWithProbabilitiesAsync)
-            ? _answer($"{args![0]}\n{args[1]}\n{args[2]}\n{args[4]}\n{args[5]}", client => (Task<StructuredCompletion>)method.Invoke(client, args)!)
-            : throw new NotSupportedException(method?.Name);
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method?.Name != nameof(IOpenAiClient.GetStructuredCompletionWithProbabilitiesAsync))
+        {
+            throw new NotSupportedException(method?.Name);
+        }
+
+        // Not repaired here: the interpreter must send the same request from every system, or a threshold would hold for another one.
+        var prompt = (string)args![0]!;
+        if (prompt.Contains('\r'))
+        {
+            throw new InvalidOperationException("the prompt holds Windows line endings");
+        }
+
+        return _answer(new ModelRequest(prompt, $"{args[1]}\n{args[2]}\n{args[4]}\n{args[5]}"), client => (Task<StructuredCompletion>)method.Invoke(client, args)!);
+    }
 }
 
 /// <summary>The real client, for the one backend that calls a model.</summary>

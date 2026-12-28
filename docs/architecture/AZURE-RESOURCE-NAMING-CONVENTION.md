@@ -169,6 +169,9 @@ Each environment gets its **own app registrations** to ensure credential and sco
 
 ### Per-Environment Resources
 
+> The "Prod Example" column shows the pattern only; no shared production environment exists. For a customer's production
+> resources use [Per-Customer Resources](#per-customer-resources).
+
 Each environment gets **one resource group** containing ALL its resources. No shared platform resources across environments — each environment is fully self-contained for data separation.
 
 | Resource Type | Max Length | Pattern | Former Demo Example (retired 2026-10-14) | Prod Example |
@@ -398,6 +401,9 @@ R1 created resources using v2 naming with `-prod` suffix. These need to be migra
 | Log Analytics | `spaarke-demo-logs` | New |
 
 #### Existing "Platform" Resources (R1) — Disposition
+
+> **Done: all of these were deleted on 2026-08-31** with the resource group `rg-spaarke-platform-prod`
+> ([record](../assessments/azure-prod-stack-decommission-2026-08-31.md)). The table keeps the earlier plan.
 
 | Current Name | Decision | Reason |
 |-------------|----------|--------|
