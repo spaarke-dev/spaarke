@@ -7,12 +7,21 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design and uac-r2's conditions: `notes/172-filed-email-container-design.md` sections 6 and 7 |
-| **Step** | Slice 0 (every attachments-only add checks its container again right before the write): PR #4780 open at a78af80732. Slice 1 (first write, off until a start date is set) comes next |
-| **Status** | in progress; `C:\wt172`, branch `work/word-add-in-172-filed-email-container`. At a78af80732: BFF 87,559 passed / 0 failed, ArchTests 5,003 / 0, publish 45.762 MB (master 45.761) |
-| **Next Action** | Merge #4780 (--merge, standing rule) once CI is green, the test logs show no failure and uac-r2 has agreed at that exact head; then tell the Release coordinator. Build slice 1, then slice 2: one PR each, two independent reviews each, plus uac-r2's read |
+| **Step** | Slice 0: PR #4780 at c1adc4147d4bbed69d4136ae4a3a25e2d26d926c, in CI. Slice 1 (first write): code written, tests not yet written |
+| **Status** | in progress. Slice 0: `C:\wt172`, branch `work/word-add-in-172-filed-email-container`; at a78af80732 BFF 87,559 passed / 0 failed, ArchTests 5,003 / 0; the two commits after it are whitespace only. Slice 1: `C:\wt172b`, branch `work/word-add-in-172-first-write` (on top of a78af80732), one local WIP commit, builds, NOT pushed |
+| **Next Action** | (1) Merge #4780 (--merge, standing rule) once CI is green, the test logs show no failure and uac-r2 has agreed at that exact head; then tell the Release coordinator. (2) Write slice 1's tests (below), run them |
+
+### Slice 1 as built (`RecordContainerResolver.FiledEmail.cs`)
+- `PreferredContainerOfFiledEmailAsync` (first write; called by `CommunicationContainerResolver.ResolveContainerAsync` only after the secure walk answered the archive) and `PlaceOfFiledEmailAsync` (derivations). Setting `Communication:FiledEmailContainerSince`, exact form `yyyy-MM-ddTHH:mm:ssZ`; a malformed value is logged once in `StartupValidationService`.
+- `EmailDocumentFilingMirror.IsEmail` is true for Messages too (#3880), so slice 1 tests the type Email itself. The design's wording is wrong there: tell uac-r2.
+- Allowed = archive + record's container whatever the setting. Primary: setting unset = today's order; set = preferred, else the archive (condition B). A document with no email source type, or linked to a record the email is not filed to, keeps today's order (condition D). Tell uac-r2 about the unset case.
+- Level (`IsNarrowedAsync`): the email, every record it is filed to and all above; anything untellable = archive. Needs the new optional constructor parameter `CoreAncestorResolver` (column probe): prove with a DI test that the host supplies it.
+- `OfficeService.IsEmlInItsCommunicationsArchiveAsync` passes `archiveOnly: true`, so the Office add rule is unchanged.
+- The record's own 409 refusal: the derivations keep the archive; the first write throws.
+- To do: `DocumentPointerWorld` in `TestRecordContainerResolver.cs` needs the setting, a `CoreAncestorResolver` with a probe, and queries by id for matters, projects, work assignments, communications. Tests: unset = archive; each condition alone (Message, not Resolved, older, no governing record, contact only, Limited, Restricted, level above, unreadable level); secure record wins; failed read throws; captured and sent email end to end (`InboundMailWorld`, outbound archive); unit 1 to unit 2; hand-linked columns named; malformed setting. Then docs (`docs/guides/CONFIGURATION-MATRIX.md`), format check (`dotnet format whitespace . --folder --include <files> --verify-no-changes`), full suites, ArchTests, publish size, two reviews, PR after #4780 merges.
 
 ### Waiting on others
-- uac-r2: read of #4780 at a78af807325026902f1c8734137bfb13f0068948 (asked 2026-12-27).
+- uac-r2: read of #4780 (asked at a78af80732 on 2026-12-27; tell them the new head).
 - Owner: Outlook try of task 171 (live on dev in build 104 since 2026-12-27 06:00Z). Tell the Release coordinator the result.
 
 ### Task 171
