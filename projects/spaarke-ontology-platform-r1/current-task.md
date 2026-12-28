@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-24 (dev on build 100) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-28 (dev on build 107) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -11,17 +11,18 @@
 | **Task** | None. R1 is closed (task 090, 2026-12-04). This session reviews and answers peers. |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | Waiting. No PR, worktree build or background run of ours is in flight. |
-| **Next Action** | None of our own. When the release coordinator asks about the next dev build, compare it with build 100 for changes to our files and answer. When it is live and its watch passed, move the baseline below and push. |
+| **Next Action** | None of our own. When the release coordinator asks about the next dev build, compare it with the live build below for changes to our files and answer. When it is live and its watch passed, move the baseline below and push. |
 
 ## Dev BFF
 
-- **Live: build 100** = master `437893234b` (#4566, #4555, #4584; since 2026-12-24 05:28:30Z; CI green, 30-minute watch passed, reported by
-  the release coordinator). Previous: build 99 `d5723217e0`. The watch saw 49 requests, no 5xx and no 403, so little new code ran.
-- #4566 moved the caller read in `DecisionLookupSearch.cs` into a shared helper; read by us, same results. Not reviewed by us: the Copilot
-  record tools and #4555. Watch for failed lookups: log text "Lookup read:".
-- #4566 needs the BFF **before** the Console and the rebuilt Create Matter / Create Project wizards. On dev the coordinator put the Console
-  back to `35ec5014ab` (04:18:45Z) until build 100 was live; the new Console's deploy is not reported to us yet. A BFF rollback to 99 must
-  take the Console back too. No matter or project was created on dev in between, so no links need repair.
+- **Live: build 107** = master `c439983a87` (since 2026-12-28 12:51:58Z; watch passed, reported by the release coordinator).
+- **Next: build 108** = `7d5e4db55a`, after the owner's NDA test. We sent AGREE for our files on 2026-12-28. It adds the fallback team to the
+  import batch approval record (#4809) and four `sprk_systemalert` rights to the role Spaarke Ontology Service (#4688). When it is live and
+  its watch passed, move this baseline.
+- Builds 101 to 107: the smaller ontology changes were read, no problem found. The large IP and onboarding additions to
+  `DecisionRecordWriter.cs` were not reviewed in full at the build check.
+- #4566 needs the BFF **before** the Console and the rebuilt Create Matter / Create Project wizards. A BFF rollback to 99 or older must take
+  the Console back too.
 - #4534 needs `sprk_spaarkeai` and `sprk_recorddecisions` before the BFF, in every environment. On dev both are live per the coordinator's log.
 - Still watch, for #4534: 503 on the decision plan of intake approval items; log line "the caller's external flag could not be read".
 - **Deployer:** the release coordinator session, no longer uac-r2 (`docs/procedures/release-coordination.md`; owner decision 2026-12-23).
@@ -30,11 +31,10 @@
 ## Open reviews and waits
 
 - **ebilling #4470**: the Billing Administrator role step is in uac-r2's session, on the owner's go.
-- **IP module writer profile (#4551)**: checked by reading, 2026-12-24. The merged part is right: fixed id, no rows, guard allows Read and
-  Update only on the four `sprk_ipright` columns. On master the guard's column list is typed in; the tie to
-  `IpStageChange.NonRoutineCloseColumns` (`IpFieldSecurityTargetsGuardTests`) and the script that checks the member first are on
-  `work/spaarke-ip-module-r1` (`33cf7d048f`) and come with that merge. Open: provisioning step H7b does not add this member and refuses a
-  writer that holds the profile until #4559 merges. The columns are not secured in the source.
+- **IP module writer profile (#4551)**: done in source. SpaarkeMaster 1.5.0.0 ships it and #4559 (H7b procedure version 19) merged
+  2026-12-25. Securing the IP columns in the source is #4554, still open, not ours.
+- **ACME update**: answered provisioning-r1 on 2026-12-27 (nothing of ours to wait for; do not run `Deploy-NotificationPlaybooks.ps1`).
+  #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
 - **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
