@@ -3741,3 +3741,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4853 (rules 511 match step): AGREE moved to 10aa7e2ad771f9dc023bbd4ddc8d8b5522a6a8e3 (cited publications left out); other terms unchanged.
 - 2026-12-28 PR 4853: AGREE moved to e2501c205fa30446d3df1adce1aeea9acdcf7bd2 (one line break); a later commit with formatting or comments only keeps it.
 - 2026-12-28 rules 405am slice S8 (one statement per renewal period in the daily comparison): AGREE at 307864bb92. Before Rules:IpRenewals:Enabled: a cancelled row in a complete series is reported to a person; ThroughPeriod is stored with the result.
+- 2026-12-28 rules 405am, cancelled renewal rows of a complete series are named: AGREE at 2f9eb46237966791bd2264c0f39d41153fd93f0e (on 307864bb92); 405l shows the result. The first rule that uses appliesWhenCycleDate treats cancelled rows the same way first.
