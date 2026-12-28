@@ -1,4 +1,7 @@
 using System.Text.Json.Nodes;
+using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Stages.Extract;
+using Sprk.Onboarding.Job.Stages.Map;
 
 namespace Sprk.Onboarding.Job.Registry;
 
@@ -22,10 +25,22 @@ public interface IValidationCheck
 
 /// <summary>What a check is given. A check takes staged rows and counts under these run ids only.</summary>
 /// <param name="BatchId">The batch.</param>
-/// <param name="MapRunId">The map run whose rows and counts are checked.</param>
-/// <param name="ExtractRunId">The extract run that map run read.</param>
-/// <param name="Tables">The load plan's tables, each once, in load order. A check reads these, never the store's list of tables.</param>
-public sealed record ValidationContext(Guid BatchId, Guid MapRunId, Guid ExtractRunId, IReadOnlyList<string> Tables);
+/// <param name="Definition">The mapping version the map run applied.</param>
+/// <param name="Mapping">The summary of the map run whose rows and counts are checked. When the run stopped it names no table.</param>
+/// <param name="Extract">The summary of the extract that map run read.</param>
+/// <param name="Profile">The sections of that extract's profile, by name.</param>
+public sealed record ValidationContext(
+    Guid BatchId, MappingDefinition Definition, MappingSummary Mapping, ExtractSummary Extract, JsonObject Profile)
+{
+    /// <summary>The map run whose rows and counts are checked.</summary>
+    public Guid MapRunId => Mapping.MapRunId;
+
+    /// <summary>The extract run that map run read.</summary>
+    public Guid ExtractRunId => Mapping.ExtractRunId;
+
+    /// <summary>The load plan's tables, each once, in load order. A check reads these, never the store's list of tables.</summary>
+    public IReadOnlyList<string> Tables { get; } = [.. (Mapping.Tables ?? []).Select(table => table.Table)];
+}
 
 /// <summary>What one check found, next to the rows it handed over.</summary>
 /// <param name="Content">The report section: counts and listed values.</param>
