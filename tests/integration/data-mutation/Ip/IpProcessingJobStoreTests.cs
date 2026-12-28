@@ -275,7 +275,7 @@ public sealed class IpProcessingJobStoreTests
     public void TheContent_CarriesThePlaceAndTheRefusedRights_ForTheFollowUp()
     {
         var change = new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate], Person,
-            Place: new(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), Guid.NewGuid(), true), Refused: [new(Guid.NewGuid(), "a.code")], MoreRefused: true,
+            Place: new(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), Guid.NewGuid(), true, true), Refused: [new(Guid.NewGuid(), "a.code")], MoreRefused: true,
             LastPassOn: new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero));
 
         IpFactsChange.TryRead(change.ToContent(), out var read).Should().BeTrue();
