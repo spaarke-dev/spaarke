@@ -148,8 +148,8 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
     private const string IntakeOutputMethod = "RestrictUntilReturn";
 
     /// <summary>
-    /// spaarke-intake-pipeline-r1 task 041: a copy of an email's attachment document, made for the request a person accepts, takes over the
-    /// Limited level of that document or of its email.
+    /// spaarke-intake-pipeline-r1 task 041: a copy of an email's file, made for the email's request, takes over the Limited level of the email
+    /// or of the attachment document it is copied from.
     /// </summary>
     private const string IntakeCopyFile = "src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRequestSubmitService.cs";
     private const string IntakeCopyMethod = "TakeOverSourceLevel";

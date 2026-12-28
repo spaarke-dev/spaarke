@@ -25,7 +25,8 @@ public sealed record ExtractSummary
 /// <param name="Columns">Its columns, in source order.</param>
 /// <param name="Rows">How many rows are staged.</param>
 /// <param name="Errors">How many rows could not be read; they stand in the error table.</param>
-public sealed record ExtractedSet(string Key, string Name, IReadOnlyList<string> Columns, long Rows, long Errors);
+/// <param name="ColumnsFromData">Whether the columns are only those its rows show (<see cref="Registry.SourceSet.ColumnsFromData"/>).</param>
+public sealed record ExtractedSet(string Key, string Name, IReadOnlyList<string> Columns, long Rows, long Errors, bool ColumnsFromData = false);
 
 /// <summary>One staged source row: its 1-based number in the source set, and its values by source column.</summary>
 public sealed record ExtractedRow(long RowNumber, IReadOnlyDictionary<string, object?> Values);
@@ -52,7 +53,7 @@ public sealed class ExtractReader(IStagingStore staging)
     internal const string ErrorCodeColumn = "code";
     internal const string ErrorReasonColumn = "reason";
 
-    private static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,

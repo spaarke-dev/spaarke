@@ -44,6 +44,12 @@ public class ConsoleReturn : IntakeDoorReturnBase
     /// <summary>The bell's fixed body without a request number.</summary>
     internal const string BellBodyWithoutNumber = "The documents are on the request.";
 
+    /// <summary>The bell's fixed body without a request number, when not every output was returned.</summary>
+    internal const string SomeReturnedBodyWithoutNumber = "The result is on the request.";
+
+    /// <summary>The bell's fixed body without a request number, when the run finishes without documents.</summary>
+    internal const string WithoutDocumentsBodyWithoutNumber = "No documents are returned with it.";
+
     /// <summary>The bell's category (the Info icon; <see cref="NotificationService"/>).</summary>
     internal const string BellCategory = "intake";
 
@@ -88,8 +94,16 @@ public class ConsoleReturn : IntakeDoorReturnBase
     internal static string BellKey(Guid runId) => IntakeRunJobHandler.MarkerKey(BellMarker, runId);
 
     /// <summary>The bell's body for a request number (none: the fixed sentence without it).</summary>
-    internal static string BellBody(string? requestNumber) =>
-        string.IsNullOrWhiteSpace(requestNumber) ? BellBodyWithoutNumber : $"The documents are on request {requestNumber.Trim()}.";
+    private static string BellBody(Returned documents, string? requestNumber)
+    {
+        var number = string.IsNullOrWhiteSpace(requestNumber) ? null : requestNumber.Trim();
+        return documents switch
+        {
+            Returned.None => number is null ? WithoutDocumentsBodyWithoutNumber : $"No documents are returned with request {number}.",
+            Returned.Some => number is null ? SomeReturnedBodyWithoutNumber : $"The result is on request {number}.",
+            _ => number is null ? BellBodyWithoutNumber : $"The documents are on request {number}.",
+        };
+    }
 
     /// <inheritdoc />
     public override async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
@@ -103,17 +117,18 @@ public class ConsoleReturn : IntakeDoorReturnBase
         }
 
         // Task 022: the release (all or nothing) is shared with the Front Door (IntakeDoorReturnBase). A held release sends no bell.
-        if (await ReleaseOutputsAsync(context, cancellationToken).ConfigureAwait(false) is { } held)
+        var (held, documents) = await ReleaseOutputsAsync(context, cancellationToken).ConfigureAwait(false);
+        if (held is not null)
         {
             return held;
         }
 
-        await SendBellOnceAsync(context, cancellationToken).ConfigureAwait(false);
+        await SendBellOnceAsync(context, documents, cancellationToken).ConfigureAwait(false);
         return IntakeDoorReturnOutcome.Returned;
     }
 
     /// <summary>The one bell to the submitter, after the release. Never holds the run: every failure logs a code and returns.</summary>
-    private async Task SendBellOnceAsync(IntakeReturnContext context, CancellationToken ct)
+    private async Task SendBellOnceAsync(IntakeReturnContext context, Returned documents, CancellationToken ct)
     {
         Guid? submitter;
         string? number;
@@ -142,7 +157,7 @@ public class ConsoleReturn : IntakeDoorReturnBase
         await context.WriteMarkerAsync(BellMarker, BellKey(context.RunId), ct).ConfigureAwait(false);
         try
         {
-            await CreateBellAsync(submitter.Value, context.RequestId, BellBody(number), ct).ConfigureAwait(false);
+            await CreateBellAsync(submitter.Value, context.RequestId, BellBody(documents, number), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

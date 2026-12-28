@@ -29,8 +29,9 @@
       "const": "docket-interpret"
     },
     "actionVersion": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{16}$"
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "What the Action row adds to the request, as a hash that ignores JSON formatting. The BFF compares it with the Action it runs (Rules:Interpreter:CalibratedActionVersion). Null for an Action with reference knowledge or live choices, and then there are no thresholds."
     },
     "model": {
       "type": ["string", "null"],
@@ -107,7 +108,9 @@
                 "errorAtHigh",
                 "pooledGateNotMet",
                 "notMeasured",
-                "modelNotKnown"
+                "modelNotKnown",
+                "actionVersionNotKnown",
+                "otherLineEndings"
               ]
             }
           }
@@ -138,6 +141,9 @@
         "type": "string"
       },
       "answeringModel": {
+        "type": "string"
+      },
+      "actionVersion": {
         "type": "string"
       }
     }

@@ -21,7 +21,7 @@ python -E -P tests/eval/docketing-interpreter/test_gate.py
 python -E -P tests/eval/docketing-interpreter/gate.py offline
 ```
 
-`offline` gives the interpreter the right answers from the labels: they must still come through the prompt, the parser and the checks. It then gives it confident wrong answers and expects the ratchet to fail. It fails when results are worse than the baseline in all or for one Action type, when the Action or its schema changed since the thresholds were written, and when the thresholds file is not what the eval gives. The nightly job `interpreter-eval` in `rules-content-ci.yml` runs the same two commands; it is advisory.
+`offline` gives the interpreter the right answers from the labels: they must still come through the prompt, the parser and the checks. It then gives it confident wrong answers and expects the ratchet to fail. It fails when results are worse than the baseline in all or for one Action type, when the Action or its schema changed since the thresholds were written, and when the thresholds file is not what the eval gives. `interpreter-eval-ci.yml` runs the same two commands on a pull request that changes a file the replay uses, and the nightly job `interpreter-eval` in `rules-content-ci.yml` runs them for everything else; both are advisory. A pull request that makes the replay use another file adds it to that workflow's two path lists.
 
 ## The gate
 
@@ -40,6 +40,12 @@ An error counts even if another check would have made that item red.
 3. The same with `--backend replay` and `--out .../out/replay.jsonl`, then `gate.py report`, `gate.py thresholds` and `gate.py baseline` on that file.
 
 A recorded answer is used only for exactly the request and model it was given for, so a change of the Action, its schema, the candidates, an item or the model needs a new recording. A recording with an item missing is refused. Each answer is recorded with the model and version that the service says gave it (`AnsweredBy`), because a deployment can get another model under the same name. Without one such name for every answer there are no thresholds (`modelNotKnown`). An environment that gets the thresholds must also get their `answeringModel`, as `Rules:Interpreter:CalibratedModel`: the BFF compares it with every answer, and an answer of another model is red. The recording of 2026-12-27 was made before this and has no such name, so it can never calibrate a type.
+
+**Line endings.** The shared prompt builder follows the operating system, and the servers run Linux. So the scored run of the Action runner, which only the interpreter uses, always sends Linux line endings, on Windows too. The eval refuses a prompt with any other instead of repairing it, and a live run sends exactly what is recorded. The recording of 2026-12-27 was made on Windows before this: its 184 answers carry `"LineEndings":"windows"` and are compared with the request in its Windows form. Such an answer never supports a threshold (`otherLineEndings`). An answer without the mark is compared with the Linux form only. Never add the mark to a new answer.
+
+The same holds for the Action. Each answer is recorded with the version of the Action it was given for (`ActionVersion`); without that version for every answer there are no thresholds (`actionVersionNotKnown`). An environment that gets the thresholds must also get their `actionVersion`, as `Rules:Interpreter:CalibratedActionVersion`: the BFF compares it with the Action it runs, and an edited Action row is red. An Action with reference knowledge has no version and so never a threshold, because its request also holds text that is searched for on the day; the Action file must say `"allowsKnowledge": false`, and not saying it counts as on. The same goes for an Action whose prompt has a `$choices` reference, because its values are read from Dataverse on the day.
+
+**Release rule.** A build goes to an environment with a threshold (`Rules:Interpreter:HighThresholds`) only when the workflow "Interpreter eval CI" is green on that exact commit; start it by hand if it did not start by itself. Otherwise the threshold is taken out first.
 
 ## Notes
 

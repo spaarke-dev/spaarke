@@ -42,6 +42,20 @@ public sealed record ImportBatchAdoptedRun
     public Guid? PersonId { get; }
 }
 
+/// <summary>The last run of a stage of a batch, as <see cref="ImportBatchStageRuns.ReadLatestAsync"/> read it.</summary>
+/// <param name="RunId">The run's id.</param>
+/// <param name="Attempt">The run's attempt number, from 1.</param>
+/// <param name="Status">The run's <c>sprk_status</c>: <see cref="ImportBatchStageRuns.StatusCompleted"/> and its siblings.</param>
+public sealed record ImportBatchLastStageRun(Guid RunId, int Attempt, int Status);
+
+/// <summary>
+/// What <see cref="ImportBatchStageRuns.ReadLatestAsync"/> found. Three answers: no run (both null), the last run (<paramref name="Run"/>),
+/// or unclear (<paramref name="Code"/>). A caller reads <paramref name="Code"/> first: unclear is not "no run".
+/// </summary>
+/// <param name="Run">The last run, or null.</param>
+/// <param name="Code"><see cref="ImportBatchStageRuns.RunsUnclearCode"/> when the last run cannot be told, otherwise null.</param>
+public sealed record ImportBatchStageRunHistory(ImportBatchLastStageRun? Run, string? Code);
+
 /// <summary>How a stage run ended (<see cref="ImportBatchStageRuns.CompleteAsync"/>).</summary>
 public enum ImportBatchStageRunOutcome
 {
@@ -96,6 +110,12 @@ public partial class ImportBatchStageRuns
 
     /// <summary>The stable code of a run that cannot be completed: unknown, another batch's, not Running, or changed meanwhile (ADR-019).</summary>
     public const string NotRunningCode = "ONBOARDING_STAGE_RUN_NOT_RUNNING";
+
+    /// <summary>The stable code of a stage whose last run cannot be told from its run rows (ADR-019).</summary>
+    public const string RunsUnclearCode = "ONBOARDING_STAGE_RUNS_UNCLEAR";
+
+    /// <summary>The most runs of one stage of one batch that <see cref="ReadLatestAsync"/> reads.</summary>
+    public const int MaxRunsPerStage = 500;
 
     /// <summary><c>sprk_status</c> Pending (0): a Queued run.</summary>
     public const int StatusQueued = 0;
@@ -235,6 +255,64 @@ public partial class ImportBatchStageRuns
                && row.GetAttributeValue<EntityReference>(BatchColumn)?.Id == batchId
                && string.Equals(row.GetAttributeValue<string>(StageColumn), stage, StringComparison.Ordinal)
                && string.Equals(row.GetAttributeValue<string>(IdempotencyKeyColumn), IdempotencyKeyFor(batchId, stage, attempt), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The last run of <paramref name="stage"/> for <paramref name="batchId"/>: the one with the highest attempt number. A run's id names
+    /// its attempt (<see cref="RunIdFor"/>), so each row of the batch and stage, signal claims left out, is matched to a number from 1 to
+    /// the count of rows. Unclear (<see cref="RunsUnclearCode"/>): a row that fits none of these numbers (which a gap below the highest
+    /// gives), more than <see cref="MaxRunsPerStage"/> rows, a page the server cut, or a last run without a status.
+    /// </summary>
+    public virtual async Task<ImportBatchStageRunHistory> ReadLatestAsync(Guid batchId, string stage, CancellationToken ct)
+    {
+        ValidateRunKey(batchId, stage, 1);
+
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(StatusColumn, IdempotencyKeyColumn),
+            TopCount = MaxRunsPerStage + 1, // one more, to notice an overflow
+        };
+        query.Criteria.AddCondition(BatchColumn, ConditionOperator.Equal, batchId);
+        query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, JobType);
+        query.Criteria.AddCondition(StageColumn, ConditionOperator.Equal, stage);
+        query.Criteria.AddFilter(NotASignalClaimFilter());
+
+        var page = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var rows = page.Entities.Where(row => !IsSignalClaim(row)).ToList();
+        if (page.MoreRecords || rows.Count > MaxRunsPerStage)
+        {
+            return Unclear();
+        }
+
+        if (rows.Count == 0)
+        {
+            return new ImportBatchStageRunHistory(null, null);
+        }
+
+        var attempts = Enumerable.Range(1, rows.Count).ToDictionary(attempt => RunIdFor(batchId, stage, attempt));
+        Entity? last = null;
+        foreach (var row in rows)
+        {
+            if (!attempts.Remove(row.Id, out var attempt))
+            {
+                return Unclear();
+            }
+
+            if (attempt == rows.Count)
+            {
+                last = row;
+            }
+        }
+
+        return last?.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value is { } status
+            ? new ImportBatchStageRunHistory(new ImportBatchLastStageRun(last.Id, rows.Count, status), null)
+            : Unclear();
+
+        ImportBatchStageRunHistory Unclear()
+        {
+            _logger.LogWarning("Stage runs of batch {BatchId}: the last run of stage {Stage} is unclear ({Rows} rows)", batchId, stage, page.Entities.Count);
+            return new ImportBatchStageRunHistory(null, RunsUnclearCode);
+        }
     }
 
     /// <summary>
