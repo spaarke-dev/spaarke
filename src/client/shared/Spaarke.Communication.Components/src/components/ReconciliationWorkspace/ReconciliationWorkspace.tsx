@@ -50,7 +50,7 @@ import type {
   ReconciliationBrowseRecord,
   ReconciliationBrowseShellProps,
 } from '../ReconciliationBrowseShell/ReconciliationBrowseShell.types';
-import { FieldUpdateReconcileTab, TaskReconcileTab, InvoiceSubmitTab } from '../ReconcileTabs';
+import { FieldUpdateReconcileTab, TaskReconcileTab, InvoiceSubmitTab, SubmitAsRequestCard } from '../ReconcileTabs';
 import { hasPdfAttachment } from '../SubmitInvoice';
 import type { ReconcileRegarding, ProposalOutcome } from '../ReconcileTabs/FieldUpdateReconcileTab';
 import type {
@@ -675,6 +675,8 @@ export const ReconciliationWorkspace: React.FC<ReconciliationWorkspaceProps> = (
 
       return (
         <div className={s.tabRoot}>
+          {/* Above the tabs, not gated: an email that asks for a review often has no Related-to record. */}
+          <SubmitAsRequestCard communicationId={browseRecord.id} authenticatedFetch={authenticatedFetch} />
           <TabList
             className={s.tabList}
             selectedValue={effectiveTab}

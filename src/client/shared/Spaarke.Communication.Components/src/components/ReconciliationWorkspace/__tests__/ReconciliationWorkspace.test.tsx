@@ -16,7 +16,7 @@
  *     does NOT run.
  */
 import * as React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import type {
   IDataverseClient,
@@ -313,6 +313,79 @@ describe('ReconciliationWorkspace', () => {
     // The reconciliation view names only reach the toolbar via `externalViews`.
     expect(screen.queryByText('Email Review All')).not.toBeInTheDocument();
     expect(screen.queryByText('Email Review Completed')).not.toBeInTheDocument();
+  });
+
+  describe('"Submit as request" card (intake-pipeline-r1 task 041)', () => {
+    const NEXT_ID = 'comm-open-2';
+    const rows = () => [makeRow(), makeRow({ sprk_communicationid: NEXT_ID, sprk_subject: 'Second email' })];
+    const suggestion = (communicationId: string, file: string) => ({
+      communicationId,
+      kind: 'submit-as-request',
+      reviewLogId: `rl-${communicationId}`,
+      attachmentNames: [file],
+      attachmentCount: 1,
+      requestExists: false,
+    });
+    const answer = (items: unknown[]) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ items, count: items.length }),
+    });
+    const reads = () =>
+      mockAuthenticatedFetch.mock.calls.map(c => String(c[0])).filter(url => url.includes('?communicationId='));
+
+    it('is shown above the tabs while Fields and Tasks are gated', async () => {
+      wireAuth([suggestion(COMM_ID, 'first.docx')]);
+      renderWorkspace({ resolveRegarding: () => null });
+      await openFirstRow();
+
+      const card = await screen.findByTestId('submit-as-request-card');
+      expect(screen.getByTestId('reconcile-tab-fields')).toBeDisabled();
+      const tab = screen.getByTestId('reconcile-tab-related');
+      expect(card.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('reads again for the next email', async () => {
+      mockAuthenticatedFetch.mockImplementation(async (url: string) =>
+        answer(
+          url.endsWith(COMM_ID)
+            ? [suggestion(COMM_ID, 'first.docx')]
+            : url.endsWith(NEXT_ID)
+              ? [suggestion(NEXT_ID, 'second.docx')]
+              : []
+        )
+      );
+      renderWorkspace({}, rows());
+      await openFirstRow();
+      expect(await screen.findByText('first.docx')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next record', hidden: true }));
+
+      expect(await screen.findByText('second.docx')).toBeInTheDocument();
+      expect(screen.queryByText('first.docx')).not.toBeInTheDocument();
+      expect(reads()).toEqual([
+        `/communications/queue-feed?communicationId=${COMM_ID}`,
+        `/communications/queue-feed?communicationId=${NEXT_ID}`,
+      ]);
+    });
+
+    it('ignores the late answer for the email the reviewer has left', async () => {
+      let release: (value: unknown) => void = () => {};
+      mockAuthenticatedFetch.mockImplementation((url: string) =>
+        url.endsWith(`?communicationId=${COMM_ID}`)
+          ? new Promise(resolve => (release = resolve))
+          : Promise.resolve(answer(url.endsWith(NEXT_ID) ? [suggestion(NEXT_ID, 'second.docx')] : []))
+      );
+      renderWorkspace({}, rows());
+      await openFirstRow();
+      fireEvent.click(screen.getByRole('button', { name: 'Next record', hidden: true }));
+      expect(await screen.findByText('second.docx')).toBeInTheDocument();
+
+      await act(async () => release(answer([suggestion(COMM_ID, 'first.docx')])));
+
+      expect(screen.getByText('second.docx')).toBeInTheDocument();
+      expect(screen.queryByText('first.docx')).not.toBeInTheDocument();
+    });
   });
 
   describe('Invoice tab (ebilling-r1 task 118)', () => {

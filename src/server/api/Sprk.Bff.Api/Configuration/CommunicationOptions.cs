@@ -35,6 +35,8 @@ public class CommunicationOptions
     /// word-add-in-r1 task 172: files of an email created on or after this UTC time and filed to a record are stored in that record's
     /// container instead of <see cref="ArchiveContainerId"/>. Written <c>yyyy-MM-ddTHH:mm:ssZ</c>. Unset, or not in that form
     /// (reported once at start): off. Setting it changes where files are stored, so it needs the owner's go per environment.
+    /// While it is set, the re-file pass also moves the files of an email filed later into its record's container, and those of an email
+    /// that became stricter back to the archive. To stop, set a date in the future: unsetting it also stops the way back.
     /// </summary>
     public string? FiledEmailContainerSince { get; set; }
 
