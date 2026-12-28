@@ -29,7 +29,7 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
         var sets = new List<SourceSet>(parts.Parts.Count);
         foreach (var part in parts.Parts)
         {
-            sets.Add(new SourceSet(part.Set, await ColumnsAsync(part, ct).ConfigureAwait(false)));
+            sets.Add(new SourceSet(part.Set, await ColumnsAsync(part, ct).ConfigureAwait(false), ColumnsFromData: true));
         }
 
         return new SourceSchema(sets);

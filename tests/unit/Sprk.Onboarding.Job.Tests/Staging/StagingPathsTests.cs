@@ -1,4 +1,6 @@
 using FluentAssertions;
+using Spaarke.Dataverse.Invariants;
+using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Staging;
 using Xunit;
 
@@ -23,6 +25,60 @@ public class StagingPathsTests
     {
         StagingPaths.Report(Batch, StagingReportName.Validation).Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/reports/validation.json");
         StagingPaths.LedgerEntry(Batch, "sprk_event", "00003-9f2c").Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/ledger/sprk_event/00003-9f2c.json");
+    }
+
+    [Fact]
+    public void MappedTable_NamesTheRunAndTheName()
+    {
+        var run = Guid.Parse("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9");
+
+        var table = StagingPaths.MappedTable(run, "sprk_matter");
+
+        table.Should().Be("m0a1b2c3d4e5f60718293a4b5c6d7e8f9_sprk_matter");
+        StagingPaths.RowPart(Batch, StagingArea.Mapped, table, 0).Should().Contain($"/mapped/{table}/");
+        StagingPaths.MappedTable(Guid.NewGuid(), "sprk_matter").Should().NotBe(table);
+        StagingPaths.IsExtractTable(table).Should().BeFalse("a mapped table is not removed as a raw one");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Sprk_Matter")]
+    [InlineData("a/b")]
+    [InlineData("..")]
+    [InlineData("matter\n")]
+    public void MappedTable_ANameThatGivesNoTableName_IsRefusedWithoutEchoingIt(string? name)
+    {
+        var act = () => StagingPaths.MappedTable(Guid.NewGuid(), name!);
+
+        act.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("name");
+    }
+
+    [Fact]
+    public void MappedTable_WithoutARun_IsRefused()
+    {
+        var act = () => StagingPaths.MappedTable(Guid.Empty, "sprk_matter");
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void MappedTable_NameAtTheLengthLimit_IsAccepted_AndOneOver_IsRefused()
+    {
+        var run = Guid.NewGuid();
+
+        StagingPaths.MappedTable(run, new string('x', 30)).Should().HaveLength(64);
+        var act = () => StagingPaths.MappedTable(run, new string('x', 31));
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void MappedTable_EveryTableWithADescriptor_HasAName()
+    {
+        var tables = new TableDescriptorRegistry(TableDescriptorFile.Embedded(), RecordInvariants.Entries).Tables;
+
+        tables.Should().NotBeEmpty().And.AllSatisfy(table =>
+            FluentActions.Invoking(() => StagingPaths.MappedTable(Guid.NewGuid(), table)).Should().NotThrow());
     }
 
     [Fact]

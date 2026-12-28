@@ -34,4 +34,10 @@ public static class StageNames
 
     /// <summary>Describes the staged source rows (task 031).</summary>
     public const string Profile = "profile";
+
+    /// <summary>Applies the mapping to the staged source rows (task 034).</summary>
+    public const string Map = "map";
+
+    /// <summary>Checks the mapped rows and writes the validation report (task 034).</summary>
+    public const string Validate = "validate";
 }

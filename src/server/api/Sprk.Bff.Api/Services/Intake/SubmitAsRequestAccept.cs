@@ -31,7 +31,8 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// attempt; when that attempt is refused, the run is held, so that an administrator can re-drive it. Once the request has ended without any
 /// work on it, the suggestion can be dismissed.</para>
 /// <para><b>The record.</b> One Applied row with a fixed id, written after the run exists, by the person the run names. Its owner is decided
-/// before anything is created. When the write fails the suggestion stays open, and the same person's next attempt writes it.</para>
+/// before anything is created. When the write fails the suggestion stays open: the same person's next attempt writes it, and so does another
+/// person's attempt once the run is under way, in the name of the person the run names.</para>
 /// <para><b>ADR-015.</b> Logs and rows hold ids and codes. A refusal names no file, record or reason.</para>
 /// <para>§11: <i>Existing</i> - <c>CommunicationProposalApplyService</c> applies a field value to a record; <see cref="IntakeRequestSubmitService"/>
 /// writes a request and trusts its caller to have asked. <i>Extension</i> - the submit service is extended with the accepting person
@@ -155,6 +156,11 @@ public class SubmitAsRequestAccept
 
             if (state.Run is { } run && run.InitiatedBy != systemUserId)
             {
+                if (run.IsUnderWay)
+                {
+                    await RecordForInitiatorAsync(communicationId, existing.RequestId, run.InitiatedBy, ct).ConfigureAwait(false);
+                }
+
                 throw AlreadySubmitted(communicationId);
             }
 
@@ -432,6 +438,37 @@ public class SubmitAsRequestAccept
             ? throw Refuse(communicationId, owner.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource, "Record owner unresolved",
                 "Nothing was written: the owner of the decision's record could not be resolved.", StatusCodes.Status409Conflict)
             : owner;
+    }
+
+    /// <summary>
+    /// Another person's run is under way, and the record of their decision may be missing: it is written in their name, so that the
+    /// suggestion closes for everybody. It never changes the caller's answer: a failure is logged. Nothing is written for a run that names
+    /// no person.
+    /// </summary>
+    private async Task RecordForInitiatorAsync(Guid communicationId, Guid requestId, Guid? initiatedBy, CancellationToken ct)
+    {
+        if (initiatedBy is not { } person || person == Guid.Empty
+            || await IsWrittenAsync(AuditRowIdFor(communicationId)).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        try
+        {
+            var user = await _entities.RetrieveAsync("systemuser", person, ["applicationid"], ct).ConfigureAwait(false);
+            if (user.GetAttributeValue<Guid?>("applicationid") is not null)
+            {
+                return;
+            }
+
+            var owner = await ResolveAuditOwnerAsync(communicationId, person, ct).ConfigureAwait(false);
+            await WriteAppliedRowAsync(communicationId, requestId, person, owner).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Accept: {CommunicationId}: the decision for request {RequestId} was not recorded ({Failure})",
+                communicationId, requestId, (ex as SdapProblemException)?.Code ?? ex.GetType().Name);
+        }
     }
 
     /// <summary>The one Applied row. The run exists, so the caller's cancellation no longer counts; a row that is there already is this one.</summary>

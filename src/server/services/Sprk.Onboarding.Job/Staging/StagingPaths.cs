@@ -36,7 +36,8 @@ public enum StagingReportName
 /// <remarks>
 /// Layout: <c>{batchId}/source/</c> (the customer's files, by their own names), <c>{batchId}/raw/{table}/{part:D5}.ndjson.gz</c>, <c>{batchId}/mapped/...</c>, <c>{batchId}/reports/{name}.json</c>,
 /// <c>{batchId}/ledger/{table}/{chunkId}.json</c>. A raw table belongs to one extract run and carries its id in its name:
-/// <c>x{runId:N}_{key}</c> (<see cref="ExtractTable"/>), so the rows of two extracts never stand under one name.
+/// <c>x{runId:N}_{key}</c> (<see cref="ExtractTable"/>), so the rows of two extracts never stand under one name. What a map run stages
+/// is named <c>m{runId:N}_{name}</c> (<see cref="MappedTable"/>) in the same way.
 /// Pure: no I/O, so the in-memory store and the Blob store share one rule set.
 /// </remarks>
 public static class StagingPaths
@@ -58,7 +59,10 @@ public static class StagingPaths
 
     private const string ExtractTablePattern = "^x(?<run>[0-9a-f]{32})_[a-z0-9_]+\\z";
 
+    private const string MappedTablePattern = "^m[0-9a-f]{32}_[a-z0-9_]+\\z";
+
     private static readonly Regex ExtractTableRegex = new(ExtractTablePattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex MappedTableRegex = new(MappedTablePattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex TableRegex = new(TableNamePattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex ChunkRegex = new(ChunkIdPattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -104,6 +108,24 @@ public static class StagingPaths
             : throw new ArgumentException($"A raw table's key must give a name that matches {ExtractTablePattern}.", nameof(key));
     }
 
+    /// <summary>
+    /// <c>m{runId:N}_{name}</c>: what one map run stages in the mapped area under <paramref name="name"/>, a target table or one of the
+    /// run's own lists. The whole name is a table name (<see cref="TableNamePattern"/>), so <paramref name="name"/> is at most 30
+    /// characters.
+    /// </summary>
+    public static string MappedTable(Guid runId, string name)
+    {
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A map run id (a non-empty GUID) is required.", nameof(runId));
+        }
+
+        var table = $"m{runId:N}_{name}";
+        return MappedTableRegex.IsMatch(table) && IsValidTable(table)
+            ? table
+            : throw new ArgumentException($"A mapped table's name must give a name that matches {MappedTablePattern} and is a table name.", nameof(name));
+    }
+
     /// <summary>True when <paramref name="table"/> is the raw table of an extract run.</summary>
     public static bool IsExtractTable(string? table) => table is not null && ExtractTableRegex.IsMatch(table);
 
@@ -123,12 +145,12 @@ public static class StagingPaths
     }
 
     /// <summary>
-    /// Refuses to replace a report that must stay as it was written. Only the two that describe the raw rows, the extract summary and the
-    /// profile, are written again by a later run; a decision may rest on any other.
+    /// Refuses to replace a report that must stay as it was written. Only the three that describe the last run's own rows, the extract
+    /// summary, the profile and the mapping summary, are written again by a later run; a decision may rest on any other.
     /// </summary>
     public static void ValidateReplaceable(StagingReportName name)
     {
-        if (name is not (StagingReportName.ExtractSummary or StagingReportName.Profile))
+        if (name is not (StagingReportName.ExtractSummary or StagingReportName.Profile or StagingReportName.MappingSummary))
         {
             throw new ArgumentException("This report is written once and never replaced.", nameof(name));
         }
