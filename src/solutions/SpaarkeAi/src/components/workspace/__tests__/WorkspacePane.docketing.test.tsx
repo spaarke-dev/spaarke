@@ -7,7 +7,7 @@ import "@testing-library/jest-dom";
 import * as React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
-import { PaneEventBus, PaneEventBusProvider } from "@spaarke/ai-widgets";
+import { PaneEventBus, PaneEventBusProvider, announceNoticesArrived } from "@spaarke/ai-widgets";
 
 let mockPending: () => Promise<unknown>;
 let mockComposeLaunch: { composeMode: string } | null = null;
@@ -101,10 +101,16 @@ describe("the Docketing button", () => {
     expect(screen.getByRole("button", { name: "Docketing" })).toHaveTextContent(/^Docketing$/);
   });
 
-  it("is there without a number when the notices could not be read", async () => {
-    mockPending = async () => Promise.reject(new Error("no"));
+  it("takes its number away when the notices can no longer be read", async () => {
+    mockPending = rows(3);
     await renderPane();
-    expect(screen.getByRole("button", { name: "Docketing" })).toHaveTextContent(/^Docketing$/);
+    await screen.findByRole("button", { name: "Docketing, 3 notices" });
+
+    mockPending = async () => Promise.reject(new Error("no"));
+    await act(async () => announceNoticesArrived());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Docketing" })).toHaveTextContent(/^Docketing$/), {
+      timeout: 3000,
+    });
   });
 
   it("is not in the header in Compose launch mode", async () => {

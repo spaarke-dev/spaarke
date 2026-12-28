@@ -19,6 +19,7 @@ import { createReviewQueueService } from './DocketReviewQueueWidgetService';
 import { DocketingNotices, type DocketingNoticesHost } from './DocketingNotices';
 import { docketingNotices, rulesNotices, type NoticeRecordSource } from './DocketingNoticesModel';
 import { DOCKETING_LABEL, noticeCountLabel } from './docketingEntry';
+import { announceNoticesChanged } from './noticesChanged';
 import { usePendingNotices } from './pendingNotices';
 
 export const NOTICES_TAB_LABEL = 'Notices';
@@ -68,6 +69,8 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
     () => createReviewQueueService({ fetch: authenticatedFetch, baseUrl: bffBaseUrl }),
     [authenticatedFetch, bffBaseUrl]
   );
+  // The header button counts again when the tab opens, so that the two agree. Before this tab listens itself: it reads anyway.
+  React.useEffect(() => announceNoticesChanged(), []);
   // One read for both views' counts. The Notices view shows its part; the queue reads and shows the other part itself.
   const all = usePendingNotices(service, rulesNotices);
   const items = React.useMemo(() => docketingNotices(all.items), [all.items]);

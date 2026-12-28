@@ -289,10 +289,29 @@ describe('the two views', () => {
     expect(tab(/^Notices.*1 notice$/)).toBeInTheDocument();
   });
 
+  it('show a notice about a suggestion that was delivered twice once', async () => {
+    open({ [NOTICES]: pending(notice('c-1', KINDS[0]), notice('c-1', KINDS[0])) });
+    await click(await screen.findByRole('tab', { name: /^Suggested Actions.*1 notice$/ }));
+
+    expect(await screen.findAllByTestId('docket-review-notice')).toHaveLength(1);
+  });
+
+  it('count again when the person refreshes the review queue', async () => {
+    open({ [NOTICES]: [...Array(4).fill(pending(notice('c-1', KINDS[0]))), pending()] });
+    await click(await screen.findByRole('tab', { name: /^Suggested Actions.*1 notice$/ }));
+    await screen.findByTestId('docket-review-notice');
+
+    await click(screen.getByRole('button', { name: 'Refresh' }));
+
+    await waitFor(() => expect(screen.getByTestId('waiting')).toHaveTextContent('0'));
+    expect(screen.queryByTestId('docket-review-notice')).not.toBeInTheDocument();
+    expect(tab(/^Suggested Actions$/)).toBeInTheDocument();
+  });
+
   it('count again after a dismissal in the review queue', async () => {
     const all = [taskNotice('n-1', 'reminder'), notice('c-1', KINDS[0])];
     open({
-      [NOTICES]: [pending(...all), pending(...all), pending(...all), pending(all[0])],
+      [NOTICES]: [...Array(4).fill(pending(...all)), pending(all[0])],
       [dismissRoute('c-1')]: done,
     });
     await loaded(1);
@@ -332,7 +351,7 @@ describe('reading and dismissing', () => {
     ['a 503', problem(503, 'x')],
     ['no answer', { network: true } as Reply],
   ])('says after %s that they could not be read; that is no empty list and no zero', async (_name, failed) => {
-    open({ [NOTICES]: [failed, failed, pending(taskNotice('n-1', 'reminder'))] });
+    open({ [NOTICES]: [failed, failed, failed, pending(taskNotice('n-1', 'reminder'))] });
 
     expect(await screen.findByText('Your notices could not be read.')).toBeInTheDocument();
     expect(screen.queryByText('You have no notices.')).not.toBeInTheDocument();
@@ -346,7 +365,10 @@ describe('reading and dismissing', () => {
 
   it('takes a dismissed notice out of the list and the count, and a late read does not bring it back', async () => {
     const both = pending(taskNotice('n-1', 'reminder'), taskNotice('n-2', 'task-missed'));
-    open({ [NOTICES]: [both, both, pending(taskNotice('n-2', 'task-missed')), both], [dismissRoute('n-1')]: done });
+    open({
+      [NOTICES]: [both, both, both, pending(taskNotice('n-2', 'task-missed')), both],
+      [dismissRoute('n-1')]: done,
+    });
     await loaded(2);
 
     await userEvent.click(dismiss());
@@ -357,6 +379,7 @@ describe('reading and dismissing', () => {
     // The next answer still holds it.
     await act(async () => announceNoticesChanged());
     expect(notices()).toHaveLength(1);
+    expect(screen.getByTestId('waiting')).toHaveTextContent('1');
   });
 
   it('keeps a notice whose dismissal did not work, and says so', async () => {
@@ -368,6 +391,20 @@ describe('reading and dismissing', () => {
     expect(screen.getByTestId('waiting')).toHaveTextContent('1');
   });
 
+  it('reads a record once, and again only when the person refreshes', async () => {
+    open({ [NOTICES]: pending(taskNotice('n-1', 'reminder')) });
+    await screen.findByText('Respond to Office Action');
+    retrieveRecord.mockRejectedValue(new Error('no access'));
+
+    await act(async () => announceNoticesChanged());
+    expect(retrieveRecord).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Respond to Office Action')).toBeInTheDocument();
+
+    await click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByText(NOT_READABLE)).toBeInTheDocument();
+    expect(screen.queryByText('Respond to Office Action')).not.toBeInTheDocument();
+  });
+
   it('moves the focus to Refresh when the last one has gone', async () => {
     open({ [NOTICES]: [pending(taskNotice('n-1', 'reminder'))], [dismissRoute('n-1')]: done });
     await loaded(1);
@@ -377,7 +414,7 @@ describe('reading and dismissing', () => {
   });
 
   it('reads once for notices that arrive together', async () => {
-    const { bff } = open({ [NOTICES]: [pending(), pending(), pending(taskNotice('n-1', 'reminder'))] });
+    const { bff } = open({ [NOTICES]: [pending(), pending(), pending(), pending(taskNotice('n-1', 'reminder'))] });
     await screen.findByText('You have no notices.');
     const before = bff.calls('GET', '/api/notifications/pending').length;
     jest.useFakeTimers();
@@ -405,6 +442,39 @@ describe('reading and dismissing', () => {
     expect(notices()).toHaveLength(NOTICES_STEP + 3);
     expect(screen.queryByTestId('docketing-notices-more')).not.toBeInTheDocument();
   });
+});
+
+it('counts again when the tab opens after a count that did not work', async () => {
+  mockFetch = fakeBff({ [NOTICES]: [problem(503, 'x'), pending(taskNotice('n-1', 'reminder'))] }).fetch;
+  const Host: React.FC<{ opened: boolean }> = ({ opened }) => (
+    <FluentProvider theme={webLightTheme}>
+      <Waiting />
+      {opened ? <DocketingWidget data={null} widgetType="docketing" /> : null}
+    </FluentProvider>
+  );
+  const { rerender } = render(<Host opened={false} />);
+  await act(async () => {});
+  expect(screen.getByTestId('waiting')).toHaveTextContent('null');
+
+  rerender(<Host opened />);
+  await waitFor(() => expect(screen.getByTestId('waiting')).toHaveTextContent('1'));
+});
+
+it('goes on counting while the session renews its token', async () => {
+  const bff = fakeBff({ [NOTICES]: [pending(taskNotice('n-1', 'reminder')), pending()] });
+  const Renewing: React.FC<{ isAuthenticated: boolean }> = ({ isAuthenticated }) => (
+    <>
+      {String(
+        useWaitingNoticeCount({ isAuthenticated, authenticatedFetch: bff.fetch, bffBaseUrl: 'https://bff.example' })
+      )}
+    </>
+  );
+  const { container, rerender } = render(<Renewing isAuthenticated />);
+  await waitFor(() => expect(container).toHaveTextContent('1'));
+
+  rerender(<Renewing isAuthenticated={false} />);
+  await act(async () => announceNoticesChanged());
+  expect(container).toHaveTextContent('0');
 });
 
 it('reads nothing before the person is signed in', async () => {

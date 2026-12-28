@@ -4,7 +4,7 @@
     <title>Console Docketing screen: rules notices and suggested Actions, opened from the Workspace header (issue #4477)</title>
     <phase>1 Official-rule spine</phase>
     <gate>/conflict-check (SpaarkeAi hot path)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>User-facing component on a Console hot path (src/solutions/SpaarkeAi and the shared widget registry); production code.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -35,7 +35,7 @@
     <keep-apart>One function decides, `candidateNotices` of task 600. The Suggested Actions view shows what it takes; the Notices view shows every other rules-notice row. So no row is in both, and no row is in neither.</keep-apart>
     <restored-tab>Widget type `docketing` takes no mount data: no members to keep (told to spaarke-ai-platform-consolidation-r1 for #4636). `docket-review-queue` has none either.</restored-tab>
     <relevant-files>
-      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketingWidget.tsx, DocketingNotices.tsx, DocketingNoticesModel.ts, pendingNotices.tsx, noticesChanged.ts</file>
+      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketingWidget.tsx, DocketingNotices.tsx, DocketingNoticesModel.ts, pendingNotices.tsx, noticesChanged.ts, docketingEntry.ts (what the host loads: type, label, count)</file>
       <file role="new">src/solutions/SpaarkeAi/src/components/workspace/DocketingButton.tsx</file>
       <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketReviewQueueWidgetNotices.tsx (uses the shared hook and list)</file>
       <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/register-workspace-widgets.ts (one entry), src/index.ts (exports for the host)</file>
@@ -82,7 +82,7 @@
   <justification>
     <existing>The notices list above the review queue (task 600), the review queue widget, the pending and dismiss routes, the Workspace pane header.</existing>
     <extension>The hook, the list and the queue are reused; a second widget type is needed because the queue is for reviewers and a notice can reach anyone.</extension>
-    <cost-of-doing-nothing>Notices about Tasks (date passed, unverified, reminder) and rule notices are written and nobody sees them, and nothing in the Console opens the review queue.</cost-of-doing-nothing>
+    <cost-of-doing-nothing>A person must be able to see, open and dismiss their docketing notices in the Console, and to open the review queue there.</cost-of-doing-nothing>
   </justification>
 
   <acceptance-criteria>
@@ -100,7 +100,15 @@
     <criterion testable="true">No text a person reads holds the word "Missed".</criterion>
   </acceptance-criteria>
 
-  <notes>Issue: https://github.com/spaarke-dev/spaarke/issues/4477. TASK-INDEX.md and current-task.md are edited by the project coordinator.</notes>
+  <notes>Issue: https://github.com/spaarke-dev/spaarke/issues/4477. TASK-INDEX.md and current-task.md are edited by the project coordinator.
+
+Completed 2026-12-28. Choices: the owner chose a button in the Workspace header over a Dataverse bell or a menu entry. The count covers both views. A record is read once per notice and again on Refresh, not on each push. A dismissal is told to the other lists with its id, so that a late answer does not bring it back there. The count goes on while the session renews its token.
+
+Known limits: the button shows no number both when none wait and when the notices cannot be read (the tab says which); a tab that is opened again starts on Notices; a person the queue refuses as external sees no notices about suggestions in it.
+
+Review: one independent pass, seven findings, all fixed, each with a test or the Console type check. spaarke-ai-platform-consolidation-r1 has been told: `docketing` needs no members to be restored.
+
+rework: fix-round-1 task 609</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

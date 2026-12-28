@@ -11,7 +11,7 @@
  */
 import * as React from 'react';
 import { Button, Text, makeStyles, tokens } from '@fluentui/react-components';
-import { announceNoticesChanged, onNoticesChanged } from './noticesChanged';
+import { announceNoticeDismissed, onNoticesChanged } from './noticesChanged';
 import type { PendingNoticeItem } from './DocketReviewQueueWidgetModel';
 import type { ReviewQueueService } from './DocketReviewQueueWidgetService';
 
@@ -44,6 +44,10 @@ const withId = (set: ReadonlySet<string>, id: string, present: boolean): Readonl
   return next;
 };
 
+/** A row that is delivered twice is one notice. */
+const once = (items: PendingNoticeItem[]): PendingNoticeItem[] =>
+  Array.from(new Map(items.map(item => [item.outboxRowId, item])).values());
+
 /** Nothing is read while there is no service. `select` must be a stable function. */
 export function usePendingNotices<N extends PendingNotice>(
   service: NoticesService | null,
@@ -55,7 +59,7 @@ export function usePendingNotices<N extends PendingNotice>(
   const [sending, setSending] = React.useState<ReadonlySet<string>>(new Set());
   const [notDismissed, setNotDismissed] = React.useState<ReadonlySet<string>>(new Set());
   const latestRead = React.useRef(0);
-  /** Dismissed here: a read that was already on its way does not bring one back. */
+  /** Dismissed, here or in another view: a late answer does not bring one back. */
   const ended = React.useRef(new Set<string>());
   /** Being sent. Held in a ref, so that a second click before the next render sends nothing. */
   const inFlight = React.useRef(new Set<string>());
@@ -67,14 +71,27 @@ export function usePendingNotices<N extends PendingNotice>(
       if (read !== latestRead.current) return;
       setReads(count => count + 1);
       setReadFailed(!result.ok);
-      if (result.ok) setItems(select(result.value.items).filter(n => !ended.current.has(n.outboxRowId)));
+      if (result.ok) setItems(select(once(result.value.items)).filter(n => !ended.current.has(n.outboxRowId)));
     });
   }, [service, select]);
 
+  const drop = React.useCallback((outboxRowId: string) => {
+    ended.current.add(outboxRowId);
+    setItems(list => list.filter(n => n.outboxRowId !== outboxRowId));
+  }, []);
+
+  const onChanged = React.useCallback(
+    (dismissed?: string) => {
+      if (dismissed) drop(dismissed);
+      refresh();
+    },
+    [drop, refresh]
+  );
+
   React.useEffect(() => {
     refresh();
-    return onNoticesChanged(refresh);
-  }, [refresh]);
+    return onNoticesChanged(onChanged);
+  }, [refresh, onChanged]);
 
   const dismiss = React.useCallback(
     (outboxRowId: string) => {
@@ -87,15 +104,14 @@ export function usePendingNotices<N extends PendingNotice>(
         setSending(set => withId(set, outboxRowId, false));
         // 404: it is not pending for this person any more, which is what the click asked for.
         if (result.ok || result.status === 404) {
-          ended.current.add(outboxRowId);
-          setItems(list => list.filter(n => n.outboxRowId !== outboxRowId));
-          announceNoticesChanged(refresh);
+          drop(outboxRowId);
+          announceNoticeDismissed(outboxRowId, onChanged);
         } else {
           setNotDismissed(set => withId(set, outboxRowId, true));
         }
       });
     },
-    [service, refresh]
+    [service, drop, onChanged]
   );
 
   return { items, reads, readFailed, sending, notDismissed, dismiss, refresh };

@@ -78,11 +78,11 @@ const useStyles = makeStyles({
   meta: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
 });
 
-/** `undefined` until the first answer. A later read keeps what is shown until it is answered. */
+/** `undefined` until the first answer. Read once, and again when the person presses Refresh; not each time the list is read. */
 function useNoticeRecord(
   records: NoticeRecordSource | undefined,
   record: DocketingNotice['record'],
-  reads: number
+  round: number
 ): NoticeRecord | null | undefined {
   const [found, setFound] = React.useState<NoticeRecord | null | undefined>(undefined);
   const { table, id } = record ?? { table: '', id: '' };
@@ -95,21 +95,21 @@ function useNoticeRecord(
     return () => {
       current = false;
     };
-  }, [records, table, id, reads]);
+  }, [records, table, id, round]);
   return found;
 }
 
 const NoticeRow: React.FC<{
   notice: DocketingNotice;
-  reads: number;
+  round: number;
   records: NoticeRecordSource | undefined;
   onOpen: ((table: string, id: string) => void) | null;
   row: NoticeRowProps;
-}> = ({ notice, reads, records, onOpen, row }) => {
+}> = ({ notice, round, records, onOpen, row }) => {
   const styles = useStyles();
   const textId = React.useId();
   const { record, text } = notice;
-  const found = useNoticeRecord(records, record, reads);
+  const found = useNoticeRecord(records, record, round);
   const due = found ? dueText(found) : null;
   return (
     <NoticeFrame
@@ -152,6 +152,8 @@ export const DocketingNotices: React.FC<{
     React.useCallback(() => refreshButton.current?.focus(), [])
   );
   const [openFailed, setOpenFailed] = React.useState(false);
+  /** How often the person has pressed Refresh. */
+  const [round, setRound] = React.useState(0);
   const [shown, setShown] = React.useState(NOTICES_STEP);
   const more = items.length > shown;
 
@@ -183,7 +185,14 @@ export const DocketingNotices: React.FC<{
     <div className={styles.root}>
       <div className={styles.head}>
         <Title3 as="h2">Notices</Title3>
-        <Button ref={refreshButton} size="small" onClick={() => announceNoticesChanged()}>
+        <Button
+          ref={refreshButton}
+          size="small"
+          onClick={() => {
+            setRound(count => count + 1);
+            announceNoticesChanged();
+          }}
+        >
           Refresh
         </Button>
       </div>
@@ -207,7 +216,7 @@ export const DocketingNotices: React.FC<{
           renderNotice={(notice, row) => (
             <NoticeRow
               notice={notice}
-              reads={reads}
+              round={round}
               records={host.records}
               onOpen={open ? (table, id) => void open(table, id) : null}
               row={row}
