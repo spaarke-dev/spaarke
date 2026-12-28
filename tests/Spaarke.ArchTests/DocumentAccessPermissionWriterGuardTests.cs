@@ -74,7 +74,9 @@ public class DocumentAccessPermissionWriterGuardTests
             "spaarke-intake-pipeline-r1 task 015 (marker added by task 021b): NdaIntakeHarness.RestrictUntilReturn sets Restricted " +
             "with the NON-provisional AccessInheritance.OwnNarrowingUntilReturn(Restricted) record (the until-return marker, " +
             "AccessInheritanceUntilReturnMarkerGuardTests) on each NDA intake output, so the requester's external listing hides it " +
-            "until the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists the record setters)."),
+            "until the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists the record setters). " +
+            "spaarke-intake-pipeline-r1 task 041: IntakeRequestSubmitService.TakeOverSourceLevel sets Limited with the NON-provisional " +
+            "AccessInheritance.OwnNarrowing(Limited) on a copy of an email's attachment document, when that document or its email is Limited."),
         new Writer(Resolver, "BuildReturnReleaseUpdate",
             "spaarke-intake-pipeline-r1 task 021b (uac-r2 release shape; owner 2026-12-02: we build, uac-r2 reviews): the Front " +
             "Door Return release. It lowers only a document whose record carries the until-return marker and whose stored value " +

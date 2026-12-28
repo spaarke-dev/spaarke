@@ -806,7 +806,7 @@ public class IntakeRequestSubmitService
 
             try
             {
-                await _documents.CreateDocumentAsync(new CreateDocumentRequest
+                var create = new CreateDocumentRequest
                 {
                     Id = documentId,
                     Name = file.FileName,
@@ -815,9 +815,9 @@ public class IntakeRequestSubmitService
                     CreatedByPersonId = owner.CreatedByPerson,
                     FilePointer = new DocumentFilePointer(containerId, handle.Id, handle.WebUrl),
                     RelatedServiceRequestId = requestId,
-                    AccessPermission = level == InheritedAccessPermission.Standard ? null : level,
-                    AccessInheritanceRecord = level == InheritedAccessPermission.Standard ? null : AccessInheritance.OwnNarrowing(level).Serialize(),
-                }, ct).ConfigureAwait(false);
+                };
+                TakeOverSourceLevel(create, level);
+                await _documents.CreateDocumentAsync(create, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -859,6 +859,27 @@ public class IntakeRequestSubmitService
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Writes the level of <see cref="LevelOfCopyAsync"/> in the copy's create, with its own-narrowing record, so that it stays the document's
+    /// own. Standard writes nothing; a Restricted document or email is never copied.
+    /// </summary>
+    internal static void TakeOverSourceLevel(CreateDocumentRequest create, int level)
+    {
+        ArgumentNullException.ThrowIfNull(create);
+        if (level == InheritedAccessPermission.Standard)
+        {
+            return;
+        }
+
+        if (level != InheritedAccessPermission.Limited)
+        {
+            throw new ArgumentOutOfRangeException(nameof(level), level, "Only a Standard or Limited document is copied to a request.");
+        }
+
+        create.AccessPermission = level;
+        create.AccessInheritanceRecord = AccessInheritance.OwnNarrowing(level).Serialize();
     }
 
     /// <summary>
