@@ -10,6 +10,9 @@
  *   • Dismiss → `POST /communications/proposals/{reviewLogId}/dismiss`. Not offered while the email has a request (the
  *     server refuses it), until Accept answers that the request has ended.
  *
+ * Accept is not offered where the server refuses the submission for the files it can see: none stored for an email with
+ * (or possibly with) attachments, or more than the server's limit. With a request the server alone decides.
+ *
  * Never optimistic: the card changes only on the server's answer. `authenticatedFetch` THROWS on a non-2xx answer, so every
  * refusal is handled in a `catch`. Each email gets its own instance (keyed by id), so a late answer for the previous email can
  * neither be shown on the next one nor act on it.
@@ -20,6 +23,7 @@ import * as React from 'react';
 import { Button, Spinner, Text, makeStyles, tokens, useId } from '@fluentui/react-components';
 import { authenticatedFetch as defaultAuthenticatedFetch, isApiError, problemOf } from '@spaarke/auth';
 import { cleanGuid } from '@spaarke/ui-components';
+import { problemCode } from '../../logic/actions/archiveStatus';
 import type { AuthenticatedFetchFn } from '../EmailBody/EmailBodyView.types';
 
 const SUBMIT_AS_REQUEST_KIND = 'submit-as-request';
@@ -30,10 +34,21 @@ const ALREADY_SUBMITTED_CODE = 'INTAKE_ALREADY_SUBMITTED';
 /** Accept's answer when the email's request ended with nothing done on it: Dismiss is then what works. */
 const REQUEST_ENDED_CODE = 'INTAKE_REQUEST_ENDED';
 
+/** Submitting is turned off: trying again does not help, so the server's text is shown. */
+const DISABLED_CODE = 'INTAKE_DISABLED';
+
+/** The suggestion is gone. The server's text for these is not shown. */
+const CLOSED_CODES: ReadonlySet<string> = new Set(['PROPOSAL_ALREADY_RESOLVED', 'PROPOSAL_NOT_FOUND']);
+
 /** The 500 answers whose text is written for the person (the others are faults). */
 const EXPLAINED_FAULT_CODES: ReadonlySet<string> = new Set(['AUDIT_WRITE_FAILED', 'INTAKE_OWNER_UNRESOLVED']);
 
 const TRY_AGAIN = 'This could not be completed right now. Try again.';
+
+/** The most stored files one email may be submitted with (the server's `IntakeMailboxStep.MaxFiles`). */
+const MAX_FILES = 20;
+const NOT_STORED = 'This email cannot be submitted until its files are stored in Spaarke.';
+const TOO_MANY = `This email cannot be submitted: it has more than ${MAX_FILES} stored files, and at most ${MAX_FILES} can be submitted.`;
 
 /** The subset of the queue-feed item this card reads. The last three are null (or absent) when not known. */
 interface RawSuggestionItem {
@@ -53,7 +68,13 @@ interface Suggestion {
 }
 
 type Decision = 'accept' | 'dismiss';
-type Ending = 'submitted' | 'dismissed';
+type Ending = 'submitted' | 'dismissed' | 'closed';
+
+const ENDING_TEXT: Record<Ending, string> = {
+  submitted: 'Submitted as a request',
+  dismissed: 'Suggestion dismissed',
+  closed: 'This suggestion is no longer open.',
+};
 
 export interface SubmitAsRequestCardProps {
   /** The email under review. */
@@ -87,13 +108,30 @@ const useStyles = makeStyles({
   problem: { color: tokens.colorPaletteRedForeground1 },
 });
 
+/** The server's code of a refused call, or undefined. */
+function codeOf(err: unknown): string | undefined {
+  const problem = problemOf(err);
+  return problem ? problemCode(problem) : undefined;
+}
+
 /** The server's own words for a refusal; null for anything else (the person is then asked to try again). */
 function refusalText(err: unknown): string | null {
   const problem = problemOf(err);
   if (!problem?.detail) return null;
+  const code = String(codeOf(err));
   const refused =
-    isApiError(err, 403, 404, 409, 422) || (isApiError(err, 500) && EXPLAINED_FAULT_CODES.has(String(problem.code)));
+    isApiError(err, 403, 404, 409, 422) ||
+    (isApiError(err, 500) && EXPLAINED_FAULT_CODES.has(code)) ||
+    (isApiError(err, 503) && code === DISABLED_CODE);
   return refused ? problem.detail : null;
+}
+
+/** Why Accept cannot succeed, as far as the card can tell; null when it can, or when only the server knows. */
+function blockedReason({ requestExists, fileNames, attachmentCount }: Suggestion): string | null {
+  // With a request, Accept can be all that closes the suggestion: the server decides.
+  if (requestExists || fileNames === null) return null;
+  if (fileNames.length > MAX_FILES) return TOO_MANY;
+  return fileNames.length === 0 && attachmentCount !== 0 ? NOT_STORED : null;
 }
 
 /** What Accept will do, said before the click. */
@@ -107,7 +145,7 @@ function beforeAccept({ requestExists, fileNames }: Suggestion): string {
   return `Accepting creates a request and copies these files to it. Your team can open it. ${reply}`;
 }
 
-const SubmittableFiles: React.FC<{ suggestion: Suggestion }> = ({ suggestion }) => {
+const SubmittableFiles: React.FC<{ suggestion: Suggestion; blocked: boolean }> = ({ suggestion, blocked }) => {
   const s = useStyles();
   const { fileNames, attachmentCount } = suggestion;
   if (fileNames === null) return <Text>The list of files could not be read.</Text>;
@@ -127,7 +165,7 @@ const SubmittableFiles: React.FC<{ suggestion: Suggestion }> = ({ suggestion }) 
       )}
       {attachmentCount !== null && attachmentCount > fileNames.length && (
         <Text weight="semibold">
-          {`${fileNames.length} of ${attachmentCount} files are stored in Spaarke; the others are not submitted.`}
+          {`${fileNames.length} of ${attachmentCount} files are stored in Spaarke${blocked ? '' : '; the others are not submitted'}.`}
         </Text>
       )}
       {fileNames.length === 0 && attachmentCount === 0 && (
@@ -198,9 +236,10 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
       );
       setEnding(decision === 'accept' ? 'submitted' : 'dismissed');
     } catch (err) {
-      const code = problemOf(err)?.code;
+      const code = codeOf(err) ?? '';
       if (code === REQUEST_ENDED_CODE) setRequestEnded(true);
       if (code === ALREADY_SUBMITTED_CODE) setEnding('submitted');
+      else if (CLOSED_CODES.has(code)) setEnding('closed');
       else setProblem(refusalText(err) ?? TRY_AGAIN);
     } finally {
       setBusy(null);
@@ -208,6 +247,7 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
   };
 
   const offersDismiss = !suggestion.requestExists || requestEnded;
+  const blocked = blockedReason(suggestion);
 
   return (
     <section className={s.card} aria-labelledby={headingId} data-testid="submit-as-request-card">
@@ -217,12 +257,14 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
       {!ending && (
         <>
           {suggestion.requestExists && <Text weight="semibold">A request already exists for this email.</Text>}
-          <SubmittableFiles suggestion={suggestion} />
-          <Text>{beforeAccept(suggestion)}</Text>
+          <SubmittableFiles suggestion={suggestion} blocked={blocked !== null} />
+          {blocked ? <Text weight="semibold">{blocked}</Text> : <Text>{beforeAccept(suggestion)}</Text>}
           <div className={s.actions}>
-            <Button appearance="primary" disabledFocusable={busy !== null} onClick={() => void decide('accept')}>
-              Accept
-            </Button>
+            {!blocked && (
+              <Button appearance="primary" disabledFocusable={busy !== null} onClick={() => void decide('accept')}>
+                Accept
+              </Button>
+            )}
             {offersDismiss && (
               <Button disabledFocusable={busy !== null} onClick={() => void decide('dismiss')}>
                 Dismiss
@@ -239,9 +281,7 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
       {/* Always present, so that a screen reader announces what appears in it. */}
       <div className={s.status} role="status" ref={statusRef} tabIndex={-1}>
         {busy && <Spinner size="tiny" label={busy === 'accept' ? 'Submitting…' : 'Dismissing…'} />}
-        {ending && (
-          <Text weight="semibold">{ending === 'submitted' ? 'Submitted as a request' : 'Suggestion dismissed'}</Text>
-        )}
+        {ending && <Text weight="semibold">{ENDING_TEXT[ending]}</Text>}
         {problem && <Text className={s.problem}>{problem}</Text>}
       </div>
     </section>

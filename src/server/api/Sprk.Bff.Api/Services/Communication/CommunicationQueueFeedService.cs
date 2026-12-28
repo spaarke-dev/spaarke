@@ -454,8 +454,9 @@ public sealed class CommunicationQueueFeedService
 
     /// <summary>
     /// Adds the stored file names, the attachment count and whether a request exists to the page's submit-as-request items. One batched read
-    /// each, only when the page holds such an item. A read that fails leaves its field null ("not known") and never fails the feed. An
-    /// external caller, who cannot submit, gets none of the three.
+    /// each, only when the page holds such an item. A read that fails leaves its field null ("not known") and never fails the feed. An item
+    /// whose email has a request that Accept did not make is taken off the page. An external caller, who cannot submit, gets none of the
+    /// three.
     /// </summary>
     private async Task AddSubmitAsRequestFactsAsync(List<QueueFeedItem> page, Guid callerSystemUserId, bool isExternal, CancellationToken ct)
     {
@@ -471,7 +472,15 @@ public sealed class CommunicationQueueFeedService
             .Select(i => i.CommunicationId).Distinct().ToList();
         var requested = unasked.Count == 0
             ? null
-            : await TryReadFactAsync("requests", () => ReadEmailsWithARequestAsync(unasked, ct), ct).ConfigureAwait(false);
+            : await TryReadFactAsync(
+                "requests", () => ReadRequestsAsync(unasked, new ColumnSet(IntakeRunStore.RequestChannel), ct), ct).ConfigureAwait(false);
+        var withARequest = requested?.Select(r => r.Email).ToHashSet();
+        if (requested is not null)
+        {
+            // Another door's request: the email is submitted already, and Accept cannot finish it.
+            var notToFinish = requested.Where(r => !IsMadeByAccept(r.Request)).Select(r => r.Email).ToHashSet();
+            page.RemoveAll(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest && notToFinish.Contains(i.CommunicationId));
+        }
 
         for (var index = 0; index < page.Count; index++)
         {
@@ -481,7 +490,7 @@ public sealed class CommunicationQueueFeedService
                 {
                     AttachmentNames = names is null ? null : names.GetValueOrDefault(item.CommunicationId) ?? [],
                     AttachmentCount = counts?.GetValueOrDefault(item.CommunicationId),
-                    RequestExists = item.RequestExists ?? requested?.Contains(item.CommunicationId),
+                    RequestExists = item.RequestExists ?? withARequest?.Contains(item.CommunicationId),
                 };
             }
         }
@@ -548,19 +557,17 @@ public sealed class CommunicationQueueFeedService
                 r => TryInt(r, "sprk_attachmentcount") ?? (TryBool(r, "sprk_hasattachments") == true ? (int?)null : 0));
     }
 
-    /// <summary>The emails whose request exists.</summary>
-    private async Task<HashSet<Guid>> ReadEmailsWithARequestAsync(IReadOnlyList<Guid> emails, CancellationToken ct) =>
-        (await ReadRequestsAsync(emails, new ColumnSet(false), ct).ConfigureAwait(false)).Select(r => r.Email).ToHashSet();
+    /// <summary>Whether Accept made the request (the Console channel). The email door's is not Accept's to finish.</summary>
+    private static bool IsMadeByAccept(Entity request) =>
+        request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value == IntakeChannels.Console;
 
     /// <summary>
-    /// The emails whose request an Accept can still finish: made by Accept (the Console channel; the email door's is not Accept's to finish) and
-    /// not ended (Accept refuses an ended one).
+    /// The emails whose request an Accept can still finish: made by Accept and not ended (Accept refuses an ended one).
     /// </summary>
     private async Task<HashSet<Guid>> ReadEmailsWithARequestToFinishAsync(IReadOnlyList<Guid> emails, CancellationToken ct) =>
         (await ReadRequestsAsync(
                 emails, new ColumnSet(IntakeRunStore.RequestChannel, IntakeRunStore.RequestIntakeStage, "statecode"), ct).ConfigureAwait(false))
-            .Where(r => r.Request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value == IntakeChannels.Console
-                && !IntakeRunStore.HasEnded(r.Request))
+            .Where(r => IsMadeByAccept(r.Request) && !IntakeRunStore.HasEnded(r.Request))
             .Select(r => r.Email)
             .ToHashSet();
 

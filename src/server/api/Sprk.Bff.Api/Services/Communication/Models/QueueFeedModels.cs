@@ -112,7 +112,7 @@ public static class QueueFeedItemKinds
 /// with (<c>sprk_attachmentcount</c>; 0 when it came with none). Null when not known, and for other kinds.</param>
 /// <param name="RequestExists">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether the email already has a request.
 /// Null when not known, and for other kinds. A dismissed suggestion is returned only while Accept can still finish its email's request, and
-/// then with true.</param>
+/// then with true. An open one whose email's request Accept did not make is not returned.</param>
 public sealed record QueueFeedItem(
     Guid CommunicationId,
     string Kind,

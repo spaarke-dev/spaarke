@@ -609,6 +609,41 @@ public class CommunicationQueueFeedServiceTests
     }
 
     [Theory]
+    [InlineData(IntakeChannels.Email)]
+    [InlineData(null)]
+    public async Task GetQueueFeedAsync_OpenSuggestionWhoseRequestAnotherDoorMade_IsNotReturned(int? channel)
+    {
+        var world = WorldWithNamedAttachments();
+        var request = new Entity("sprk_servicerequest", SubmitAsRequestWorld.RequestId);
+        if (channel is { } value)
+            request["sprk_intakechannel"] = new OptionSetValue(value);
+        world.Dataverse.Seed(request);
+        var other = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, other));
+        world.Dataverse.Seed(SubmitRequestRow(other));
+
+        var result = await Feed(world, new WorldQuery(world)).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Should().ContainSingle().Which.CommunicationId.Should().Be(other);
+        result.Count.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_OpenSuggestionWhoseRequestByAnotherDoorCannotBeRead_Stays()
+    {
+        var world = WorldWithNamedAttachments();
+        world.Dataverse.Seed(new Entity("sprk_servicerequest", SubmitAsRequestWorld.RequestId)
+        {
+            ["sprk_intakechannel"] = new OptionSetValue(IntakeChannels.Email),
+        });
+        world.Unlisted("sprk_servicerequest");
+
+        var item = await SuggestionItemAsync(world, new WorldQuery(world));
+
+        item.RequestExists.Should().BeNull();
+    }
+
+    [Theory]
     [InlineData(false, 0)]
     [InlineData(true, null)]
     public async Task GetQueueFeedAsync_SubmitAsRequestItemWithNoStoredCount_IsZeroUnlessTheEmailSaysItHasAttachments(

@@ -14,6 +14,9 @@ const HEADING = 'This email looks like a request for legal review.';
 const TRY_AGAIN = 'This could not be completed right now. Try again.';
 const REPLY = 'You reply to the sender yourself; Spaarke sends no email.';
 const COPIES = `Accepting creates a request and copies these files to it. Your team can open it. ${REPLY}`;
+const NOT_STORED = 'This email cannot be submitted until its files are stored in Spaarke.';
+const TOO_MANY = 'This email cannot be submitted: it has more than 20 stored files, and at most 20 can be submitted.';
+const CLOSED = 'This suggestion is no longer open.';
 
 function item(overrides: Record<string, unknown> = {}) {
   return {
@@ -56,9 +59,10 @@ const card = () => screen.findByTestId('submit-as-request-card');
 const accept = () => screen.getByRole('button', { name: 'Accept' });
 const dismiss = () => screen.getByRole('button', { name: 'Dismiss' });
 const settle = () => act(async () => void (await new Promise(r => setTimeout(r, 0))));
+const names = (count: number) => Array.from({ length: count }, (_, i) => `file-${i + 1}.pdf`);
 
 const apiError = (status: number, detail: string, code?: string) =>
-  new ApiError(detail, status, { title: 'x', status, detail, code });
+  new ApiError(detail, status, { title: 'x', status, detail, extensions: { code } });
 
 describe('SubmitAsRequestCard', () => {
   it('reads the feed of the one email and lists the files before the click', async () => {
@@ -111,13 +115,58 @@ describe('SubmitAsRequestCard', () => {
     expect(region).toHaveTextContent('It has no saved files. The request goes to manual triage.');
     expect(region).toHaveTextContent(`Accepting creates a request. Your team can open it. ${REPLY}`);
     expect(region).not.toHaveTextContent('copies');
+    expect(region).not.toHaveTextContent('cannot be submitted');
+    expect(accept()).toBeInTheDocument();
   });
 
-  it('does not send an email whose files are not stored to manual triage', async () => {
-    render(tree(fetchWith([item({ attachmentNames: [], attachmentCount: 2 })])));
+  it.each([
+    ['the email came with 2 files', 2, '0 of 2 files are stored in Spaarke.'],
+    ['the number of files is not known', null, 'Spaarke cannot tell how many files the email came with.'],
+  ])('offers no Accept when no file is stored and %s', async (_when, attachmentCount, known) => {
+    render(tree(fetchWith([item({ attachmentNames: [], attachmentCount })])));
     const region = await card();
-    expect(region).toHaveTextContent('0 of 2 files are stored in Spaarke; the others are not submitted.');
+    expect(region).toHaveTextContent(known);
+    expect(region).toHaveTextContent(NOT_STORED);
     expect(region).not.toHaveTextContent('manual triage');
+    expect(region).not.toHaveTextContent('the others are not submitted');
+    expect(region).not.toHaveTextContent('Accepting creates');
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+    expect(dismiss()).toBeInTheDocument();
+    expect(region).toHaveTextContent('Dismiss removes this suggestion');
+  });
+
+  it('offers no Accept above 20 stored files', async () => {
+    render(tree(fetchWith([item({ attachmentNames: names(21), attachmentCount: 21 })])));
+    const region = await card();
+    expect(region).toHaveTextContent(TOO_MANY);
+    expect(region).not.toHaveTextContent('Accepting creates');
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+    expect(dismiss()).toBeInTheDocument();
+  });
+
+  it.each([
+    ['20 files are stored', names(20), 20],
+    ['only some of the files are stored', names(2), 3],
+    ['only some of more than 20 files are stored', names(20), 25],
+    ['the list of files could not be read', null, 2],
+  ])('offers Accept when %s', async (_when, attachmentNames, attachmentCount) => {
+    render(tree(fetchWith([item({ attachmentNames, attachmentCount })])));
+    const region = await card();
+    expect(accept()).toBeInTheDocument();
+    expect(region).toHaveTextContent(COPIES);
+    expect(region).not.toHaveTextContent('cannot be submitted');
+  });
+
+  it.each([
+    ['no file is stored', [], 2],
+    ['the number of files is not known', [], null],
+    ['more than 20 files are stored', names(21), 21],
+  ])('leaves it to the server when the request exists and %s', async (_when, attachmentNames, attachmentCount) => {
+    render(tree(fetchWith([item({ requestExists: true, attachmentNames, attachmentCount })])));
+    const region = await card();
+    expect(accept()).toBeInTheDocument();
+    expect(region).toHaveTextContent('Accept completes the submission');
+    expect(region).not.toHaveTextContent('cannot be submitted');
   });
 
   it.each([
@@ -130,14 +179,7 @@ describe('SubmitAsRequestCard', () => {
     expect(region).not.toHaveTextContent('no saved files');
     expect(region).toHaveTextContent(COPIES);
     expect(region).not.toHaveTextContent('already exists');
-  });
-
-  it('says that the number of files is not known, and claims no manual triage, when only the count is missing', async () => {
-    render(tree(fetchWith([item({ attachmentNames: [], attachmentCount: null })])));
-    const region = await card();
-    expect(region).toHaveTextContent('It has no saved files.');
-    expect(region).toHaveTextContent('Spaarke cannot tell how many files the email came with.');
-    expect(region).not.toHaveTextContent('manual triage');
+    expect(accept()).toBeInTheDocument();
   });
 
   it('offers only Accept for a suggestion whose request already exists, also one somebody dismissed', async () => {
@@ -245,9 +287,9 @@ describe('SubmitAsRequestCard', () => {
 
   it.each([
     [403, 'INTAKE_FORBIDDEN', 'You cannot submit this email as a request.'],
-    [404, 'PROPOSAL_NOT_FOUND', 'No proposal was found.'],
     [409, 'INTAKE_EMAIL_REFUSED', 'This email cannot be submitted as a request.'],
     [422, 'INTAKE_CONTAINER_REFUSED', 'No storage is set up for your business unit.'],
+    [503, 'INTAKE_DISABLED', 'Submitting requests is turned off. Nothing was submitted.'],
     [500, 'AUDIT_WRITE_FAILED', 'The request was submitted, but the decision could not be recorded.'],
     [500, 'INTAKE_OWNER_UNRESOLVED', 'The owning team could not be determined.'],
   ])("shows the server's words for a %i %s and keeps the buttons", async (status, code, detail) => {
@@ -259,6 +301,29 @@ describe('SubmitAsRequestCard', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(detail));
     expect(accept()).not.toHaveAttribute('aria-disabled');
     expect(dismiss()).not.toHaveAttribute('aria-disabled');
+  });
+
+  // The server's own details of these two name an id and a table: neither reaches the person.
+  it.each([
+    ['Accept', 409, 'PROPOSAL_ALREADY_RESOLVED', 'This proposal is no longer the open pending proposal for its field.'],
+    [
+      'Dismiss',
+      409,
+      'PROPOSAL_ALREADY_RESOLVED',
+      'This proposal is no longer the open pending proposal for its field.',
+    ],
+    ['Accept', 404, 'PROPOSAL_NOT_FOUND', 'No sprk_emailreviewlog proposal was found for id 0f3c.'],
+    ['Dismiss', 404, 'PROPOSAL_NOT_FOUND', 'No sprk_emailreviewlog proposal was found for id 0f3c.'],
+  ])('%s answered %i %s ends the suggestion with a fixed text', async (button, status, code, detail) => {
+    render(tree(fetchWith([item()], () => Promise.reject(apiError(status, detail, code)))));
+    await card();
+
+    fireEvent.click(screen.getByRole('button', { name: button }));
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(CLOSED));
+    expect(screen.getByRole('status').textContent).toBe(CLOSED);
+    expect(screen.getByTestId('submit-as-request-card')).not.toHaveTextContent(detail);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it.each([
