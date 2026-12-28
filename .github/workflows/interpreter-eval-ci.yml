@@ -1,0 +1,110 @@
+# Replays the recorded answers of the docket interpreter when something that shapes its request changes (spaarke-rules-engine-r1 task 509,
+# issue #4774 condition 5). A red run means that the request, a check or the thresholds file is no longer what was measured:
+# tests/eval/docketing-interpreter/README.md. No model call, no secret, read only.
+#
+# ADVISORY: not a required check and not part of ci-router.yml.
+# The nightly job `interpreter-eval` in rules-content-ci.yml runs the same two commands for everything else (packages, the SDK): change both.
+#
+# The paths are the files whose code or data the replay uses, listed from a run of it; the two lists must be the same.
+
+name: Interpreter eval CI
+
+on:
+  pull_request:
+    paths:
+      # The interpreter: its Action call, input, checks and settings
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/*Docket*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Extraction/**'
+      - 'src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Gate/**'
+      - 'src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Interpreter/**'
+      # The Action runner, the prompt builder and the types and settings they read
+      - 'src/server/api/Sprk.Bff.Api/Configuration/DocumentIntelligenceOptions.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Context/BoundInputs.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Context/ContextEnvelopeRenderer.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/IOpenAiClient.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/IScopeResolverService.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/LinearConsumers/**'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Models/PromptSchema*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PromptInputSection.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PromptSchema*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/Binding.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ConsumerTypes.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ContextEnvelope*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/StructuredCompletion.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Tools/PromptContextHelper.cs'
+      # The candidates: content and the code that reads it
+      - 'content/docketing/catalog/**'
+      - 'content/docketing/settings/**'
+      - 'content/docketing/signal-map/**'
+      - 'src/server/shared/Spaarke.Rules/Model/**'
+      - 'src/server/shared/Spaarke.Rules/SignalMap/**'
+      # The Action, the corpus and the eval
+      - 'infra/dataverse/actions/docket-interpret.action.json'
+      - 'infra/dataverse/outputschemas/docket-interpret.schema.json'
+      - 'tests/eval/docketing-extraction/scoring.py'
+      - 'tests/eval/docketing-interpreter/**'
+      - 'tests/fixtures/docketing/notices/**'
+      - '.github/workflows/interpreter-eval-ci.yml'
+  push:
+    branches: [master]
+    paths:
+      # The interpreter: its Action call, input, checks and settings
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/*Docket*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Extraction/**'
+      - 'src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Gate/**'
+      - 'src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Interpreter/**'
+      # The Action runner, the prompt builder and the types and settings they read
+      - 'src/server/api/Sprk.Bff.Api/Configuration/DocumentIntelligenceOptions.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Context/BoundInputs.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Context/ContextEnvelopeRenderer.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/IOpenAiClient.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/IScopeResolverService.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/LinearConsumers/**'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Models/PromptSchema*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PromptInputSection.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PromptSchema*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/Binding.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ConsumerTypes.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ContextEnvelope*.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/StructuredCompletion.cs'
+      - 'src/server/api/Sprk.Bff.Api/Services/Ai/Tools/PromptContextHelper.cs'
+      # The candidates: content and the code that reads it
+      - 'content/docketing/catalog/**'
+      - 'content/docketing/settings/**'
+      - 'content/docketing/signal-map/**'
+      - 'src/server/shared/Spaarke.Rules/Model/**'
+      - 'src/server/shared/Spaarke.Rules/SignalMap/**'
+      # The Action, the corpus and the eval
+      - 'infra/dataverse/actions/docket-interpret.action.json'
+      - 'infra/dataverse/outputschemas/docket-interpret.schema.json'
+      - 'tests/eval/docketing-extraction/scoring.py'
+      - 'tests/eval/docketing-interpreter/**'
+      - 'tests/fixtures/docketing/notices/**'
+      - '.github/workflows/interpreter-eval-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: interpreter-eval-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  replay:
+    name: Interpreter replay (offline)
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Gate self-test
+        run: python3 -E tests/eval/docketing-interpreter/test_gate.py
+
+      - name: Offline eval and ratchet
+        run: python3 -E tests/eval/docketing-interpreter/gate.py offline
