@@ -3621,3 +3621,8 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-27 provisioning asked what ACME needs from uac-r2 for the latest master: answered by message. My two open code PRs, 4196 (#4179) and 2153 (#2152), go to master first.
 - 2026-12-27 intake 041 Accept design v2: AGREED with nine conditions (by message); their one Opus pass, then the full SHA to me.
 - 2026-12-27 PR 4196 merged with master 5dec955e46 in C:/wtqdv (47b0d4f80d, no conflicts; every entry of a playbook run on today's master supplies its person, and insight answers are cached per person). PR 2153 merged with master in C:/wt2153 on branch fix/uac-2152-membership-exclusions-v2 (resolver cache version 9). Both local, not pushed; tests running.
+- 2026-12-28 system alerts role on dev: applied by the Release coordinator (verify 0), checked read-only by uac-r2: as agreed.
+- 2026-12-28 405an: AGREE 1abbfb98213d71ce9ca85213df749eeb647d24cf in effect. PR 4780 merged as 348757fa17. PR 4781: AGREE 74fdd6f9345d3d5fa963b6db811320bd7d03dedc, merge on clean checks.
+- 2026-12-28 PR 4196 pushed at 47b0d4f80d and PR 2153 at c8ec6e0cc7 (ready for review); related tests pass locally (3,423 and 2,711). Next: full checks, merge, dev build, one live check for 4196.
+- 2026-12-28 word-add-in: attachment copies of a sent email take over their source document's Access Permission, own small PR before slice 1.
+- 2026-12-28 candidate columns of sprk_event on dev: dry runs done, owner asked.
