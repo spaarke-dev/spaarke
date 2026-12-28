@@ -204,6 +204,35 @@ public sealed class FiledEmailContainerTests
         (await WriteAsync(world)).Should().Be(SecureContainer);
     }
 
+    [Fact]
+    public async Task FiledToAServiceRequestOfASecureMatter_GoesToTheSecureContainer()
+    {
+        var world = Environment();
+        FileToSecureServiceRequest(world);
+        world.Rows[("sprk_communication", Email)]["sprk_regardingmatter"] = new EntityReference("sprk_matter", SecureMatter); // the stamp
+
+        (await WriteAsync(world)).Should().Be(SecureContainer);
+    }
+
+    [Theory]
+    [InlineData("the email does not name the secure matter above its service request", Unverifiable)]
+    [InlineData("the email's invoice was moved to a secure matter since", "container_ancestor_stale")]
+    public async Task ACopyOnTheEmailThatNoLongerFitsItsRecord_IsRefused_AndNeverTheArchive(string shape, string code)
+    {
+        var world = Environment();
+        if (code == Unverifiable)
+        {
+            FileToSecureServiceRequest(world);
+        }
+        else
+        {
+            FileTo(world, "sprk_invoice", Invoice);
+            world.Rows[("sprk_invoice", Invoice)]["sprk_matter"] = new EntityReference("sprk_matter", SecureMatter);
+        }
+
+        await FluentActions.Awaiting(() => WriteAsync(world)).Should().ThrowAsync<SdapProblemException>(shape).Where(e => e.Code == code);
+    }
+
     [Theory]
     [InlineData("sprk_communication")]
     [InlineData("businessunit")]
@@ -219,12 +248,14 @@ public sealed class FiledEmailContainerTests
 
     // ── A record whose filing cannot be verified ──────────────────────────────────────────────────────────────────
 
-    [Fact]
-    public async Task FiledToAWorkAssignmentMadeFromTheEmailItself_TheFilesGoToTheArchive_AndMayBeThere()
+    [Theory]
+    [InlineData(EmailArchiveSource)]
+    [InlineData(EmailAttachmentSource)]
+    public async Task FiledToAWorkAssignmentMadeFromTheEmailItself_TheFilesGoToTheArchive_AndMayBeThere(int source)
     {
         var world = Environment();
         FileToOwnWorkAssignment(world);
-        AddDocument(world, EmailArchiveSource, matter: null);
+        AddDocument(world, source, matter: null);
         world.Rows[("sprk_document", Document)]["sprk_workassignment"] = new EntityReference("sprk_workassignment", WorkAssignment);
 
         await FluentActions.Awaiting(() => world.Build().ResolveForRecordAsync("sprk_workassignment", WorkAssignment))
@@ -246,6 +277,29 @@ public sealed class FiledEmailContainerTests
         world.Rows[("sprk_document", Document)]["sprk_workassignment"] = new EntityReference("sprk_workassignment", WorkAssignment);
 
         (await world.Build().DeriveDocumentContainersAsync(Document)).Decided.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("another such work assignment")]
+    [InlineData("a secure matter")]
+    public async Task AFileOfSuchAnEmail_AlsoLinkedToSomethingElse_IsNotDecidedAsTheArchive(string alsoLinkedTo)
+    {
+        // The archive is the answer for the email's own record only, and only while nothing on the document is secure.
+        var world = Environment();
+        FileToOwnWorkAssignment(world);
+        AddDocument(world, EmailAttachmentSource, matter: alsoLinkedTo == "a secure matter" ? SecureMatter : null);
+        var row = world.Rows[("sprk_document", Document)];
+        row["sprk_workassignment"] = new EntityReference("sprk_workassignment", WorkAssignment);
+        if (alsoLinkedTo != "a secure matter")
+        {
+            // The document names a work assignment that the email is not filed to.
+            FileTo(world, "sprk_matter", Matter);
+        }
+
+        var derived = await world.Build().DeriveDocumentContainersAsync(Document);
+
+        derived.Decided.Should().BeFalse(derived.Reason);
+        derived.AllowedContainers.Should().BeEmpty();
     }
 
     [Fact]
@@ -425,6 +479,47 @@ public sealed class FiledEmailContainerTests
         rig.Steps.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData((int)CommunicationType.Message)]
+    public async Task TheFilesOfAMessage_OrOfNoKnownType_KeepTheirRule(int? type)
+    {
+        var world = Environment();
+        var email = world.Rows[("sprk_communication", Email)];
+        email["sprk_communicationtype"] = type is { } value ? new OptionSetValue(value) : null;
+        AddDocument(world, EmailAttachmentSource, matter: null);
+
+        (await world.Build().DeriveDocumentContainersAsync(Document)).AllowedContainers.Should().Equal(Archive);
+        (await world.Build().DeriveCommunicationContainersAsync(Email)).AllowedContainers.Should().Equal(Archive);
+    }
+
+    [Theory]
+    [InlineData(true, Archive)]
+    [InlineData(false, UnitOne)]
+    public async Task WithTheSettingOffAgain_AFileInItsPlace_IsNotMoved_HoweverOftenItIsAsked(bool narrowed, string drive)
+    {
+        var world = Environment();
+        world.FiledEmailContainerSince = null;
+        if (narrowed)
+        {
+            Level(world.Rows[("sprk_matter", Matter)], InheritedAccessPermission.Restricted);
+        }
+
+        AddDocument(world, EmailArchiveSource, Matter);
+        var row = world.Rows[("sprk_document", Document)];
+        row["sprk_graphdriveid"] = drive;
+        row["sprk_graphitemid"] = "01ITEM";
+        var rig = new DocumentContainerRelocatorTests.Rig(world);
+
+        for (var run = 0; run < 2; run++)
+        {
+            var outcome = await rig.Relocator.RelocateIfMisplacedAsync(Document, apply: true, RelocationPurpose.Refile);
+            outcome.State.Should().Be(RelocationState.InPlace, outcome.Detail);
+        }
+
+        rig.Steps.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ADocumentLinkedToTheEmailByHand_KeepsItsRule()
     {
@@ -581,6 +676,16 @@ public sealed class FiledEmailContainerTests
         world.Rows[("sprk_communicationthread", Thread)] =
             new Entity("sprk_communicationthread", Thread) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter) };
         world.Rows[("sprk_communication", Email)]["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", Thread);
+    }
+
+    private static void FileToSecureServiceRequest(World world)
+    {
+        world.Rows[("sprk_servicerequest", ServiceRequest)] = new Entity("sprk_servicerequest", ServiceRequest)
+        {
+            ["owningbusinessunit"] = new EntityReference("businessunit", One),
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", SecureMatter),
+        };
+        FileTo(world, "sprk_servicerequest", ServiceRequest);
     }
 
     /// <summary>Files the email to a work assignment that was made from it: the work assignment names the email back.</summary>
