@@ -3635,3 +3635,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 rules ReadDeletedByPersonAsync: AGREE 12d9fd5d6f37d33c25ad331c1130f7794a5beed0, carries over if the 9 files' diff is the same; the caller guard comes with IP's first caller.
 - 2026-12-28 #4636: approach agreed (restored tabs return ids and display settings, widgets reload as the caller); shape and SHA to uac-r2.
 - 2026-12-28 mine, after word-add-in's attachment-copy PR: small document-copy follow-up (private note).
+- 2026-12-28 PR 4775: AGREE at the new head a4d6b91cb8a2193fc301d6dbd06ab033218a96a9; one limit for the switch-on list (refused entries first in the daily group).
