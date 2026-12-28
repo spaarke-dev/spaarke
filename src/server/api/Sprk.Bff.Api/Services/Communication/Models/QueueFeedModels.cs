@@ -106,6 +106,12 @@ public static class QueueFeedItemKinds
 /// <param name="TaskStatus">Create-task FR-E5 field (<c>sprk_event.statuscode</c> value, e.g. Completed=659490002 for the
 /// create-and-complete case). NOT extracted — null in the feed; human-supplied at apply.</param>
 /// <param name="TaskCompletedDate">Create-task FR-E5 field. NOT extracted — null in the feed; human-supplied at apply.</param>
+/// <param name="AttachmentNames">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — the file names of the email's stored
+/// attachments (those that would be copied), read as the caller; empty when none is stored. Null when not known, and for other kinds.</param>
+/// <param name="AttachmentCount">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — the number of attachments the email came
+/// with (<c>sprk_attachmentcount</c>; 0 when it came with none). Null when not known, and for other kinds.</param>
+/// <param name="RequestExists">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether the email already has a request,
+/// while the suggestion is still open. Null when not known, and for other kinds.</param>
 public sealed record QueueFeedItem(
     Guid CommunicationId,
     string Kind,
@@ -137,7 +143,11 @@ public sealed record QueueFeedItem(
     DateOnly? TaskFinalDueDate = null,
     Guid? TaskAssignedTo = null,
     int? TaskStatus = null,
-    DateOnly? TaskCompletedDate = null);
+    DateOnly? TaskCompletedDate = null,
+    // ── "Submit as request" (spaarke-intake-pipeline-r1 task 041) group — populated only for QueueFeedItemKinds.SubmitAsRequest ──
+    IReadOnlyList<string>? AttachmentNames = null,
+    int? AttachmentCount = null,
+    bool? RequestExists = null);
 
 /// <summary>
 /// FR-17 queue-feed result (task 032): the caller's ranked exceptions for the requested scope, already ranked by

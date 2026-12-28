@@ -248,6 +248,8 @@ public sealed class CommunicationQueueFeedService
             .Take(pageSize)
             .ToList();
 
+        await AddSubmitAsRequestFactsAsync(ranked, callerSystemUserId, isExternal, ct).ConfigureAwait(false);
+
         _logger.LogDebug(
             "[QUEUE-FEED] caller={Caller} regarding={Regarding} candidates={Candidates} visible={Visible} exceptions={Exceptions} proposals={Proposals} returned={Returned}",
             callerSystemUserId, regarding ?? "(none)", rows.Count, visibleById.Count, exceptionItems.Count, proposalItems.Count, ranked.Count);
@@ -414,6 +416,125 @@ public sealed class CommunicationQueueFeedService
         }
 
         return items;
+    }
+
+    // ── what the "Submit as request" card shows beside its suggestion (intake-pipeline-r1 task 041) ─────────────
+
+    /// <summary>
+    /// Adds the stored file names, the attachment count and whether a request exists to the page's submit-as-request items. One batched read
+    /// each, only when the page holds such an item. A read that fails leaves its field null ("not known") and never fails the feed. An
+    /// external caller, who cannot submit, gets none of the three.
+    /// </summary>
+    private async Task AddSubmitAsRequestFactsAsync(List<QueueFeedItem> page, Guid callerSystemUserId, bool isExternal, CancellationToken ct)
+    {
+        var emails = page.Where(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest).Select(i => i.CommunicationId).Distinct().ToList();
+        if (emails.Count == 0 || isExternal)
+        {
+            return;
+        }
+
+        var names = await TryReadFactAsync("attachment names", () => ReadStoredFileNamesAsync(emails, callerSystemUserId, ct), ct).ConfigureAwait(false);
+        var counts = await TryReadFactAsync("attachment counts", () => ReadAttachmentCountsAsync(emails, callerSystemUserId, ct), ct).ConfigureAwait(false);
+        var requested = await TryReadFactAsync("requests", () => ReadEmailsWithARequestAsync(emails, ct), ct).ConfigureAwait(false);
+
+        for (var index = 0; index < page.Count; index++)
+        {
+            if (page[index] is { Kind: QueueFeedItemKinds.SubmitAsRequest } item)
+            {
+                page[index] = item with
+                {
+                    AttachmentNames = names is null ? null : names.GetValueOrDefault(item.CommunicationId) ?? [],
+                    AttachmentCount = counts?.GetValueOrDefault(item.CommunicationId),
+                    RequestExists = requested?.Contains(item.CommunicationId),
+                };
+            }
+        }
+    }
+
+    /// <summary>One of the card's reads; null when it fails. Only the fault's type is logged.</summary>
+    private async Task<T?> TryReadFactAsync<T>(string what, Func<Task<T>> read, CancellationToken ct)
+        where T : class
+    {
+        try
+        {
+            return await read().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[QUEUE-FEED] submit-as-request {Fact} could not be read ({ExceptionType}); returned as not known.", what, ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// By email, the name of each stored attachment document, once. Both reads run AS the caller: the name is the document's file name where
+    /// the caller's read returns the document, else the attachment row's own name (the names the attachment-text route shows them).
+    /// </summary>
+    private async Task<Dictionary<Guid, IReadOnlyList<string>>> ReadStoredFileNamesAsync(
+        IReadOnlyList<Guid> emails, Guid callerSystemUserId, CancellationToken ct)
+    {
+        var rows = await QueryByIdsAsync(
+            "sprk_communicationattachments", "$select=_sprk_communication_value,_sprk_document_value,sprk_name&$orderby=createdon asc",
+            "_sprk_communication_value", emails, callerSystemUserId, ct).ConfigureAwait(false);
+        var stored = rows
+            .Select(r => (Email: TryGuid(r, "_sprk_communication_value"), Document: TryGuid(r, "_sprk_document_value"), Name: TryString(r, "sprk_name")))
+            .Where(a => a.Email.HasValue && a.Document.HasValue)
+            .ToList();
+
+        var documents = await QueryByIdsAsync(
+            "sprk_documents", "$select=sprk_documentid,sprk_filename", "sprk_documentid",
+            stored.Select(a => a.Document!.Value).Distinct().ToList(), callerSystemUserId, ct).ConfigureAwait(false);
+        var fileNames = documents
+            .Select(r => (Id: TryGuid(r, "sprk_documentid"), Name: TryString(r, "sprk_filename")))
+            .Where(d => d.Id.HasValue && !string.IsNullOrWhiteSpace(d.Name))
+            .ToDictionary(d => d.Id!.Value, d => d.Name!);
+
+        return stored.GroupBy(a => a.Email!.Value).ToDictionary(
+            email => email.Key,
+            email => (IReadOnlyList<string>)email
+                .DistinctBy(a => a.Document)
+                .Select(a => fileNames.GetValueOrDefault(a.Document!.Value) ?? (string.IsNullOrWhiteSpace(a.Name) ? "Attachment" : a.Name))
+                .ToList());
+    }
+
+    /// <summary>
+    /// By email, how many attachments it came with. No stored count means none, except on an email that says it has attachments: then the
+    /// number is not known.
+    /// </summary>
+    private async Task<Dictionary<Guid, int?>> ReadAttachmentCountsAsync(IReadOnlyList<Guid> emails, Guid callerSystemUserId, CancellationToken ct)
+    {
+        var rows = await QueryByIdsAsync(
+            CommunicationSet, $"$select={PkField},sprk_attachmentcount,sprk_hasattachments", PkField, emails, callerSystemUserId, ct).ConfigureAwait(false);
+        return rows
+            .Where(r => TryGuid(r, PkField).HasValue)
+            .ToDictionary(
+                r => TryGuid(r, PkField)!.Value,
+                r => TryInt(r, "sprk_attachmentcount") ?? (TryBool(r, "sprk_hasattachments") == true ? (int?)null : 0));
+    }
+
+    /// <summary>The emails whose request exists. The request's id follows from the email's, so one read by id answers for the page.</summary>
+    private async Task<HashSet<Guid>> ReadEmailsWithARequestAsync(IReadOnlyList<Guid> emails, CancellationToken ct)
+    {
+        var emailByRequest = emails.ToDictionary(IntakeRequestSubmitService.MailRequestIdFor);
+        var query = new QueryExpression(IntakeRunStore.RequestEntity) { ColumnSet = new ColumnSet(false) };
+        query.Criteria.AddCondition(
+            IntakeRunStore.RequestEntity + "id", ConditionOperator.In, emailByRequest.Keys.Cast<object>().ToArray());
+        var result = await _genericEntityService.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return result.Entities.Where(r => emailByRequest.ContainsKey(r.Id)).Select(r => emailByRequest[r.Id]).ToHashSet();
+    }
+
+    /// <summary>An impersonated read of the rows whose <paramref name="column"/> is one of the ids, in chunks; no ids, no read.</summary>
+    private async Task<List<Dictionary<string, JsonElement>>> QueryByIdsAsync(
+        string entitySet, string select, string column, IReadOnlyList<Guid> ids, Guid callerSystemUserId, CancellationToken ct)
+    {
+        var rows = new List<Dictionary<string, JsonElement>>();
+        foreach (var chunk in ids.Chunk(CommunicationOpenThreadGate.ChunkSize))
+        {
+            var odata = $"{select}&$filter={string.Join(" or ", chunk.Select(id => $"{column} eq {id:D}"))}";
+            rows.AddRange(await _query.QueryAsync(entitySet, odata, callerSystemUserId, ct).ConfigureAwait(false));
+        }
+
+        return rows;
     }
 
     /// <summary>Parses a Job C stored <c>dueDate</c> ("yyyy-MM-dd", the format
