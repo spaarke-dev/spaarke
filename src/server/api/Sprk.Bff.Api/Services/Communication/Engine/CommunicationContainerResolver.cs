@@ -69,6 +69,9 @@ public sealed class CommunicationContainerResolver
     /// <c>Communication:ArchiveContainerId</c> — the existing global default, used only when no root can be involved:
     /// nothing the communication's row names leads to a secure project, matter or work assignment.
     /// </param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="contentIsNarrowed">Task 172: the file itself carries an Access Permission stricter than Standard (a sent email's
+    /// <c>.eml</c> that embeds a Restricted document), so it is not stored in the record's container even when the email's others are.</param>
     /// <returns>
     /// The container to write into (task 172: for a filed email, its record's container when
     /// <c>Communication:FiledEmailContainerSince</c> is on), or <c>null</c> when none is available AND no root above the communication is
@@ -89,7 +92,8 @@ public sealed class CommunicationContainerResolver
     public async Task<string?> ResolveContainerAsync(
         Guid communicationId,
         string? archiveContainerId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool contentIsNarrowed = false)
     {
         await EnsureSecurabilityKnownAsync(communicationId, ct).ConfigureAwait(false);
 
@@ -106,7 +110,7 @@ public sealed class CommunicationContainerResolver
         }
 
         // word-add-in-r1 task 172: nothing above it is secure, so a filed email's files go to its record's container when that is on.
-        if (decision.Outcome == ContainerDecisionOutcome.ResolvedFallback
+        if (!contentIsNarrowed && decision.Outcome == ContainerDecisionOutcome.ResolvedFallback
             && await _containerResolver.PreferredContainerOfFiledEmailAsync(communicationId, ct).ConfigureAwait(false) is { } filedTo)
         {
             return filedTo;

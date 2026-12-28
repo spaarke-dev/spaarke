@@ -999,9 +999,9 @@ public sealed partial class RecordContainerResolver
                 {
                     archive = archiveContainer;
                     filedEmail = await PlaceOfFiledEmailAsync(linkedId, withPrimary, ct).ConfigureAwait(false);
-                    if (filedEmail?.Container is { } filedTo)
+                    if (filedEmail is { IsPreferred: true } && await IsDocumentNarrowedAsync(documentId, ct).ConfigureAwait(false))
                     {
-                        (filedEmail.IsSecure ? secure : plain).Add(filedTo);
+                        filedEmail = filedEmail with { IsPreferred = false };
                     }
                 }
             }
@@ -1032,6 +1032,12 @@ public sealed partial class RecordContainerResolver
                     return DocumentContainerDerivation.Undecided(
                         $"{link.LogicalName} -> {link.TargetEntityLogicalName} resolved to {decision.Outcome}");
             }
+        }
+
+        // Task 172: after the document's own answers, so that the first of them stays the primary while the setting is off.
+        if (filedEmail?.Container is { } filedTo)
+        {
+            (filedEmail.IsSecure ? secure : plain).Add(filedTo);
         }
 
         // A document linked to a communication never asks its parent, also when that link is left out here (task 172).

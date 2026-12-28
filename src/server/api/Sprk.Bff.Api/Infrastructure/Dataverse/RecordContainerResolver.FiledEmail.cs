@@ -132,6 +132,35 @@ public sealed partial class RecordContainerResolver
     }
 
     /// <summary>
+    /// Whether a filed email's document carries an Access Permission of its own other than Standard: a sent email's <c>.eml</c> that
+    /// embeds a Restricted document does, while the email itself does not. What cannot be told counts as narrowed.
+    /// </summary>
+    private async Task<bool> IsDocumentNarrowedAsync(Guid documentId, CancellationToken ct)
+    {
+        try
+        {
+            var rows = await LevelWalk().RowsAsync("sprk_document", [documentId], ct).ConfigureAwait(false);
+            return rows.Count != 1 || IsStricterThanStandard(rows[0]);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "[DOCUMENT-CONTAINER] The Access Permission of email document {DocumentId} could not be told: it belongs in the email archive.",
+                documentId);
+            return true;
+        }
+    }
+
+    private static bool IsStricterThanStandard(Entity row) =>
+        row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value is { } own && own != InheritedAccessPermission.Standard;
+
+    private ParentLineageWalk LevelWalk() => new(
+        _entityService,
+        (_coreAncestors ?? throw new InvalidOperationException("No column probe is registered.")).ProbeColumnsAsync,
+        [InheritedAccessPermission.Column],
+        LevelFiling);
+
+    /// <summary>
     /// Whether an Access Permission other than Standard applies to a filed email: its own, that of ANY record it is filed to, or that
     /// of any record above those (empty counts as Standard). What cannot be told counts as narrowed: the files go to the archive.
     /// </summary>
@@ -139,12 +168,7 @@ public sealed partial class RecordContainerResolver
     {
         try
         {
-            if (_coreAncestors is null)
-            {
-                throw new InvalidOperationException("No column probe is registered.");
-            }
-
-            var walk = new ParentLineageWalk(_entityService, _coreAncestors.ProbeColumnsAsync, [InheritedAccessPermission.Column], LevelFiling);
+            var walk = LevelWalk();
             (string Table, Guid Id) self = (CommunicationEntity, communication.Id);
             var seen = new HashSet<(string Table, Guid Id)> { self };
 
@@ -183,8 +207,7 @@ public sealed partial class RecordContainerResolver
 
                     foreach (var row in rows)
                     {
-                        if (row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value is { } own
-                            && own != InheritedAccessPermission.Standard)
+                        if (IsStricterThanStandard(row))
                         {
                             return true;
                         }
