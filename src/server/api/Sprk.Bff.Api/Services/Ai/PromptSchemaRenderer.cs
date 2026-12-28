@@ -302,7 +302,7 @@ public sealed class PromptSchemaRenderer
             if (schema.Output.StructuredOutput)
             {
                 // Structured output mode — constrained decoding handles the schema
-                sb.AppendLine("Return valid JSON matching the provided schema.");
+                sb.AppendLine("Return correct JSON matching the provided schema.");
             }
             else
             {
