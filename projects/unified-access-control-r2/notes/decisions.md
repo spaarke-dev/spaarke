@@ -3654,3 +3654,10 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 rules row 135: closes with tests, no engine change; two additions before the renewal rules are switched on (private list).
 - 2026-12-28 PR 4800 (form wizard host, silent sign-in option): AGREE for sign-in at 264cde41af91061bfadf450b4799b10e299d87da, on green checks.
 - 2026-12-28 PR 4802 (words of the docket review screen): AGREE at 33808109c5a6edd7f26540204f70c386273f8060, on green checks.
+- 2026-12-28 consolidation-r1, lookup of a session by Analysis: AGREE at cd06e8d47c49a99adc822ba1936bc59099fd1ac2, on its full structural run and green checks.
+- 2026-12-28 intake task 041 Accept, server part, at bcfd29ea25: agreed except one small point answered by message; the AGREE follows at the new SHA.
+- 2026-12-28 provisioning: a completed writing reconcile run by 6dfc10772c (contains 483778fe92) is enough before a build with PR 4804.
+- 2026-12-28 PR 4806 (word-add-in task 172, slice 1): AGREE at 41ad823a4692f84cc2c382cff2a71dc4679b74a7, on the complete structural run and green checks; conditions before the setting is used anywhere went by message.
+- 2026-12-28 dev build 106 (bd39b306fe) live since 09:50:44Z; the live check of PR 4196 has started.
+- 2026-12-28 PR 4196, live check on dev build 106: passed over HTTP. A marked test playbook with a short query and the same query at 41,645 characters (sent through batch) gave the same 12 rows; no 400, 401 or 403 since 09:50:30Z; the test records are deleted. Not seen live: a scheduled run (all seven notification playbooks on dev are inactive) and a run by a person with fewer rights. It no longer holds ACME; there the first scheduled run is looked at if such playbooks are active.
+- 2026-12-28 PR 4806 merged as 4b9813e656. PR 4804: master taken in (9bea966661), tests and checks run again before the merge.
