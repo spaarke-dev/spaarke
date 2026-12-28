@@ -294,9 +294,9 @@ internal sealed class ComposeCreateOnSavePromoter
         // INHERITS the source PDF record's link lookups so the new Word document files ALONGSIDE the
         // PDF (same matter/project/… — containers are BU-level, so placement is already shared; the
         // RECORD association is what was missing). The copied set is the ADR-024 sprk_document link
-        // vocabulary (mirrors AttachmentDocumentAssociationRung's map). Best-effort: a failed source
-        // read logs LOUDLY and the create proceeds unassociated (mirrors the source having no links —
-        // never fails the save); the idempotent existing-row branch above never reaches here, so an
+        // vocabulary (mirrors AttachmentDocumentAssociationRung's map). A failed source read logs LOUDLY
+        // and the create proceeds unassociated, but never as an ordinary document: see sourceLinksRead
+        // below. The idempotent existing-row branch above never reaches here, so an
         // existing record's links are never mutated.
         // Task 146: the records the new document is FILED to — exactly the inherited links. The dedup canonical link
         // below joins the question as a SECURE-ONLY parent (UAC 194b V-fix 3, RecordOwnershipResolver.IsSecureOnlyParent): a
@@ -306,6 +306,7 @@ internal sealed class ComposeCreateOnSavePromoter
         var filedUnder = new List<KeyValuePair<string, Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?>>();
         if (request.SourceDocumentRecordId is { } sourceRecordId)
         {
+            var sourceLinksRead = false;
             try
             {
                 var sourceEntity = await _dataverse.RetrieveAsync(
@@ -318,6 +319,7 @@ internal sealed class ComposeCreateOnSavePromoter
                 var inherited = 0;
                 if (sourceEntity is not null)
                 {
+                    sourceLinksRead = true;
                     // Column for column, deliberately — including the legacy unprefixed lookups. A subgrid
                     // binds to ONE relationship, so re-filing the copy under a different column than the
                     // source would stop the two appearing together, which is the whole point.
@@ -344,7 +346,7 @@ internal sealed class ComposeCreateOnSavePromoter
                         "Compose promote: inherited {Count} record link(s) from source document {SourceRecordId} (PDF-sourced create — filed alongside the source).",
                         inherited, sourceRecordId);
                 }
-                else
+                else if (sourceLinksRead)
                 {
                     _logger.LogInformation(
                         "Compose promote: source document {SourceRecordId} carries no record links to inherit — the new document is created unassociated (mirrors the source).",
@@ -354,9 +356,29 @@ internal sealed class ComposeCreateOnSavePromoter
             catch (Exception ex)
             {
                 _logger.LogWarning(ex,
-                    "Compose promote: link inheritance from source document {SourceRecordId} failed — creating the new document UNASSOCIATED (the save itself is not affected). Associate manually or re-file from the Documents surface.",
+                    "Compose promote: link inheritance from source document {SourceRecordId} failed — creating the new document UNASSOCIATED. Associate manually or re-file from the Documents surface.",
                     sourceRecordId);
             }
+
+            if (!sourceLinksRead)
+            {
+                // The source's records are not known, so the source itself joins the ownership question as a Secure-only parent (the
+                // rule for a copy, RecordOwnershipResolver.IsSecureOnlyParent): it never decides the business unit, and when it cannot
+                // be decided the create is refused below. The link itself is not written: the copy is not byte-identical.
+                filedUnder.Add(KeyValuePair.Create(
+                    ComposeService.CanonicalDocumentAttribute,
+                    (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
+                        ComposeService.DocumentLogicalName, sourceRecordId)));
+            }
+
+            // The new document takes over the source document's Access Permission as its own, as an attachment copy does; Restricted when
+            // the source or its records could not be read. Standard writes nothing.
+            var sourceLevel = sourceLinksRead
+                ? await Sprk.Bff.Api.Services.Dataverse.SourceDocumentAccessPermission
+                    .ReadAsync(_dataverse, sourceRecordId, _logger, cancellationToken).ConfigureAwait(false)
+                : Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
+            Communication.CommunicationService.StageEmbeddedAttachmentNarrowing(
+                entity, sourceLevel == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard ? null : sourceLevel);
         }
 
         // ── FR-C3 content-dedup, graduate-on-divergence (CREATE branch) ─────────────────────────────

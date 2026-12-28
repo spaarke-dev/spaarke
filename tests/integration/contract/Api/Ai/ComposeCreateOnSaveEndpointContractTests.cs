@@ -438,7 +438,7 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
         _fixture.DataverseMock
             .Setup(d => d.RetrieveAsync(
                 "sprk_document", sourceDocumentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Guid, string[], CancellationToken>((_, _, cols, _) => retrievedColumns = cols)
+            .Callback<string, Guid, string[], CancellationToken>((_, _, cols, _) => retrievedColumns ??= cols) // the links are read first
             .ReturnsAsync(sourceEntity);
         _fixture.DataverseMock
             .Setup(d => d.RetrieveByAlternateKeyAsync(
@@ -496,9 +496,10 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
             "the email link was the 17th column the 2026-09-05 hoist missed");
     }
 
-    // Task 041 B-MED-3: link-inheritance is BEST-EFFORT — a failed source read must not fail the save.
+    // Task 041 B-MED-3, changed by unified-access-control-r2: a failed source read still creates the document, unassociated and
+    // Restricted, and the owner question then names the source itself (SecureChildOwnershipComposeTests).
     [Fact]
-    public async Task CreateOnSave_WhenSourceRecordReadFails_StillCreatesTheDocumentUnassociated()
+    public async Task CreateOnSave_WhenSourceRecordReadFails_StillCreatesTheDocument_Unassociated_AndRestricted()
     {
         const string containerId = "b!container-bu-pdf-2";
         var newDocumentId = Guid.NewGuid();
@@ -551,9 +552,11 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
             });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK,
-            "link inheritance is best-effort — a failed source read never fails the save");
+            "a source whose links cannot be read, but whose owner can be decided, does not fail the save");
         createdEntity.Should().NotBeNull();
         createdEntity!.Contains("sprk_matter").Should().BeFalse("no links could be inherited");
+        createdEntity.GetAttributeValue<OptionSetValue>("sprk_accesspermission").Value.Should().Be(100000002,
+            "a copy of a document that could not be read is Restricted");
     }
 
     // ── REWRITTEN for issue #858 (was: CreateOnSave_WhenContainerIdMissing_Returns400) ────────────
