@@ -12,7 +12,6 @@ This document is the operator-facing index of every workflow in `.github/workflo
 | Workflow | Purpose | Triggers | Owner | SLA |
 |---|---|---|---|---|
 | `adr-audit.yml` | Weekly ADR-compliance audit; opens/updates tracking issue | `schedule` (Monday 09:00 UTC), `workflow_dispatch` | DevOps | Best-effort weekly |
-| `deploy-bff-api.yml` | Build + test + deploy the platform BFF API to Azure App Service via staging slot + swap | `workflow_dispatch` only (the `push` trigger was removed 2026-08-11; BFF deploys are operator-driven) | Platform | Same-day deploy |
 | `publish-bff-artifact.yml` (added 2026-10-16) | Build the BFF, run the r3 gates and publish `bff-api-{buildId}.zip` + `latest.json` to `provisioning-artifacts` for H9 (customer stamps). **Deploys nothing**; the only producer of H9's artifact | `workflow_dispatch` (`publish` input, dry run by default; publish from master only; optional `sha` = a master commit to build instead of HEAD), `pull_request` on its own file (dry run) | Platform | Before a provisioning run that deploys a new BFF |
 | `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") | Lint every Bicep file + compile `customer.bicep` and the remaining `stacks/*.bicep`. **Deploys nothing** — customer stamps are deployed only by the L2 control plane (H2a) | `pull_request` + `push` on master (`infrastructure/bicep/**`), `workflow_dispatch` (no inputs) | Platform | Per-PR (validation only) |
 | `deploy-office-addins.yml` | Build Office Add-ins; upload to Azure Static Web App on a manual start | `push` on master (`src/client/office-addins/**`): build only; `workflow_dispatch` (`commit_sha`): upload | Apps | Same-day deploy |
@@ -53,14 +52,6 @@ It also enforces `non_fast_forward`, `deletion` (no force-push/delete), and a `p
 - **Purpose**: Runs ADR-compliance tests (`tests/Spaarke.ArchTests/`); creates or updates a single rolling GitHub issue (labels: `architecture,adr-audit`) summarizing violations.
 - **Triggers**: weekly schedule (Monday 09:00 UTC), `workflow_dispatch`.
 - **Common failures**: real ADR violations (working-as-intended), missing `GH_TOKEN_PROJECT` secret, GitHub API rate-limit (rare).
-- **Escalation**: see [`workflow-incident-response.md`](../docs/procedures/workflow-incident-response.md).
-
-### deploy-bff-api.yml
-
-- **Purpose**: Build → test → deploy to Azure App Service staging slot → `/healthz` verify → swap to production → re-verify → rollback (swap-back) on failure. Concurrency-locked per environment. Preserves ADR-029 hash-verify + slot-swap rollback (per D-04 ledger).
-- **Triggers**: `workflow_dispatch` only (env input: `dev` or `production`). The `push` trigger was removed 2026-08-11 (dotnet-10-upgrade-r1): CI never auto-deploys on merge.
-- **Not this workflow**: the customer-stamp BFF artifact H9 deploys — see `publish-bff-artifact.yml` (its publish steps lived here until T186 L42).
-- **Common failures**: `dotnet test` step (unit test breakage), Azure OIDC login (expired federated credential), `/healthz` returning non-200 at staging slot.
 - **Escalation**: see [`workflow-incident-response.md`](../docs/procedures/workflow-incident-response.md).
 
 ### publish-bff-artifact.yml

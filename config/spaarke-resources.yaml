@@ -325,8 +325,8 @@ environments:
       kind: app,linux
       health_endpoint: /healthz
       ping_endpoint: /ping
-      deployment_method: GitHub Actions OIDC
-      deployment_workflow: .github/workflows/deploy-bff-api.yml
+      deployment_method: Script, run by the release coordinator (no workflow deploys the BFF)
+      deployment_script: scripts/Deploy-BffApi.ps1
       app_registration_ref: app_registrations.bff_api
       # Redis: Azure Managed Redis, Microsoft Entra only (T242/T242b, 2026-10-05). The BFF reads the plain
       # setting Redis__Endpoint and signs in with its managed identity — no key, no connection string.
