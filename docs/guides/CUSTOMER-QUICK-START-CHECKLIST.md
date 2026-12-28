@@ -1,7 +1,10 @@
 # Spaarke - Customer Quick Start Checklist
 
 > **Version**: 2.0
-> **Last Updated**: 2026-03-20
+> **Last Updated**: 2026-12-28 (API address: each customer has its own)
+>
+> The authoritative procedure is the [customer deployment guide](SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md); where this page differs, follow the guide.
+>
 > **Print this page** for a handy deployment reference
 
 ---
@@ -23,7 +26,7 @@ Collect these values before starting. They are set in Dataverse after solution i
 
 | Variable | What It Is | Where to Find It |
 |----------|-----------|------------------|
-| `sprk_BffApiBaseUrl` | BFF API base URL | Spaarke-provided (e.g., `https://api.spaarke.com`) |
+| `sprk_BffApiBaseUrl` | BFF API base URL | Spaarke-provided (your own API: `https://sprk-COMPANY-prod-api.azurewebsites.net`) |
 | `sprk_BffApiAppId` | BFF API app registration client ID | Entra ID > App Registrations > Sprk.Bff.Api |
 | `sprk_MsalClientId` | UI MSAL client ID | Entra ID > App Registrations > Spaarke UI |
 | `sprk_TenantId` | Entra ID tenant ID | Entra ID > Overview |
@@ -68,7 +71,7 @@ Set all 7 variables after solution import. Use `Provision-Customer.ps1` (automat
     -TenantId "YOUR-TENANT-ID" `
     -ClientId "YOUR-CLIENT-ID" `
     -ClientSecret "YOUR-SECRET" `
-    -BffApiBaseUrl "https://api.spaarke.com" `
+    -BffApiBaseUrl "https://sprk-COMPANY-prod-api.azurewebsites.net" `
     -BffApiAppId "BFF-APP-ID" `
     -MsalClientId "MSAL-CLIENT-ID" `
     -AzureOpenAiEndpoint "https://YOUR-OPENAI.openai.azure.com/"
@@ -111,7 +114,7 @@ Run the validation script to confirm the environment is correctly configured:
 ```powershell
 .\scripts\Validate-DeployedEnvironment.ps1 `
     -DataverseUrl "https://ORG.crm.dynamics.com" `
-    -BffApiUrl "https://api.spaarke.com"
+    -BffApiUrl "https://sprk-COMPANY-prod-api.azurewebsites.net"
 ```
 
 Expected output: All checks pass (exit code 0).

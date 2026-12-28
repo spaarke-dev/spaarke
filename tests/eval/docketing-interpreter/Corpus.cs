@@ -151,6 +151,7 @@ internal sealed record Corpus(IReadOnlyList<EvalItem> Items)
             OutputSchemaJson = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "outputschemas", "docket-interpret.schema.json")))!.ToJsonString(),
             Temperature = file["temperature"]!.GetValue<decimal>(),
             ModelTier = Enum.Parse<AiModelTier>(file["modelTier"]!.GetValue<string>()),
+            AllowsKnowledge = file["allowsKnowledge"]?.GetValue<bool>() ?? true, // Not said counts as on: then there is no version and no threshold.
         };
     }
 
