@@ -10,7 +10,7 @@ Before `Rules:DocketCandidates:Enabled` is ever switched on in an environment: i
 
 From the first build with #4809 (`32ccf61ab0`, data-onboarding, 2026-12-28; not in 107): no schema step needed. Without the three new `sprk_importbatch` columns its approve, fallback-team, owner-answer and person-answer routes answer 503: expected. Keep `deployOnboardingJob` false; the columns need the owner's go.
 
-No server build with IP's PCT work (the job "IP facts changed") goes to dev before that job type exists on dev's background job table (uac-r2 adds it on the owner's yes; asked 2026-12-28).
+IP PCT work: the job type is on dev since 2026-12-28 (see "Schema steps on dev by uac-r2" at the end); every other environment needs it before the build.
 
 ## Rollback floor on dev
 
