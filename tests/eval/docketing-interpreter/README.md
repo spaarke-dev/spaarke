@@ -21,7 +21,7 @@ python -E -P tests/eval/docketing-interpreter/test_gate.py
 python -E -P tests/eval/docketing-interpreter/gate.py offline
 ```
 
-`offline` gives the interpreter the right answers from the labels: they must still come through the prompt, the parser and the checks. It then gives it confident wrong answers and expects the ratchet to fail. It fails when results are worse than the baseline in all or for one Action type, when the Action or its schema changed since the thresholds were written, and when the thresholds file is not what the eval gives. The nightly job `interpreter-eval` in `rules-content-ci.yml` runs the same two commands; it is advisory.
+`offline` gives the interpreter the right answers from the labels: they must still come through the prompt, the parser and the checks. It then gives it confident wrong answers and expects the ratchet to fail. It fails when results are worse than the baseline in all or for one Action type, when the Action or its schema changed since the thresholds were written, and when the thresholds file is not what the eval gives. `interpreter-eval-ci.yml` runs the same two commands on a pull request that changes a file the replay uses, and the nightly job `interpreter-eval` in `rules-content-ci.yml` runs them for everything else; both are advisory. A pull request that makes the replay use another file adds it to that workflow's two path lists.
 
 ## The gate
 
