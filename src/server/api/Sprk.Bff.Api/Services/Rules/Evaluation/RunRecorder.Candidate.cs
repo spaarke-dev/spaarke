@@ -43,6 +43,18 @@ public sealed record RunCandidate
 
     /// <summary>An office event joined the candidate after it was decided, and nobody could be told.</summary>
     public bool EventNotTold { get; init; }
+
+    /// <summary>
+    /// Why the Action of the confirmed candidate is not what was confirmed (<c>moved</c>, <c>not_as_confirmed</c>); null while it is, while nobody has seen a
+    /// difference, and when the Action is gone.
+    /// </summary>
+    public string? ActionMismatch { get; init; }
+
+    /// <summary>How often the Action was as confirmed again after a difference: a new difference is then told anew.</summary>
+    public int ActionRestored { get; init; }
+
+    /// <summary>When the Action was last compared with the candidate, ISO 8601 UTC. Not set by a look that could not tell.</summary>
+    public string? ActionCheckedAt { get; init; }
 }
 
 /// <summary>A trusted register entry as it was read: what it holds, and the row version its next write is conditional on.</summary>
@@ -56,8 +68,13 @@ internal sealed record CandidateEntry(RulesRunState State, string RowVersion)
     public bool IsOpen => State.Status == RulesRunStatus.InProgress;
 
     /// <summary>Whether the entry was opened before <paramref name="time"/>.</summary>
-    public bool OpenedBefore(DateTimeOffset time) =>
-        State.EvaluatedAt is { } at && NodaTime.Text.InstantPattern.ExtendedIso.Parse(at) is { Success: true, Value: var opened } && opened.ToDateTimeOffset() < time;
+    public bool OpenedBefore(DateTimeOffset time) => IsBefore(State.EvaluatedAt, time);
+
+    /// <summary>Whether the Action was last compared before <paramref name="time"/>; when it never was, whether the entry was opened before it.</summary>
+    public bool ActionComparedBefore(DateTimeOffset time) => IsBefore(Candidate.ActionCheckedAt ?? State.EvaluatedAt, time);
+
+    private static bool IsBefore(string? instant, DateTimeOffset time) =>
+        instant is { } at && NodaTime.Text.InstantPattern.ExtendedIso.Parse(at) is { Success: true, Value: var then } && then.ToDateTimeOffset() < time;
 }
 
 /// <summary>
@@ -214,6 +231,37 @@ public partial class RunRecorder
     }
 
     /// <summary>
+    /// The entries whose Action <see cref="CandidateRegisterCheck"/> compares next, each group the ones written longest ago first and at most
+    /// <paramref name="most"/>: those that hold a difference, and the finished ones not written since <paramref name="before"/>. The entry of a refused row is
+    /// written in every run (<see cref="CandidatesToCheckAsync"/>), so a finished one of those is due by when its Action was last compared.
+    /// </summary>
+    internal virtual async Task<(IReadOnlyList<CandidateEntry> Changed, IReadOnlyList<CandidateEntry> Due)> ActionsToCheckAsync(
+        int most, DateTime before, CancellationToken ct)
+    {
+        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+
+        // A refused row's reason stands before a difference in the column, so those entries are read too.
+        var changed = CandidateRows(app);
+        changed.Criteria.AddCondition(ErrorCodeColumn, ConditionOperator.In, CandidateCaseKind.ActionNotAsConfirmed, CandidateCaseKind.RowRefused);
+        var due = CandidateRows(app);
+        due.Criteria.AddCondition(StatusColumn, ConditionOperator.Equal, (int)ProcessingJobStatus.Completed);
+        due.Criteria.AddCondition(ModifiedOnColumn, ConditionOperator.LessThan, before);
+
+        var read = await FirstAsync(changed).ConfigureAwait(false);
+        var holding = read.Where(e => e.Candidate.ActionMismatch is not null).ToList();
+        var refused = read.Where(e => e.Candidate.ActionMismatch is null && !e.IsOpen && e.ActionComparedBefore(before)).ToList();
+        var ids = holding.Concat(refused).Select(e => e.Candidate.CandidateId).ToHashSet();
+        return (holding, [.. refused, .. (await FirstAsync(due).ConfigureAwait(false)).Where(e => !ids.Contains(e.Candidate.CandidateId))]);
+
+        async Task<List<CandidateEntry>> FirstAsync(QueryExpression query)
+        {
+            query.TopCount = most;
+            query.AddOrder(ModifiedOnColumn, OrderType.Ascending);
+            return EntriesOf(await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false), app);
+        }
+    }
+
+    /// <summary>
     /// The trusted entries that hold a case, and whether there may be others: more than are read, or entries that somebody else changed
     /// (<see cref="AnyCandidateChangedElsewhereAsync"/>).
     /// </summary>
@@ -305,7 +353,7 @@ public partial class RunRecorder
         }
     }
 
-    /// <summary>What an entry holds when its candidate is finished: nothing is left to look after but an event nobody was told about.</summary>
+    /// <summary>What an entry holds when its candidate is finished: nothing is left to look after but an event nobody was told about, and its Action.</summary>
     internal static RunCandidate Finished(RunCandidate candidate) => candidate with { Stored = true, Deleted = false, RefusedReason = null, Reviewer = null, RefusedReviewer = null };
 
     private Dictionary<string, object> CandidateFields(CandidateEntry read, RunCandidate next, bool open)
@@ -320,6 +368,7 @@ public partial class RunRecorder
         state.ErrorCode = next.RefusedReason is not null ? CandidateCaseKind.RowRefused
             : next.Deleted ? CandidateCaseKind.Deleted
             : next.RefusedReviewer is not null ? CandidateCaseKind.ReviewerCannotRead
+            : next.ActionMismatch is not null ? CandidateCaseKind.ActionNotAsConfirmed
             : next.EventNotTold ? CandidateCaseKind.EventNotTold
             : null;
         return open

@@ -74,7 +74,7 @@ public sealed partial class CandidateNoticeTests
         }
     }
 
-    [Fact(DisplayName = "500b: the three texts, word for word; none says missed, and each has its own kind")]
+    [Fact(DisplayName = "500b: the four texts, word for word; none says missed, and each has its own kind")]
     public void TheWords()
     {
         (RulesNoticeEnvelope.CandidateStoppedOutcomeKind, RulesNoticeEnvelope.CandidateStoppedText).Should().Be(
@@ -83,7 +83,13 @@ public sealed partial class CandidateNoticeTests
             ("candidate-deleted", "A docket candidate was deleted before it was decided. Please check the right."));
         (RulesNoticeEnvelope.CandidateEventJoinedOutcomeKind, RulesNoticeEnvelope.CandidateEventJoinedText).Should().Be(
             ("candidate-event-joined", "A new office event belongs to a docket candidate that was already decided. Please check the right."));
-        foreach (var text in new[] { RulesNoticeEnvelope.CandidateStoppedText, RulesNoticeEnvelope.CandidateDeletedText, RulesNoticeEnvelope.CandidateEventJoinedText })
+        (RulesNoticeEnvelope.CandidateActionChangedOutcomeKind, RulesNoticeEnvelope.CandidateActionChangedText).Should().Be(
+            ("candidate-action-changed", "The Action of a confirmed docket candidate is not as it was confirmed. Please check the right and its Tasks with your docketing team."));
+        foreach (var text in new[]
+                 {
+                     RulesNoticeEnvelope.CandidateStoppedText, RulesNoticeEnvelope.CandidateDeletedText, RulesNoticeEnvelope.CandidateEventJoinedText,
+                     RulesNoticeEnvelope.CandidateActionChangedText,
+                 })
             text.Should().NotContainEquivalentOf("missed");
     }
 
