@@ -45,6 +45,7 @@ import { WorkAssignmentService } from './workAssignmentService';
 import { SelectWorkStep } from './SelectWorkStep';
 import { AddFilesStep } from './AddFilesStep';
 import { EnterInfoStep } from './EnterInfoStep';
+import { createAiPrefillSession } from '../../hooks/useAiPrefill';
 import { AssignWorkStep } from './AssignWorkStep';
 import { CreateFollowOnEventStep } from './CreateFollowOnEventStep';
 // Shared, config-driven Next-Steps grid + reusable Send Email step
@@ -168,6 +169,10 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
   // -- Form state ------------------------------------------------------------
   const [formState, setFormState] = React.useState<ICreateWorkAssignmentFormState>(EMPTY_WORK_ASSIGNMENT_FORM);
   const [uploadedFiles, setUploadedFiles] = React.useState<IUploadedFile[]>([]);
+  // Work to Assign and Add Files hold their own state, seeded from the dialog when they mount. A new key remounts one that
+  // is already on screen when the dialog itself changed that state (a reopen, a handed-off file that arrives late).
+  const [openSeed, setOpenSeed] = React.useState(0);
+  const [filesSeed, setFilesSeed] = React.useState(0);
   const [selectedActions, setSelectedActions] = React.useState<WorkAssignmentFollowOnId[]>([]);
   const [assignWorkState, setAssignWorkState] = React.useState<IAssignWorkState>(EMPTY_ASSIGN_WORK_STATE);
   const [followOnEventState, setFollowOnEventState] =
@@ -216,6 +221,9 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
   // AI pre-fill is skipped on a remount only when the form holds something (`formHoldsEntries`): an empty form (nothing
   // reported yet, an unfinished or failed AI run, files added after an empty first visit) still gets its AI run.
   const enterInfoSeenRef = React.useRef(false);
+  // #4272: what the AI pre-fill remembers across those remounts (the files applied, the fields the person changed), so a
+  // field cleared back to an empty form is not refilled. A new one on reopen and when the selected record changes.
+  const prefillSessionRef = React.useRef(createAiPrefillSession());
   // The Send Email subject/body this dialog last pre-filled; while the body still equals it the person has not edited
   // it, so a later change on Enter Info refreshes it (otherwise the summary would name a stale Assigned To).
   const autoEmailRef = React.useRef<{ subject: string; body: string } | null>(null);
@@ -270,12 +278,14 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
   React.useEffect(() => {
     if (open) {
       setFormState(EMPTY_WORK_ASSIGNMENT_FORM);
+      setOpenSeed(n => n + 1);
       setUploadedFiles([]);
       setSelectedActions([]);
       setAssignWorkState(EMPTY_ASSIGN_WORK_STATE);
       setFollowOnEventState(EMPTY_FOLLOW_ON_EVENT_STATE);
       setEmail(EMPTY_COMPOSED_EMAIL);
       autoEmailRef.current = null;
+      prefillSessionRef.current = createAiPrefillSession();
       setPrefillValues(undefined);
       setIsPrefilling(false);
       selectWorkValidRef.current = false;
@@ -297,7 +307,9 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
   // this fires when handoffFiles becomes non-empty and pre-attaches them. Guarded on `open`.
   React.useEffect(() => {
     if (open && handoffFiles.length > 0) {
-      setUploadedFiles(handoffFiles);
+      // Added to any file the user picked meanwhile, once each.
+      setUploadedFiles(prev => [...prev, ...handoffFiles.filter(h => !prev.some(f => f.id === h.id))]);
+      setFilesSeed(n => n + 1);
     }
   }, [open, handoffFiles]);
 
@@ -319,6 +331,7 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
     const { recordType, recordId } = formState;
     // A different record means its pre-fill applies afresh: Enter Info is no longer seeded from its earlier values.
     enterInfoSeenRef.current = false;
+    prefillSessionRef.current = createAiPrefillSession();
     // Never leave the PREVIOUS record's values behind: if this record's read fails, Enter Info must not seed from them.
     setPrefillValues(undefined);
     if (!recordId || !recordType) {
@@ -509,8 +522,11 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
         isSkippable: true,
         renderContent: () => (
           <SelectWorkStep
+            key={openSeed}
             onValidChange={handleSelectWorkValid}
             onFormValues={handleSelectWorkValues}
+            // The step reports its values on mount: without the seed, Back dropped the record and emptied Enter Info.
+            initialValues={formStateRef.current}
             navigationService={navigationService}
           />
         ),
@@ -520,7 +536,15 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
         label: 'Add Files',
         canAdvance: () => true,
         isSkippable: true,
-        renderContent: () => <AddFilesStep onUploadedFilesChange={handleUploadedFilesChange} />,
+        // Seeded from the dialog: the step reports its list on mount, so without it Back (or a handed-off file) lost the
+        // files.
+        renderContent: () => (
+          <AddFilesStep
+            key={filesSeed}
+            onUploadedFilesChange={handleUploadedFilesChange}
+            initialUploadedFiles={uploadedFilesRef.current}
+          />
+        ),
       },
       {
         id: 'enter-info',
@@ -549,6 +573,7 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
               onFormValues={handleEnterInfoValues}
               initialValues={enterInfoSeenRef.current ? formStateRef.current : prefillRef.current}
               uploadedFiles={uploadedFilesRef.current}
+              prefillSession={prefillSessionRef.current}
               hasInitialValues={
                 (enterInfoSeenRef.current && formHoldsEntries(formStateRef.current)) || !!prefillRef.current
               }
@@ -591,6 +616,8 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
       handleEnterInfoValid,
       handleEnterInfoValues,
       navigationService,
+      openSeed,
+      filesSeed,
     ]
   );
 
