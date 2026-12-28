@@ -1081,7 +1081,7 @@ describe('IpRightActionsDialog: the international filing date', () => {
         expect(await items()).toEqual([
           'Phase right 2: Followed',
           'Phase right 4: Followed',
-          'Phase right 3: Keeps its own date',
+          'Phase right 3: Has another date',
           'Phase right 1: Not changed yet',
         ])
       );
@@ -1101,7 +1101,7 @@ describe('IpRightActionsDialog: the international filing date', () => {
       const { retrieve } = await saveDates({ rights: RIGHTS, notices: FOLLOW }, names);
       await waitFor(() => expect(retrieve.mock.calls.filter(([entity]) => entity === 'sprk_ipright')).toHaveLength(1));
       await act(async () => undefined);
-      expect(await items()).toEqual(['Followed: 2', 'Keeps its own date: 1', 'Not changed yet: 1']);
+      expect(await items()).toEqual(['Followed: 2', 'Has another date: 1', 'Not changed yet: 1']);
     });
 
     test('saved dates about which the server says nothing close the dialog', async () => {
