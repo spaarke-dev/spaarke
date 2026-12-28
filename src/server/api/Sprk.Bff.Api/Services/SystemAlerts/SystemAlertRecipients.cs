@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -16,6 +17,7 @@ namespace Sprk.Bff.Api.Services.SystemAlerts;
 /// person "no", "no answer" and a fault all mean: not told. No answer is kept for a later call.</para>
 /// <para><b>The group is only read.</b> <see cref="NoticeGroups"/> has the rules for the group and its size limit. Being a member gives no
 /// access to the list, which is why Read is asked for each person.</para>
+/// <para><b>E-mail (FR-25).</b> <see cref="MailAddressOfAsync"/> gives the address of a person who was allowed. It makes no choice of people.</para>
 /// <para><b>Logs</b> hold the alert key, codes, user ids and totals. Of a fault only the type is logged.</para>
 /// </remarks>
 public sealed class SystemAlertRecipients
@@ -82,6 +84,29 @@ public sealed class SystemAlertRecipients
                 }
             }).ConfigureAwait(false);
         return told;
+    }
+
+    /// <summary>
+    /// The e-mail address in the user record of a person <see cref="TellEachAsync"/> allowed in this call, or null for no mail, with one log
+    /// line. The address must be in the same domain as the person's sign-in name, so an alert never goes to a mailbox elsewhere.
+    /// </summary>
+    public async Task<string?> MailAddressOfAsync(string alertKey, Guid userId, CancellationToken ct)
+    {
+        var user = await _entities.RetrieveAsync("systemuser", userId, ["internalemailaddress", "domainname"], ct).ConfigureAwait(false);
+        var address = user.GetAttributeValue<string>("internalemailaddress")?.Trim();
+
+        // One plain address: the parser also takes "Name <address>", which is refused here.
+        var isAddress = MailAddress.TryCreate(address, out var mailbox) && mailbox.Address == address;
+        if (isAddress
+            && MailAddress.TryCreate(user.GetAttributeValue<string>("domainname")?.Trim(), out var signIn)
+            && string.Equals(mailbox!.Host, signIn.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return address;
+        }
+
+        _logger.LogWarning(
+            "System alert {AlertKey}: user {UserId} gets no e-mail ({Reason})", alertKey, userId, isAddress ? "other-domain" : "no-address");
+        return null;
     }
 
     private async Task<IReadOnlyList<NoticeGroupMember>> MembersAsync(string alertKey, CancellationToken ct)

@@ -200,6 +200,8 @@ public sealed class SystemAlertSweepJobTests : IClassFixture<SystemAlertSweepJob
                 _rows.Object, new ConfigurationBuilder().Build(), options, Mock.Of<ISystemUserIdentityResolver>(),
                 Mock.Of<IServiceScopeFactory>(), NullLogger<SystemAlertRecipients>.Instance),
             new NotificationService(_rows.Object, NullLogger<NotificationService>.Instance),
+            Mock.Of<IServiceScopeFactory>(),
+            Options.Create(new DataverseOptions()),
             _time,
             _logs.CreateLogger<SystemAlertService>());
         var job = new SystemAlertSweepJob(
