@@ -4,7 +4,7 @@ namespace Spaarke.Dataverse.Invariants;
 public enum InheritedPermissionState
 {
     /// <summary>It could not be told: a record on the way up could not be read or is missing, the filing is too deep or loops, or
-    /// a record at the top holds no known level. The default.</summary>
+    /// a level that counts is no known level. The default.</summary>
     Undetermined,
 
     /// <summary>The parent files the row under nothing: a thread with no regarding record (#3707). It gives no level.</summary>
@@ -15,18 +15,22 @@ public enum InheritedPermissionState
 }
 
 /// <summary>
-/// The Access Permission one filing parent gives a row filed under it (contract row 7, invariant I-16): the most restrictive level
-/// of the records at the TOP of that parent's own filing. The value of the <see cref="Fact"/> an onboarding load asks for.
+/// The Access Permission one filing parent gives a row filed under it (contract row 7, invariant I-16): the most restrictive of the
+/// levels at the TOP of that parent's own filing and the OWN narrowing of every communication or document on the way, the parent
+/// itself included. The value of the <see cref="Fact"/> an onboarding load asks for.
 /// </summary>
 /// <remarks>
 /// <para><b>What a loader answers.</b> It walks as the BFF's <c>ParentLineageWalk</c> does: up every filing lookup to the records
 /// with no parent of their own, a matter, project or work assignment being always a top; then <see cref="FromTops"/> over those
-/// records' values. A <see cref="RecordFilingLookups.ThreadTable"/> row with no regarding record is <see cref="NoParent"/>. A walk
+/// records' values AND the own narrowing of every communication or document (<see cref="RecordColumnSets.NarrowingRecordTables"/>) on
+/// the way, the asked parent included, by the same rule as the BFF's <c>InheritedAccessPermission.ResolveAsync</c>: the narrowing its
+/// access record holds, not a level it only inherited; its stored level when it has no record and that level is stricter than what
+/// its own parents give, or when the record cannot be read. A <see cref="RecordFilingLookups.ThreadTable"/> row with no regarding record is <see cref="NoParent"/>. A walk
 /// that cannot finish is <see cref="Undetermined"/>. A parent that does not exist is not an answer: the loader returns no entry, so
 /// the fact is absent.</para>
 /// <para><b>Every key gets an answer.</b> A pair can name a record that files nothing (a contact, an organization, a service
 /// request): the loader answers for it, and never throws, because a throw ends the whole call.</para>
-/// <para><b>An unknown level</b> at any top is <see cref="Undetermined"/>, never Standard.</para>
+/// <para><b>An unknown level</b> at any top, or stored on a communication or document on the way, is <see cref="Undetermined"/>, never Standard.</para>
 /// <para><b>Row version.</b> An answer that is <see cref="InheritedPermissionState.Found"/> carries the version of the parent it was read
 /// from, always. <see cref="NoParent"/> carries it when the parent was read, and <see cref="Undetermined"/> may carry none. A row that
 /// takes its level from an answer without one is refused by the rules that read another fact of the same parent; an answer the row does
@@ -66,8 +70,11 @@ public readonly record struct InheritedPermission
         ? _level
         : throw new InvalidOperationException($"The inherited level is {State}; check State before reading Level.");
 
-    /// <summary>The answer for a parent whose tops hold <paramref name="values"/> (null counts as Standard).
-    /// <see cref="Undetermined"/> when there is no top, or one holds no known level.</summary>
+    /// <summary>The answer for a parent whose filing gives <paramref name="values"/> (null counts as Standard).
+    /// <see cref="Undetermined"/> when there is none, or one is no known level.</summary>
+    /// <param name="values">The values of the parent's tops AND the own narrowing of every communication or document on the way, the
+    /// parent itself included, by the same rule as the BFF's <c>InheritedAccessPermission.ResolveAsync</c>. Empty when the walk
+    /// reached no top.</param>
     public static InheritedPermission FromTops(IReadOnlyCollection<int?> values)
     {
         ArgumentNullException.ThrowIfNull(values);

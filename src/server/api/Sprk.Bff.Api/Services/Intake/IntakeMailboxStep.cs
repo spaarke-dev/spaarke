@@ -662,7 +662,7 @@ public class IntakeMailboxStep
     /// </summary>
     private async Task<bool> IsRestrictedAsync(Guid communicationId, IReadOnlyCollection<(string Table, Guid Id)> candidates, CancellationToken ct)
     {
-        var walk = new ParentLineageWalk(_entities, _columns, [InheritedAccessPermission.Column]);
+        var walk = ParentLineageWalk.ForAccessPermission(_entities, _columns);
         var row = (await walk.RowsAsync(CommunicationEntity, [communicationId], ct).ConfigureAwait(false)).FirstOrDefault()
             ?? throw new InvalidOperationException($"Email {communicationId:D} was not found.");
         if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))

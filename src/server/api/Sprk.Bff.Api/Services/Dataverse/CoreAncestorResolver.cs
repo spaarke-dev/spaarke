@@ -825,7 +825,7 @@ public sealed class CoreAncestorResolver
 
             var parents = ParentLineage.ParentsIn(table, column =>
                 fields.TryGetValue(column, out var value) ? value as EntityReference : null);
-            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var walk = ParentLineageWalk.ForAccessPermission(_entityService, _columnProbe);
             recordColumn = await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false);
             var decision = await DecideDocumentAsync(
                     table, NewDocumentForLog, recordColumn, walk, parents, own, storedRecord: stagedRecord, self: null, ct)
@@ -871,14 +871,13 @@ public sealed class CoreAncestorResolver
 
         try
         {
-            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var walk = ParentLineageWalk.ForAccessPermission(_entityService, _columnProbe);
             var columns = await walk.ColumnsForAsync(table, ct).ConfigureAwait(false);
             if (!columns.Contains(InheritedAccessPermission.Column))
                 return NewDocumentAccessPermission.Undecided; // the environment lacks the column (the schema script adds it)
 
             var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false);
-            var row = await _entityService.RetrieveAsync(
-                    table, recordId, recordColumn ? [.. columns, AccessInheritance.Column] : [.. columns], ct)
+            var row = await _entityService.RetrieveAsync(table, recordId, [.. columns], ct) // the record too, where the table has it
                 .ConfigureAwait(false);
             var after = new Entity(table, recordId);
             foreach (var (column, value) in row.Attributes)
@@ -1035,7 +1034,7 @@ public sealed class CoreAncestorResolver
 
         try
         {
-            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var walk = ParentLineageWalk.ForAccessPermission(_entityService, _columnProbe);
             var columns = await walk.ColumnsForAsync(table!, ct).ConfigureAwait(false);
             if (!columns.Contains(InheritedAccessPermission.Column))
                 return null; // the environment lacks the column (the schema script adds it)
@@ -1084,8 +1083,7 @@ public sealed class CoreAncestorResolver
         string table, Guid recordId, ParentLineageWalk walk, IReadOnlyList<string> columns, CancellationToken ct)
     {
         var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false);
-        var row = await _entityService.RetrieveAsync(
-                table, recordId, recordColumn ? [.. columns, AccessInheritance.Column] : [.. columns], ct)
+        var row = await _entityService.RetrieveAsync(table, recordId, [.. columns], ct) // the record too, where the table has it
             .ConfigureAwait(false);
         var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
         var decision = await DecideDocumentAsync(
@@ -1174,7 +1172,8 @@ public sealed class CoreAncestorResolver
     /// <item><b>One decision.</b> The new value and record are <see cref="InheritedAccessPermission.DecideDocument"/> on the row's
     /// record with the own narrowing removed (<see cref="AccessInheritance.WithoutOwnNarrowing"/>), whose stored value is that
     /// record's last floor: the parents' live floor (most restrictive across parents), never lower; a parentless row keeps the
-    /// floor its record holds. It is exactly what the reconciler decides for the released row next, so nothing flips back.</item>
+    /// floor its record holds. The holds this plan lifts do not count as a level on the way: one output can be filed under another.
+    /// It is exactly what the reconciler decides for the released row next, so nothing flips back.</item>
     /// <item><b>Fail closed.</b> A missing column, an unreadable row or record, an unknown level, a missing row version, a parent walk
     /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document holds the whole plan
     /// (<see cref="ReturnReleasePlan.Held"/>): nothing is written for any of them.</item>
@@ -1187,20 +1186,22 @@ public sealed class CoreAncestorResolver
         const string releaseTable = "sprk_document";
         try
         {
-            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var walk = ParentLineageWalk.ForAccessPermission(_entityService, _columnProbe);
             var columns = await walk.ColumnsForAsync(releaseTable, ct).ConfigureAwait(false);
-            if (!columns.Contains(InheritedAccessPermission.Column)
-                || !(await _columnProbe(releaseTable, ct).ConfigureAwait(false)).Contains(AccessInheritance.Column))
+            if (!columns.Contains(InheritedAccessPermission.Column) || !columns.Contains(AccessInheritance.Column))
                 return HoldRelease(ReturnReleaseHoldCodes.NoColumns, null);
 
+            // First what each document is; then what the released ones hold, when every hold this plan lifts is known. One output can
+            // be filed under another, and the order of the ids decides nothing.
             var rows = new List<ReturnReleaseRow>();
+            var held = new Dictionary<Guid, (Entity Row, AccessInheritance Record)>();
             foreach (var documentId in documentIds.Distinct())
             {
                 Entity row;
                 try
                 {
                     row = await _entityService.RetrieveAsync(
-                            releaseTable, documentId, [.. columns, AccessInheritance.Column, VersionNumberColumn], ct)
+                            releaseTable, documentId, [.. columns, VersionNumberColumn], ct)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
@@ -1227,9 +1228,7 @@ public sealed class CoreAncestorResolver
                     continue;
                 }
 
-                var untouched = storedRank == Math.Max(
-                    SecureRootInheritance.RankOf(record.OwnPermission), SecureRootInheritance.RankOf(record.FloorPermission));
-                if (!untouched)
+                if (!record.IsUntouched(stored))
                 {
                     rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand, Stored: stored));
                     continue;
@@ -1238,11 +1237,25 @@ public sealed class CoreAncestorResolver
                 if (RowVersionOf(row) is not { } version)
                     return HoldRelease(ReturnReleaseHoldCodes.NoRowVersion, documentId);
 
+                held[documentId] = (row, record);
+                walk.Remember(row); // a document filed under this one is decided on what this plan read
+                rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.Release, version));
+            }
+
+            var lifted = held.Keys.ToHashSet();
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var documentId = rows[i].DocumentId;
+                if (!held.TryGetValue(documentId, out var release))
+                    continue;
+
+                var (row, record) = release;
                 var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
                 int? inherited = null;
                 if (parents.Count > 0)
                 {
-                    var answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (releaseTable, documentId)).ConfigureAwait(false);
+                    var answer = await InheritedAccessPermission.ResolveAsync(
+                        walk, parents, ct, (releaseTable, documentId), holdsBeingLifted: lifted).ConfigureAwait(false);
                     if (answer.Status != ParentTopsStatus.Found || answer.Value is null)
                         return HoldRelease(ReturnReleaseHoldCodes.ParentsUndetermined, documentId);
                     inherited = answer.Value;
@@ -1253,7 +1266,7 @@ public sealed class CoreAncestorResolver
                 if (decision.Undetermined is not null || decision.Own is not null)
                     return HoldRelease(ReturnReleaseHoldCodes.DecisionUndetermined, documentId);
 
-                rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.Release, version, decision.Target, decision.Record ?? released));
+                rows[i] = rows[i] with { Target = decision.Target, Record = decision.Record ?? released };
             }
 
             return new ReturnReleasePlan { Rows = rows };
@@ -1373,7 +1386,7 @@ public sealed class CoreAncestorResolver
                 return InheritedAccessPermission.Answer.Undetermined("the table has no such column in this environment");
             }
 
-            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var walk = ParentLineageWalk.ForAccessPermission(_entityService, _columnProbe);
             var answer = await InheritedAccessPermission.ResolveAsync(
                 walk, parents, ct, self == Guid.Empty ? null : (hostEntityLogicalName, self)).ConfigureAwait(false);
             if (answer.Status == ParentTopsStatus.Undetermined)

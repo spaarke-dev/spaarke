@@ -42,6 +42,36 @@ public class ParentLineageTests
         InheritedAccessPermission.MostRestrictive([Standard, 100000003]).Should().BeNull();
     }
 
+    /// <summary>
+    /// <see cref="InheritedAccessPermission.ResolveAsync"/> classifies a record on the way against the Standard floor instead of the
+    /// record's own floor. For every stored level, record and floor, the most restrictive of the floor and the own level is the same.
+    /// </summary>
+    [Fact]
+    public void OwnLevelOnTheWay_AgainstTheStandardFloor_GivesTheAnswerOfTheRecordsOwnFloor()
+    {
+        int[] levels = [Standard, Limited, Restricted];
+        var records = new List<AccessInheritance?> { null };
+        foreach (var lastFloor in levels)
+        {
+            records.Add(new AccessInheritance([], false, lastFloor, false, null));
+            records.AddRange(levels.Select(own => new AccessInheritance([], false, lastFloor, false, own)));
+        }
+
+        records.Add(AccessInheritance.OwnNarrowingUntilEmailIdentified(Restricted));
+        records.Add(AccessInheritance.OwnNarrowingUntilReturn(Restricted));
+
+        foreach (var record in records)
+        foreach (var stored in levels)
+        foreach (var floor in levels)
+        {
+            int? Own(int against) => AccessInheritance.OwnPermissionOf(
+                SecureRootInheritance.RankOf(stored), stored, record, SecureRootInheritance.RankOf(against));
+
+            InheritedAccessPermission.MostRestrictive([floor, Own(Standard)]).Should().Be(
+                InheritedAccessPermission.MostRestrictive([floor, Own(floor)]), $"stored {stored}, floor {floor}, record {record}");
+        }
+    }
+
     [Fact]
     public void ChildFiling_IsTheLineageMap_WithoutADocumentsOwnCurrentVersion()
     {
