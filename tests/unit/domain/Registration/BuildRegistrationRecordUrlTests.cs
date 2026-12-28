@@ -23,8 +23,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Registration;
 ///  - Trailing slash on the environment URL is trimmed before concatenation.
 ///  - <c>appid=…&amp;</c> is prepended to <c>pagetype=</c> when appId is provided.
 ///  - <c>appid=</c> is absent when appId is null or empty (no stray parameter).
-///  - When env URL is null or empty, the historical generic fallback URL is used so the
-///    admin still receives a best-effort deep link if environment lookup fails.
+///  - A missing env URL throws: no link may ever point into a default (dev) environment.
 ///  - <c>etn=sprk_registrationrequest</c> and the record GUID are always present.
 /// </summary>
 public class BuildRegistrationRecordUrlTests
@@ -67,31 +66,18 @@ public class BuildRegistrationRecordUrlTests
         url.Should().NotContain("appid=");
     }
 
-    [Fact]
-    public void BuildRegistrationRecordUrl_WhenEnvUrlIsNull_FallsBackToGenericDataverseUrl()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void BuildRegistrationRecordUrl_WhenEnvUrlIsMissing_ThrowsInsteadOfLinkingToADefaultEnvironment(string? envUrl)
     {
-        var url = RegistrationEndpoints.BuildRegistrationRecordUrl(
-            envUrl: null,
-            envAppId: null,
-            recordId: FixedRecordId);
-
-        url.Should().StartWith("https://spaarkedev1.crm.dynamics.com/main.aspx?");
-        url.Should().Contain("etn=sprk_registrationrequest");
-        url.Should().Contain($"id={FixedRecordId}");
-    }
-
-    [Fact]
-    public void BuildRegistrationRecordUrl_WhenEnvUrlIsEmpty_FallsBackToGenericDataverseUrl()
-    {
-        var url = RegistrationEndpoints.BuildRegistrationRecordUrl(
-            envUrl: "",
+        var act = () => RegistrationEndpoints.BuildRegistrationRecordUrl(
+            envUrl: envUrl!,
             envAppId: "any-app-id",
             recordId: FixedRecordId);
 
-        url.Should().StartWith("https://spaarkedev1.crm.dynamics.com/main.aspx?");
-        // Fallback path still honors a supplied appId — matches historical behavior where
-        // an explicit appId parameter is preserved regardless of URL fallback.
-        url.Should().Contain("appid=any-app-id&");
+        act.Should().Throw<ArgumentException>().WithParameterName("envUrl");
     }
 
     [Fact]
