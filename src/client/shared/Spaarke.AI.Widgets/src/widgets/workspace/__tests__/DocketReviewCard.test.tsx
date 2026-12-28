@@ -657,6 +657,9 @@ describe('the correction fields while a decision is being saved', () => {
     await typeThree();
     await click('Save correction and record');
     for (const field of fields()) expect(field).toHaveAttribute('readonly');
+    // Closing would drop what a refused save still needs.
+    await click('Close correction');
+    expect(asked()).not.toBeInTheDocument();
 
     await release();
     for (const field of fields()) expect(field).not.toHaveAttribute('readonly');

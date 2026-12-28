@@ -24,7 +24,7 @@ export interface DocketReviewCardCorrectionProps {
   editable: boolean;
   /** True while a decision is being sent or the card is being read again. */
   busy: boolean;
-  /** True from the moment a decision is sent until it is done: the fields are then read-only. */
+  /** True from the moment a decision is sent until it is done: the fields are then read-only and the form cannot be closed. */
   saving: boolean;
   /** Another value moves keyboard focus back to the first field. */
   focusKey?: number;
@@ -120,7 +120,9 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
             Save correction and record
           </Button>
         ) : null}
-        <Button onClick={onClose}>Close correction</Button>
+        <Button disabledFocusable={saving} onClick={onClose}>
+          Close correction
+        </Button>
       </div>
       {editable && !changed && !invalid ? <Text className={styles.hint}>{CHANGE_A_VALUE_TEXT}</Text> : null}
     </form>
