@@ -1,6 +1,6 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-28 (paused for the PC restart, asked by the System monitor session). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-28 (after the PC restart). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design: `notes/172-filed-email-container-design.md`; section 8 = slice 1 as built, agreed with uac-r2. Private rulings: notes folder `filed-email-container-rulings-2026-12-26.md` |
 | **Step** | Parts 1 (#4780) and 2 (#4806, merge 4b9813e656) and the small fix (#4790) are merged. NOW: part 3 (slice 2, emails filed later) |
-| **Status** | PAUSED for the PC restart. Slice 2: `C:\wt172d`, branch `work/word-add-in-172-filed-later`, pushed, no PR. Both Opus reviews done, all findings fixed (design note section 9, "Changes after the two reviews"); uac-r2 agreed all of it. 3,988 related tests passed. Rule-removal checks: 6 of 10 fail as they should; "unconfirmed setting gate" SURVIVES (needs a test or a reason: the primary while the setting is unset); 3 worker rules not checked yet (reads where it is, secure meanwhile, fails the job) |
-| **Next Action** | Wait for the System monitor to say continue. Then: rebuild and re-run the related tests (`td.sh`, stops on a failed build); a test for the setting gate; `mut2.py` for the 3 worker rules; one Opus re-check of the fix commit with callers and callees; merge newest master; `run172d.sh` (size base = that master, ArchTests with the slot wait); PR with known limits, justification, size; full SHA to uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`); merge by the standing rule. `Communication:FiledEmailContainerSince` stays unset. Private rulings note: add uac-r2's 2026-12-28 answers |
+| **Status** | Slice 2: `C:\wt172d`, branch `work/word-add-in-172-filed-later`, local commits after f1a0064d21 NOT pushed, no PR. All review findings fixed (three rounds, design note section 9); every rule has a test that fails without it. Running in one background script: last three rule checks, merge of the newest master, then `run172d.sh` (both BFF halves, size, ArchTests; logs scratchpad `d/`) |
+| **Next Action** | Read that run. If clean: push, open the PR (what, known limits, component justification, publish size), bind it, send uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`) the full SHA with the worker changes that also apply while the setting is unset; read every CI log; merge by the standing rule; tell uac-r2 and the Release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`), setting stays unset. If master moved again before the merge, merge it and repeat only what it touches |
 
 ### uac-r2's conditions before the setting is set anywhere (2026-12-28)
 (1) Slice 2 live there, above all the child document without own links and the re-file pass. (2) MoveAlong asks for the primary, or email files are shown never to share an item. (3) The owner's go for that environment.

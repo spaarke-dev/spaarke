@@ -130,10 +130,14 @@ Where this differs from sections 4 to 7, this section wins.
 - **A stored value that is no known level** is not known, for confirmed emails too (slice 1 read it as stricter).
 - **Make Secure backstop.** Its "in place" only means "in an allowed container", so such a document still goes to the re-file pass.
 - **Another email's attachment row** no longer follows a file into a record's container when that email is stricter or its level is not known.
-- **The Office worker** reads the `.eml` where its document says it is, because the pass may have moved it since the save. The attachments still go where the save chose, and nowhere when that container is no longer allowed or is secure. An `.eml` that cannot be read fails the job, which is retried and ends as Failed with the reason (before: reported as done, without attachments).
+- **The Office worker** reads the `.eml` where its document says it is, because the pass may have moved it since the save. The attachments still go where the save chose, and nowhere when that container is no longer allowed or is secure. Any fault before the first attachment of a first save is stored fails the job, which is retried and ends as Failed with the reason (before: reported as done, without attachments). This applies with the setting unset too.
+- **The worker, after the third review.** It verifies the document's own pointer before it follows it, as every other app-only reader does. A retry checks which attachments an earlier attempt saved. On the last attempt the email's artifact and profile are still made. The artifact is made after the attachments, so a retry does not make another.
+- **An attachment row of an older Standard email** no longer keeps another document's file in its old container.
 
 **Known limits**
 - No document is written, so nothing moves: an email filed by the system without a person that was not filed before; a document on which the person who files has no Write; an email edited directly in Dataverse.
 - Files that can never move are tried again and use part of the 25 moves per run.
 - An index job queued before a move can fail once for the old place; the move queues its own.
+- When a first save's attachments fail for good, the pane has already said "saved": only the job row, the log and the dead-lettered message show it. Sending that message again runs it, and makes a second email artifact.
+- Another email's attachment row whose level stays unreadable is asked again every run by the Make Secure backstop.
 - A level that stays unreadable is dropped after `MaxUndecidableRuns` runs, until the document changes again.
