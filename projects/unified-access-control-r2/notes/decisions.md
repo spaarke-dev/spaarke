@@ -3636,3 +3636,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 #4636: approach agreed (restored tabs return ids and display settings, widgets reload as the caller); shape and SHA to uac-r2.
 - 2026-12-28 mine, after word-add-in's attachment-copy PR: small document-copy follow-up (private note).
 - 2026-12-28 PR 4775: AGREE at the new head a4d6b91cb8a2193fc301d6dbd06ab033218a96a9; one limit for the switch-on list (refused entries first in the daily group).
+- 2026-12-28 PR 4775 merged as 36cd7eb08e. Row 130 PR also refuses a confirm on a closed or inactive right: agreed with four points (by message).
+- 2026-12-28 word-add-in 172: two readings for slice 1 confirmed; a follow-up in the shared document-level rule is uac-r2's (private note).
