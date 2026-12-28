@@ -935,6 +935,18 @@ describe('a waiting suggestion that has a stop reason', () => {
     for (const name of ['Confirm', 'Correct', 'Dismiss']) on(name);
     expect(queryButton('Confirm again')).not.toBeInTheDocument();
   });
+
+  it('says that no Action was found, without the words for a recording that has only stopped', async () => {
+    setup({ [`GET ${ONE}`]: { body: stopped('action_not_found') } });
+    await loaded();
+    expect(
+      screen.getByText(
+        'It is not known whether the Action of this confirmation was recorded or was deleted. None was found. Check the right. Confirm or correct only if it should be recorded. If not, dismiss the suggestion.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Recording stopped/)).not.toBeInTheDocument();
+    for (const name of ['Confirm', 'Correct', 'Dismiss']) on(name);
+  });
 });
 
 describe('keyboard focus after a control has gone', () => {

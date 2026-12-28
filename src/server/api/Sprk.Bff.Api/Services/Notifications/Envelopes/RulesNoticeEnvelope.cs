@@ -45,19 +45,19 @@ public sealed record RulesNoticeEnvelope
     public const string CandidateStoppedOutcomeKind = "candidate-stopped";
 
     /// <summary>What a person reads for <see cref="CandidateStoppedOutcomeKind"/>, word for word. Like the three below it is never part of an envelope.</summary>
-    public const string CandidateStoppedText = "A confirmation of a docket candidate could not be finished. Please check it in the review queue.";
+    public const string CandidateStoppedText = "The confirmation of a suggested Action could not be finished. Please check it in the review queue.";
 
     /// <summary>The outcome kind of the notice that a docket candidate was deleted before a person decided it (task 500b).</summary>
     public const string CandidateDeletedOutcomeKind = "candidate-deleted";
 
     /// <summary>What a person reads for <see cref="CandidateDeletedOutcomeKind"/>, word for word.</summary>
-    public const string CandidateDeletedText = "A docket candidate was deleted before it was decided. Please check the right.";
+    public const string CandidateDeletedText = "A suggested Action was deleted before it was decided. Please check the right.";
 
     /// <summary>The outcome kind of the notice that an office event joined a docket candidate after a person decided it (task 500b).</summary>
     public const string CandidateEventJoinedOutcomeKind = "candidate-event-joined";
 
     /// <summary>What a person reads for <see cref="CandidateEventJoinedOutcomeKind"/>, word for word.</summary>
-    public const string CandidateEventJoinedText = "A new office event belongs to a docket candidate that was already decided. Please check the right.";
+    public const string CandidateEventJoinedText = "A new office event belongs to a suggested Action that was already decided. Please check the right.";
 
     /// <summary>
     /// The outcome kind of the notice that the Action of a confirmed docket candidate is not what was confirmed (task 500b). It names the right the candidate was
@@ -67,7 +67,7 @@ public sealed record RulesNoticeEnvelope
 
     /// <summary>What a person reads for <see cref="CandidateActionChangedOutcomeKind"/>, word for word.</summary>
     public const string CandidateActionChangedText =
-        "The Action of a confirmed docket candidate is not as it was confirmed. Please check the right and its Tasks with your docketing team.";
+        "The Action of a confirmed suggestion is not as it was confirmed. Please check the right and its Tasks with your docketing team.";
 
     /// <summary>
     /// The outcome kind of a reminder (task 412): the Task the notice names (<c>sprk_event</c>) is coming due. No date and no offset travel here;
