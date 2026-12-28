@@ -97,7 +97,9 @@ public sealed class FiledAccessLevelTests
         var request = Row(Request, InheritedAccessPermission.Restricted);
         var email = Row(Email, null, ("sprk_regardingservicerequest", request));
 
-        (await Told(Row(Document, null, ("sprk_relatedservicerequest", request)))).RequestsNotRead.Should().Equal(request.Id);
+        var answer = await Told(Row(Document, null, ("sprk_relatedservicerequest", request)));
+        answer.RequestsNotRead.Should().Equal(request.Id);
+        answer.IsComplete.Should().BeFalse();
         (await Told(Row(Document, null, ("sprk_relatedcommunication", email)))).RequestsNotRead.Should().Equal(request.Id);
         (await Told(Row(Document))).RequestsNotRead.Should().BeEmpty();
 

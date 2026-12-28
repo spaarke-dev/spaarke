@@ -37,6 +37,17 @@ public sealed class IntakeMailboxStepFiledLevelTests
                 .Should().BeOfType<FiledAccessLevel.Answer.Told>().Which.NamesUnreadRecord.Should().BeTrue();
     }
 
+    [Fact(DisplayName = "A document filed under a record that does not exist: the door cannot tell now, which is not a no")]
+    public async Task ADocumentUnderAMissingRecord()
+    {
+        var world = new World();
+        world.Set(IntakeRunStore.DocumentEntity, World.FirstDocument, "sprk_matter", new EntityReference("sprk_matter", Guid.NewGuid()));
+
+        var ask = () => Door(world).MayBeAcceptedAsync(World.Email, [World.FirstDocument], CancellationToken.None);
+
+        await ask.Should().ThrowAsync<IntakeMailUnfinishedException>();
+    }
+
     /// <summary>The columns of the shared world, and the lookups to a service request, which it leaves out.</summary>
     private static async Task<IReadOnlySet<string>> Columns(string table, CancellationToken ct) =>
         new HashSet<string>(await SecureChildShareWorld.ColumnProbe()(table, ct), StringComparer.OrdinalIgnoreCase)
