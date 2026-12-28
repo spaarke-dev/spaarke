@@ -474,7 +474,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
                 return CopyStep.LimitReached;
 
             tried = true;
-            _lastCopyTried[rowId] = rightId;
+            KeepTurn(rowId, rightId);
             switch (await IpPctFilingDateCorrection.CopyAsync(run.Read, run.Entities, rightId, copy, limit, _logger, ct).ConfigureAwait(false))
             {
                 case IpDateCopyOutcome.Followed:
@@ -489,6 +489,9 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
         return notYet ? CopyStep.NotAll : all;
     }
+
+    /// <summary>The next run's copy for this row starts after <paramref name="rightId"/>.</summary>
+    private void KeepTurn(Guid rowId, Guid rightId) => _lastCopyTried[rowId] = rightId;
 
     private static bool TryDateOf(Entity right, out DateOnly? date) =>
         IpInternationalFilingDate.TryReadDate(right.Attributes.TryGetValue(IpBaseDateMap.FilingDateColumn, out var value) ? value : null, out date);

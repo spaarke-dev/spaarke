@@ -19,6 +19,8 @@ namespace Spaarke.ArchTests;
 /// <item><b>The scan.</b> A method that names the column (a literal, an inlined constant, a JSON text, or a shared list that holds it) and sets a
 /// value in a row, a field map or a JSON body, or calls a Dataverse write, is found (a closure or an async body counts as the method it was
 /// written in). The found methods equal <see cref="Writers"/> and <see cref="Reviewed"/>, so a new writer fires and a stale entry fires.</item>
+/// <item><b>The decision.</b> From each method on <see cref="Writers"/> the calls lead to <see cref="IpInternationalFilingDate.Decide"/> without leaving its
+/// type (<see cref="AsksTheDecision"/>). A check that no call leads to does not count, nor one of another type.</item>
 /// <item><b>The generic paths</b> carry columns through from data, which no scan sees: the registry keeps the column from them
 /// (<see cref="TheRegistryKeepsTheColumnFromTheGenericPaths"/>).</item>
 /// <item><b>Other server projects</b> (services, tools) do not name the column.</item>
@@ -26,7 +28,8 @@ namespace Spaarke.ArchTests;
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with controls that fire and controls that do not.
 /// </summary>
 /// <remarks>
-/// <para><b>Limits.</b> The column passed from a method that names it to another that sets it is not seen, nor a name put together from parts.</para>
+/// <para><b>Limits.</b> The column passed from a method that names it to another that sets it is not seen, nor a name put together from parts. That the writer
+/// calls the decision is seen, not that it does so on every path or keeps to the answer: the writers' own tests cover that. Methods with one name count as one.</para>
 /// <para><b>Maintenance.</b> A new writer: ask <see cref="IpInternationalFilingDate.Decide"/> before the write, then add it to
 /// <see cref="Writers"/> with the rule. Add to <see cref="Reviewed"/> only a method that reads the column and sets something else.</para>
 /// </remarks>
@@ -135,12 +138,54 @@ public class IpFilingDateWriterGuardTests
     {
         using var bff = Module(typeof(Program));
         using var shared = Module(typeof(DataverseServiceClientImpl));
-        var asking = new[] { bff, shared }.SelectMany(m => m.GetTypes())
-            .Where(t => t.Methods.Any(m => m.HasBody && m.Body.Instructions.Any(i =>
-                i.Operand is MethodReference { Name: nameof(IpInternationalFilingDate.Decide), DeclaringType.Name: nameof(IpInternationalFilingDate) })))
-            .Select(t => t.FullName).ToList();
+        var silent = Writers.Keys.Where(writer => !AsksTheDecision(bff, writer) && !AsksTheDecision(shared, writer)).ToList();
 
-        Assert.All(Writers.Keys.Select(k => k[..k.IndexOf("::", StringComparison.Ordinal)]), w => Assert.Contains(asking, t => t == w || t.StartsWith(w + "/", StringComparison.Ordinal)));
+        Assert.True(silent.Count == 0, "From these writers of a right's filing date no call leads to IpInternationalFilingDate.Decide. Ask it before the write:\n  "
+            + string.Join("\n  ", silent));
+    }
+
+    /// <summary>Whether the calls from <paramref name="writer"/> (<c>type::method</c> as written in the source) lead to the one decision, through methods of its
+    /// own type only. A closure, an async body and a method handed on as a delegate count as called where they are named.</summary>
+    internal static bool AsksTheDecision(ModuleDefinition module, string writer)
+    {
+        var type = writer[..writer.IndexOf("::", StringComparison.Ordinal)];
+        var bodies = module.GetTypes().Where(t => t.FullName == type || t.FullName.StartsWith(type + "/", StringComparison.Ordinal))
+            .SelectMany(t => t.Methods).Where(m => m.HasBody).ToLookup(Authored, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal) { writer };
+        var open = new Queue<string>(seen);
+        while (open.TryDequeue(out var method))
+        {
+            foreach (var called in bodies[method].SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MethodReference>())
+            {
+                if (called is { Name: nameof(IpInternationalFilingDate.Decide), DeclaringType.Name: nameof(IpInternationalFilingDate) })
+                    return true;
+                var owner = called.DeclaringType.GetElementType().FullName;
+                if ((owner == type || owner.StartsWith(type + "/", StringComparison.Ordinal)) && called.Resolve() is { } own && seen.Add(Authored(own)))
+                    open.Enqueue(Authored(own));
+            }
+        }
+
+        return false;
+    }
+
+    [Theory(DisplayName = "IP filing date controls (must fire): a writer whose check is not called, or that only calls another type's")]
+    [InlineData(nameof(IpFilingDateUnusedCheckFixture))]
+    [InlineData(nameof(IpFilingDateOtherTypesCheckFixture))]
+    public void AWriterThatDoesNotAsk_Fires(string fixture)
+    {
+        using var module = Module(typeof(IpFilingDateUnusedCheckFixture));
+        Assert.Contains(module.GetTypes(), t => t.FullName == FixtureNamespace + fixture);
+        Assert.False(AsksTheDecision(module, FixtureNamespace + fixture + "::Write"));
+    }
+
+    [Theory(DisplayName = "IP filing date controls (must not fire): a writer that asks itself, through its own async check, or in a closure")]
+    [InlineData(nameof(IpFilingDateAskingFixture), "Write")]
+    [InlineData(nameof(IpFilingDateAskingFixture), "WriteAsync")]
+    [InlineData(nameof(IpFilingDateAskingFixture), "WriteInAClosure")]
+    public void AWriterThatAsks_DoesNotFire(string fixture, string method)
+    {
+        using var module = Module(typeof(IpFilingDateAskingFixture));
+        Assert.True(AsksTheDecision(module, FixtureNamespace + fixture + "::" + method));
     }
 
     [Fact(DisplayName = "IP filing date: the registry keeps it from the generic updates and from mapping, and runs the rule on every create and import")]
@@ -253,4 +298,43 @@ internal static class IpFilingDateLongerNameFixture
 internal static class IpFilingDateOtherColumnFixture
 {
     internal static void Set(Microsoft.Xrm.Sdk.Entity right, DateTime date) => right["sprk_grantdate"] = date;
+}
+
+/// <summary>MUST FIRE: the check is there, and the writer does not call it.</summary>
+internal static class IpFilingDateUnusedCheckFixture
+{
+    internal static async Task Write(IGenericEntityService entities, Guid id, DateTime date, CancellationToken ct) =>
+        await entities.UpdateAsync("sprk_ipright", id, new Dictionary<string, object> { ["sprk_filingdate"] = date }, ct);
+
+    internal static bool Check(IpPctParent parent) => IpInternationalFilingDate.Decide(true, parent, true, null, null) == IpFilingDateDecision.Admit;
+}
+
+/// <summary>MUST FIRE: the only decision its calls lead to is another writer's.</summary>
+internal static class IpFilingDateOtherTypesCheckFixture
+{
+    internal static Task Write(IGenericEntityService entities, Guid id, IpPctParent parent, DateTime date, CancellationToken ct)
+    {
+        IpFilingDateAskingFixture.Write(parent);
+        return entities.UpdateAsync("sprk_ipright", id, new Dictionary<string, object> { ["sprk_filingdate"] = date }, ct);
+    }
+}
+
+/// <summary>MUST NOT FIRE: each method asks the decision, by itself or through a method of this type.</summary>
+internal static class IpFilingDateAskingFixture
+{
+    internal static bool Write(IpPctParent parent) => IpInternationalFilingDate.Decide(true, parent, true, null, null) == IpFilingDateDecision.Admit;
+
+    internal static async Task<bool> WriteAsync(IpPctParent parent)
+    {
+        await Task.Yield();
+        return await CheckAsync(parent);
+    }
+
+    internal static bool WriteInAClosure(IEnumerable<IpPctParent> parents) => parents.All(p => Write(p));
+
+    private static async Task<bool> CheckAsync(IpPctParent parent)
+    {
+        await Task.Yield();
+        return Write(parent);
+    }
 }
