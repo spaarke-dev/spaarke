@@ -15,7 +15,8 @@
 - Live dry runs on dev, old and new lock script: "no difference" for DocumentPointers and InvoiceFamilyLinks. Reruns of the three failed tests: 836 passed. Committed in C:\wt4482 as c3330e69b3 + merge 160cd23057, not pushed. ArchTests waiting for their turn; publish size: master 42.10 MB, branch pending. PR text: scratchpad `pr4482.md` (fill ARCH_RESULT and SIZE_RESULT).
 - **Order after a yes:** PR reviewed (uac-r2 AGREE and ontology-r1 at the full SHA) -> columns on dev -> the lock's real dry run must equal the list -> lock -> -Verify -> the BFF running on dev still publishes a marked test version -> the build that writes the new columns. All dev runs through the release coordinator.
 - **provisioning-r1** has the planned list and the answer on the older ACME build (6dfc10772c writes only sprk_publishedon, same grant as sprk_status); owed: the final list and the merge commit.
-- **NEXT:** commit; merge master; ArchTests in turn; publish-size delta; PR (name the callers of the five methods; registry entries change nothing for Repair and the generic create stays refused, only its words change; no reasons for the lock in git); SHA to uac-r2 and ontology-r1.
+- **PR #4841 open** at 160cd230579eba4126ed4a67b6891d016ee091a5 (ArchTests 5030 passed; size unchanged at 42.10 MB). **NEXT:** when CI is green and its logs show no "Failed!", send the full SHA to uac-r2 and ontology-r1; merge after both agree at that head (`--match-head-commit`, `--merge`); then merge commit and final list to provisioning-r1. Dev steps as in the order above; step 4 (publish a marked test version) and the check of the four actions need Test User 1 in the browser pane.
+- Afterwards remove `C:\wt4482` and `C:\wt4482m` with the safe script.
 - Browser check 2026-12-28 (owner's account, read only): the Billing tab on PRJ-000055 is right in light mode; dark mode not checked.
 
 ## Quick Recovery (READ THIS FIRST)
