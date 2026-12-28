@@ -15,6 +15,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Built** 05:49Z, **deployed** with `-SkipBuild` 09:49:04Z to 09:51:23Z; process start 09:50:44Z. A first attempt at 03:55Z stopped in the build, before anything was sent: this PC held every newly created program at its first start. The upload starts no such program, so it did not wait for a full all-clear.
 - **Read-back 09:52:59Z:** ProductVersion carries the commit, on master, healthz 200, Dataverse 200, anonymous 401; the same 245 setting names; the document "modified by person" check PASS.
 - **Watch:** PASS, 09:50:30Z to 10:21:30Z. 42 requests, no 5xx, no 403, no exception, no job failure, no failed dependency; no-access job 6 runs ok; census errors 48, the same as on 105. Very light traffic: playbook queries (#4196), inbound mail and external posts were not seen; uac-r2, intake and messaging check them.
+- **#4196 live (uac-r2):** a short and a 41,645-character query returned the same 12 rows, no 400, 401 or 403. Not shown: a scheduled notification run (all seven playbooks inactive on dev) and a person with fewer rights.
 - **Rollback:** build 105, `C:\wtbffe-bd39b306fe\deploy\rollback\wwwroot-20261228T032735Z`; floor and steps in `notes/conditions.md`.
 
 ## 2026-12-28 — System alerts role on dev (admin-monitoring task 004, part B): LIVE
