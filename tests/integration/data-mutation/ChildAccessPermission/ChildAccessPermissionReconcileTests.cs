@@ -257,6 +257,33 @@ public partial class ChildAccessPermissionReconcileTests
         RecordOf(job, document).OwnPermission.Should().Be(Restricted);
     }
 
+    [Theory]
+    [InlineData(Standard)]
+    [InlineData(Limited)]
+    public async Task Run_AnAttachmentCopyCreatedWithItsOwnLevelOnly_TakesWhatItsFilingGives(int source)
+    {
+        // word-add-in-r1 task 172: what its filing gives could not be decided at its create, so it carries its source's level only
+        // (none for Standard). It is linked to its email, which is filed to a Restricted matter.
+        var job = new Harness();
+        var matter = job.Root("sprk_matter", Restricted);
+        var email = job.Child("sprk_communication", Restricted, ("sprk_regardingmatter", "sprk_matter", matter));
+        var copy = job.Child("sprk_document", source, ("sprk_relatedcommunication", "sprk_communication", email));
+        if (source != Standard)
+            job.World.Set("sprk_document", copy, Record, AccessInheritance.OwnNarrowing(source).Serialize());
+        job.World.Modified("sprk_document", copy, job.Now.UtcDateTime);
+
+        await job.RunAsync();
+
+        ValueOf(job, copy).Should().Be(Restricted);
+        RecordOf(job, copy).OwnPermission.Should().Be(source == Standard ? null : source);
+
+        job.World.Set("sprk_matter", matter, Column, new OptionSetValue(Standard));
+        job.World.Modified("sprk_matter", matter, job.Now.UtcDateTime);
+        await job.RunAsync();
+
+        ValueOf(job, copy).Should().Be(source, "Restricted was never its own");
+    }
+
     [Fact]
     public async Task Run_ADocumentsInheritedRestricted_FollowsItsMatter_BothWays()
     {

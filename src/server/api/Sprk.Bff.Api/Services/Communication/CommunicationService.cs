@@ -2800,12 +2800,35 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
 
-        // #4644: a post is a message in the conversation like any other, so the people in it are told. Never throws; the row is
-        // committed, so a caller that has gone away does not stop it.
+        // #4644: a post is a message in the conversation like any other, so the people in it are told. #4678: in the CommunicationPostSend
+        // job, so the author does not wait for it. Never throws; the row is committed, so a caller that has gone away does not stop it.
         if (_arrivedProducer is not null)
-            await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, CancellationToken.None);
+            await AnnounceThreadPostAsync(_arrivedProducer, communicationId, correlationId);
 
         return new ThreadPostResult(communicationId, postedAt, subject, body, BodyFormat.PlainText, direction, threadId);
+    }
+
+    /// <summary>
+    /// #4678: queues the announcement of a thread post, and nothing else (a post is not enriched and grants nobody). When the job cannot
+    /// be queued it is announced here instead, as a sent Message is.
+    /// </summary>
+    private async Task AnnounceThreadPostAsync(CommunicationArrivedProducer arrived, Guid communicationId, string correlationId)
+    {
+        if (await TryEnqueuePostSendAsync(
+                new CommunicationPostSendPayload(
+                    communicationId, RequestedByObjectId: null, Archive: false, Enrich: false, CreateThreadPrivate: false,
+                    Message: new CommunicationPostSendMessage(Announce: true)),
+                correlationId))
+        {
+            return;
+        }
+
+        // Null: a job whose submit landed late already has the work.
+        if (await ClaimInlinePostSendAsync(communicationId, correlationId) is not { } owner)
+            return;
+
+        await arrived.EmitCommunicationArrivedAsync(communicationId, CancellationToken.None);
+        await CompleteInlinePostSendAsync(communicationId, owner, correlationId, archived: true, enriched: false);
     }
 
     /// <summary>The 503 problem code of an external thread post whose thread step failed (retryable; the row was retired).</summary>
@@ -4594,7 +4617,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         // The embedded bytes must not widen access (uac-r2): the .eml takes its sources' most restrictive own value.
         var embeddedNarrowing = sentSources is { Count: > 0 }
-            ? await EmbeddedSourcesAccessPermissionAsync(sentSources, communicationId, ct)
+            ? await EmbeddedSourcesAccessPermissionAsync(sentSources, ct)
             : null;
 
         var emlResult = _channelDispatcher.ResolveArchiver(request.CommunicationType)
@@ -4728,7 +4751,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private async Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
         DataverseEntity document, Guid communicationId,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null,
+        bool decideAccessWhenNotFiled = false)
     {
         using var scope = _scopeFactory?.CreateScope();
         var shares = scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>();
@@ -4739,6 +4763,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         return await new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger, shares, mirror)
         {
             OwnerLookups = ownerLookups,
+            DecidesAccessWhenNotFiled = decideAccessWhenNotFiled,
         }
             .CreateAsync(document, communicationId, current: null, requestedBy, ct);
     }
@@ -4750,37 +4775,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// closed). Returns <see langword="null"/> when every source is Standard (nothing is written: the .eml's value stands).
     /// </summary>
     private async Task<int?> EmbeddedSourcesAccessPermissionAsync(
-        IReadOnlyList<OutboundAttachmentSource> sources, Guid communicationId, CancellationToken ct)
+        IReadOnlyList<OutboundAttachmentSource> sources, CancellationToken ct)
     {
-        const int restricted = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
         var values = new List<int?>(sources.Count);
         foreach (var source in sources)
         {
-            if (!Guid.TryParse(source.DocumentId, out var sourceId) || sourceId == Guid.Empty)
-            {
-                values.Add(restricted);
-                continue;
-            }
-
-            try
-            {
-                var row = await _genericEntityService.RetrieveAsync(
-                    "sprk_document", sourceId, [Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column], ct);
-                values.Add(row is null
-                    ? restricted
-                    : row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex,
-                    "An embedded attachment's source document Access Permission could not be read; the archived .eml is " +
-                    "created Restricted (fail closed) | CommunicationId: {CommunicationId}", communicationId);
-                values.Add(restricted);
-            }
+            // An id that names no document is Restricted too.
+            values.Add(await Sprk.Bff.Api.Services.Dataverse.SourceDocumentAccessPermission.ReadAsync(
+                _genericEntityService, Guid.TryParse(source.DocumentId, out var sourceId) ? sourceId : Guid.Empty, _logger, ct));
         }
 
-        // An unknown level is never ranked by guess: it fails closed to Restricted.
-        var level = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(values) ?? restricted;
+        var level = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(values);
         return level == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard ? null : level;
     }
 
@@ -5230,6 +5235,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
                 };
 
+                // Task 172: the copy takes over its own source's Access Permission, as the .eml that embeds the same bytes does.
+                StageEmbeddedAttachmentNarrowing(
+                    attachmentDoc, await EmbeddedSourcesAccessPermissionAsync([sources[i]], ct));
+
                 var driveId = communicationDriveId;
                 var copyOwner = docOwner;
                 if (placement.SecureContainerId is { } secureContainerId)
@@ -5271,7 +5280,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
                 // its filing, owner and Access Permission in this one create. A secure source's copy, carrying a record link outside
                 // the email's filing, is left exactly as built here (round 5b; owner ruling 2026-10-06, option A): no filing of C.
-                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, requestedBy, ct, ownerLookups))
+                // Task 172: not filed like it, its Access Permission is still the most restrictive of its own and its parents'.
+                var documentId = (await CreateEmailDocumentAsync(
+                        attachmentDoc, communicationId, requestedBy, ct, ownerLookups, decideAccessWhenNotFiled: true))
                     .DocumentId;
 
                 _logger.LogInformation(

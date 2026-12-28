@@ -78,6 +78,21 @@ export interface IResolvedPrefillFields {
   [fieldName: string]: { id: string; name: string } | string;
 }
 
+/**
+ * What one wizard session remembers about the pre-fill across remounts of its info step (#4272). The wizard holds it in
+ * a ref and creates a new one each time it opens.
+ */
+export interface IAiPrefillSession {
+  /** Identifies the files whose pre-fill was last applied; absent until one was. */
+  appliedFilesKey?: string;
+  /** Pre-fill field names (for a lookup, its name field) the user has changed: a later run leaves them alone. */
+  editedFields: Set<string>;
+}
+
+export function createAiPrefillSession(): IAiPrefillSession {
+  return { editedFields: new Set() };
+}
+
 /** Configuration for the useAiPrefill hook. */
 export interface IAiPrefillConfig {
   /** BFF endpoint path, e.g. '/api/workspace/matters/pre-fill'. */
@@ -114,6 +129,11 @@ export interface IAiPrefillConfig {
   timeout?: number;
   /** Skip pre-fill if true (e.g., form already has initial values from a prior mount). */
   skipIfInitialized?: boolean;
+  /**
+   * The wizard session (#4272). With it, the pre-fill does not run again for files it has already applied, and a later
+   * run never passes `onApply` a field in `editedFields`. Omitted: every mount runs and applies everything.
+   */
+  session?: IAiPrefillSession;
   /** Log prefix for console messages (default: 'AiPrefill'). */
   logPrefix?: string;
 }
@@ -146,6 +166,7 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
     timeout = 60_000,
     skipIfInitialized = false,
     logPrefix = 'AiPrefill',
+    session,
   } = config;
 
   const [status, setStatus] = React.useState<AiPrefillStatus>('idle');
@@ -182,18 +203,22 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
   const prefillKey = hostFiles
     ? `host:${hostFiles.map(f => f.hostFileId).join('|')}`
     : uploadedFiles.map(f => f.name).join('|');
+  // Identifies the files for the session: unlike prefillKey (names), it tells two files of the same name apart.
+  const filesKey = hostFiles ? prefillKey : uploadedFiles.map(f => f.id).join('|');
 
   React.useEffect(() => {
     // Re-evaluate the skip decision on each run: no files to analyze, an already-started
-    // attempt, or the consumer says skip → do nothing. `skipIfInitialized` is read fresh
+    // attempt, these files already applied in this session, or the consumer says skip → do nothing. `skipIfInitialized` is read fresh
     // here (the effect re-creates on prefillKey change), so a dynamic value that flips to
     // false when a file arrives lets the pre-fill run.
-    if ((uploadedFiles.length === 0 && !hostFiles) || attemptedRef.current || skipIfInitialized) {
+    const noFiles = uploadedFiles.length === 0 && !hostFiles;
+    if (noFiles || attemptedRef.current || skipIfInitialized || session?.appliedFilesKey === filesKey) {
       return;
     }
 
     attemptedRef.current = true;
     let cancelled = false;
+    let finished = false;
     const abortController = new AbortController();
 
     const runPrefill = async (): Promise<void> => {
@@ -298,13 +323,20 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
         await Promise.all(resolvePromises);
         if (cancelled) return;
 
+        // A field the user changed keeps their value (#4272). Read now, not when the run started.
+        session?.editedFields.forEach(field => delete resolved[field]);
+        const appliedNames = fieldNames.filter(name => name in resolved);
+
         // Always invoke onApply (even with empty fields) so the consumer gets
         // a definitive completion signal. Without this, an AI response that
         // returns all-null fields leaves the consumer's local loading state
         // stuck because the "success transition" lived only inside onApply.
-        onApplyRef.current(resolved, fieldNames);
+        onApplyRef.current(resolved, appliedNames);
+        // The BFF answers an AI failure (timeout, exception) with 200 and no values: that is not "applied", so Back then
+        // Next tries again. Counted before the edited fields were dropped. A host's own answer is final, even an empty one.
+        if (session && (hostFiles || fieldNames.length > 0)) session.appliedFilesKey = filesKey;
 
-        setPrefilledFields(fieldNames);
+        setPrefilledFields(appliedNames);
         setStatus('success');
       } catch (err) {
         clearTimeout(timeoutId);
@@ -318,6 +350,8 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
           }
           setStatus('error');
         }
+      } finally {
+        if (!cancelled) finished = true;
       }
     };
 
@@ -326,6 +360,8 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
     return () => {
       cancelled = true;
       abortController.abort();
+      // The files changed while this run was in flight: let the next effect run start over, or the form stays loading.
+      if (!finished) attemptedRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillKey]);

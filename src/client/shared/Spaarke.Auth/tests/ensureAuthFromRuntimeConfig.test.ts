@@ -25,8 +25,9 @@ const runtimeConfig = (overrides: Partial<IRuntimeConfig> = {}): IRuntimeConfig 
 });
 
 /** A fresh module per test: the cache is module state. */
-function load(): () => Promise<string> {
-  let fn!: () => Promise<string>;
+type Ensure = (typeof import('../src/ensureAuthFromRuntimeConfig'))['ensureAuthFromRuntimeConfig'];
+function load(): Ensure {
+  let fn!: Ensure;
   jest.isolateModules(() => {
     fn = (require('../src/ensureAuthFromRuntimeConfig') as typeof import('../src/ensureAuthFromRuntimeConfig'))
       .ensureAuthFromRuntimeConfig;
@@ -95,6 +96,38 @@ describe('ensureAuthFromRuntimeConfig', () => {
 
     await expect(ensure()).resolves.toBe('https://bff.test');
     expect(mockInitAuth).toHaveBeenCalledTimes(1);
+  });
+
+  describe('requireSilentOnly (a host that signs in while the page loads)', () => {
+    const provider = (authenticated: boolean, token = '') => ({
+      isAuthenticated: () => authenticated,
+      getAccessToken: jest.fn().mockResolvedValue(token),
+    });
+
+    it('asks initAuth for silent steps only and resolves when there is a token', async () => {
+      mockInitAuth.mockResolvedValue(provider(true));
+
+      await expect(load()({ requireSilentOnly: true })).resolves.toBe('https://bff.test');
+
+      expect(mockInitAuth.mock.calls[0][0]).toMatchObject({ requireSilentOnly: true });
+    });
+
+    it('rejects when no token could be had silently, and a later call succeeds once there is one', async () => {
+      const ensure = load();
+      mockInitAuth.mockResolvedValueOnce(provider(false));
+      await expect(ensure({ requireSilentOnly: true })).rejects.toMatchObject({ code: 'silent_sign_in_failed' });
+
+      mockInitAuth.mockResolvedValueOnce(provider(false, 'token'));
+      await expect(ensure({ requireSilentOnly: true })).resolves.toBe('https://bff.test');
+    });
+
+    it('does not change a host that leaves it out: no token is no error there', async () => {
+      mockInitAuth.mockResolvedValue(provider(false));
+
+      await expect(load()()).resolves.toBe('https://bff.test');
+
+      expect(mockInitAuth.mock.calls[0][0]).not.toHaveProperty('requireSilentOnly');
+    });
   });
 
   it('is exported from the package barrel', () => {
