@@ -188,6 +188,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
+        [Rules + "Execution.Intake.CandidateActionCheck.ReadAllAsync"] = "a query's filter by claim (task 500b): CandidateOf proves every row it answers, and only the candidates of proven ones are read",
         [Rules + "Execution.Intake.CandidateRegisterCheck.ActionsOfAsync"] = "reads the rows with a candidate's derived ids and prefers the one with its claim (task 500b); CandidateActionCheck proves the row before it is compared",
         [Rules + "Evaluation.EvaluateActionJobHandler.RecordChangedActionAsync"] = "refuses only (task 500b): the claim names the candidate whose register entry keeps why the Action was refused; CandidateActionCheck proved the row",
         [Rules + "Provenance.ProvenanceService.GetAsync"] = "display only: what a row says of its origin; nothing is decided from it",

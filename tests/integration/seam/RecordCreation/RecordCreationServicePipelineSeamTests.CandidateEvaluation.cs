@@ -238,7 +238,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         IpActionEntry.CheckBaseDateAsync(_eval.Rows.Service, _evaluations[0].Payload!.RootElement.GetProperty("actionEventId").GetGuid(), row, code ?? _evaluatedCode,
             _evaluatedRight, new NodaTime.LocalDate(2026, 12, 9), CancellationToken.None, columns, withReader ? CandidateActionCheck.ReaderOver(_eval.Rows.Service, NullLogger.Instance) : null);
 
-    [Fact(DisplayName = "500b must-fire: a caller that hands over no reader of candidates (recalculation) gets a mismatch for a candidate's Action that is as confirmed, and reads no candidate")]
+    [Fact(DisplayName = "500b must-fire: a caller that hands over no reader of candidates gets a mismatch for a candidate's Action that is as confirmed, and reads no candidate")]
     public async Task WithoutAReader_ACandidatesActionIsRefused()
     {
         await AConfirmedCandidatesAction();
