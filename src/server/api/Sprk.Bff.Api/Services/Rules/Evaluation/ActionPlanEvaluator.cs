@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -89,14 +90,23 @@ internal static class ActionEvaluationCodes
     /// <summary>uac-r2 IP 062 pass 2 F2: the right's date could not be read for that check. Passing: never stored; the run is retried.</summary>
     internal const string BaseDateUnavailable = "rules.recalc.base_date_unavailable";
 
+    /// <summary>
+    /// Task 500b: the Action a person confirmed as a docket candidate has another type, date or right now, or its candidate is gone or no person's confirmation:
+    /// not evaluated until it is put back.
+    /// </summary>
+    internal const string CandidateMismatch = "rules.recalc.candidate_mismatch";
+
+    /// <summary>Task 500b: the candidate of such an Action could not be read for that comparison. Passing: never stored; the run is retried.</summary>
+    internal const string CandidateUnavailable = "rules.recalc.candidate_unavailable";
+
     /// <summary>The per-Action codes a caller may store as a count.</summary>
     internal static readonly IReadOnlyList<string> Final =
         [RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
-            RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch,
+            RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch, CandidateMismatch,
             .. EvaluateActionJobHandler.RightNotToldReasons.Keys]; // tasks 405h, 405ad: an engine Action whose right cannot be told; RightLinkMismatch is one of them
 
     internal static readonly IReadOnlyList<string> All =
-        [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable,
+        [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable, CandidateUnavailable,
             ExecutorCodes.RenewalInputsUnavailable, // task 405n: what the plan's renewal parts were made from cannot be read now
             EvaluateActionJobHandler.FamilyUnreadableCode]; // task 405ag: the right's family cannot be read now
 }
@@ -269,9 +279,10 @@ internal sealed class ActionPlanEvaluator
     /// The plan of <paramref name="actionId"/> for its trusted right under <paramref name="release"/>, its facts read through
     /// <paramref name="facts"/> as <paramref name="caller"/>. An Action it cannot evaluate is answered with a final code
     /// (<see cref="ActionEvaluationCodes.Final"/>); a read that throws propagates (the caller retries and stores nothing). Writes nothing.
+    /// <paramref name="candidates"/> reads the docket candidate of an Action that is one's (task 500b); a batch hands over what it read for all of its Actions.
     /// </summary>
     public async Task<ActionPlanEvaluation> EvaluateAsync(
-        Guid actionId, IFactResolver facts, FactCaller caller, CompiledRuleIndex release, CancellationToken ct)
+        Guid actionId, IFactResolver facts, FactCaller caller, CompiledRuleIndex release, CancellationToken ct, CandidateReader? candidates = null)
     {
         ArgumentNullException.ThrowIfNull(facts);
         ArgumentNullException.ThrowIfNull(caller);
@@ -299,8 +310,17 @@ internal sealed class ActionPlanEvaluator
 
         // 1b. uac-r2 IP 062 pass 2 F2: IP's creating Action (scoped by identity, review F1) is evaluated only on its right's filing type's
         //     creating code and the right's own date (people can edit both columns). A fault is passing (retried, nothing stored), as for the
-        //     open blocks below.
-        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(_entities, actionId, null, typeCode, right, base0, ct).ConfigureAwait(false);
+        //     open blocks below. A confirmed docket candidate's Action is compared with its candidate instead (task 500b).
+        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(
+            _entities, actionId, null, typeCode, right, base0, ct, candidates: candidates ?? CandidateActionCheck.ReaderOver(_entities, _logger)).ConfigureAwait(false);
+        if (baseDateCheck.Candidate is { } verdict)
+        {
+            var code = verdict == CandidateActionVerdict.Unavailable ? ActionEvaluationCodes.CandidateUnavailable : ActionEvaluationCodes.CandidateMismatch;
+            _logger.LogWarning("[RULES-RIGHT] Action {ActionId}: it is a docket candidate's and is not evaluated ({Verdict}, {ExceptionType}, {Code}).",
+                actionId, verdict, baseDateCheck.FaultType, code);
+            return ActionPlanEvaluation.Unevaluated(code);
+        }
+
         if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateMismatch);
         if (baseDateCheck.Check == IpBaseDateCheck.Unavailable)

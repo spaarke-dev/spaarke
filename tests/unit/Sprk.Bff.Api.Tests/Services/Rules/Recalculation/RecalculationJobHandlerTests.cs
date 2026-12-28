@@ -350,8 +350,51 @@ public class RecalculationJobHandlerTests
         rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
     }
 
+    [Theory(DisplayName = "500b must-fire: through the job, a docket candidate's Action whose candidate is gone is one error of the set, not one of the Actions that need a look at their right; when the candidates cannot be read, nothing is stored")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThroughTheJob_ACandidatesActionIsCompared(bool down)
+    {
+        var candidate = Guid.NewGuid();
+        var action = Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateActionRecorder.ActionIdOf(candidate, 1);
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        rig.Affected = [action];
+        rig.World.Rows[action] = new Entity(EngineEventColumns.Table, action) { [EventStateColumns.StateCode] = new OptionSetValue(0), RowVersion = "1" };
+        rig.Runs.Identity = W.App;
+        var row = rig.Runs.AddAction(action, "US.PAT.OA.NONFINAL.MAILED", new DateTime(2026, 12, 1));
+        row["createdby"] = new EntityReference("systemuser", W.App);
+        row["sprk_source"] = new OptionSetValue(EngineEventRegardingLock.SystemSourceValue);
+        row["sprk_intentkey"] = $"cand-action:{candidate:N}";
+        await rig.EvaluatedForAsync(action, Right);
+        var asked = 0;
+        rig.Selection.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_intentkey")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection([row]));
+        rig.Selection.Setup(d => d.GetColumnMetadataAsync("sprk_event", It.IsAny<CancellationToken>())).ReturnsAsync(Execution.Intake.CandidateWorld.Column(true));
+        rig.Selection.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("sprk_candidatepayload")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++asked > 0 && down ? throw new TimeoutException("down") : new EntityCollection());
+
+        var outcome = await rig.RunAsync(production: true);
+
+        asked.Should().Be(1, "the job reads the candidates once");
+        rig.World.Updates.Should().BeEmpty();
+        if (down)
+        {
+            outcome.Status.Should().Be(JobStatus.Failed);
+            outcome.ErrorMessage.Should().Contain(ActionEvaluationCodes.CandidateUnavailable);
+            rig.Store.NothingStored.Should().BeTrue();
+            return;
+        }
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
+        rig.World.Log.Text.Should().Contain($"{ActionEvaluationCodes.CandidateMismatch}=1");
+        (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!.NotCalculated.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "F1-1 (must-fire): a passing code from the evaluator is a Failure, never a stored count (task 405n: renewal inputs that cannot be read now among them)")]
     [InlineData(ActionEvaluationCodes.ReleaseUnavailable)]
+    [InlineData(ActionEvaluationCodes.CandidateUnavailable)]
     [InlineData(Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.RenewalInputsUnavailable)]
     public async Task APassingCodeFromTheEvaluator_IsAFailure(string code)
     {

@@ -127,6 +127,55 @@ internal static class CandidateActionCheck
         return (candidateId, app, ct) => ReadAsync(dataverse, logger, candidateId, app, ct);
     }
 
+    /// <summary>The Actions asked for in one query of <see cref="ReadAllAsync"/>, and the candidates, whose rows carry a payload.</summary>
+    private const int ActionsPerQuery = 500, CandidatesPerQuery = 100;
+
+    /// <summary>
+    /// The reader of a batch: the candidates of those of <paramref name="actionIds"/> that are a candidate's Action, read now. With none of them no candidate is
+    /// read. A candidate the batch did not ask for, and every one after a fault, is unavailable: never "not there". Only the caller's cancellation is thrown.
+    /// </summary>
+    internal static async Task<CandidateReader> ReadAllAsync(IGenericEntityService dataverse, ILogger logger, IReadOnlyCollection<Guid> actionIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(actionIds);
+        var readings = new Dictionary<Guid, CandidateReading>();
+        var missing = new CandidateReading(null, "NotInTheBatch");
+        try
+        {
+            var reader = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+            foreach (var some in actionIds.Distinct().Chunk(ActionsPerQuery))
+            {
+                var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(ProofColumns), TopCount = some.Length };
+                query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.In, some.Select(id => (object)id).ToArray());
+                query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.BeginsWith, CandidateActionRecorder.ClaimPrefix);
+                foreach (var action in (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities)
+                {
+                    if (CandidateOf(action, ProofColumns, reader) is { } candidate)
+                        readings[candidate] = new CandidateReading(null);
+                }
+            }
+
+            if (readings.Count > 0 && await CandidateRow.UnsecuredColumnAsync(dataverse, ct).ConfigureAwait(false) is not null)
+                return (_, _, _) => Task.FromResult(new CandidateReading(null, "ColumnNotSecured"));
+
+            foreach (var some in readings.Keys.ToArray().Chunk(CandidatesPerQuery))
+            {
+                var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(CandidateColumns), TopCount = some.Length };
+                query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.In, some.Select(id => (object)id).ToArray());
+                foreach (var row in (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities)
+                    readings[row.Id] = ReadingOf(row, reader, logger);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var fault = new CandidateReading(null, ex.GetType().Name);
+            return (_, _, _) => Task.FromResult(fault);
+        }
+
+        return (candidateId, _, _) => Task.FromResult(readings.GetValueOrDefault(candidateId, missing));
+    }
+
     private static async Task<CandidateReading> ReadAsync(IGenericEntityService dataverse, ILogger logger, Guid candidateId, Guid app, CancellationToken ct)
     {
         try
