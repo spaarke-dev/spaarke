@@ -210,7 +210,10 @@ public class UploadFinalizationMovedEmlTests
         world.Documents.Setup(d => d.GetDocumentAsync(S.EmlDocumentId.ToString(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DocumentEntity
             {
-                Id = S.EmlDocumentId.ToString(), Name = "Status.eml", GraphDriveId = MovedDrive, GraphItemId = MovedItem,
+                Id = S.EmlDocumentId.ToString(),
+                Name = "Status.eml",
+                GraphDriveId = MovedDrive,
+                GraphItemId = MovedItem,
             });
         world.Spe.Setup(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string drive, string item, CancellationToken _) =>
