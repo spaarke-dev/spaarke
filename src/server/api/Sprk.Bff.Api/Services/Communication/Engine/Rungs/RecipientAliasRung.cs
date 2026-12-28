@@ -72,7 +72,7 @@ public sealed class RecipientAliasRung : IAssociationRung
             if (referenceNumber is null)
                 continue;
 
-            var matter = await ResolveMatterAsync(referenceNumber, ct);
+            var matter = await ExplicitReferenceRung.ResolveMatterAsync(_communicationService, referenceNumber, context.ReportFailedLookup, ct);
             if (matter is null || byMatter.ContainsKey(matter.Id))
                 continue;
 
@@ -117,12 +117,4 @@ public sealed class RecipientAliasRung : IAssociationRung
             return null;
         }
     }
-
-    /// <summary>
-    /// Resolves the alias reference to a matter. Mirrors <see cref="ExplicitReferenceRung"/>: tries the bare
-    /// reference then the <c>MAT-{ref}</c> form, tolerating both storage conventions for the matter number.
-    /// </summary>
-    private async Task<Entity?> ResolveMatterAsync(string referenceNumber, CancellationToken ct) =>
-        await _communicationService.QueryMatterByReferenceNumberAsync(referenceNumber, ct)
-        ?? await _communicationService.QueryMatterByReferenceNumberAsync($"MAT-{referenceNumber}", ct);
 }

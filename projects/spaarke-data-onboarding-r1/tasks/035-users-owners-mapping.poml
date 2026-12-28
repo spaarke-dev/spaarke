@@ -4,7 +4,7 @@
     <title>Users and owners mapping</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after 032</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (users-map resolver, departed-user policy, ownership application, server-owned column refusal) and tests; touches the ownership invariant shared with the BFF write path.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -124,7 +124,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof requested (the parity test is a comparison, not a guard). Person lookups such as "responsible attorney" use `user_ref`; they are ordinary fields, not ownership. The migration role's `prvOverrideCreatedOnCreatedBy` is granted by task 021 only when a descriptor needs it.</notes>
+  <notes>Split in two (2026-12-27). Part 1 is merged (PR #4750, f69fa8b7e8): the person-answers route, the users section and its report, the loader's lookup rules. Part 2 is the fallback team (notes/035-users-owners.md, section 7); the task closes with it. Part 1 took two fix rounds after its two full reviews. No seeding proof requested (the parity test is a comparison, not a guard). Person lookups such as "responsible attorney" use `user_ref`; they are ordinary fields, not ownership. The migration role's `prvOverrideCreatedOnCreatedBy` is granted by task 021 only when a descriptor needs it.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

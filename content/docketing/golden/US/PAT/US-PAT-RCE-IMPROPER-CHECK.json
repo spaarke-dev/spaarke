@@ -1,0 +1,98 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-RCE-IMPROPER-CHECK",
+  "description": "Draft - not counsel-verified. Synthetic facts; dates computed by hand on the USPTO calendar.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "letter-mailed",
+      "title": "Final rejection 2027-03-02: its three-month date is 2027-06-02. The check comes before it; two months from the letter would be 2027-07-14, after it",
+      "source": "MPEP 706.07(h); form PTO-2051; rule US-PAT-RCE-IMPROPER-CHECK",
+      "action": {
+        "typeCode": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+        "baseDate": "2027-05-14"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.RCE_IMPROPER",
+            "class": "Recommended",
+            "computed": "2027-05-21",
+            "due": "2027-05-21"
+          }
+        ]
+      }
+    },
+    {
+      "key": "closed-day-moves-back",
+      "title": "Seven days land on Memorial Day 2027 and move back to Friday, never later",
+      "source": "MPEP 706.07(h); form PTO-2051; rule US-PAT-RCE-IMPROPER-CHECK",
+      "action": {
+        "typeCode": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+        "baseDate": "2027-05-24"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.RCE_IMPROPER",
+            "class": "Recommended",
+            "computed": "2027-05-31",
+            "due": "2027-05-28"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-application",
+      "title": "A national design application gets the same check",
+      "source": "MPEP 706.07(h); form PTO-2051; rule US-PAT-RCE-IMPROPER-CHECK",
+      "action": {
+        "typeCode": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+        "baseDate": "2027-06-01"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.RCE_IMPROPER",
+            "class": "Recommended",
+            "computed": "2027-06-08",
+            "due": "2027-06-08"
+          }
+        ]
+      }
+    },
+    {
+      "key": "letter-close-to-the-last-day",
+      "title": "Final rejection 2027-03-02, letter 2027-08-27: the check comes after the six-month date 2027-09-02, so the letter itself must be looked at the same day",
+      "source": "MPEP 706.07(h); form PTO-2051; rule US-PAT-RCE-IMPROPER-CHECK",
+      "action": {
+        "typeCode": "ACTION.NOTICE_OF_IMPROPER_REQUEST_FOR_CONTINUED_EXAMINATION_RECEIVED",
+        "baseDate": "2027-08-27"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.RCE_IMPROPER",
+            "class": "Recommended",
+            "computed": "2027-09-03",
+            "due": "2027-09-03"
+          }
+        ]
+      }
+    }
+  ]
+}

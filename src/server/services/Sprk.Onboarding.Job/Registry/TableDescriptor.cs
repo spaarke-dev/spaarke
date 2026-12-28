@@ -38,6 +38,12 @@ public sealed record TableDescriptor
     /// </summary>
     public IReadOnlyList<string> Invariants { get; init; } = [];
 
+    /// <summary>
+    /// True when the table's rows are the people a person lookup names: <c>user_ref</c> fills a lookup to such a table, and a user's
+    /// contact and a contact's source key are read from it.
+    /// </summary>
+    public bool HoldsPeople { get; init; }
+
     /// <summary>True when the table has the record-source choice that the writer stamps as migrated (FR-17).</summary>
     public bool HasSourceChoice { get; init; }
 

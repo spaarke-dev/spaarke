@@ -122,6 +122,12 @@ public sealed class EventStateWriteOwnerGuardTests
             {
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs"] =
                     (10, Create + " (the engine's own create: a new engine row's intent, member, block and closure-group stamps and source Action, and the seal over them (task 405h), through RecordCreationService's typed EngineRoute; task 402/403; and the completion outcome and its provenance of a Task created closed in that one create, task 405c; and the provenance of a renewal period's completion Action, which keeps its source Action's id, task 405h)."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateActionRecorder.cs"] =
+                    (1, Create + " (task 500b: the claim key of a confirmed docket candidate's Action, a row of origin System without a rule stamp, through RecordCreationService's intake route)."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateEventCreator.cs"] =
+                    (8, Create + " (task 500b: a docket candidate's key, id, channel, band, state, payload and finished marker (No), and the seal, through RecordCreationService's intake route)."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRowReplacer.cs"] =
+                    (4, "Task 500b: the one update of a docket candidate's row: its payload, state and band, and the finished marker (Yes) with a finished payload, on the row version that was read. The row has no rule stamp, so EngineEventWriter does not write it."),
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/FieldProvenance.cs"] =
                     (1, "Not a row's column: an entry of the provenance document, whose entries are named after the columns; the id in the source Action's entry is dropped there when the stored text does not give it strictly (task 405h)."),
             }),

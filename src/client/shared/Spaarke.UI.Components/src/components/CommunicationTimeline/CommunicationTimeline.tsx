@@ -175,6 +175,12 @@ function newestCreatedOn(messages: TimelineMessage[]): string | undefined {
   return newest;
 }
 
+/** Who a reply to this email goes to: its sender, or its recipients when we sent it. */
+function replyRecipients(message: TimelineMessage): string[] | undefined {
+  if (message.direction === 'outgoing') return message.to && message.to.length > 0 ? message.to : undefined;
+  return message.sender ? [message.sender] : undefined;
+}
+
 const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeProps> = props => {
   const {
     threadId,
@@ -362,12 +368,13 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
     dispatch({ type: 'ADVANCE_LAST_SEEN', lastSeenAt: new Date().toISOString() });
   }, []);
 
-  const lastInboundSender = React.useMemo(() => {
-    for (let i = timeline.length - 1; i >= 0; i -= 1) {
-      const sender = timeline[i].message.sender;
-      if (sender) return sender;
-    }
-    return undefined;
+  // Who an email reply goes to: the latest person who wrote to us; in a conversation we started and nobody answered yet, the
+  // people we last wrote to. Never our own mailbox, which is the sender of our own replies (#4734).
+  const defaultReplyTo = React.useMemo(() => {
+    const newestFirst = timeline.map(entry => entry.message).reverse();
+    const inbound = newestFirst.find(message => message.sender && message.direction !== 'outgoing');
+    if (inbound) return replyRecipients(inbound);
+    return newestFirst.map(replyRecipients).find(recipients => recipients !== undefined);
   }, [timeline]);
 
   // "Quote into message" (task 063) — reads the row's `sprk_body`/
@@ -383,7 +390,7 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
       sentOn: message.sentOn ?? undefined,
     });
     setEffectivePrefill({
-      to: message.sender ? [message.sender] : undefined,
+      to: replyRecipients(message),
       body: quoted,
       bodyFormat: 'HTML',
       // Replying to an internal-only item starts the switch on; a normal item leaves the user's toggle alone.
@@ -404,7 +411,7 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
         sentOn: message.sentOn ?? undefined,
       });
       onQuoteIntoEmail({
-        initialTo: message.sender ? [message.sender] : undefined,
+        initialTo: replyRecipients(message),
         initialBody: quoted,
         initialBodyFormat: 'HTML',
       });
@@ -430,12 +437,14 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
           subject: payload.subject,
           attachmentDocumentIds: payload.attachmentDocumentIds,
           isInternalOnly: payload.isInternalOnly,
+          // A Message or an email (#4734): the reply is placed in the conversation it answers.
+          threadId,
         };
         const client = { authenticatedFetch, bffBaseUrl };
         const result: SendMessageResult =
           replyChannel === 'email'
             ? await sendTimelineMessage({ ...content, associations, sendMode, archiveToSpe }, client)
-            : await sendTimelineMessage({ ...content, communicationType: 'message', threadId }, client);
+            : await sendTimelineMessage({ ...content, communicationType: 'message' }, client);
         onSendComplete?.(result);
         // Optimistically advance last-seen for our own outbound send; the
         // next poll cycle reconciles the actual row (echo-dedup is server-side).
@@ -496,7 +505,7 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
       {replyChannel && (
         <TimelineComposeBox
           key={threadId}
-          defaultTo={lastInboundSender ? [lastInboundSender] : undefined}
+          defaultTo={defaultReplyTo}
           prefill={effectivePrefill}
           isSending={state.isSending}
           onSend={handleSend}

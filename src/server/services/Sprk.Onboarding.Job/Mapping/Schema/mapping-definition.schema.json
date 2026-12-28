@@ -123,6 +123,13 @@
         }
       }
     },
+    "sourceKey": {
+      "description": "The value the contact's source_key rule was given: one text, or the list of its values.",
+      "type": ["string", "array"],
+      "minLength": 1,
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/scalar" }
+    },
     "relationship": {
       "type": "object",
       "additionalProperties": false,
@@ -130,7 +137,7 @@
       "properties": {
         "parent": { "description": "The parent entity.", "$ref": "#/$defs/text" },
         "matchOn": {
-          "description": "The parent's column to compare with; its source id when left out.",
+          "description": "The parent's column to compare with; its source id when left out. Not for a lookup to a person or one that gives access: nobody is found by name or email.",
           "$ref": "#/$defs/text"
         },
         "fn": { "$ref": "#/$defs/text" },
@@ -179,23 +186,37 @@
       "required": ["map", "departedPolicy"],
       "properties": {
         "map": {
-          "description": "Source user to user or contact.",
+          "description": "Source user to user, contact or departed person.",
           "type": "object",
           "additionalProperties": {
             "type": "object",
             "required": ["kind"],
-            "properties": { "kind": { "enum": ["systemuser", "contact"] } },
-            "if": { "properties": { "kind": { "const": "contact" } } },
-            "then": {
-              "additionalProperties": false,
-              "required": ["sourceKey"],
-              "properties": { "kind": true, "sourceKey": { "$ref": "#/$defs/text" } }
-            },
-            "else": {
-              "additionalProperties": false,
-              "required": ["upn"],
-              "properties": { "kind": true, "upn": { "$ref": "#/$defs/text" } }
-            }
+            "properties": { "kind": { "enum": ["systemuser", "contact", "departed"] } },
+            "allOf": [
+              {
+                "if": { "required": ["kind"], "properties": { "kind": { "const": "systemuser" } } },
+                "then": {
+                  "additionalProperties": false,
+                  "required": ["upn"],
+                  "properties": { "kind": true, "upn": { "$ref": "#/$defs/text" } }
+                }
+              },
+              {
+                "if": { "required": ["kind"], "properties": { "kind": { "const": "contact" } } },
+                "then": {
+                  "additionalProperties": false,
+                  "required": ["sourceKey"],
+                  "properties": { "kind": true, "sourceKey": { "$ref": "#/$defs/sourceKey" } }
+                }
+              },
+              {
+                "if": { "required": ["kind"], "properties": { "kind": { "const": "departed" } } },
+                "then": {
+                  "additionalProperties": false,
+                  "properties": { "kind": true, "sourceKey": { "$ref": "#/$defs/sourceKey" } }
+                }
+              }
+            ]
           }
         },
         "departedPolicy": {
@@ -213,8 +234,8 @@
             "properties": { "kind": true }
           }
         },
-        "defaultPersonField": {
-          "description": "Table to person lookup.",
+        "creators": {
+          "description": "Entity to the source column with the record's creator.",
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/text" }
         }

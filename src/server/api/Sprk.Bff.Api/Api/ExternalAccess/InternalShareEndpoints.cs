@@ -1245,7 +1245,7 @@ public static class InternalShareEndpoints
         if (isDisabled is not false)
             return ShareEligibility.Disabled;
 
-        if (applicationId is not null || accessMode is not (>= 0 and <= LastPersonAccessMode))
+        if (!IsPerson(accessMode, applicationId))
             return ShareEligibility.NotAPerson;
 
         if (IsBarredOnRestricted(isExternal, rootIsRestricted))
@@ -1253,6 +1253,13 @@ public static class InternalShareEndpoints
 
         return ShareEligibility.Eligible;
     }
+
+    /// <summary>
+    /// The people part of <see cref="ClassifyEligibility"/>, for a caller that asks for a person and shares nothing: access mode Read-Write,
+    /// Administrative or Read, and no application id. An unreadable access mode counts as not a person.
+    /// </summary>
+    internal static bool IsPerson(int? accessMode, Guid? applicationId) =>
+        applicationId is null && accessMode is >= 0 and <= LastPersonAccessMode;
 
     /// <summary>
     /// The ONE "barred on a Restricted record" predicate (owner round 67): a stored <c>sprk_isexternal = true</c> on a record

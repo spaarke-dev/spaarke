@@ -116,8 +116,8 @@ public static class IpOfficeNumberExtractor
     /// <param name="text">The text to scan; scanned up to <see cref="MaxScanLength"/> characters.</param>
     /// <param name="senderAddress">The sender, for the office of a number that names none.</param>
     /// <param name="knownOfficeCodes">The ST.3 codes of the office reference table (upper case).</param>
-    /// <param name="reportFailedLookup">Told when numbers are missing from the answer: more than <see cref="MaxCandidates"/>, or the scan
-    /// timed out.</param>
+    /// <param name="reportFailedLookup">Told when numbers are missing from the answer: more than <see cref="MaxCandidates"/>, the text is
+    /// longer than <see cref="MaxScanLength"/>, or the scan timed out.</param>
     public static IReadOnlyList<IpOfficeNumberCandidate> Extract(
         string? text, string? senderAddress, IReadOnlySet<string> knownOfficeCodes, Action? reportFailedLookup = null)
     {
@@ -127,7 +127,13 @@ public static class IpOfficeNumberExtractor
             return [];
         }
 
-        var scan = text.Length > MaxScanLength ? text[..MaxScanLength] : text;
+        var scan = text;
+        if (text.Length > MaxScanLength)
+        {
+            scan = text[..MaxScanLength];
+            reportFailedLookup?.Invoke();
+        }
+
         var senderOffice = OfficeOfDomain(senderAddress);
         var found = new List<(int At, IpOfficeNumberCandidate Candidate)>();
 

@@ -78,7 +78,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
         // ── Sender: person + memberships + domain org/account ─────────────────────
         if (!string.IsNullOrWhiteSpace(sender))
         {
-            var contact = await _communicationService.QueryContactByEmailAsync(sender, ct);
+            var contact = await _communicationService.QueryContactByEmailAsync(sender, ct, context.ReportFailedLookup);
             if (contact is not null)
             {
                 Offer(new RungMatch
@@ -94,7 +94,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
                     Offer(m);
             }
 
-            foreach (var m in await ResolveSenderDomainAsync(sender, ct))
+            foreach (var m in await ResolveSenderDomainAsync(sender, context.ReportFailedLookup, ct))
                 Offer(m);
         }
 
@@ -108,7 +108,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
 
         foreach (var recipient in recipients.Take(MaxRecipientsForCorrelation))
         {
-            var contact = await _communicationService.QueryContactByEmailAsync(recipient, ct);
+            var contact = await _communicationService.QueryContactByEmailAsync(recipient, ct, context.ReportFailedLookup);
             if (contact is null)
                 continue;
 
@@ -164,7 +164,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
     /// <summary>
     /// Resolves the sender domain to sprk_organization AND/OR account, each to its OWN lookup (DEC-3/FR-04).
     /// </summary>
-    private async Task<IEnumerable<RungMatch>> ResolveSenderDomainAsync(string senderEmail, CancellationToken ct)
+    private async Task<IEnumerable<RungMatch>> ResolveSenderDomainAsync(string senderEmail, Action? reportFailedLookup, CancellationToken ct)
     {
         var domain = ExtractDomain(senderEmail);
         if (string.IsNullOrEmpty(domain) || CommonEmailProviders.Contains(domain))
@@ -172,7 +172,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
 
         var matches = new List<RungMatch>();
 
-        var organization = await _communicationService.QueryOrganizationByDomainAsync(domain, ct);
+        var organization = await _communicationService.QueryOrganizationByDomainAsync(domain, ct, reportFailedLookup);
         if (organization is not null)
         {
             matches.Add(new RungMatch
@@ -185,7 +185,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
             });
         }
 
-        var account = await _communicationService.QueryAccountByDomainAsync(domain, ct);
+        var account = await _communicationService.QueryAccountByDomainAsync(domain, ct, reportFailedLookup);
         if (account is not null)
         {
             matches.Add(new RungMatch

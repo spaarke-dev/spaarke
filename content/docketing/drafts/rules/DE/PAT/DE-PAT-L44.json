@@ -34,7 +34,7 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": ["XX-PAT-APP", "XX-PAT-DIV", "XX-PAT-NP"]
+        "values": ["XX-PAT-APP", "XX-PAT-DIV"]
       }
     ]
   },

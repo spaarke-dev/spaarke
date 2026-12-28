@@ -15,6 +15,7 @@ import { __resetPublicFeatureFlagsForTests } from '@spaarke/ui-components/dist/s
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let mockBox: Record<string, any> = {};
+let mockAuthError: string | null = null;
 const mockSend = jest.fn();
 const mockUpload = jest.fn();
 const mockLookup = jest.fn();
@@ -37,7 +38,7 @@ jest.mock(
 );
 jest.mock('@spaarke/communication-components/logic/pcf-host', () => ({
   ...jest.requireActual('@spaarke/communication-components/logic/pcf-host'),
-  usePcfAuthBootstrap: () => ({ authReady: true, authError: null, bffBaseUrl: 'https://bff.example.test' }),
+  usePcfAuthBootstrap: () => ({ authReady: true, authError: mockAuthError, bffBaseUrl: 'https://bff.example.test' }),
 }));
 
 import { CommunicationMessageActionsApp } from '../CommunicationMessageActionsApp';
@@ -56,26 +57,40 @@ function mockFlag(value: unknown): void {
   (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
 }
 
-async function renderApp(entity: string, record: Record<string, unknown> = {}) {
+async function renderApp(entity: string, record: Record<string, unknown> | Error = {}) {
   const page = (globalThis as unknown as { Xrm: { Page: { data: { entity: { getEntityName: () => string } } } } }).Xrm
     .Page;
   page.data.entity.getEntityName = () => entity;
   const context = {
     parameters: {},
-    webAPI: { retrieveRecord: jest.fn().mockResolvedValue(record) },
+    webAPI: {
+      retrieveRecord: jest.fn(async () => {
+        if (record instanceof Error) throw record;
+        return record;
+      }),
+    },
   } as unknown as React.ComponentProps<typeof CommunicationMessageActionsApp>['context'];
-  render(
+  const ui = () => (
     <FluentProvider theme={webLightTheme}>
       <CommunicationMessageActionsApp context={context} readOnly={false} version="0.0.0" />
     </FluentProvider>
   );
+  const { rerender } = render(ui());
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   // Let the config read, the record read and their re-renders land before a negative assertion.
-  await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)));
+  const settle = () => act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)));
+  await settle();
+  return {
+    updateHost: async () => {
+      rerender(ui());
+      await settle();
+    },
+  };
 }
 
 beforeEach(() => {
   mockBox = {};
+  mockAuthError = null;
   mockSend.mockReset().mockResolvedValue({ communicationId: 'c1' });
   __resetPublicFeatureFlagsForTests();
   mockFlag(true);
@@ -117,6 +132,54 @@ describe('To/Cc/Bcc are hidden only when the message goes into a thread (#4522)'
     await renderApp('sprk_communication', { sprk_communicationtype: MESSAGE_TYPE, sprk_from: 'alice@example.com' });
     expect(mockBox.hideRecipients).toBe(false);
     expect(mockBox.defaultTo).toEqual(['alice@example.com']);
+  });
+});
+
+describe('a record there is nothing to respond to (#4767)', () => {
+  const EMAIL_TYPE = 100000000;
+
+  it.each([null, 'Sign-in failed.'])('shows nothing on an email record (sign-in error: %p)', async authError => {
+    mockAuthError = authError;
+    await renderApp('sprk_communication', {
+      sprk_communicationtype: EMAIL_TYPE,
+      _sprk_communicationthread_value: THREAD,
+    });
+    expect(document.body.textContent).toBe('');
+    expect(mockBox.onSend).toBeUndefined();
+  });
+
+  it('says so when the record cannot be read, because it may be a Message', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await renderApp('sprk_communication', new Error('read failed'));
+    expect(screen.getByText(/type of this communication is not known/)).toBeInTheDocument();
+    expect(mockBox.onSend).toBeUndefined();
+    warn.mockRestore();
+  });
+
+  it('shows nothing on a new record, and the reply box once it is saved as a Message', async () => {
+    const entity = (globalThis as unknown as { Xrm: { Page: { data: { entity: { getId: () => string } } } } }).Xrm.Page
+      .data.entity;
+    const savedId = entity.getId;
+    entity.getId = () => '';
+    try {
+      const { updateHost } = await renderApp('sprk_communication', {
+        sprk_communicationtype: MESSAGE_TYPE,
+        _sprk_communicationthread_value: THREAD,
+      });
+      expect(document.body.textContent).toBe('');
+
+      entity.getId = savedId;
+      await updateHost();
+      expect(mockBox.onSend).toBeDefined();
+      expect(mockBox.hideRecipients).toBe(true);
+    } finally {
+      entity.getId = savedId;
+    }
+  });
+
+  it('still tells a form designer when the table is not supported', async () => {
+    await renderApp('sprk_matter');
+    expect(screen.getByText(/place this control on the sprk_communicationthread form/)).toBeInTheDocument();
   });
 });
 

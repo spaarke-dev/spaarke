@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Rules.Timeline;
@@ -210,7 +211,7 @@ public sealed class ActualEventReader
     /// the type row with its code (an engine Task: the engine writes only the code), the rule <see cref="EventOf"/> labels by. The type links and the
     /// Action are OUTER links, many-to-one, so a row is never doubled; an Action the caller cannot read is a null link and fails the second arm.
     /// The Action's own kind is read through two more outer links (its lookup, its code) under the Action link, by the same rule; they are filtered
-    /// on and select no column.
+    /// on and select no column. A docket candidate is left out by its type code (task 500b): the review queue lists it.
     /// </summary>
     internal static string FetchXmlOf(IReadOnlyList<Guid> rights)
     {
@@ -279,7 +280,14 @@ public sealed class ActualEventReader
                             "filter",
                             new XAttribute("type", "or"),
                             KindIs(ActionTypeAlias, EventTypeCatalogKind.Action),
-                            new XElement("filter", new XAttribute("type", "and"), NoLookup(ActionAlias), KindIs(ActionTypeByCodeAlias, EventTypeCatalogKind.Action)))))))
+                            new XElement("filter", new XAttribute("type", "and"), NoLookup(ActionAlias), KindIs(ActionTypeByCodeAlias, EventTypeCatalogKind.Action))))),
+                new XElement(
+                    "filter",
+                    new XAttribute("type", "or"),
+                    new XElement("condition", new XAttribute("attribute", TypeCodeColumn), new XAttribute("operator", "null")),
+                    new XElement(
+                        "condition",
+                        new XAttribute("attribute", TypeCodeColumn), new XAttribute("operator", "ne"), new XAttribute("value", DocketCandidate.TypeCode)))))
             .ToString(SaveOptions.DisableFormatting);
     }
 

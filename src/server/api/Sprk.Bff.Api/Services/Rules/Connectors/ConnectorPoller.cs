@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 
 namespace Sprk.Bff.Api.Services.Rules.Connectors;
@@ -12,6 +13,10 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// take keeps its cursor as it was. The cursor and the source reference belong to the right and the number asked about
 /// (<see cref="WatchedAsset.FeedKey"/>), so a corrected number starts its own window. An unmapped or refused event is not recorded, so it is
 /// offered again; a later content release that maps the code picks it up.</para>
+/// <para><b>An event that joins a decided candidate</b> (<see cref="DecidedForEarlierNumber"/>) is recorded only once somebody was told
+/// (<see cref="CandidateNotifier.TellEventJoinedAsync"/>), or, where nobody can be, a docketing administrator's list says so. Until then it is offered again with
+/// every poll. The intake then answers "unchanged", because the event has joined already, so an unchanged one is looked at too: it is told when it joined on the
+/// day of the decision or later (<see cref="JoinedSinceTheDecision"/>). The right's other events and its cursor go on.</para>
 /// <para><b>One right does not stop the rest.</b> A right that cannot be read, mapped or stored is counted and the run goes on;
 /// <see cref="ConnectorLimits.MaxConsecutiveFailures"/> of them in a row end it. A right with nothing to submit neither adds to nor clears
 /// the "not stored" count, and while the store has refused and never taken anything, no right's first window is fixed.</para>
@@ -68,11 +73,13 @@ internal sealed class ConnectorPoller
 
     private readonly ConnectorCursorStore _cursors;
     private readonly CandidateIntake _intake;
+    private readonly CandidateNotifier _notifier;
     private readonly TimeProvider _time;
     private readonly ILogger<ConnectorPoller> _logger;
 
-    public ConnectorPoller(ConnectorCursorStore cursors, CandidateIntake intake, TimeProvider time, ILogger<ConnectorPoller> logger)
+    public ConnectorPoller(ConnectorCursorStore cursors, CandidateIntake intake, CandidateNotifier notifier, TimeProvider time, ILogger<ConnectorPoller> logger)
     {
+        _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _cursors = cursors ?? throw new ArgumentNullException(nameof(cursors));
         _intake = intake ?? throw new ArgumentNullException(nameof(intake));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -570,19 +577,16 @@ internal sealed class ConnectorPoller
                     continue;
             }
 
-            // Unchanged: the candidate already cites this event, so it was reported, if it had to be, when it joined.
-            if (result.State != IntakeState.Unchanged && DecidedForEarlierNumber(connectorId, asset, signal, result.Candidate))
+            run.StoreTook = true;
+            run.Unstored = 0;
+            if (DecidedForEarlierNumber(connectorId, asset, signal, result.Candidate)
+                && !await ReportJoinedAsync(connectorId, summary, source, result, ct).ConfigureAwait(false))
             {
-                summary.DecidedForEarlierNumber++;
-                _logger.LogWarning(
-                    "[RULES-CONNECTOR] {Connector}: right {RightId}: an event of the corrected number joined candidate {CandidateId}, decided for the earlier number; a person has to look.",
-                    connectorId, asset.RightId, result.Candidate!.Id);
+                continue; // it stays unseen: the next poll tells
             }
 
             seen.Add(key);
             took = true;
-            run.StoreTook = true;
-            run.Unstored = 0;
         }
 
         try
@@ -606,6 +610,43 @@ internal sealed class ConnectorPoller
             return Taken.CursorFault;
         }
     }
+
+    /// <summary>Counts and logs an event that joined a decided candidate, and tells people. False when that is not settled, so that the event has to be offered again.</summary>
+    private async Task<bool> ReportJoinedAsync(string connectorId, ConnectorPollSummary summary, CandidateSource source, IntakeResult result, CancellationToken ct)
+    {
+        var candidate = result.Candidate!;
+        var joinedNow = result.State != IntakeState.Unchanged;
+        if (joinedNow)
+        {
+            summary.DecidedForEarlierNumber++;
+            _logger.LogWarning(
+                "[RULES-CONNECTOR] {Connector}: right {RightId}: an event of the corrected number joined candidate {CandidateId}, decided for the earlier number; a person has to look.",
+                connectorId, candidate.RightId, candidate.Id);
+        }
+        else if (!JoinedSinceTheDecision(candidate, source))
+        {
+            return true;
+        }
+
+        // One that waits again after a correction is in the review queue: there is nothing decided to tell of.
+        if (!candidate.IsTerminal || await _notifier.TellEventJoinedAsync(candidate, source.SignalRef, ct).ConfigureAwait(false))
+            return true;
+
+        summary.DecidedForEarlierNumber += joinedNow ? 0 : 1;
+        summary.NobodyTold++;
+        _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: nobody was told yet of an event that joined candidate {CandidateId}; the next poll tries again.",
+            connectorId, candidate.RightId, candidate.Id);
+        return false;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="source"/>, which <paramref name="decided"/> cites, joined on the day of the decision or later: a person who decided on a later day had it
+    /// before them. Only the day is kept of a source, so on the day itself it counts as later: one notice too many rather than one too few.
+    /// </summary>
+    private static bool JoinedSinceTheDecision(DocketCandidate decided, CandidateSource source) =>
+        decided.DispositionedAt is { } at
+        && decided.Sources.Any(s => s.Channel == source.Channel && string.Equals(s.SignalRef, source.SignalRef, StringComparison.Ordinal)
+            && s.ReceivedOn >= DateOnly.FromDateTime(at.UtcDateTime));
 
     /// <summary>
     /// Whether <paramref name="holder"/> was dismissed, or changed to another key, by a person who had this feed's event of an earlier number

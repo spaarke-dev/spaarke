@@ -1,7 +1,9 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -37,6 +39,11 @@ public sealed class AssociationFailedLookupReportTests
     private static readonly Dictionary<string, Func<Task<Case>>> LeftOut = new()
     {
         ["affinity: the store cannot be read"] = () => Done(Affinity(fails: true)),
+        ["affinity: a second record"] = () => Done(Remembering([(MatterA, "Sender"), (MatterB, "Domain")])),
+        ["affinity: a second record, after every row of the first"] =
+            () => Done(Remembering([(MatterA, "Sender"), (MatterA, "Domain"), (MatterA, "Keyword"), (MatterA, "Participants"), (MatterB, "Sender")])),
+        ["affinity: a full page of one record"] = () => Done(Remembering(Enumerable.Repeat((MatterA, "Sender"), 30).ToArray())),
+        ["affinity: a row without a record"] = () => Done(Remembering([("", "Sender")])),
         ["affinity: a record without a regarding field"] = () => Done(Affinity(fails: false, remembers: "sprk_agreement")),
         ["attachment documents: the query fails"] = () => Done(AttachmentDocuments(files: 1, documents: null)),
         ["attachment documents: an 11th file name"] = () => Done(AttachmentDocuments(files: 11, documents: [])),
@@ -52,6 +59,23 @@ public sealed class AssociationFailedLookupReportTests
         ["identifiers: a number query fails"] = () => Done(Identifiers(tokens: 1, queryFails: true)),
         ["identifiers: a 26th number"] = () => Done(Identifiers(tokens: 26)),
         ["identifiers: a 26th number, in a later text"] = () => Done(Identifiers(tokens: 25, subject: "about 987654")),
+        ["matter numbers: a second matter, by the subject"] = () => Done(MatterNumber(alias: false, matters: 2)),
+        ["matter numbers: a second matter, by the MAT- form"] = () => Done(MatterNumber(alias: false, matters: 2, storedAs: "MAT-4711")),
+        ["matter numbers: a second matter, by the address"] = () => Done(MatterNumber(alias: true, matters: 2)),
+        ["matter numbers: a second matter, by the address and the MAT- form"] =
+            () => Done(MatterNumber(alias: true, matters: 2, storedAs: "MAT-4711")),
+        ["matter numbers: a further number in the same notation"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711 and MAT-4712")),
+        ["matter numbers: a further number in another notation"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711, Matter #4712")),
+        ["matter numbers: a further number, and no matter has the first"] =
+            () => Done(MatterNumber(alias: false, matters: 0, subject: "MAT-4711 and MAT-4712")),
+        ["matter numbers: a matter with each form, by the subject"] = () => Done(BothForms(alias: false, sameMatter: false)),
+        ["matter numbers: a matter with each form, by the address"] = () => Done(BothForms(alias: true, sameMatter: false)),
+        ["matter numbers: the second form's look-up fails, by the subject"] = () => Done(SecondFormFails(alias: false)),
+        ["matter numbers: the second form's look-up fails, by the address"] = () => Done(SecondFormFails(alias: true)),
+        ["participants: a second contact with the sender's address"] = () => Done(Known("contact", "counsel@firm.example", rows: 2)),
+        ["participants: a second contact with a recipient's address"] = () => Done(Known("contact", "person@other.example", rows: 2)),
+        ["participants: a second organization with the domain"] = () => Done(Known("sprk_organization", "firm.example", rows: 2)),
+        ["participants: a second account with the domain"] = () => Done(Known("account", "firm.example", rows: 2)),
         ["participants: a 26th recipient"] = () => Done(Participants(recipients: 26, memberships: [])),
         ["participants: a sender's record without a regarding field"] = () => Done(Participants(recipients: 0, memberships: ["sprk_matter", "sprk_agreement"])),
         ["participants: a recipient's record without a regarding field"] =
@@ -75,6 +99,21 @@ public sealed class AssociationFailedLookupReportTests
     {
         ["affinity"] = () => Done(Affinity(fails: false)),
         ["affinity: a matter"] = () => Done(Affinity(fails: false, remembers: "sprk_matter")),
+        ["affinity: one record, remembered by every signal"] =
+            () => Done(Remembering([(MatterA, "Sender"), (MatterA.ToUpperInvariant(), "Domain"), (MatterA, "Keyword"), (MatterA, "Participants")])),
+        ["matter numbers: one matter, by the subject"] = () => Done(MatterNumber(alias: false, matters: 1)),
+        ["matter numbers: one matter, by the address"] = () => Done(MatterNumber(alias: true, matters: 1, storedAs: "MAT-4711")),
+        ["matter numbers: one number twice"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711 (was: mat-4711)")),
+        ["matter numbers: one number in three notations"] =
+            () => Done(MatterNumber(alias: false, matters: 1, subject: "MAT-4711 / Matter #4711 [MATTER:4711]")),
+        ["matter numbers: two numbers, each looked up"] = () => Done(MatterNumber(alias: false, matters: 1, storedAs: "4712", subject: "MAT-4711 / SPRK-4712")),
+        ["matter numbers: no number"] = () => Done(MatterNumber(alias: false, matters: 1, subject: "about the matter")),
+        ["matter numbers: one matter answers to both forms, by the subject"] = () => Done(BothForms(alias: false, sameMatter: true)),
+        ["matter numbers: one matter answers to both forms, by the address"] = () => Done(BothForms(alias: true, sameMatter: true)),
+        ["participants: one contact with the sender's address"] = () => Done(Known("contact", "counsel@firm.example", rows: 1)),
+        ["participants: one contact with a recipient's address"] = () => Done(Known("contact", "person@other.example", rows: 1)),
+        ["participants: one organization with the domain"] = () => Done(Known("sprk_organization", "firm.example", rows: 1)),
+        ["participants: one account with the domain"] = () => Done(Known("account", "firm.example", rows: 1)),
         ["attachment documents: 10 names, one of them twice, and a short one"] = () => Done(AttachmentDocuments(files: 10, documents: [], repeat: true)),
         ["attachment documents: 25 documents"] = () => Done(AttachmentDocuments(files: 1, documents: MatterDocuments(25))),
         ["contact names: 25 contacts"] = () => Done(ContactNames(10, 10, 5)),
@@ -122,6 +161,11 @@ public sealed class AssociationFailedLookupReportTests
         c = Semantic(RecordHybridSearchMode.Rrf, 0.9, 0.9, 0.8, 0.8, 0.7, 0.6);
         (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None)).Select(m => m.Confidence)
             .Should().Equal(0.8, 0.8, 0.8, 0.8, 0.7);
+        c = MatterNumber(alias: false, matters: 2);
+        (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None)).Should().ContainSingle();
+        c = Remembering([(MatterA, "Sender"), (MatterB, "Domain")]);
+        (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None))
+            .Should().ContainSingle().Which.Target!.Id.Should().Be(Guid.Parse(MatterA));
         c = Tokens(await SignedAsync(26));
         (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None)).Should().HaveCount(25);
     }
@@ -195,10 +239,10 @@ public sealed class AssociationFailedLookupReportTests
     {
         var matter = Guid.NewGuid();
         var dataverse = new Mock<IDataverseService>();
-        dataverse.Setup(d => d.QueryMatterByReferenceNumberAsync("4711", It.IsAny<CancellationToken>()))
+        dataverse.Setup(d => d.QueryMatterByReferenceNumberAsync("4711", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("sprk_matter", matter));
         if (what == "a rung threw")
-            dataverse.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+            dataverse.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ThrowsAsync(new TimeoutException());
         var classifier = new Mock<ICommunicationClassificationAi>();
         if (what == "the labels' rung threw")
             classifier.Setup(c => c.ClassifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
@@ -294,6 +338,117 @@ public sealed class AssociationFailedLookupReportTests
             Mail(subject: "Status update", from: "counsel@firm.example"), new AssociationContext { TenantKey = "t1" });
     }
 
+    private const string MatterA = "04000000-0000-4000-8000-00000000000a";
+    private const string MatterB = "04000000-0000-4000-8000-00000000000b";
+
+    /// <summary>The affinity rows that qualify, the most confirmed first, answered as Dataverse does: no more than were asked for. The mail
+    /// has four signals (sender, domain, one subject word, participants).</summary>
+    private static Case Remembering(params (string Matter, string By)[] rows)
+    {
+        var dataverse = new Mock<IGenericEntityService>();
+        dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => new EntityCollection(rows.Take(q.TopCount!.Value)
+                .Select((row, i) => new DataverseEntity("sprk_affinity", Guid.NewGuid())
+                {
+                    ["sprk_targetentity"] = "sprk_matter",
+                    ["sprk_targetid"] = row.Matter,
+                    ["sprk_confirmationcount"] = 90 - i,
+                    ["sprk_signalvalue"] = row.By,
+                }).ToList()));
+        var options = new AffinityOptions { Enabled = true };
+        var mail = Mail(subject: "Kestrel", from: "counsel@firm.example");
+        AffinityRung.ExtractSignals(mail, options).Should().HaveCount(4);
+        return new Case(
+            new AffinityRung(new AffinityStore(dataverse.Object, NullLogger<AffinityStore>.Instance),
+                Mock.Of<IOptionsMonitor<AffinityOptions>>(m => m.CurrentValue == options), NullLogger<AffinityRung>.Instance),
+            mail, new AssociationContext { TenantKey = "t1" });
+    }
+
+    /// <summary>The REAL Dataverse look-ups over <paramref name="rows"/> rows of one table that have <paramref name="value"/>, answered as
+    /// Dataverse does: no more than were asked for, and only to a question about active rows with that value.</summary>
+    private static DataverseServiceClientImpl DataverseWith(string table, string column, string value, int rows)
+    {
+        var organization = new Mock<IOrganizationServiceAsync2>();
+        organization.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                var q = (QueryExpression)query;
+                var asked = q.EntityName == table
+                    && q.Criteria.Conditions.Any(c => c.AttributeName == column && Equals(c.Values.Single(), value))
+                    && q.Criteria.Conditions.Any(c => c.AttributeName == "statecode" && Equals(c.Values.Single(), 0));
+                return new EntityCollection(Enumerable.Range(0, asked ? Math.Min(rows, q.TopCount!.Value) : 0)
+                    .Select(_ => new DataverseEntity(table, Guid.NewGuid())).ToList());
+            });
+        return new DataverseServiceClientImpl(
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Dataverse:ServiceUrl"] = "https://org.crm.dynamics.com",
+                ["Graph:ManagedIdentity:Enabled"] = "true",
+            }).Build(),
+            NullLogger<DataverseServiceClientImpl>.Instance, null, Mock.Of<Azure.Core.TokenCredential>())
+        {
+            OrganizationServiceOverride = organization.Object,
+        };
+    }
+
+    /// <summary>Matter A has the bare number, and matter A or B the <c>MAT-</c> form.</summary>
+    private static Case BothForms(bool alias, bool sameMatter)
+    {
+        var dataverse = new Mock<ICommunicationDataverseService>();
+        void Stored(string number, string matter) => dataverse
+            .Setup(d => d.QueryMatterByReferenceNumberAsync(number, It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
+            .ReturnsAsync(new DataverseEntity("sprk_matter", Guid.Parse(matter)));
+        Stored("4711", MatterA);
+        Stored("MAT-4711", sameMatter ? MatterA : MatterB);
+        return MatterNumber(alias, dataverse.Object, "MAT-4711");
+    }
+
+    /// <summary>Matter A has the bare number, and the look-up of the <c>MAT-</c> form fails.</summary>
+    private static Case SecondFormFails(bool alias)
+    {
+        var dataverse = new Mock<ICommunicationDataverseService>();
+        dataverse.Setup(d => d.QueryMatterByReferenceNumberAsync("4711", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
+            .ReturnsAsync(new DataverseEntity("sprk_matter", Guid.Parse(MatterA)));
+        dataverse.Setup(d => d.QueryMatterByReferenceNumberAsync("MAT-4711", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
+            .ThrowsAsync(new TimeoutException());
+        return MatterNumber(alias, dataverse.Object, "MAT-4711");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMatterThatWasFound_IsKept_WhenTheSecondFormsLookupFails(bool alias)
+    {
+        var c = SecondFormFails(alias);
+        (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None))
+            .Should().ContainSingle().Which.Target!.Id.Should().Be(Guid.Parse(MatterA));
+    }
+
+    /// <summary>The bare form wins, as before.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMatterWithEachForm_AnswersTheBareOne(bool alias)
+    {
+        var c = BothForms(alias, sameMatter: false);
+        (await c.Rung.EvaluateAsync(c.Message, new AssociationContext(), CancellationToken.None))
+            .Should().ContainSingle().Which.Target!.Id.Should().Be(Guid.Parse(MatterA));
+    }
+
+    private static Case MatterNumber(bool alias, int matters, string storedAs = "4711", string subject = "MAT-4711") =>
+        MatterNumber(alias, DataverseWith("sprk_matter", "sprk_referencenumber", storedAs, matters), subject);
+
+    private static Case MatterNumber(bool alias, ICommunicationDataverseService dataverse, string subject)
+    {
+        return alias
+            ? new Case(new RecipientAliasRung(dataverse), Mail() with { To = ["matter-4711@intake.example"] })
+            : new Case(new ExplicitReferenceRung(dataverse), Mail(subject: subject));
+    }
+
+    private static Case Known(string table, string value, int rows) => new(
+        new ParticipantCorrelationRung(DataverseWith(table, table == "contact" ? "emailaddress1" : "sprk_domain", value, rows)),
+        Mail(from: "counsel@firm.example") with { To = ["person@other.example"] });
+
     private static DataverseEntity Document(params (string Column, string Table)[] links)
     {
         var row = new DataverseEntity("sprk_document", Guid.NewGuid());
@@ -354,8 +509,8 @@ public sealed class AssociationFailedLookupReportTests
         const string sender = "counsel@firm.example";
         var contact = new DataverseEntity("contact", Guid.NewGuid());
         var dataverse = new Mock<ICommunicationDataverseService>();
-        dataverse.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string address, CancellationToken _) => address != sender || senderIsKnown ? contact : null);
+        dataverse.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
+            .ReturnsAsync((string address, CancellationToken _, Action? _) => address != sender || senderIsKnown ? contact : null);
         dataverse.Setup(d => d.QueryContactMembershipsAsync(contact.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(memberships.Select(table => new DataverseEntity("sprk_userentityassociation", Guid.NewGuid())
             {
