@@ -139,6 +139,15 @@ The examples now use only facts that the catalog declares, today none, and the i
 - **Model:** gpt-4.1-mini (2025-04-14) before and after both parts, read in Azure.
 - **Cost:** about $0.48 at list price: 14,539 output tokens counted from the answers, and about 1.15 million input tokens, estimated from the minutes in which only this run used the deployment (about 6,230 per item).
 
+## The model that really answered (2026-12-28, #4774)
+
+- **What was missing.** The recording and the thresholds file held the deployment's name (gpt-4o-mini), while gpt-4.1-mini answered. Another model behind the same name would have kept an old calibration.
+- **Now.** The service names the model and version in every answer (such as gpt-4.1-mini-2025-04-14). The scored call passes that name on; the result and the log carry it; the recording and the thresholds file store it.
+- **The comparison.** `Rules:Interpreter:CalibratedModel` holds the name the thresholds were measured with. A threshold counts only when the answer names exactly that model. Any other name, or none, is red, and the log warns. Thresholds without the name, or with a name that has no version date (an alias, which stays the same when the version changes), fail the settings check.
+- **Which interface.** The chat completions call that we use names the real model; the Responses API names only the deployment ([Microsoft Q&A](https://learn.microsoft.com/answers/a/12486506)). If this call moves to that interface, the comparison no longer works.
+- **The gate** gives no threshold unless every answer names one and the same model with its version, and that name is not just the deployment's (`modelNotKnown`). The recording of 2026-12-27 has no names. They are not filled in from the Azure settings read at the time: that would be a claim, not a record. Every type is red-only anyway, and the next run records them.
+- Component justification: (1) existing: the client already receives the name and dropped it; (2) extension: three records get one optional field and the options one setting, no new service; (3) without it a changed model keeps thresholds that were measured with another one.
+
 ## Options for a larger corpus (no work started)
 
 Needed for U-11: at least 299 right notices at or above 0.999 with no error, at least 30 for each type, and no non-notice above it. Today the 12 offered types have 8 each (96). 30 each is 360, so at least 264 more; plan about 40 each (480), because some right answers score below 0.999.
@@ -154,6 +163,6 @@ Needed for U-11: at least 299 right notices at or above 0.999 with no error, at 
 
 ## What is missing before the task can close
 
-- **The model that really answered, with its version, in the recording and the thresholds file,** compared by the runtime too (condition of uac-r2, before any type may become yellow). Today both hold the deployment's name, so another model behind the same name would keep an old calibration.
+- One unchanged version measured twice, before a threshold is decided, so that the spread between runs is known (condition of uac-r2, #4774). A paid run: the owner's go.
 - A corpus that meets U-11: 299 or more notices, 30 per type (options above; the owner chooses).
 - The BFF reading its thresholds from the content file (finding 4). There is nothing to read until a type is calibrated.
