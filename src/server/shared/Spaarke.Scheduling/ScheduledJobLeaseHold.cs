@@ -41,6 +41,7 @@ internal sealed class ScheduledJobLeaseHold : IAsyncDisposable
     private DateTimeOffset _lastConfirmed;
     private string _token;
     private string? _lostReason;
+    private volatile bool _ranTooLong;
 
     internal ScheduledJobLeaseHold(
         IScheduledJobLease lease,
@@ -71,6 +72,12 @@ internal sealed class ScheduledJobLeaseHold : IAsyncDisposable
     /// <summary>Why the hold cancelled the run; <c>null</c> while it has not.</summary>
     public string? LostReason => Volatile.Read(ref _lostReason);
 
+    /// <summary>
+    /// Whether the hold cancelled the run because it passed <see cref="ScheduledJobHostOptions.MaxRunDuration"/>: a fault of the job itself,
+    /// unlike a lost lease.
+    /// </summary>
+    public bool RanTooLong => _ranTooLong;
+
     /// <summary>A third of the duration, so two renewals can fail before the lease expires.</summary>
     internal static TimeSpan RenewalInterval(TimeSpan duration) => TimeSpan.FromTicks(Math.Max(1, duration.Ticks / 3));
 
@@ -95,6 +102,7 @@ internal sealed class ScheduledJobLeaseHold : IAsyncDisposable
                 _logger.LogError(
                     "Scheduled job '{JobId}' has run longer than MaxRunDuration ({MaxRunDuration}) — cancelling it and no longer renewing its lease, which expires within {Duration} (ADR-036 A1 rule 1)",
                     _jobId, _maxRunDuration, _duration);
+                _ranTooLong = true;
                 Lose($"Cancelled: the run exceeded MaxRunDuration ({_maxRunDuration}); its scheduler lease is no longer renewed (ADR-036 A1 rule 1)");
                 return;
             }

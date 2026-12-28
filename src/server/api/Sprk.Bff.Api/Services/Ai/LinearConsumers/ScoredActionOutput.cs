@@ -3,8 +3,11 @@ using System.Text.Json;
 
 namespace Sprk.Bff.Api.Services.Ai.LinearConsumers;
 
-/// <summary>An Action's output and the probability of the field asked for; null when the model gave none, or it cannot be tied to the field.</summary>
-public sealed record ScoredActionOutput(JsonElement Output, double? Probability);
+/// <summary>
+/// An Action's output and the probability of the field asked for; null when the model gave none, or it cannot be tied to the field.
+/// <paramref name="Model"/> is <see cref="StructuredCompletion.Model"/>: a probability says something only about the model that gave it.
+/// </summary>
+public sealed record ScoredActionOutput(JsonElement Output, double? Probability, string? Model = null);
 
 /// <summary>
 /// The probability of one output field: the product of the probabilities of the tokens that wrote its value and the quote that ends it. The

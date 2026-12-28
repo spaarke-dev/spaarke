@@ -56,6 +56,10 @@ public class NoticeGroupGrantsNothingGuardTests
         // NoticeGroups.ResolveAsync). Both files only read the group, and the write scan below covers them.
         "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderNotifier.cs",
         "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderSweepOptions.cs",
+
+        // admin-monitoring-list-r1 task 013 (FR-13, ADR-047): the administrator group that gets the bell of a system alert. The file only reads the
+        // group through NoticeGroups.ResolveAsync and asks each member's own Read on the list; the write scan below covers it.
+        "src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertRecipients.cs",
     ];
 
     private static readonly HashSet<string> TeamTables = new(StringComparer.OrdinalIgnoreCase)

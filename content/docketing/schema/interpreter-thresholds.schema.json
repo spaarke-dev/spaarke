@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.spaarke.com/docketing/1.0/interpreter-thresholds.schema.json",
   "title": "Docket interpreter thresholds",
-  "description": "Which Action types the AI signal interpreter may show as yellow, and from which score (spaarke-rules-engine-r1 task 509, U-11). Written by tests/eval/docketing-interpreter/gate.py, never by hand. An Action type that is not in highThresholds is red-only, listed or not. There is no green. The thresholds hold only for the Action version and model named here.",
+  "description": "Which Action types the AI signal interpreter may show as yellow, and from which score (spaarke-rules-engine-r1 task 509, U-11). Written by tests/eval/docketing-interpreter/gate.py, never by hand. An Action type that is not in highThresholds is red-only, listed or not. There is no green. The thresholds hold only for the Action version and the answering model named here.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,6 +11,7 @@
     "actionCode",
     "actionVersion",
     "model",
+    "answeringModel",
     "modelTier",
     "gate",
     "highThresholds",
@@ -28,12 +29,18 @@
       "const": "docket-interpret"
     },
     "actionVersion": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{16}$"
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "What the Action row adds to the request, as a hash that ignores JSON formatting. The BFF compares it with the Action it runs (Rules:Interpreter:CalibratedActionVersion). Null for an Action with reference knowledge, and then there are no thresholds."
     },
     "model": {
       "type": ["string", "null"],
-      "description": "The model that gave the answers; null while none is measured."
+      "description": "The deployment that was asked; null while none is measured. Its name does not say which model answers."
+    },
+    "answeringModel": {
+      "type": ["string", "null"],
+      "pattern": "^\\S+-[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "The model and version that gave every answer, as the service named it. The BFF compares it with each answer (Rules:Interpreter:CalibratedModel). Null while it is not known, and then there are no thresholds."
     },
     "modelTier": {
       "enum": ["Fast", "Standard", "Reasoning"]
@@ -95,7 +102,16 @@
             "minItems": 1,
             "uniqueItems": true,
             "items": {
-              "enum": ["tooFewSamples", "tooFewAtHigh", "errorAtHigh", "pooledGateNotMet", "notMeasured"]
+              "enum": [
+                "tooFewSamples",
+                "tooFewAtHigh",
+                "errorAtHigh",
+                "pooledGateNotMet",
+                "notMeasured",
+                "modelNotKnown",
+                "actionVersionNotKnown",
+                "otherLineEndings"
+              ]
             }
           }
         }
@@ -122,6 +138,12 @@
         "minProperties": 1
       },
       "model": {
+        "type": "string"
+      },
+      "answeringModel": {
+        "type": "string"
+      },
+      "actionVersion": {
         "type": "string"
       }
     }

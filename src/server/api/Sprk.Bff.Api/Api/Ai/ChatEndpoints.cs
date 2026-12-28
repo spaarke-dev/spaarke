@@ -196,21 +196,24 @@ public static class ChatEndpoints
             .ProducesProblem(401)
             .ProducesProblem(404);
 
-        // GET /api/ai/chat/sessions/by-analysis/{analysisId} — resolve the session bound to an
+        // GET /api/ai/chat/sessions/by-analysis/{analysisId} — resolve the caller's own session bound to an
         // Analysis for the hub-grid reopen flow (ai-advanced-capabilities-analysis-hub-r1 task 031,
         // spec FR-11). Read-only projection over the task-020 GetSessionsByAnalysisAsync FK query —
         // no new store, no new session-binding write path. Route is a literal 3-segment path
         // ("by-analysis" is not a route parameter) so it cannot collide with the sibling
         // DELETE /sessions/{sessionId} 2-segment route.
+        // The lookup of a session by Analysis asks for the caller's Read on the Analysis and returns the caller's own
+        // session.
         group.MapGet("/sessions/by-analysis/{analysisId:guid}", GetSessionByAnalysisAsync)
-            .AddAiAuthorizationFilter()
+            .AddAnalysisRecordAuthorizationFilter(faultIsUnavailable: true)
             .WithName("GetSessionByAnalysis")
-            .WithSummary("Resolve the chat session bound to an sprk_analysis record (FR-11 reopen)")
-            .WithDescription("Returns the most recently created chat session bound to the given sprk_analysis via the sprk_aichatsummary.sprk_analysis FK (task 020). 404 when no session has ever been bound to this Analysis — callers MUST NOT mint a new session in that case (no silent empty-session creation).")
+            .WithSummary("Resolve the caller's own chat session bound to an sprk_analysis record (FR-11 reopen)")
+            .WithDescription("The lookup of a session by Analysis asks for the caller's Read on the Analysis and returns the caller's own session: the most recently created one bound to the given sprk_analysis via the sprk_aichatsummary.sprk_analysis FK (task 020). One uniform 404 when the Analysis does not exist, the caller may not read it, or no session of the caller is bound to it — callers MUST NOT mint a new session in that case (no silent empty-session creation). 503 when a read failed and the request can be retried.")
             .Produces<AnalysisSessionSummary>()
             .ProducesProblem(400)
             .ProducesProblem(401)
-            .ProducesProblem(404);
+            .ProducesProblem(404)
+            .ProducesProblem(503);
 
         // PATCH /api/ai/chat/sessions/{sessionId}/tabs — write-through workspace tab persistence (NFR-09, task 065)
         // Endpoint filters match the sibling /messages route (ADR-008): auth + ai-stream rate limit.
@@ -2308,56 +2311,93 @@ public static class ChatEndpoints
 
     /// <summary>
     /// GET /api/ai/chat/sessions/by-analysis/{analysisId}
-    /// Resolves the chat session bound to an <c>sprk_analysis</c> record for the hub-grid reopen
-    /// flow (FR-11). An Analysis may have accrued more than one bound session over its lifetime
-    /// (fork-on-analysis, task 021); reopen targets the MOST RECENTLY CREATED one (archived or not
-    /// — an archived session still holds its durable transcript, task 022, and reopening it is a
-    /// legitimate "view history" action, not a resume-writes action).
+    /// Resolves the caller's own chat session bound to an <c>sprk_analysis</c> record for the hub-grid
+    /// reopen flow (FR-11). An Analysis may have accrued more than one bound session over its lifetime,
+    /// from one or several people; reopen targets the MOST RECENTLY CREATED one that belongs to the caller
+    /// (see <see cref="OrderMostRecentFirst"/>).
     /// </summary>
+    /// <remarks>
+    /// <para>Runs only after
+    /// <see cref="AnalysisAuthorizationFilterExtensions.AddAnalysisRecordAuthorizationFilter{TBuilder}"/> allowed the caller to
+    /// read the Analysis. Ownership is the one rule of the session routes,
+    /// <see cref="SessionOwnershipFilterExtensions.FindOwnedSessionAsync"/>, asked newest first until a session is the caller's.</para>
+    /// <para>No own session answers with the filter's own response, <see cref="FinanceAuthorizationFilter.UniformRecordNotFound"/>,
+    /// so it is the same 404 as an Analysis the caller may not read or that does not exist. A read that failed (the Analysis rule's,
+    /// the session list, or the session store's read of a session asked about) is the filter's 503, never that 404: "no session" is
+    /// an answer the client acts on. A session the store does not hold is not a failed read.</para>
+    /// </remarks>
     private static async Task<IResult> GetSessionByAnalysisAsync(
         Guid analysisId,
         HttpContext httpContext,
         IChatDataverseRepository dataverseRepository,
+        ChatSessionManager sessionManager,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
+        var callerOid = CallerResolution.ResolveObjectId(httpContext.User);
+        if (string.IsNullOrEmpty(callerOid))
+        {
+            return Results.Problem(
+                statusCode: 401,
+                title: "Unauthorized",
+                detail: "User identity not found",
+                type: "https://tools.ietf.org/html/rfc7235#section-3.1");
+        }
+
+        // A token without a tenant answers the same uniform 404, so the status does not differ between an Analysis the
+        // caller may read and one it may not (as AnalysisChatContextEndpoints, GitHub #4309).
         var tenantId = ExtractTenantId(httpContext);
         if (string.IsNullOrEmpty(tenantId))
         {
-            return Results.Problem(
-                statusCode: 400,
-                title: "Bad Request",
-                detail: "Tenant ID not found in token claims (tid).");
+            return FinanceAuthorizationFilter.UniformRecordNotFound(httpContext);
         }
 
-        var sessions = await dataverseRepository.GetSessionsByAnalysisAsync(tenantId, analysisId, cancellationToken);
-        if (sessions.Count == 0)
+        try
         {
-            return Results.Problem(
-                statusCode: 404,
-                title: "Not Found",
-                detail: $"No chat session is bound to analysis '{analysisId}'.");
+            var sessions = await dataverseRepository.GetSessionsByAnalysisAsync(tenantId, analysisId, cancellationToken);
+            foreach (var candidate in OrderMostRecentFirst(sessions))
+            {
+                var owned = await SessionOwnershipFilterExtensions.FindOwnedSessionAsync(
+                    httpContext, sessionManager, tenantId, candidate.SessionId, callerOid,
+                    refusalIsExpected: true, reportReadFaults: true);
+                if (owned is not null)
+                {
+                    return Results.Ok(candidate);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            loggerFactory.CreateLogger("Sprk.Bff.Api.Api.Ai.ChatEndpoints").LogError(ex,
+                "Session lookup by analysis {AnalysisId} could not be completed (corr={CorrelationId}); answering 503",
+                analysisId, httpContext.TraceIdentifier);
+            return AnalysisAuthorizationFilter.AnalysisReadUnavailable(httpContext);
         }
 
-        return Results.Ok(SelectMostRecentSession(sessions));
+        return FinanceAuthorizationFilter.UniformRecordNotFound(httpContext);
     }
 
     /// <summary>
-    /// Picks the session to reopen when an <c>sprk_analysis</c> has accrued more than one bound
-    /// session over its lifetime (fork-on-analysis, task 021): the MOST RECENTLY CREATED one wins,
+    /// The order in which the sessions bound to an <c>sprk_analysis</c> are offered for reopening when it
+    /// has accrued more than one over its lifetime: the MOST RECENTLY CREATED one first,
     /// archived or not — an archived session still holds its durable transcript (task 022), and
     /// reopening it is a legitimate "view history" action, not a resume-writes action.
     ///
     /// Sessions with no <see cref="AnalysisSessionSummary.CreatedOn"/> (should not occur in
     /// practice — <c>CreateSessionAsync</c> always stamps it — but defensively sorted last so a
-    /// missing timestamp never shadows a dated session) never win over a dated one.
+    /// missing timestamp never shadows a dated session) never come before a dated one.
     ///
     /// <c>internal</c> (not <c>private</c>) so this branchy selection rule is unit-testable directly
     /// via <c>InternalsVisibleTo</c> — no reflection into a private member (ADR-038 §7 / tests
     /// CLAUDE.md B8 ban).
     /// </summary>
-    /// <param name="sessions">Non-empty session list for one Analysis (caller 404s on empty).</param>
-    internal static AnalysisSessionSummary SelectMostRecentSession(IReadOnlyList<AnalysisSessionSummary> sessions) =>
-        sessions.OrderByDescending(s => s.CreatedOn ?? DateTimeOffset.MinValue).First();
+    /// <param name="sessions">The sessions of one Analysis, in any order.</param>
+    internal static IEnumerable<AnalysisSessionSummary> OrderMostRecentFirst(IReadOnlyList<AnalysisSessionSummary> sessions) =>
+        sessions.OrderByDescending(s => s.CreatedOn ?? DateTimeOffset.MinValue);
 
     // =========================================================================
     // Decision-traceability read surface (AIR2-038 / FR-A1-09 — D-F4)
@@ -2583,7 +2623,7 @@ public static class ChatEndpoints
     /// <c>internal</c> (not <c>private</c>) specifically so this mapping — the re-point linchpin
     /// between the write-through tab store and the workspace-state prompt block — is testable
     /// directly via <c>InternalsVisibleTo</c> (see .csproj), matching the precedent set by
-    /// <see cref="SelectMostRecentSession"/> (tests CLAUDE.md B8 ban is on reflection into
+    /// <see cref="OrderMostRecentFirst"/> (tests CLAUDE.md B8 ban is on reflection into
     /// private members, not on testing an internal member directly).
     /// </para>
     /// </summary>

@@ -191,6 +191,44 @@ public class SessionOwnershipGuardTests
     }
 
     [Fact]
+    public void Rule4_TheLookupByAnalysisAsksForReadAndReturnsTheCallersOwnSession()
+    {
+        // The route template names an Analysis. This rule checks that the lookup of a session by Analysis asks for the caller's
+        // Read on the Analysis (route filter) and returns the caller's own session (the one ownership lookup).
+        var source = SourceScan.ReadText(Path.Combine(
+            SourceScan.RepoRoot,
+            "src/server/api/Sprk.Bff.Api/Api/Ai/ChatEndpoints.cs"));
+
+        Assert.Empty(ByAnalysisViolations(source));
+
+        // Must-fire controls: the same source without the filter, and without the ownership lookup.
+        Assert.Contains("filter", Assert.Single(ByAnalysisViolations(
+            source.Replace(".AddAnalysisRecordAuthorizationFilter(", ".AddSomethingElse(", StringComparison.Ordinal))), StringComparison.Ordinal);
+        Assert.Contains("ownership", Assert.Single(ByAnalysisViolations(
+            source.Replace("FindOwnedSessionAsync(", "FindAnySessionAsync(", StringComparison.Ordinal))), StringComparison.Ordinal);
+    }
+
+    private static IReadOnlyList<string> ByAnalysisViolations(string source)
+    {
+        var violations = new List<string>();
+
+        var registration = Regex.Match(source, """\.MapGet\("/sessions/by-analysis/\{analysisId:guid\}", GetSessionByAnalysisAsync\)[^;]*;""");
+        if (!registration.Success || !registration.Value.Contains(".AddAnalysisRecordAuthorizationFilter(", StringComparison.Ordinal))
+        {
+            violations.Add("GET /sessions/by-analysis/{analysisId:guid} is not registered with the analysis-read filter.");
+        }
+
+        // The handler body: from its declaration to the closing brace at member indentation.
+        var handler = Regex.Match(source, @"Task<IResult> GetSessionByAnalysisAsync\(.*?\n    \}\r?\n", RegexOptions.Singleline);
+        if (!handler.Success || !handler.Value.Contains("SessionOwnershipFilterExtensions.FindOwnedSessionAsync(", StringComparison.Ordinal))
+        {
+            violations.Add("GetSessionByAnalysisAsync does not use the one ownership lookup (FindOwnedSessionAsync).");
+        }
+
+        return violations;
+    }
+
+    [Fact]
     public void EveryBodyScopedEntryCarriesAReasonAndStillExists()
     {
         var blank = BodyScopedSessionRoutes
@@ -225,7 +263,7 @@ public class SessionOwnershipGuardTests
         Assert.Matches(SessionScopedRoute, """group.MapPost("/{sessionId}/review-memo", GenerateReviewMemo)""");
 
         // And must NOT fire on routes that merely mention a session elsewhere, or on the list
-        // endpoint that Rule 2 owns.
+        // endpoint that Rule 2 owns, or on the lookup by Analysis that Rule 4 owns.
         Assert.DoesNotMatch(SessionScopedRoute, """group.MapGet("/sessions", ListRecentSessionsAsync)""");
         Assert.DoesNotMatch(SessionScopedRoute, """group.MapGet("/sessions/by-analysis/{analysisId:guid}", GetSessionByAnalysisAsync)""");
     }

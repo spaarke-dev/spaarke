@@ -113,6 +113,7 @@
     <AppModuleComponent type="1" schemaName="sprk_speenvironment" />
     <AppModuleComponent type="1" schemaName="sprk_spendsignal" />
     <AppModuleComponent type="1" schemaName="sprk_spendsnapshot" />
+    <AppModuleComponent type="1" schemaName="sprk_systemalert" />
     <AppModuleComponent type="1" schemaName="sprk_timekeeper" />
     <AppModuleComponent type="1" schemaName="sprk_todo" />
     <AppModuleComponent type="1" schemaName="sprk_triagecategory" />

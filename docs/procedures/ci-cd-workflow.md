@@ -1097,16 +1097,14 @@ gh run download {run-id} --pattern "tier1-arch-results-*"
 
 | Environment | Endpoint |
 |-------------|----------|
-| BFF staging slot | `https://spaarke-bff-prod-staging.azurewebsites.net/ping` + `/healthz` |
-| BFF production | `https://api.spaarke.com/ping` + `/healthz` |
+| BFF dev | `https://spaarke-bff-dev.azurewebsites.net/ping` + `/healthz` |
+| BFF of a customer | `https://sprk-{customerId}-prod-api.azurewebsites.net/ping` + `/healthz` |
+| Staging slot of a customer | `https://sprk-{customerId}-prod-api-staging.azurewebsites.net/ping` + `/healthz` |
 
 Expected responses:
-```json
-// /ping
-{ "service": "Spe.Bff.Api", "status": "ok", "timestamp": "..." }
-
-// /healthz
-"Healthy"
+```text
+/ping     pong
+/healthz  Healthy
 ```
 
 SpaarkeAi (`sprk_spaarkeai`) is a Dataverse web resource, not an App Service — there is no `/ping`/`/healthz` endpoint; `deploy-spaarke-ai.yml` verifies success via the Dataverse Web API (`webresourceset` `modifiedon`).

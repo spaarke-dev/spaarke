@@ -118,9 +118,12 @@ export interface RulesNoticeEnvelope {
   regardingRecordId: string;
   /** Dataverse logical name of that record (e.g. `"sprk_matter"`). */
   regardingRecordType: string;
-  /** The rule key of the rule that planned the notice (a content code). */
+  /** The rule key of the rule that planned the notice (a content code). It may be empty. */
   ruleKey: string;
-  /** The outcome kind: `"Notify"` in R1. */
+  /**
+   * What the notice is about: `"Notify"`, `"task-missed"`, `"task-unverified"`, `"reminder"`, or one of the four `"candidate-..."` kinds
+   * (`RulesNoticeEnvelope.cs` holds the list). New kinds are added on the server: show a neutral text for one you do not know.
+   */
   outcomeKind: string;
 }
 
