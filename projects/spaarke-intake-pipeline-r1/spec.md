@@ -283,6 +283,7 @@ r1 = design Phases 0–3 (owner clarification, 2026-11-25).
       - (e) Normal filing (communication, documents, archive) still happens for every mail.
 18. **FR-18 Suggest-only "Submit as request".**
     - **What:** at non-intake mailboxes, the triage signal (`CommunicationTriageAi` output, no extra AI call) produces a new **Job B proposal kind**, "Submit as request (type)", in the existing review queue (`CommunicationProposalApplyService`, queue feed `CommunicationEndpoints.cs:382`). Accept creates the request and run under the confirming user. Dismiss writes the audit row.
+    - **Channel (owner decision 2026-12-27):** the person who accepts replies to the sender themselves, so the request is on channel Console, Spaarke sends no email, and the request has the id the email door would give that email (not a key `intake-jobb:{reviewLogId}`).
     - **Acceptance:**
       - (a) No request is ever created without an Accept.
       - (b) Accept is idempotent.

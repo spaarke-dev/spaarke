@@ -331,6 +331,10 @@ public static class CommunicationModule
         // Registered UNCONDITIONALLY (ADR-010/ADR-032 — the apply endpoint maps unconditionally).
         services.AddScoped<ICommunicationProposalApplyService, CommunicationProposalApplyService>();
 
+        // spaarke-intake-pipeline-r1 task 041 (FR-18): the accept of its "Submit as request" suggestion, over the intake submit service
+        // (JobProcessingModule). Unconditional, like the apply above; without the Console door it answers 503 and creates nothing (ADR-032).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.SubmitAsRequestAccept>();
+
         // Job C APPLY (email-communication-intelligence-r2 task 034 / FR-D5, backs FR-E5). Sibling of the Job B apply
         // above: creates the sprk_event (type=task) a CONFIRMED create-task proposal describes via the blessed
         // IActionSeam.CreateTaskAsync, PATCHes the human-supplied FR-E5 fields (status/completed-date/base-date/

@@ -724,6 +724,44 @@ public class ExternalTeamShareTests
         result.Carried.Should().Contain(("sprk_event", UnfiledEventOwnedByPartner));
     }
 
+    /// <summary>#1821: three reasons a flagged user's row cannot be re-owned now. Each is a refusal the job retries, not a fault.</summary>
+    [Theory]
+    [InlineData("no ownership resolver")]
+    [InlineData("no row version")]
+    [InlineData("malformed core pair")]
+    public async Task Sync_ARowThatCannotBeReowned_KeepsItsOwner_AndIsCarriedAsARefusal(string why)
+    {
+        var world = World();
+        var row = (Table: "sprk_event", Id: EventOwnedByPartner);
+        var engine = Engine(world, Config(reown: true));
+        switch (why)
+        {
+            case "no ownership resolver":
+                engine = new ExternalTeamShareSynchronizer(
+                    SecureChildShareWorld.EntitiesOver(() => world).Object, _shares, _predicate.Decide, Config(reown: true),
+                    NullLogger<ExternalTeamShareSynchronizer>.Instance)
+                {
+                    DirectTeamIdentity = _ => Task.FromResult(new DirectMessageOwnerTeamIdentity(DirectBu, DirectTeam, null, null)),
+                };
+                break;
+            case "no row version":
+                world.Set(row.Table, row.Id, "versionnumber", null);
+                break;
+            default:
+                row = ("sprk_signal", Guid.NewGuid());
+                world.Add(row.Table, row.Id, ("owninguser", new EntityReference("systemuser", Partner)),
+                    ("sprk_regardingmatter", new EntityReference("sprk_matter", Matter)), ("sprk_corerecordid", "not an id"));
+                break;
+        }
+
+        var result = await engine.SyncRowsAsync([row], "test", CancellationToken.None);
+
+        result.Reowns.Should().Be(1, "the premise: a re-own is planned");
+        world.OwnerWrites.Should().BeEmpty();
+        result.Carried.Should().Contain(row);
+        (result.Failures, result.Faults).Should().Be((1, 0), "a refusal is a failure for the job, not a fault");
+    }
+
     [Fact]
     public async Task Sync_AReownWhoseAnswerIsTheExternalTeam_IsRefused()
     {
