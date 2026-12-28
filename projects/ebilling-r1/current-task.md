@@ -1,26 +1,26 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-24 (context-handoff)
+> **Last Updated:** 2026-12-28 (context-handoff)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
-## ACTIVE NOW (2026-12-24): PR #4642 is MERGED
+## ACTIVE NOW (2026-12-28): package source for the ACME update
 
-- **PR #4642** (#4489, #4484 closed; finance part of #4351) merged as 0a1a13b4f72f4b34523ee90da3778bc61eac85e6; uac-r2 and ontology-r1 AGREE. A question Dataverse did not answer is 403 `system_failure`, never a missing right.
-- **NEXT:** dev deploy requested from the coordinator (BFF, `sprk_invoicereview`, `sprk_procedurespage`); when it reports the build, check in the browser that both pages load and work. `C:\wt083` is being removed with the safe script.
-- **#4351 stays open.** Ours there: `SubmissionOverrideService` and `EbillingOverridePrivilege` still ask the yes/no question, so a fault answers as a missing right. The record-route and playbook filters are uac-r2's.
-- **When `FinanceAuthorizationFilter` is next touched:** add a test for the caller's cancellation at step 0 (uac-r2 asked).
-- **For the owner to run (the app blocks it):** delete the leftover folders `C:\sz83`, `C:\wt196f`, `C:\wt207` (checked: repo files only).
+- The owner answered "One update" (relayed by provisioning-r1): a source-only PR puts the billing parts that existed only on dev into SpaarkeMaster. No version bump, no deploy, nothing at ACME.
+- Worktree `C:\wtpkg`, branch `feat/ebilling-package-financials-menu`, commit 1907e03187 + master merge: RecordSection 1.0.5, the billing, Financials and Accruals sections on the Matter and Project forms, `sprk_adminattention` and the view "Submissions needing attention", the Procedures menu entry. Left out on purpose: FormWizardHost (provisioning-r1 adds it after our PR), `sprk_firmnoticetext`.
+- Local tests pass (Pester 135 + 47, control 136); ArchTests wait their turn (`arch-pkg.ps1`); one independent review runs.
+- **NEXT:** fix what the review finds, open and bind the PR, merge when every check is green, tell provisioning-r1 (it waits for that to touch the Matter and Project forms), remove `C:\wtpkg` with the safe script.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
-| **Step** | Step 6 (read-only forms, PR #4562) is LIVE on dev and checked in the browser 2026-12-23: both forms locked, version Assign gone, the Procedure form's button works. Two faults found: the version button never shows (display rule false on a read-only form) and "+ New" opens a blank locked form. Fix is PR #4570, MERGED as febf5ce7b1001bebd682029efc4e08f57f81ad01; both ribbons imported on dev and the coordinator's verify passes 8 of 8 (07:37Z 2026-12-24), but the APP still used the old ribbon in the test browser at 07:40Z (Command checker, `&ribbondebug=true`: FormExisting rule InvertResult=false; New still on the Procedure form and grid). Cause (coordinator, 07:49Z): the server's app ribbon feed (GetClientMetadata) is still old; `-Verify` reads RetrieveEntityRibbon, a separate copy. The coordinator asked the owner to run Command checker > Regenerate ribbon metadata; nobody re-imports or publishes the ribbons. The owner answered "later" (2026-12-24): do not ask again; the feed was still old at 13:08Z. NEXT, on the coordinator's message: recheck both forms, grid and subgrid in a browser with cleared site data (the metadata version may not move, so saved copies stay old). `-Verify` reads the app feed too since PR #4616 (3ebc5a3fdb); at 16:12Z both tables still fail on the app feed only. When live, check in the browser: the version button shows for a reader and not on a blank form; New is gone on the Procedure's form, home grid and subgrid; the version's three Assign hides still hold. Send uac-r2 the result, then close 196 (POML, TASK-INDEX, checklist, portfolio sync). It is a form lock, not protection |
-| **Status** | Build 100 (437893234b) and `sprk_procedurespage` (437893234b) are LIVE on dev. Checked in the browser and passed: #4506 (rate cards; #4465 and #4466 closed 2026-12-24), #4583 (form messages), #4567, #4573 (with and without a Draft version). #4584 has automated tests only. PR #4570's ribbons are imported but the app still serves the old ones |
-| **Next Action** | The page check of #4604 and #4606 on dev PASSED 2026-12-24 14:16-14:20Z and is reported to the coordinator; nothing was published. The #4602 reminder was shown with a read answer changed in the browser only; Retry is covered by automated tests only. Left on "TEST AT Rate card 2026-12-23": draft version 2 (7d19337a-3813-4a8c-9506-5121290846d7) with draft card 69aac8fc-54fb-4496-b28c-cd34f3bd195c. The owner confirmed 2026-12-24: publish, retire and delete of our own marked test records on dev need no ask; check environment and ownership first. NEXT: on the coordinator's message that the app ribbon feed is right: the #4570 checks in the Step row, then close 196 |
+| **Task** | Package PR above; task 196 (Procedures page) stays open for the ribbon only |
+| **Status** | PR #4642 merged and LIVE on dev (build 101, 2026-12-25). Browser check passed 2026-12-27: Procedures page, Invoice Review, Financials and Accruals sections on a matter (light mode) |
+| **Task 196** | #4570: both forms now show "Manage in Procedures page"; New, Deactivate and Delete are still offered on them. The coordinator knows. The owner said "later" about Regenerate ribbon metadata: do not ask again. Recheck forms, grid and subgrid with cleared site data on the coordinator's message; send uac-r2 the result; then close 196 (POML, TASK-INDEX, checklist, portfolio sync) |
+| **Next Action** | The NEXT line above |
 
-**Uncommitted:** nothing. No open PR of this session.
+- **#4351 stays open.** Ours there: `SubmissionOverrideService` and `EbillingOverridePrivilege`. When `FinanceAuthorizationFilter` is next touched, add a test for the caller's cancellation at step 0 (uac-r2).
+- Test records on dev, ours: "TEST AT Guideline 2026-12-23", "TEST AT Rate card 2026-12-23" (draft version 2 7d19337a-3813-4a8c-9506-5121290846d7 with draft card 69aac8fc-54fb-4496-b28c-cd34f3bd195c).
 
 ## Open work
 
@@ -42,6 +42,7 @@
 
 ## Open owner questions
 
+- Asked 2026-12-26, open: (1) fix #4482 (who published, re-dated or retired a version is not recorded) before ACME, or accept the gap; (2) start #4351, #4003, #3859, #4300, or first tidy the backlog.
 - (Settled 2026-12-23) Merging own finished PRs needs no owner go: root `CLAUDE.md` section 6 on master. Conditions: every check green, unit-test verdict pass, reviews done at the head commit. Tell the owner afterwards.
 - ISS-081 (#4433): who may open the Spaarke Administration app. Can wait.
 - Owner checks on dev: ISS-076 (#4301, Rule Review) and task 201 (Copilot matter finance alerts); close both once accepted.
@@ -58,5 +59,4 @@
 
 ## Housekeeping
 
-- Being removed 2026-12-24 with `Remove-WorktreeSafe.ps1` (all clean and merged): `C:\wt196`, `wt196b`, `wt196c`, `wt196r`, `wt201`, `wt201b`, `wt207`, `wt080`, `wt082`, `wt084`, `wt4531`; then `wt203`, `wt205`, `wt208`, `wt083`. Check with `git worktree list`. `C:\wt160e` stays while PR #3805 is open.
-- Owner asked 2026-12-24 whether to delete `C:\wt196f` (half-made checkout, not registered, repo files only) and `C:\sz83` (size measurement). Do not delete without the answer.
+- `C:\wt160e` stays while PR #3805 is open. For the owner to delete (the app blocks it; commands given): `C:\sz83`, `C:\wt196f`, `C:\wt207` (repo files only).
