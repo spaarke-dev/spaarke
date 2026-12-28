@@ -103,6 +103,14 @@ internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InFo
     /// statement whose record is not there (<see cref="IpClosedByMistakeReader.StatementNotFoundCode"/>), with that outcome when the row was written with it. In the order
     /// of <see cref="Settled"/>; those without a <see cref="IpSettledMistake.SettledOn"/> come last, which says nothing of when they ended.</summary>
     internal IReadOnlyList<IpSettledMistake> SettledNotTrusted { get; init; } = [];
+
+    /// <summary>For each statement above, by its Decision Record, the rights besides its own that what is said of it comes from; a statement without any is not in
+    /// it.</summary>
+    internal IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> OtherRights { get; init; } = new Dictionary<Guid, IReadOnlyList<Guid>>();
+
+    /// <summary>The rights besides its own that the records of statement <paramref name="statementId"/>, those of its true outcomes or their renewal rows name, by the
+    /// record's lookup, by its facts or by the row's lookup. A caller who shows the statement to a person asks whether they can read these too.</summary>
+    internal IReadOnlyList<Guid> OtherRightsOf(Guid statementId) => OtherRights.GetValueOrDefault(statementId) ?? [];
 }
 
 /// <summary>What a renewal period says about the lapse of its right (<see cref="IpClosedByMistakeRules.LapseAnswer"/>).</summary>

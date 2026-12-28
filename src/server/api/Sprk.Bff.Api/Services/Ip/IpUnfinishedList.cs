@@ -29,9 +29,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpKeyFieldChange.DecideAction"/>): an Action that is left, and one a person deleted earlier. No mark of a deleted Action is stored yet
 /// (<see cref="IpCreatingActionWriter.NoDeletedMark"/>), so the second has no entries today.</item>
 /// </list>
-/// <para><b>What the caller sees.</b> Each right is then read AS THE CALLER (id and name). Only a right they can read is in the answer. When there is at least
-/// one other, the answer has one general mark (<see cref="Answer.OthersExist"/>): no number, no kind, not beside a right. The caller's read is made also when
-/// nothing was found, so its failure says nothing about what exists; the log has ids and codes only.</para>
+/// <para><b>What the caller sees.</b> Each right is then read AS THE CALLER (id and name). Only a right they can read is in the answer. An entry that is decided
+/// on, or takes something from, another right as well needs that right too: a phase right is shown only to a caller who can read its PCT application, and a
+/// statement or true outcome only to one who can read every right that its records and its renewal name. The time of a refusal comes from the change request of
+/// the changed right, and is given only to a caller who can read that one. When there is at least one entry that is not shown, the answer has one general mark
+/// (<see cref="Answer.OthersExist"/>): no number, no kind, not beside a right. The caller's read is made also when nothing was found, so its failure says nothing
+/// about what exists; the log has ids and codes only.</para>
 /// <para><b>Said, never shown as empty.</b> A source that could not be read, or not all of it, is named by its kinds (<see cref="Answer.NotRead"/>); the entries
 /// of the others are shown. A source with more than its limit sets <see cref="Answer.NotComplete"/>. Both are the same for every caller.</para>
 /// <para><b>Limits</b> are the constants below; every source has a fixed number of queries at most.</para>
@@ -123,7 +126,7 @@ internal static class IpUnfinishedList
     internal sealed record EntryRight(Guid Id, string? Name);
 
     /// <param name="Entries">What the caller may see, by kind, oldest first.</param>
-    /// <param name="OthersExist">There is at least one entry about a right the caller can't read.</param>
+    /// <param name="OthersExist">There is at least one entry that needs a right the caller can't read.</param>
     /// <param name="NotRead">The kinds whose source could not be read, or not all of it.</param>
     /// <param name="NotComplete">A source has more than its limit.</param>
     internal sealed record Answer(IReadOnlyList<Entry> Entries, bool OthersExist, IReadOnlyList<string> NotRead, bool NotComplete);
@@ -144,7 +147,7 @@ internal static class IpUnfinishedList
         try
         {
             await DropRightsThatAreGoneAsync(entities, found, logger, ct).ConfigureAwait(false);
-            readable = await ReadableAsync(user, found.Rights, ct).ConfigureAwait(false);
+            readable = await ReadableAsync(user, found.RightsToRead, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -170,17 +173,18 @@ internal static class IpUnfinishedList
         }
     }
 
-    /// <summary>What the caller gets of <paramref name="found"/>: the entries of the rights in <paramref name="readable"/>, and one mark for all others. Pure.</summary>
+    /// <summary>What the caller gets of <paramref name="found"/>: the entries that need only rights in <paramref name="readable"/>, and one mark for all others.
+    /// Pure.</summary>
     private static Answer AnswerOf(Findings found, IReadOnlyDictionary<Guid, string?> readable)
     {
         var order = Kinds.ToList();
-        var entries = found.Entries
-            .Where(e => e.RightId is not { } right || readable.ContainsKey(right))
+        var (shown, others) = found.For(readable.ContainsKey);
+        var entries = shown
             .Select(e => new Entry(e.Kind, e.RightId is { } right ? new EntryRight(right, readable[right]) : null, e.Code, e.Since))
             .OrderBy(e => order.IndexOf(e.Kind)).ThenBy(e => e.Since is null).ThenBy(e => e.Since)
             .ThenBy(e => e.Right?.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Right?.Id).ThenBy(e => e.Code, StringComparer.Ordinal)
             .ToList();
-        return new Answer(entries, found.Rights.Any(r => !readable.ContainsKey(r)), [.. Kinds.Where(found.NotRead.Contains)], found.NotComplete);
+        return new Answer(entries, others, [.. Kinds.Where(found.NotRead.Contains)], found.NotComplete);
     }
 
     // =====================================================================================
@@ -222,7 +226,12 @@ internal static class IpUnfinishedList
             if (row.Status == ProcessingJobStatus.Pending && now - row.CreatedOn >= IpFactsChangedJob.OldAfter)
                 found.Add(ChangeOpen, change.RightId, null, row.CreatedOn);
             foreach (var refused in change.Refused ?? [])
-                found.Add(EngineRefused, refused.RightId, refused.Code, row.CreatedOn);
+            {
+                // The refusal is about the named right; its time is that of the changed right's request.
+                found.Add(EngineRefused, refused.RightId, refused.Code, null);
+                found.Add(EngineRefused, refused.RightId, refused.Code, row.CreatedOn, change.RightId);
+            }
+
             found.NotComplete |= change.MoreRefused == true;
         }
     }
@@ -257,7 +266,7 @@ internal static class IpUnfinishedList
 
         var query = new QueryExpression(IpFamilyInvariant.RightTable)
         {
-            ColumnSet = new ColumnSet(IpBaseDateMap.FilingDateColumn),
+            ColumnSet = new ColumnSet(IpBaseDateMap.FilingDateColumn, IpClassificationRules.ParentColumn),
             PageInfo = new PagingInfo { Count = PhaseRightsPage, PageNumber = 1 },
         };
         query.Criteria.AddCondition(IpIdentity.FilingTypeColumn, ConditionOperator.In, phase);
@@ -274,8 +283,11 @@ internal static class IpUnfinishedList
             foreach (var right in page.Entities)
             {
                 var held = DateOf(right, IpBaseDateMap.FilingDateColumn);
-                if (held != DateOf(right, $"{pct}.{IpBaseDateMap.FilingDateColumn}"))
-                    found.Add(OtherFilingDate, right.Id, held is null ? NoDateCode : OtherDateCode, null);
+                if (held == DateOf(right, $"{pct}.{IpBaseDateMap.FilingDateColumn}"))
+                    continue;
+                var application = right.GetAttributeValue<EntityReference>(IpClassificationRules.ParentColumn)?.Id
+                    ?? throw new InvalidOperationException("The PCT application of a phase right was not answered.");
+                found.Add(OtherFilingDate, right.Id, held is null ? NoDateCode : OtherDateCode, null, application);
             }
 
             if (!page.MoreRecords)
@@ -313,11 +325,11 @@ internal static class IpUnfinishedList
             }
 
             foreach (var statement in read.InForce.Where(s => !s.Trusted))
-                found.Add(MistakeNotTrusted, statement.RightId, statement.NotTrustedCode, statement.StatedOn);
+                found.Add(MistakeNotTrusted, statement.RightId, statement.NotTrustedCode, statement.StatedOn, read.OtherRightsOf(statement.StatementId));
             foreach (var settled in read.SettledNotTrusted)
-                found.Add(SettlementNotTrusted, settled.RightId, settled.NotTrustedCode, settled.SettledOn);
+                found.Add(SettlementNotTrusted, settled.RightId, settled.NotTrustedCode, settled.SettledOn, read.OtherRightsOf(settled.StatementId));
             foreach (var clash in read.Clashes)
-                found.Add(AnswersDiffer, clash.RightId, IpClosedByMistakeReader.AnswersDifferCode, null);
+                found.Add(AnswersDiffer, clash.RightId, IpClosedByMistakeReader.AnswersDifferCode, null, read.OtherRightsOf(clash.StatementId));
         }
     }
 
@@ -442,13 +454,13 @@ internal static class IpUnfinishedList
     // The caller
     // =====================================================================================
 
-    /// <summary>A right that was deleted is nobody's to see: its entries go, so they are not taken for ones about a right the caller can't open. When this can't be
-    /// read they stay.</summary>
+    /// <summary>A right that was deleted is nobody's to see: its entries go, so they are not taken for ones about a right the caller can't open
+    /// (<see cref="Findings.Keep"/>). When this can't be read they stay.</summary>
     private static async Task DropRightsThatAreGoneAsync(IGenericEntityService entities, Findings found, ILogger logger, CancellationToken ct)
     {
         try
         {
-            var there = await RightsAsync(entities, found.Rights, ["sprk_iprightid"], ct).ConfigureAwait(false);
+            var there = await RightsAsync(entities, found.RightsToRead, ["sprk_iprightid"], ct).ConfigureAwait(false);
             found.Keep(there.ContainsKey);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -494,35 +506,79 @@ internal static class IpUnfinishedList
     // What was found
     // =====================================================================================
 
-    /// <summary>What the sources found: ids and codes, one entry for each kind, right and code, with its earliest time.</summary>
+    /// <summary>
+    /// What the sources found: ids and codes, one entry for each kind, right and code. An entry has one basis or more: a time, and the rights besides its own that
+    /// this basis is decided on or taken from. A caller gets the entry when they can read its right and every right of at least one basis, with the earliest time of
+    /// the bases that are theirs to see.
+    /// </summary>
     private sealed class Findings
     {
-        private readonly Dictionary<(string Kind, Guid? RightId, string? Code), DateTime?> _entries = [];
+        private sealed record Basis(DateTime? Since, IReadOnlyList<Guid> With);
+
+        private readonly Dictionary<(string Kind, Guid? RightId, string? Code), List<Basis>> _entries = [];
 
         public HashSet<string> NotRead { get; } = new(StringComparer.Ordinal);
 
         public bool NotComplete { get; set; }
 
-        public IEnumerable<(string Kind, Guid? RightId, string? Code, DateTime? Since)> Entries =>
-            _entries.Select(e => (e.Key.Kind, e.Key.RightId, e.Key.Code, e.Value));
+        /// <summary>Every right that decides what a caller sees: those of the entries and those of their bases.</summary>
+        public IReadOnlyCollection<Guid> RightsToRead =>
+            [.. _entries.SelectMany(e => e.Value.SelectMany(b => b.With).Concat(e.Key.RightId is { } right ? [right] : [])).Distinct()];
 
-        public IReadOnlyCollection<Guid> Rights => [.. _entries.Keys.Select(k => k.RightId).OfType<Guid>().Distinct()];
-
-        public void Add(string kind, Guid? rightId, string? code, DateTime? since)
+        /// <param name="with">The other rights that this is decided on or taken from; the entry's own right does not count as one.</param>
+        public void Add(string kind, Guid? rightId, string? code, DateTime? since, params IReadOnlyList<Guid> with)
         {
             var key = (kind, rightId, code);
-            if (_entries.TryGetValue(key, out var earlier))
-                _entries[key] = earlier is null || since < earlier ? since ?? earlier : earlier;
-            else if (_entries.Keys.Count(k => k.Kind == kind) >= MaxEntriesPerKind)
-                NotComplete = true;
+            if (!_entries.TryGetValue(key, out var bases))
+            {
+                if (_entries.Keys.Count(k => k.Kind == kind) >= MaxEntriesPerKind)
+                {
+                    NotComplete = true;
+                    return;
+                }
+
+                _entries[key] = bases = [];
+            }
+
+            Guid[] others = [.. with.Where(r => r != rightId).Distinct().Order()];
+            var at = bases.FindIndex(b => b.With.SequenceEqual(others));
+            if (at < 0)
+                bases.Add(new(since, others));
             else
-                _entries[key] = since;
+                bases[at] = new(Earliest([bases[at].Since, since]), others);
         }
 
+        /// <summary>The entries for a caller who can read the rights that <paramref name="readable"/> says, and whether there are others.</summary>
+        public (IReadOnlyList<(string Kind, Guid? RightId, string? Code, DateTime? Since)> Shown, bool Others) For(Func<Guid, bool> readable)
+        {
+            var shown = new List<(string Kind, Guid? RightId, string? Code, DateTime? Since)>();
+            foreach (var ((kind, rightId, code), bases) in _entries)
+            {
+                var seen = rightId is { } right && !readable(right) ? [] : bases.Where(b => b.With.All(readable)).ToList();
+                if (seen.Count > 0)
+                    shown.Add((kind, rightId, code, Earliest(seen.Select(b => b.Since))));
+            }
+
+            return (shown, shown.Count < _entries.Count);
+        }
+
+        /// <summary>Takes out what is about a right that is not <paramref name="there"/>: its entries, and those that compare with it. A right that a statement or
+        /// a request names and that is not there asks nothing of a caller, except for the time that comes from it.</summary>
         public void Keep(Func<Guid, bool> there)
         {
-            foreach (var key in _entries.Keys.Where(k => k.RightId is { } right && !there(right)).ToList())
-                _entries.Remove(key);
+            foreach (var (key, bases) in _entries.ToList())
+            {
+                if (key.RightId is { } right && !there(right))
+                    bases.Clear();
+                else if (key.Kind is OtherFilingDate or EngineRefused)
+                    bases.RemoveAll(b => !b.With.All(there));
+                else
+                    _entries[key] = [.. bases.Select(b => b with { With = [.. b.With.Where(there)] })];
+                if (_entries[key].Count == 0)
+                    _entries.Remove(key);
+            }
         }
+
+        private static DateTime? Earliest(IEnumerable<DateTime?> times) => times.Min();
     }
 }

@@ -137,7 +137,10 @@ public partial class IpEndpointsContractTests
         var user = new Mock<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>(MockBehavior.Strict);
         user.Setup(u => u.GetAsync(It.Is<string>(path => path.StartsWith("sprk_iprights?", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserResponse.Ok(200,
-                JsonSerializer.SerializeToElement(new { value = new[] { new { sprk_iprightid = shown, sprk_name = "A widget" } } })));
+                JsonSerializer.SerializeToElement(new
+                {
+                    value = new[] { new { sprk_iprightid = shown, sprk_name = "A widget" }, new { sprk_iprightid = pct, sprk_name = "Its PCT application" } },
+                })));
         _factory.AppSlot.Set(world.Entities.Object);
         _factory.CallerSlot.Set(user.Object);
         _factory.ProbeSlot.Set(new IpRenewalDecisionWriterTests.CallerDouble { Token = "test-token" });

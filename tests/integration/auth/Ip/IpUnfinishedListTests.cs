@@ -324,6 +324,95 @@ public sealed class IpUnfinishedListTests
             text.Should().NotContain(hidden.ToString("D")).And.NotContain(NameOf(hidden));
     }
 
+    /// <summary>The entry compares two rights, so it needs both. Without the PCT application the answer is the one for a right the caller can't read.</summary>
+    [Theory]
+    [InlineData(IpUnfinishedList.OtherDateCode)]
+    [InlineData(IpUnfinishedList.NoDateCode)]
+    public async Task APhaseRight_IsListed_OnlyWhenTheCallerCanReadItsPctApplicationToo(string code)
+    {
+        var pct = RightAt(N(1), PctType, date: New, hidden: true);
+        var right = RightAt(N(2), NationalType, pct, code == IpUnfinishedList.OtherDateCode ? Old : null, hidden: true);
+        var neither = JsonSerializer.Serialize(await ReadAsync());
+
+        _caller.Readable[right] = NameOf(right);
+        var answer = await ReadAsync();
+        (answer.Entries.Count, answer.OthersExist, answer.NotRead.Count, answer.NotComplete).Should().Be((0, true, 0, false));
+        JsonSerializer.Serialize(answer).Should().Be(neither);
+
+        _caller.Readable.Remove(right);
+        _caller.Readable[pct] = NameOf(pct);
+        JsonSerializer.Serialize(await ReadAsync()).Should().Be(neither);
+
+        // The control: a caller who can read both.
+        _caller.Readable[right] = NameOf(right);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.OtherFilingDate, right, code));
+        _caller.Reads.Should().HaveCount(4, "both rights are in one read");
+    }
+
+    /// <summary>The refusal is about the named right; its time is that of the changed right's request.</summary>
+    [Fact]
+    public async Task TheTimeOfARefusal_IsGiven_OnlyFromRequestsOfRightsTheCallerCanRead()
+    {
+        var hidden = RightAt(N(1), PctType, date: New, hidden: true);
+        var right = RightAt(N(2), DirectType);
+        Change(1, hidden, TimeSpan.FromMinutes(50), refused: [new(right, "engine.a")]);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.EngineRefused, right, "engine.a"));
+
+        Change(2, RightAt(N(3), PctType, date: New), TimeSpan.FromMinutes(20), refused: [new(right, "engine.a")]);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.EngineRefused, right, "engine.a", Now.AddMinutes(-20)));
+
+        // The controls: a request of the refused right itself, and the changed right made readable.
+        Change(3, right, TimeSpan.FromMinutes(30), refused: [new(right, "engine.a")]);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.EngineRefused, right, "engine.a", Now.AddMinutes(-30)));
+        _caller.Readable[hidden] = NameOf(hidden);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.EngineRefused, right, "engine.a", Now.AddMinutes(-50)));
+    }
+
+    /// <summary>A statement or a true outcome whose record, or whose renewal row, names another right as well needs that right too.</summary>
+    [Theory]
+    [InlineData(IpUnfinishedList.MistakeNotTrusted, "record")]
+    [InlineData(IpUnfinishedList.MistakeNotTrusted, "row")]
+    [InlineData(IpUnfinishedList.SettlementNotTrusted, "row")]
+    [InlineData(IpUnfinishedList.AnswersDiffer, "row")]
+    public async Task AStatementThatNamesAnotherRightToo_IsListed_OnlyWhenTheCallerCanReadThatRight(string kind, string names)
+    {
+        var (right, other) = (RightAt(N(1), DirectType), RightAt(N(2), DirectType, hidden: true));
+        var answered = ClosedAt.AddHours(1);
+        var row = Renewal(right, kind == IpUnfinishedList.MistakeNotTrusted ? null : answered);
+        switch (kind)
+        {
+            case IpUnfinishedList.MistakeNotTrusted:
+                var record = ChangedForAPerson(Store(Record(Mistake(right))));
+                if (names == "record")
+                    record["sprk_regardingipright"] = new EntityReference(RightTable, other);
+                break;
+            case IpUnfinishedList.SettlementNotTrusted:
+                Store(Record(TrueOutcome(Mistake(right), toWrite: answered)));
+                break;
+            default:
+                Store(Record(Mistake(right)));
+                Store(Record(TrueOutcome(Mistake(right), toWrite: answered)));
+                Store(Record(TrueOutcome(Mistake(right), outcome: IpRenewalDecisionKey.OutcomeAbandoned, toWrite: answered)));
+                break;
+        }
+
+        if (names == "row")
+            row["sprk_rightid"] = new EntityReference(RightTable, other);
+
+        var answer = await ReadAsync();
+        (answer.Entries.Count, answer.OthersExist, answer.NotRead.Count, answer.NotComplete).Should().Be((0, true, 0, false));
+
+        _caller.Readable[other] = NameOf(other);
+        answer = await ReadAsync();
+        (answer.OthersExist, answer.Entries.Should().ContainSingle().Subject).Should().BeEquivalentTo((false, new { Kind = kind, Right = new { Id = right } }));
+
+        // A right that is not there asks nothing of the caller.
+        _caller.Readable.Remove(other);
+        _world.RemoveWhere(RightTable, r => r.Id == other);
+        (await ReadAsync()).OthersExist.Should().BeFalse();
+        (await ReadAsync()).Entries.Should().ContainSingle().Which.Kind.Should().Be(kind);
+    }
+
     [Fact]
     public async Task ACallerWhoMayReadNoRightAtAll_GetsTheGeneralMarkOnly()
     {

@@ -234,6 +234,18 @@ internal sealed class IpClosedByMistakeReader
 
         settled = settled.OrderBy(s => s.SettledOn is null).ThenBy(s => s.SettledOn).ThenBy(s => s.StatementId).ToList();
 
+        // Every right that what is said of a statement comes from: its own record, the true outcomes of its right that name it, and the rows of both.
+        IReadOnlyList<Guid> OtherRightsOf((Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement)
+        {
+            var from = judgedAnswers.Where(a => a.RightId == statement.RightId && a.Facts is IpTrueOutcomeFacts named && named.StatementId == statement.Row.Id)
+                .Append(statement).ToList();
+            return from.SelectMany(r => new[]
+                {
+                    RightOf(r.Row), IpPeriodCloseRecords.StatedFactsOf(r.Row)?.RightId, r.Facts is { } facts ? rows.GetValueOrDefault(facts.RenewalId)?.RightId : null,
+                })
+                .OfType<Guid>().Where(r => r != Guid.Empty && r != statement.RightId).Distinct().ToList();
+        }
+
         var limits = await SkipLimitsAsync(inForce.Select(s => s.RightId).Distinct().ToList(), identities, ct).ConfigureAwait(false);
         return new IpMistakeStatements(
             inForce.Select(s => AnswerOf(s, s.Facts is { } facts ? rows.GetValueOrDefault(facts.RenewalId) : null, limits[s.RightId]))
@@ -243,6 +255,8 @@ internal sealed class IpClosedByMistakeReader
             OfEarlierRows = ofEarlierRows,
             Settled = settled.Where(s => s.NotTrustedCode is null).ToList(),
             SettledNotTrusted = settled.Where(s => s.NotTrustedCode is not null).ToList(),
+            OtherRights = statements.DistinctBy(s => s.Row.Id).Select(s => (s.Row.Id, Rights: OtherRightsOf(s))).Where(s => s.Rights.Count > 0)
+                .ToDictionary(s => s.Id, s => s.Rights),
         };
     }
 
