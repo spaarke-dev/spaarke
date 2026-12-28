@@ -105,9 +105,25 @@ public sealed record ConfiguredOwnerTeamResolution(ConfiguredOwnerTeamStatus Sta
     /// <summary>The business unit the resolved team sits in, when the read returned it.</summary>
     public Guid? BusinessUnitId { get; init; }
 
+    /// <summary>Task 035: the resolved team's name, for a caller that shows it to a person. Internal, so the record's text never holds it.</summary>
+    internal string? TeamName { get; init; }
+
+    /// <summary>Task 035: the resolved team's business unit and every unit above it, up to the root, as
+    /// <see cref="ConfiguredOwnerTeam.ResolveInCustomerUnitAsync"/> read them. Empty on every other answer.</summary>
+    internal IReadOnlyList<TeamBusinessUnit> UnitsToRoot { get; init; } = [];
+
+    /// <summary>Task 035: true when <see cref="ConfiguredOwnerTeamStatus.OutsideCustomerUnit"/> says that the team's place could not be read,
+    /// not that it was read and is elsewhere.</summary>
+    internal bool PlacementUnread { get; init; }
+
     /// <summary>True only for one resolved, non-empty team id.</summary>
     public bool IsResolved => Status == ConfiguredOwnerTeamStatus.Resolved && TeamId is { } id && id != Guid.Empty;
 }
+
+/// <summary>A business unit on the way from a team's own unit to the root.</summary>
+/// <param name="Id">The unit.</param>
+/// <param name="IsDisabled"><c>businessunit.isdisabled</c>; null when the read did not return it.</param>
+internal readonly record struct TeamBusinessUnit(Guid Id, bool? IsDisabled);
 
 /// <summary>Resolves a <see cref="ConfiguredOwnerTeamReference"/> to exactly one Owner team (see the reference's remarks).</summary>
 public static class ConfiguredOwnerTeam
@@ -146,7 +162,7 @@ public static class ConfiguredOwnerTeam
 
         var query = new QueryExpression(TeamEntity)
         {
-            ColumnSet = new ColumnSet("teamid", "businessunitid"),
+            ColumnSet = new ColumnSet("teamid", "businessunitid", "name"),
             TopCount = 2,
             NoLock = true,
         };
@@ -167,6 +183,7 @@ public static class ConfiguredOwnerTeam
             1 when teams[0].Id != Guid.Empty => new ConfiguredOwnerTeamResolution(ConfiguredOwnerTeamStatus.Resolved, teams[0].Id, "resolved")
             {
                 BusinessUnitId = teams[0].GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("businessunitid")?.Id,
+                TeamName = teams[0].GetAttributeValue<string>("name"),
             },
             _ => new ConfiguredOwnerTeamResolution(
                 ConfiguredOwnerTeamStatus.NotFound, null, "no non-default Owner team matches the configuration"),
@@ -231,7 +248,10 @@ public static class ConfiguredOwnerTeam
         if (team.BusinessUnitId is not { } teamUnit)
         {
             return new ConfiguredOwnerTeamResolution(
-                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team's business unit was not returned, so its placement is unknown");
+                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team's business unit was not returned, so its placement is unknown")
+            {
+                PlacementUnread = true,
+            };
         }
 
         // uac-r2 gate review: the team's OWN business unit and every unit above it, up to the root, must not be the Secure Record unit
@@ -240,44 +260,58 @@ public static class ConfiguredOwnerTeam
         if (chain is null)
         {
             return new ConfiguredOwnerTeamResolution(
-                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team's business-unit chain cannot be read, so its placement is unknown");
+                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team's business-unit chain cannot be read, so its placement is unknown")
+            {
+                PlacementUnread = true,
+            };
         }
 
-        if (chain.Any(unit => Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam.IsSecureRecordUnit(unit, secureUnit)))
+        if (chain.Any(unit => Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam.IsSecureRecordUnit(unit.Id, secureUnit)))
         {
             return new ConfiguredOwnerTeamResolution(
                 ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team sits in or below the Secure Record business unit");
         }
 
-        var (teamTop, _) = await Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam
+        var (teamTop, teamStatus) = await Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam
             .CustomerTopBusinessUnitAsync(dataverse, teamUnit, ct).ConfigureAwait(false);
         return teamTop == customerTop
-            ? team
+            ? team with { UnitsToRoot = chain }
             : new ConfiguredOwnerTeamResolution(
-                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team sits outside the customer's main business-unit subtree");
+                ConfiguredOwnerTeamStatus.OutsideCustomerUnit, null, "the team sits outside the customer's main business-unit subtree")
+            {
+                // The root has no unit below it that could be the customer's: it was read. Any other answer without a top unit was not.
+                PlacementUnread = teamTop is null
+                    && teamStatus != Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus.AnswerIsRootBusinessUnit,
+            };
     }
 
     /// <summary>
-    /// <paramref name="businessUnitId"/> and every business unit above it, up to and including the root; <c>null</c> when a unit on the
+    /// <paramref name="businessUnitId"/> and every business unit above it, up to and including the root, each with whether it is disabled
+    /// (which only a caller of <see cref="ConfiguredOwnerTeamResolution.UnitsToRoot"/> reads); <c>null</c> when a unit on the
     /// way cannot be read, or the chain loops or is longer than <c>RestrictedContentOwnerTeam.MaxParentWalk</c>. A Dataverse fault
     /// propagates. The same walk as <c>RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync</c>, keeping every unit it passes.
     /// </summary>
-    private static async Task<IReadOnlyList<Guid>?> ChainToRootAsync(IGenericEntityService dataverse, Guid businessUnitId, CancellationToken ct)
+    private static async Task<IReadOnlyList<TeamBusinessUnit>?> ChainToRootAsync(IGenericEntityService dataverse, Guid businessUnitId, CancellationToken ct)
     {
-        var chain = new List<Guid>();
+        var chain = new List<TeamBusinessUnit>();
         var current = businessUnitId;
         for (var step = 0; step <= Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam.MaxParentWalk; step++)
         {
-            if (current == Guid.Empty || chain.Contains(current))
+            if (current == Guid.Empty || chain.Any(unit => unit.Id == current))
                 return null;
 
-            var query = new QueryExpression("businessunit") { ColumnSet = new ColumnSet("parentbusinessunitid"), TopCount = 1, NoLock = true };
+            var query = new QueryExpression("businessunit")
+            {
+                ColumnSet = new ColumnSet("parentbusinessunitid", "isdisabled"),
+                TopCount = 1,
+                NoLock = true,
+            };
             query.Criteria.AddCondition("businessunitid", ConditionOperator.Equal, current);
             var row = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
             if (row is null)
                 return null;
 
-            chain.Add(current);
+            chain.Add(new TeamBusinessUnit(current, row.GetAttributeValue<bool?>("isdisabled")));
             var parent = row.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("parentbusinessunitid")?.Id;
             if (parent is null || parent == Guid.Empty)
                 return chain;

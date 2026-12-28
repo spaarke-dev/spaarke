@@ -458,8 +458,12 @@ public sealed class ComposePdfRefreshBaselineSeamTests : IClassFixture<ComposeFi
         var pdfItemId = $"spe-item-pdf-carryover-{Guid.NewGuid():N}";
         var docxItemId = $"spe-item-docx-carryover-{Guid.NewGuid():N}";
         var docxRecordId = Guid.NewGuid();
+        var sourceRecordId = Guid.NewGuid();
 
         ArrangePdfSource(pdfItemId);
+        _fixture.DataverseMock
+            .Setup(d => d.RetrieveAsync("sprk_document", sourceRecordId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_document", sourceRecordId));
 
         // A REAL .docx served from the same drive — an imported document with an original to lose against.
         var docxBytes = BuildMinimalDocx();
@@ -520,7 +524,7 @@ public sealed class ComposePdfRefreshBaselineSeamTests : IClassFixture<ComposeFi
             model: docx["contentModel"]!.AsObject(),
             content: Convert.FromBase64String(docx["content"]!.GetValue<string>()),
             transientKey: $"docx-carryover-{Guid.NewGuid():N}",
-            sourceDocumentRecordId: Guid.NewGuid());
+            sourceDocumentRecordId: sourceRecordId);
         save.StatusCode.Should().Be(HttpStatusCode.OK);
 
         promoted.Should().NotBeNull();

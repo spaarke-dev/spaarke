@@ -19,6 +19,7 @@ public class OwnerAnswersContractTests
     private static readonly OwnerAnswerItem Owned = new(Asked, "owned", Team, null, Parents);
     private static readonly OwnerAnswerItem Secure = new(Asked, "secure", null, null, Parents);
     private static readonly OwnerAnswerItem Refused = new(Asked, "refused", null, "code", []);
+    private static readonly OwnerAnswerItem Fallback = new(Asked, "owned_by_fallback", Team, null, [], "no_owner_source");
 
     private static OwnerAnswer Read(string? status, OwnerAnswerUse use, params OwnerAnswerItem?[] answers) =>
         OwnerAnswersContract.Read(new OwnerAnswersResponse(status, answers!), [Asked], use)[Asked];
@@ -31,6 +32,9 @@ public class OwnerAnswersContractTests
         Read("loading", use, Owned).Should().Be(OwnerAnswer.Owned(Team, [("sprk_matter", Matter)]));
         Read("loading", use, Secure).Should().Be(OwnerAnswer.Secure([("sprk_matter", Matter)]));
         Read("loading", use, Refused).Should().Be(OwnerAnswer.Refused("code", []));
+        Read("loading", use, Fallback).Should().Be(OwnerAnswer.OwnedByFallback(Team, OwnerFallbackReason.NoOwnerSource));
+        Read("loading", use, Fallback with { Reason = "acting_user_refused" })
+            .Should().Be(OwnerAnswer.OwnedByFallback(Team, OwnerFallbackReason.ActingUserRefused));
     }
 
     [Theory]
@@ -41,7 +45,7 @@ public class OwnerAnswersContractTests
     [InlineData(null)]
     public void AnAnswerNotGivenWhileLoading_IsNeverWrittenFrom(string? status)
     {
-        foreach (var answer in new[] { Owned, Secure, Refused })
+        foreach (var answer in new[] { Owned, Secure, Refused, Fallback })
             Read(status, OwnerAnswerUse.Write, answer).Should().Be(OwnerAnswer.Undecided);
     }
 
@@ -57,7 +61,9 @@ public class OwnerAnswersContractTests
     {
         "no response", "no answers", "none for the question", "two for the question", "unknown state", "no state", "owned, no team",
         "owned, all-zero team", "owned, with a code", "secure, with a team", "refused, no code", "refused, blank code", "refused, with a team",
-        "no parents", "a parent with no table", "a parent with an all-zero id", "a null parent", "a null answer",
+        "owned, with a reason", "secure, with a reason", "refused, with a reason", "a state of a later version", "fallback, no team",
+        "fallback, all-zero team", "fallback, with a code", "fallback, no reason", "fallback, another reason", "fallback, with a parent",
+        "fallback, no list of parents", "no parents", "a parent with no table", "a parent with an all-zero id", "a null parent", "a null answer",
     };
 
     [Theory]
@@ -78,6 +84,17 @@ public class OwnerAnswersContractTests
             "refused, no code" => [Refused with { Code = null }],
             "refused, blank code" => [Refused with { Code = " " }],
             "refused, with a team" => [Refused with { TeamId = Team }],
+            "owned, with a reason" => [Owned with { Reason = "no_owner_source" }],
+            "secure, with a reason" => [Secure with { Reason = "no_owner_source" }],
+            "refused, with a reason" => [Refused with { Reason = "no_owner_source" }],
+            "a state of a later version" => [Fallback with { State = "owned_by_another_rule" }],
+            "fallback, no team" => [Fallback with { TeamId = null }],
+            "fallback, all-zero team" => [Fallback with { TeamId = Guid.Empty }],
+            "fallback, with a code" => [Fallback with { Code = "code" }],
+            "fallback, no reason" => [Fallback with { Reason = null }],
+            "fallback, another reason" => [Fallback with { Reason = "NoOwnerSource" }],
+            "fallback, with a parent" => [Fallback with { Parents = Parents }],
+            "fallback, no list of parents" => [Fallback with { Parents = null }],
             "no parents" => [Owned with { Parents = null }],
             "a parent with no table" => [Owned with { Parents = [new(" ", Matter)] }],
             "a parent with an all-zero id" => [Owned with { Parents = [new("sprk_matter", Guid.Empty)] }],
@@ -109,6 +126,59 @@ public class OwnerAnswersContractTests
 
         read.Keys.Should().BeEquivalentTo([Asked, Matter]);
         read[Matter].Should().Be(OwnerAnswer.Undecided);
+    }
+
+    // ── The batch's fallback team ─────────────────────────────────────────────────────────────────────────────────────
+
+    private static readonly OwnerAnswersFallbackTeam Chosen = new(Team, "Migration team", 3);
+
+    private static OwnerAnswersFallbackTeam? ReadTeam(OwnerAnswersFallbackTeam? team, string? status = "loading", OwnerAnswerUse use = OwnerAnswerUse.Write) =>
+        OwnerAnswersContract.ReadFallbackTeam(new OwnerAnswersResponse(status, [], FallbackTeam: team), use);
+
+    [Fact]
+    public void TheFallbackTeam_IsRead_AndACountThatIsNotKnownIsNotZero()
+    {
+        ReadTeam(Chosen).Should().Be(Chosen);
+        ReadTeam(Chosen with { EnabledPeople = 0 })!.EnabledPeople.Should().Be(0);
+        var unknown = ReadTeam(Chosen with { EnabledPeople = null });
+        unknown.Should().NotBeNull();
+        unknown!.EnabledPeople.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("staged", OwnerAnswerUse.Preview, true)]
+    [InlineData("loading", OwnerAnswerUse.Preview, true)]
+    [InlineData("staged", OwnerAnswerUse.Write, false)]
+    [InlineData("validated", OwnerAnswerUse.Preview, false)]
+    [InlineData(null, OwnerAnswerUse.Write, false)]
+    public void TheFallbackTeam_IsReadForTheUseItsBatchStatusAllows(string? status, OwnerAnswerUse use, bool isRead) =>
+        (ReadTeam(Chosen, status, use) is not null).Should().Be(isRead);
+
+    [Fact]
+    public void AFallbackTeamThatIsMissing_OrNotStatedPlainly_IsNone()
+    {
+        OwnerAnswersContract.ReadFallbackTeam(null, OwnerAnswerUse.Write).Should().BeNull();
+        foreach (var team in new[] { null, Chosen with { Id = Guid.Empty }, Chosen with { Name = " " }, Chosen with { Name = null }, Chosen with { EnabledPeople = -1 } })
+            ReadTeam(team).Should().BeNull();
+    }
+
+    [Fact]
+    public void AnAnswerByTheFallbackTeam_AndTheTeam_AreReadBackFromTheirOwnJson()
+    {
+        foreach (var (people, json) in new (int?, string)[] { (0, ",\"enabledPeople\":0}}"), (null, "}}") })
+        {
+            var response = new OwnerAnswersResponse("loading", [Fallback], FallbackTeam: Chosen with { EnabledPeople = people });
+
+            var written = JsonSerializer.Serialize(response);
+
+            written.Should().Be(
+                $$"""{"batchStatus":"loading","answers":[{"id":"{{Asked}}","state":"owned_by_fallback","teamId":"{{Team}}","parents":[],"reason":"no_owner_source"}],"fallbackTeam":{"id":"{{Team}}","name":"Migration team"{{json}}""");
+            var read = JsonSerializer.Deserialize<OwnerAnswersResponse>(written);
+            OwnerAnswersContract.Read(read, [Asked], OwnerAnswerUse.Write)[Asked].FallbackReason.Should().Be(OwnerFallbackReason.NoOwnerSource);
+            OwnerAnswersContract.ReadFallbackTeam(read, OwnerAnswerUse.Write).Should().Be(response.FallbackTeam);
+        }
+
+        Chosen.ToString().Should().NotContain("Migration team");
     }
 
     // ── The access-conferring columns ─────────────────────────────────────────────────────────────────────────────────

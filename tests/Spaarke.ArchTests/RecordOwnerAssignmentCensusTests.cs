@@ -277,7 +277,7 @@ public partial class RecordOwnerAssignmentCensusTests
             + "re-filed under its record (ReparentAsync)."),
         new CensusEntry("ComposeCreateOnSavePromoter.cs", "sprk_document", 1, Disposition.Routed,
             "Compose promote: owned from the inherited filing links (secure-if-any) or the caller; the SPE alternate "
-            + "key is NOT relaxed; a refusal is a 409."),
+            + "key is NOT relaxed; a refusal writes no row and the save answers partially-recorded."),
         new CensusEntry("TaskActionCore.cs", "sprk_event", 1, Disposition.Routed,
             "AI create-task: ForChild over the stamped parents; the caller-supplied owner no longer owns a filed task "
             + "(B2: the assignee belongs in Assigned To, task 152)."),
@@ -657,7 +657,7 @@ public partial class RecordOwnerAssignmentCensusTests
         // Slice C2c: that create is the binder's guarded invite create (the invite service calls it).
         new OwnerSeam("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", Refusal),
         // spaarke-data-onboarding-r1 task 014 (invariant registry contract rev. 4.1 §2.8): the onboarding bulk writer builds its
-        // Create target ONLY here. It refuses a row with no team/systemuser owner (BulkWriteRow.Owner, the caller's answer; the row is then
+        // Create target ONLY here. It refuses a row with no team as owner (BulkWriteRow.Owner, the caller's answer; the row is then
         // rejected onboarding.owner_unbound and never sent) and binds the owner as given. The writer's table is the request's
         // (computed), so the child census and the task 061 registry scan cannot see this create; this entry and
         // BulkRecordWriterSendGuardTests (every send only after the registry ran on the chunk) are what pin it.
@@ -829,8 +829,8 @@ public partial class RecordOwnerAssignmentCensusTests
             + "refused the same way when it does not resolve; a binder over ANOTHER environment binds none. The rule is "
             + "plane-independent (the CIAM plane creates nothing today); CreatePayload throws on an empty team on any plane."),
         new OwnerWriteEntry("BulkRecordWriter.cs", "BuildCreateTarget", 1, OwnerWriteKind.Seam,
-            "spaarke-data-onboarding-r1 task 014: the owner the caller answered for the onboarding row (BulkWriteRow.Owner, a team "
-            + "or system user) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
+            "spaarke-data-onboarding-r1 task 014: the owner the caller answered for the onboarding row (BulkWriteRow.Owner, a "
+            + "team) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
         new OwnerWriteEntry("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", 1, OwnerWriteKind.Seam,
             "ISS-005 (#1673 review F1; slice C2c moved the create into the binder's guarded invite create, which checks for a "
             + "removal immediately before it writes): the invite's new contact is owned by the default team of the customer business unit "
@@ -3110,11 +3110,11 @@ public partial class RecordOwnerAssignmentCensusTests
         @"\b(?:if|else|switch|case|when|while|for|foreach|do|goto|return|yield|throw|try|catch|finally|lock|using)\b|\?";
 
     /// <summary>spaarke-data-onboarding-r1 task 014: the bulk writer's owner check, pinned WHOLE (uac-r2 review round 1 item 5):
-    /// it reads the owner captured at classification (a <c>CapturedOwner?</c> value), accepts only a team or system user AND a
+    /// it reads the owner captured at classification (a <c>CapturedOwner?</c> value), accepts only a team AND a
     /// non-empty id, answers a NEW <c>EntityReference</c> built from that value, and otherwise answers the stable refusal code.</summary>
     private static Regex RefusesAnUnboundOwner => new(
         @"(?s)^[^{(]*\(\s*CapturedOwner\s*\?\s*(?<in>\w+)\s*,\s*out\s+EntityReference\s+owner\s*\)\s*\{\s*"
-        + @"if\s*\(\s*\k<in>\s+is\s*\{\s*Table\s*:\s*""team""\s+or\s+""systemuser""\s*\}\s*(?<b>\w+)\s*&&\s*\k<b>\s*\.\s*Id\s*!=\s*Guid\s*\.\s*Empty\s*\)\s*"
+        + @"if\s*\(\s*\k<in>\s+is\s*\{\s*Table\s*:\s*""team""\s*\}\s*(?<b>\w+)\s*&&\s*\k<b>\s*\.\s*Id\s*!=\s*Guid\s*\.\s*Empty\s*\)\s*"
         + @"\{\s*owner\s*=\s*new\s+EntityReference\s*\(\s*\k<b>\s*\.\s*Table\s*,\s*\k<b>\s*\.\s*Id\s*\)\s*;\s*return\s+null\s*;\s*\}\s*"
         + @"owner\s*=\s*null!\s*;\s*return\s+BulkWriteCodes\s*\.\s*OwnerUnbound\s*;\s*\}\s*$");
 
@@ -3155,19 +3155,19 @@ public partial class RecordOwnerAssignmentCensusTests
         Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("RequireOwner(row.Owner,", "RequireOwner(row.Attributes,"));
 
         const string check = "private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)\n    {\n"
-            + "        if (captured is { Table: \"team\" or \"systemuser\" } bound && bound.Id != Guid.Empty)\n        {\n"
+            + "        if (captured is { Table: \"team\" } bound && bound.Id != Guid.Empty)\n        {\n"
             + "            owner = new EntityReference(bound.Table, bound.Id);\n            return null;\n        }\n\n"
             + "        owner = null!;\n        return BulkWriteCodes.OwnerUnbound;\n    }";
         Assert.Matches(RefusesAnUnboundOwner, check);                                                         // must not fire
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace(" && bound.Id != Guid.Empty", ""));            // must fire
-        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ Table: \"team\" or \"systemuser\" } ", "{ } "));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ Table: \"team\" } ", "{ } "));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("return BulkWriteCodes.OwnerUnbound;", "return null;"));
 
-        // uac-r2 review round 1 item 5. Must fire: `||` for `&&`; one principal dropped or another added; the shared object handed
+        // uac-r2 review round 1 item 5. Must fire: `||` for `&&`; another principal beside the team, a system user included, or in its place; the shared object handed
         // back instead of a new reference; a second exit; the check reading something other than the captured value.
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("&& bound.Id", "|| bound.Id"));
-        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\" or \"systemuser\"", "\"team\" or \"systemuser\" or \"contact\""));
-        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\" or \"systemuser\"", "\"team\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\"", "\"team\" or \"systemuser\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\"", "\"systemuser\""));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("new EntityReference(bound.Table, bound.Id)", "fallback"));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("        owner = null!;", "        if (lenient) { owner = fallback; return null; }\n        owner = null!;"));
         Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("if (captured is", "if (other is"));

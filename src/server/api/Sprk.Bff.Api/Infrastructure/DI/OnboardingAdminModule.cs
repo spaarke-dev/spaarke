@@ -38,7 +38,7 @@ public static class OnboardingAdminModule
         services.AddScoped<OnboardingCapabilityAuthority>();
         services.AddScoped<OnboardingApprovalService>();
 
-        // Task 048: the one creator of import batches and writer of their trigger policy request (scoped: the resolver it takes is).
+        // Task 048: the one creator of import batches and writer of their trigger policy request and fallback team (scoped: the resolver it takes is).
         services.AddScoped<OnboardingBatchCreateService>();
 
         // Task 015 slice 4e-2: the owner answers. Scoped: one instance answers one call and keeps its lookups for it only.

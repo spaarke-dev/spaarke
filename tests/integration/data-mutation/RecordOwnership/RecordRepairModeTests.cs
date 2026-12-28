@@ -2202,7 +2202,7 @@ internal sealed partial class RepairWorld
                     TeamReads.Add((id, columns));
                     if (AnswerTeamReadFault is { } teamFault)
                         throw teamFault;
-                    var query = new QueryExpression("team") { ColumnSet = new ColumnSet("businessunitid") };
+                    var query = new QueryExpression("team") { ColumnSet = new ColumnSet(columns) };
                     query.Criteria.AddCondition("teamid", ConditionOperator.Equal, id);
                     var team = Directory.Answer(query).Entities.Single();
                     if (TeamsWithoutUnit.Contains(id))

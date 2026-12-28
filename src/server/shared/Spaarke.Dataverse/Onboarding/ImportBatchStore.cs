@@ -130,23 +130,44 @@ public sealed record ImportBatchSnapshot
     /// <summary>The row version (<c>versionnumber</c>) the read saw; null when the read returned none.</summary>
     public string? RowVersion { get; internal init; }
 
-    /// <summary>The extra columns the caller asked <see cref="ImportBatchStore.ReadAsync"/> for, by logical name, as stored (lookups as ids, choices as option values).</summary>
+    /// <summary>The extra columns the caller asked <see cref="ImportBatchStore.ReadAsync"/> for, by logical name, as stored (lookups as ids,
+    /// choices as option values). A fallback team column that names no record of its own table is the empty id, never null.</summary>
     public IReadOnlyDictionary<string, object?> Extra { get; internal init; } = new Dictionary<string, object?>();
 
-    /// <summary>
-    /// True when the batch's approval is linked and its approved mapping version, report hash and trigger policy still equal its own
-    /// (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>).
-    /// </summary>
-    public bool ApprovedFieldsMatch =>
-        ImportBatchStateMachine.ApprovedFieldsMatch(
-            MappingVersion, ApprovedMappingVersion, ReportHash, ApprovedReportHash, TriggerPolicy, TriggerPolicyHash, ApprovalId);
+    /// <summary><c>sprk_fallbackteam</c>: the chosen fallback team; null when the column came back empty or was not read
+    /// (<see cref="FallbackTeamsWereRead"/>); the empty id when it holds anything but a reference to a <c>team</c>.</summary>
+    public Guid? FallbackTeamId => ExtraId(ImportBatchStore.FallbackTeamColumn);
+
+    /// <summary><c>sprk_fallbackteamby</c>: who chose or cleared the team, read as <see cref="FallbackTeamId"/> is, of the <c>systemuser</c> table.</summary>
+    public Guid? FallbackTeamById => ExtraId(ImportBatchStore.FallbackTeamByColumn);
+
+    /// <summary><c>sprk_approvedfallbackteam</c>: the team as approved, read as <see cref="FallbackTeamId"/> is.</summary>
+    public Guid? ApprovedFallbackTeamId => ExtraId(ImportBatchStore.ApprovedFallbackTeamColumn);
+
+    /// <summary>Whether the read asked for the chosen and the approved team. A read asks for them only when its caller needs them.</summary>
+    public bool FallbackTeamsWereRead =>
+        Extra.ContainsKey(ImportBatchStore.FallbackTeamColumn) && Extra.ContainsKey(ImportBatchStore.ApprovedFallbackTeamColumn);
 
     /// <summary>
-    /// True when one of the four approval columns (<see cref="ImportBatchStore.ApprovalColumns"/>) came back with a value. False says "no
-    /// approval" only to a caller that has proven its read of those columns: a hidden column comes back empty.
+    /// True when the batch's approval is linked and its approved mapping version, report hash, trigger policy and fallback team still equal
+    /// its own (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>). False when the two teams were not read.
+    /// </summary>
+    public bool ApprovedFieldsMatch =>
+        FallbackTeamsWereRead
+        && ImportBatchStateMachine.ApprovedFieldsMatch(
+            MappingVersion, ApprovedMappingVersion, ReportHash, ApprovedReportHash, TriggerPolicy, TriggerPolicyHash, ApprovalId,
+            FallbackTeamId, ApprovedFallbackTeamId);
+
+    /// <summary>
+    /// True when one of the approval columns (<see cref="ImportBatchStore.ApprovalColumns"/>) came back with a value. False says "no
+    /// approval" only to a caller that asked for <see cref="ImportBatchStore.ApprovedFallbackTeamColumn"/> and has proven its read of those
+    /// columns: a hidden column comes back empty.
     /// </summary>
     public bool HoldsAnApprovalValue =>
-        ApprovalId is not null || ApprovedMappingVersion is not null || ApprovedReportHash is not null || TriggerPolicyHash is not null;
+        ApprovalId is not null || ApprovedMappingVersion is not null || ApprovedReportHash is not null || TriggerPolicyHash is not null
+        || ApprovedFallbackTeamId is not null;
+
+    private Guid? ExtraId(string column) => Extra.TryGetValue(column, out var value) ? value as Guid? : null;
 }
 
 /// <summary>
@@ -165,7 +186,7 @@ public sealed record ImportBatchSnapshot
 /// caller's decision was made on the version it read.</para>
 /// <para><b>Failure code.</b> A move to Failed requires a stable code (<c>sprk_failurecode</c>: a code, never a message). Leaving
 /// Failed clears it. <b>Voiding.</b> Approved to Staged (a re-map) clears the approved mapping version, the approved report hash, the
-/// approved trigger policy hash and the approval link in the same write, so a stale approval cannot outlive the report it covered; the Decision Record itself is
+/// approved trigger policy hash, the approved fallback team and the approval link in the same write, so a stale approval cannot outlive the report it covered; the Decision Record itself is
 /// append-only and untouched.</para>
 /// <para><b>Release (D-ON-23).</b> Baselining to Released needs the baseline pass to have completed and the caller to supply, in
 /// <c>fields</c>, the counts it confirmed (<see cref="BaselinedCountColumn"/> N and <see cref="WillRaiseCountColumn"/> M); both must
@@ -175,13 +196,15 @@ public sealed record ImportBatchSnapshot
 /// <para><b>Writer split (task 011, D-ON-23).</b> The status and its time are the only columns this store writes by itself. The caller adds
 /// the columns its own role writes through <c>fields</c>, each only on the move whose ALLOW-list names it (<see cref="AllowedColumnsFor"/>,
 /// compared case-insensitively): the mapping version, the report hash and the stored trigger policy only on a move into Validated (the
-/// job at validate); the approved mapping version, the approved report hash, the approval link and the approved policy hash only on
-/// Validated to Approved and its repeat (the BFF at approve); the confirmed counts only on a release. Every other column — the status,
-/// its time, the failure code, <c>ownerid</c>, the policy request (written by its own route, task 048) and every person column — is
+/// job at validate); the approved mapping version, the approved report hash, the approval link, the approved policy hash and the approved
+/// fallback team only on Validated to Approved and its repeat (the BFF at approve); the confirmed counts only on a release. Every other column — the status,
+/// its time, the failure code, <c>ownerid</c>, the policy request (written by its own route, task 048), the chosen fallback team
+/// (<see cref="SetFallbackTeamAsync"/>) and every person column — is
 /// refused before any I/O. A column supplied on a move it does not belong to throws, and nothing is written. No content: only ids,
 /// codes, hashes and counts reach a column (ADR-015).</para>
 /// <para><b>Approval (uac-r2 gate review).</b> Validated to Approved is written only when the row as written carries the approval link and
-/// an approved mapping version, report hash and policy hash equal to the batch's own; Approved to Loading only while that still holds
+/// an approved mapping version, report hash, policy hash and fallback team equal to the batch's own (the move always states the approved
+/// team, an explicit null included); Approved to Loading only while that still holds
 /// on the stored row (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>). For each of those moves (and Failed to Loading) the
 /// linked Decision Record is also read: it must exist, be regarding THIS batch (<c>sprk_regardingimportbatch</c>) and record an approval
 /// (<see cref="ApprovalActionCode"/>, outcome Authorized), so an approval recorded for another batch, or any other decision about this
@@ -296,6 +319,10 @@ public class ImportBatchStore
     /// while Validated, UTC, round-trip (<c>"O"</c>) text.</summary>
     public const string ApprovalFactValidatedOn = "validatedOn";
 
+    /// <summary>The fact under which a batch approval states the fallback team it approved: the team's id in lower-case "D" form, or a JSON
+    /// null when there is none. A record without the fact states no team at all and approves nothing.</summary>
+    public const string ApprovalFactFallbackTeam = "fallbackTeam";
+
     /// <summary>
     /// The action code of a batch approval's Decision Record (<c>onboarding.batch.approve</c>, the BFF catalog's code for it). An approval
     /// link counts only when its record carries this code: a record of any other decision about the batch never approves it.
@@ -330,8 +357,22 @@ public class ImportBatchStore
     /// <see cref="ReadAsync"/>: an environment without the column still serves every other read.</summary>
     public const string LoadedByColumn = "sprk_loadedby";
 
+    /// <summary><c>sprk_fallbackteam</c> (task 035): the team chosen while the batch is Staged. Written only by
+    /// <see cref="SetFallbackTeamAsync"/>, always with <see cref="FallbackTeamByColumn"/>. <see cref="ReadAsync"/> reads the three fallback
+    /// team columns only for a caller that names them: an environment without them still serves every other read.</summary>
+    public const string FallbackTeamColumn = "sprk_fallbackteam";
+
+    /// <summary><c>sprk_fallbackteamby</c> (task 035): who chose or last cleared the team. Four-eyes bars this person.</summary>
+    public const string FallbackTeamByColumn = "sprk_fallbackteamby";
+
+    /// <summary><c>sprk_approvedfallbackteam</c> (task 035): the team as approved; written by the approval, cleared by a re-map.</summary>
+    public const string ApprovedFallbackTeamColumn = "sprk_approvedfallbackteam";
+
     /// <summary>The table a person column points at.</summary>
     private const string PersonTable = "systemuser";
+
+    /// <summary>The table a team column points at.</summary>
+    private const string TeamTable = "team";
 
     /// <summary><c>sprk_name</c>: the operator's label for the batch, set at creation (task 048).</summary>
     public const string NameColumn = "sprk_name";
@@ -354,11 +395,11 @@ public class ImportBatchStore
     /// <summary>The longest request <see cref="TriggerPolicyRequestColumn"/> holds.</summary>
     public const int MaxTriggerPolicyRequestLength = 100_000;
 
-    /// <summary>The columns a re-map clears (Approved to Staged) and an approval writes: the approved fields, the approval link and the
-    /// approved policy hash. Named here, not taken from <see cref="ImportBatchSecuredColumns.Approval"/>: that list says who may write a
+    /// <summary>The columns a re-map clears (Approved to Staged) and an approval writes: the approved fields, the approval link, the
+    /// approved policy hash and the approved fallback team. Named here, not taken from <see cref="ImportBatchSecuredColumns.Approval"/>: that list says who may write a
     /// column and also holds the policy request, which outlives an approval and is never supplied to a status move.</summary>
     public static readonly IReadOnlyList<string> ApprovalColumns =
-        [ApprovalColumn, ApprovedMappingVersionColumn, ApprovedReportHashColumn, TriggerPolicyHashColumn];
+        [ApprovalColumn, ApprovedMappingVersionColumn, ApprovedReportHashColumn, TriggerPolicyHashColumn, ApprovedFallbackTeamColumn];
 
     /// <summary>The columns the job writes at validate: accepted only on a move into Validated (from Staged or Validated).</summary>
     private static readonly string[] ValidateColumns = [MappingVersionColumn, ReportHashColumn, TriggerPolicyColumn];
@@ -376,8 +417,8 @@ public class ImportBatchStore
 
     /// <summary>
     /// Every column a caller may ever pass in <c>fields</c>: the union of the per-move allow-lists (<see cref="AllowedColumnsFor"/>),
-    /// compared case-insensitively. Anything else (the status, its time, the failure code, <c>ownerid</c>, the policy request, every
-    /// person column, any other column) is refused before anything is read. Holds each column's canonical (lowercase) name.
+    /// compared case-insensitively. Anything else (the status, its time, the failure code, <c>ownerid</c>, the policy request, the chosen
+    /// fallback team, every person column, any other column) is refused before anything is read. Holds each column's canonical (lowercase) name.
     /// </summary>
     private static readonly HashSet<string> CallerColumns =
         new([.. ValidateColumns, .. ApprovalColumns, .. CountColumns], StringComparer.OrdinalIgnoreCase);
@@ -436,8 +477,8 @@ public class ImportBatchStore
     }
 
     /// <summary>
-    /// The batch, who loads it (<see cref="LoadedByColumn"/>) and <paramref name="extraColumns"/> (on
-    /// <see cref="ImportBatchSnapshot.Extra"/>), in ONE read, for the gate of the owner-answers and person-answers routes. Null when the
+    /// The batch, who loads it (<see cref="LoadedByColumn"/>), the chosen and the approved fallback team, and
+    /// <paramref name="extraColumns"/> (on <see cref="ImportBatchSnapshot.Extra"/>), in ONE read, for the gate of the owner-answers and person-answers routes. Null when the
     /// batch does not exist; any other fault propagates, one naming a column that does not exist included. Dataverse leaves out of a row
     /// both an empty column and a field-secured one the reader may not read, so a row without the column says only that no value was
     /// returned: whoever decides on "no loader" proves the read of <see cref="LoadedByColumn"/> first.
@@ -449,14 +490,15 @@ public class ImportBatchStore
         Guid batchId, IReadOnlyCollection<string> extraColumns, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(extraColumns);
-        if (await ReadRowAsync(batchId, [.. CoreColumns, LoadedByColumn, .. extraColumns], ct).ConfigureAwait(false) is not { } row)
+        string[] extras = [.. extraColumns.Union([FallbackTeamColumn, ApprovedFallbackTeamColumn], StringComparer.Ordinal)];
+        if (await ReadRowAsync(batchId, [.. CoreColumns, LoadedByColumn, .. extras], ct).ConfigureAwait(false) is not { } row)
         {
             return null;
         }
 
         var held = row.Contains(LoadedByColumn) ? row[LoadedByColumn] : null;
         var loader = PersonIn(row, LoadedByColumn);
-        return new ImportBatchLoaderRead(SnapshotOf(batchId, row, extraColumns), loader, LoaderIsReadable: held is null || loader is not null);
+        return new ImportBatchLoaderRead(SnapshotOf(batchId, row, extras), loader, LoaderIsReadable: held is null || loader is not null);
     }
 
     /// <summary>The <c>systemuser</c> that <paramref name="column"/> of <paramref name="row"/> names; null when the row does not hold the
@@ -505,7 +547,7 @@ public class ImportBatchStore
             RolledBackById = row.GetAttributeValue<EntityReference>(RolledBackByColumn)?.Id,
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
-            Extra = extras.ToDictionary(c => c, c => row.Contains(c) ? Normalize(row[c]) : null, StringComparer.Ordinal),
+            Extra = extras.ToDictionary(c => c, c => row.Contains(c) ? Comparable(c, row[c]) : null, StringComparer.Ordinal),
         };
     }
 
@@ -537,7 +579,13 @@ public class ImportBatchStore
         CancellationToken ct)
     {
         ValidateInputs(target, failureCode, fields, actingPersonId);
-        var snapshot = await ReadAsync(batchId, fields?.Keys.Select(Canonical), ct).ConfigureAwait(false);
+        var extras = (fields?.Keys ?? []).Select(Canonical);
+        if (ImportBatchStateMachine.NeedsApproval(target))
+        {
+            extras = extras.Concat([FallbackTeamColumn, ApprovedFallbackTeamColumn]);
+        }
+
+        var snapshot = await ReadAsync(batchId, extras, ct).ConfigureAwait(false);
         return snapshot is null
             ? new ImportBatchTransitionResult(ImportBatchTransitionOutcome.NotFound, null, target)
             : await TransitionAsync(snapshot, target, failureCode, fields, actingPersonId, ct).ConfigureAwait(false);
@@ -644,8 +692,9 @@ public class ImportBatchStore
     /// <summary>
     /// Whether an extract that adopted <paramref name="run"/> may move the batch to Staged (<see cref="StageForRunAsync"/>): the run is
     /// this batch's; the run's person and the batch's stager (<see cref="StagedByColumn"/>) are there and are the same; every column of
-    /// <see cref="ApprovalColumns"/> is in <paramref name="provenColumns"/> and is empty; the status is Draft, Staged or Validated; and
-    /// the read gave a row version. Anything missing is false (fail closed).
+    /// <see cref="ApprovalColumns"/> is in <paramref name="provenColumns"/> and is empty (<paramref name="snapshot"/> was read with
+    /// <see cref="ApprovedFallbackTeamColumn"/> among its extra columns); the status is Draft, Staged or Validated; and the read gave a row
+    /// version. Anything missing is false (fail closed).
     /// </summary>
     public static bool MayStageForRun(ImportBatchSnapshot snapshot, ImportBatchAdoptedRun run, IReadOnlySet<string> provenColumns)
     {
@@ -658,6 +707,7 @@ public class ImportBatchStore
             && person != Guid.Empty
             && person == snapshot.StagedById
             && ApprovalColumns.All(provenColumns.Contains)
+            && snapshot.Extra.ContainsKey(ApprovedFallbackTeamColumn)
             && !snapshot.HoldsAnApprovalValue
             && snapshot.Status is ImportBatchStatus.Draft or ImportBatchStatus.Staged or ImportBatchStatus.Validated
             && !string.IsNullOrWhiteSpace(snapshot.RowVersion);
@@ -813,21 +863,24 @@ public class ImportBatchStore
     /// For Validated to Approved: whether the approval holds on the row as this move writes it — each approval column as supplied in
     /// <paramref name="fields"/>, else as stored — against the batch's current mapping version, report hash and stored trigger
     /// policy (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>). The approval link, the approved mapping version, the
-    /// approved report hash and the approved policy hash must all be present and equal; anything missing is false (fail closed).
+    /// approved report hash and the approved policy hash must all be present and equal; anything missing is false (fail closed). The move
+    /// must state the approved fallback team itself, a null included, and the chosen team must have been read.
     /// </summary>
     private static bool ApprovalAsWrittenMatches(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields)
     {
         var approvalId = ApprovalIdAsWritten(snapshot, fields);
         var approved = ApprovalBindingAsWritten(snapshot, fields);
 
-        return ImportBatchStateMachine.ApprovedFieldsMatch(
-            snapshot.MappingVersion, approved.MappingVersion, snapshot.ReportHash, approved.ReportHash,
-            snapshot.TriggerPolicy, approved.TriggerPolicyHash, approvalId);
+        return snapshot.FallbackTeamsWereRead
+            && Supplied(fields).ContainsKey(ApprovedFallbackTeamColumn)
+            && ImportBatchStateMachine.ApprovedFieldsMatch(
+                snapshot.MappingVersion, approved.MappingVersion, snapshot.ReportHash, approved.ReportHash,
+                snapshot.TriggerPolicy, approved.TriggerPolicyHash, approvalId, snapshot.FallbackTeamId, approved.FallbackTeamId);
     }
 
     /// <summary>
-    /// The values an approval binds, as this move writes them: the approved mapping version, approved report hash and approved policy
-    /// hash each as supplied in <paramref name="fields"/>, else as stored, and the validation cycle (<c>sprk_statuschangedon</c> as read).
+    /// The values an approval binds, as this move writes them: the approved mapping version, approved report hash, approved policy hash and
+    /// approved fallback team each as supplied in <paramref name="fields"/>, else as stored, and the validation cycle (<c>sprk_statuschangedon</c> as read).
     /// </summary>
     private static ApprovalBinding ApprovalBindingAsWritten(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields)
     {
@@ -841,15 +894,19 @@ public class ImportBatchStore
         var approvedPolicyHash = supplied.TryGetValue(TriggerPolicyHashColumn, out var policyHash)
             ? policyHash as string
             : snapshot.TriggerPolicyHash;
-        return new ApprovalBinding(approvedMappingVersion, approvedReportHash, approvedPolicyHash, snapshot.StatusChangedOn);
+        var approvedTeam = supplied.TryGetValue(ApprovedFallbackTeamColumn, out var team)
+            ? team as Guid?
+            : snapshot.ApprovedFallbackTeamId;
+        return new ApprovalBinding(approvedMappingVersion, approvedReportHash, approvedPolicyHash, snapshot.StatusChangedOn, approvedTeam);
     }
 
     /// <summary>What an approval's Decision Record must state for Validated to Approved (<see cref="RecordStatesTheApproval"/>).</summary>
-    private sealed record ApprovalBinding(int? MappingVersion, string? ReportHash, string? TriggerPolicyHash, DateTime? ValidatedOn);
+    private sealed record ApprovalBinding(
+        int? MappingVersion, string? ReportHash, string? TriggerPolicyHash, DateTime? ValidatedOn, Guid? FallbackTeamId);
 
-    /// <summary>The caller's fields by canonical column name, each in its comparable form (<see cref="Normalize"/>).</summary>
+    /// <summary>The caller's fields by canonical column name, each in its comparable form (<see cref="Comparable"/>).</summary>
     private static Dictionary<string, object?> Supplied(IReadOnlyDictionary<string, object>? fields) =>
-        (fields ?? new Dictionary<string, object>()).ToDictionary(f => Canonical(f.Key), f => Normalize(f.Value), StringComparer.Ordinal);
+        (fields ?? new Dictionary<string, object>()).ToDictionary(f => Canonical(f.Key), f => Comparable(Canonical(f.Key), f.Value), StringComparer.Ordinal);
 
     /// <summary>The approval link as this move writes it: as supplied in <paramref name="fields"/>, else as stored.</summary>
     private static Guid? ApprovalIdAsWritten(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields) =>
@@ -861,7 +918,7 @@ public class ImportBatchStore
     /// (uac-r2 re-check, 2026-12-08). A record that does not exist, is regarding nothing or another batch, records another action (a
     /// rejection, say) or another outcome, is false (fail closed). Any other read fault propagates.
     /// uac-r2 gate (2026-12-09, K-b): with a <paramref name="binding"/> (Validated to Approved), the record must also STATE what is being
-    /// approved — its facts' report hash, mapping version, trigger policy hash and validation cycle equal the approved columns this move
+    /// approved — its facts' report hash, mapping version, trigger policy hash, fallback team and validation cycle equal the approved columns this move
     /// writes and the batch's <c>sprk_statuschangedon</c> as read (<see cref="RecordStatesTheApproval"/>). An approval of an earlier cycle,
     /// or of other values, of this same batch is false.
     /// </summary>
@@ -898,8 +955,8 @@ public class ImportBatchStore
     /// <summary>
     /// Whether the record's facts (<c>sprk_factsnapshot</c> → <c>facts</c>, as the BFF's Decision Record writer stores them) state
     /// exactly <paramref name="binding"/>: <see cref="ApprovalFactReportHash"/> and <see cref="ApprovalFactTriggerPolicyHash"/> equal
-    /// (case-insensitive hex), <see cref="ApprovalFactMappingVersion"/> the same whole number, and <see cref="ApprovalFactValidatedOn"/>
-    /// the same instant as the cycle. A value missing on either side, of another type, or facts that do not parse, are false (fail closed).
+    /// (case-insensitive hex), <see cref="ApprovalFactMappingVersion"/> the same whole number, <see cref="ApprovalFactValidatedOn"/>
+    /// the same instant as the cycle, and <see cref="ApprovalFactFallbackTeam"/> present with the same id, or null for no team. A value missing on either side, of another type, or facts that do not parse, are false (fail closed).
     /// </summary>
     private static bool RecordStatesTheApproval(Entity record, ApprovalBinding binding)
     {
@@ -925,7 +982,11 @@ public class ImportBatchStore
                 && facts.TryGetProperty(ApprovalFactValidatedOn, out var validatedOn) && validatedOn.ValueKind == JsonValueKind.String
                 && DateTime.TryParseExact(validatedOn.GetString(), "O", CultureInfo.InvariantCulture,
                     DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var statedCycle)
-                && statedCycle == (cycle.Kind == DateTimeKind.Local ? cycle.ToUniversalTime() : cycle);
+                && statedCycle == (cycle.Kind == DateTimeKind.Local ? cycle.ToUniversalTime() : cycle)
+                && facts.TryGetProperty(ApprovalFactFallbackTeam, out var team)
+                && (binding.FallbackTeamId is { } approvedTeam
+                    ? team.ValueKind == JsonValueKind.String && string.Equals(team.GetString(), approvedTeam.ToString("D"), StringComparison.Ordinal)
+                    : team.ValueKind == JsonValueKind.Null);
         }
         catch (JsonException)
         {
@@ -992,7 +1053,7 @@ public class ImportBatchStore
         foreach (var (column, value) in fields)
         {
             var stored = StoredValue(snapshot, Canonical(column), out var known);
-            if (!known || !Equals(stored, Normalize(value)))
+            if (!known || !Equals(stored, Comparable(Canonical(column), value)))
             {
                 return false;
             }
@@ -1045,6 +1106,22 @@ public class ImportBatchStore
         _ => value,
     };
 
+    /// <summary>A stored or supplied value of <paramref name="column"/> in its comparable form (<see cref="Normalize"/>). A fallback team
+    /// column that holds anything but a reference to a record of its own table is the empty id: it is not empty, and equals no record.</summary>
+    private static object? Comparable(string column, object? value) => column switch
+    {
+        FallbackTeamColumn or ApprovedFallbackTeamColumn => ReferenceTo(TeamTable, value),
+        FallbackTeamByColumn => ReferenceTo(PersonTable, value),
+        _ => Normalize(value),
+    };
+
+    private static Guid? ReferenceTo(string table, object? value) => value switch
+    {
+        null or DBNull => null,
+        EntityReference reference when string.Equals(reference.LogicalName, table, StringComparison.OrdinalIgnoreCase) => reference.Id,
+        _ => Guid.Empty,
+    };
+
     private static void ValidateInputs(
         ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, Guid? actingPersonId)
     {
@@ -1069,7 +1146,8 @@ public class ImportBatchStore
         if (fields is not null)
         {
             // An allow-list, not a deny-list: only a column some move accepts from a caller passes here (case-insensitive), so the
-            // status, its time, the failure code, the owner, the policy request and every person column are refused before any I/O.
+            // status, its time, the failure code, the owner, the policy request, the chosen fallback team and every person column are
+            // refused before any I/O.
             if (fields.Keys.FirstOrDefault(column => !CallerColumns.Contains(column)) is { } refused)
             {
                 throw new ArgumentException($"The column {refused} is never supplied to a status move.", nameof(fields));
@@ -1214,6 +1292,78 @@ public class ImportBatchStore
 
         _logger.LogInformation("Import batch {BatchId}: trigger policy request stored ({From} to {Target})", snapshot.Id, from, target);
         return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, from, target);
+    }
+
+    /// <summary>
+    /// Stores the batch's fallback team (task 035) and who chose it, in ONE update on the row version <paramref name="snapshot"/> was read
+    /// at. The one writer of <see cref="FallbackTeamColumn"/> and <see cref="FallbackTeamByColumn"/>. Clearing the team is a choice too and
+    /// records the person who cleared it.
+    /// </summary>
+    /// <param name="snapshot">The batch as read, with <see cref="FallbackTeamColumn"/> among its extra columns. An empty column is taken as
+    /// "no team": the caller has proven its read of it.</param>
+    /// <param name="teamId">The team, which the caller has checked; null clears it. The empty id is refused.</param>
+    /// <param name="chosenBy">The caller's systemuser id, from their own token.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns><see cref="ImportBatchTransitionOutcome.WrongState"/> unless the batch is Staged;
+    /// <see cref="ImportBatchTransitionOutcome.NoOp"/> for the stored value again, which keeps the recorded person;
+    /// <see cref="ImportBatchTransitionOutcome.Changed"/> for a lost race.</returns>
+    /// <remarks>Component justification (CLAUDE.md §11): Existing: <see cref="SetTriggerPolicyRequestAsync"/>. Extension: it writes another
+    /// column under another status rule. Cost of doing nothing: no writer stores the team with the person four-eyes bars.</remarks>
+    public virtual async Task<ImportBatchTransitionResult> SetFallbackTeamAsync(
+        ImportBatchSnapshot snapshot, Guid? teamId, Guid chosenBy, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (chosenBy == Guid.Empty)
+        {
+            throw new ArgumentException("The choice records the acting person; it is required.", nameof(chosenBy));
+        }
+
+        if (teamId == Guid.Empty)
+        {
+            throw new ArgumentException("The team is the empty id; null clears the team.", nameof(teamId));
+        }
+
+        if (!snapshot.Extra.ContainsKey(FallbackTeamColumn))
+        {
+            throw new ArgumentException($"The snapshot was read without {FallbackTeamColumn}; the team is never compared unread.", nameof(snapshot));
+        }
+
+        var from = snapshot.Status;
+        if (from != ImportBatchStatus.Staged)
+        {
+            _logger.LogInformation("Import batch {BatchId}: the fallback team is not changed in status {Status}", snapshot.Id, from);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, from, ImportBatchStatus.Staged);
+        }
+
+        if (snapshot.FallbackTeamId == teamId)
+        {
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.NoOp, from, ImportBatchStatus.Staged);
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshot.RowVersion))
+        {
+            throw new InvalidOperationException(
+                $"Import batch {snapshot.Id}: no row version was read; the fallback team is never written unconditionally.");
+        }
+
+        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [FallbackTeamColumn] = teamId is { } team ? new EntityReference(TeamTable, team) : DBNull.Value,
+            [FallbackTeamByColumn] = new EntityReference(PersonTable, chosenBy),
+        };
+
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(EntityName, snapshot.Id, snapshot.RowVersion, write, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogInformation("Import batch {BatchId}: changed since it was read; the fallback team was not stored", snapshot.Id);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Changed, from, ImportBatchStatus.Staged);
+        }
+
+        _logger.LogInformation("Import batch {BatchId}: fallback team {Change}", snapshot.Id, teamId is null ? "cleared" : "stored");
+        return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, from, ImportBatchStatus.Staged);
     }
 
     /// <summary>
