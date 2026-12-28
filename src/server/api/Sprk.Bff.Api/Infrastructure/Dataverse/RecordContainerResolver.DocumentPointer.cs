@@ -1031,8 +1031,7 @@ public sealed partial class RecordContainerResolver
 
         if (consulted.Count > 0)
         {
-            return DocumentContainerDerivation.Undecided(
-                $"its records ({string.Join(", ", consulted)}) resolve to no container (their business units stamp none)") with { OrdinaryWithoutContainer = true };
+            return DocumentContainerDerivation.Undecided($"its records ({string.Join(", ", consulted)}) resolve to no container (their business units stamp none)") with { OrdinaryWithoutContainer = true };
         }
 
         // Unfiled: the owning business unit's container — where the record-less upload routes store the bytes.
