@@ -11,9 +11,9 @@
  *
  * A right whose filing type is on a PCT phase route has the filing date of its PCT application: a date the person can read there is
  * shown and not edited (Set dates), and shown as what a filing type or parent change brings (Change key fields). A filing type
- * change into or out of those routes, on a right with a filing date, otherwise asks for the filing date for the new type; a right that
- * is not in an active stage can also be left without one. A PCT application the person can't read is not mentioned: the server's
- * refusal is all they see.
+ * change into or out of those routes, on a right with a filing date, otherwise asks for the filing date for the new type; on a PCT phase
+ * route, and for a right that is not in an active stage, it can also be left without one. A PCT application the person can't read is not
+ * mentioned: the server's refusal is all they see.
  *
  * A right that is closed as lapsed (by the closed reason's code) has "Reinstate" as its first section instead of "Change stage"
  * (task 064 slice R2): reinstate it -> `POST /api/ip/rights/{id}/reinstate` (`useIpReinstatement.ts`, `ReinstateSection.tsx`), or
@@ -21,9 +21,11 @@
  * server's preview says that it is available (`canReinstate`); otherwise that right has the correction alone, under "Change stage".
  *
  * The BFF is the judge: a refusal (400/403/404/409/500) is shown verbatim (ProblemDetails title and detail) in the dialog's error
- * area and the dialog stays open; a 409 that says the right changed offers to reload it. A success closes the dialog; the launcher
- * refreshes the form (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards' convention). A key-field change that was saved with notices
- * keeps the dialog open: it shows each message, verbatim, as a warning until the person closes it.
+ * area and the dialog stays open; a 409 that says the right changed offers to reload it, and so does the refusal of a filing date that the
+ * dialog showed as the PCT application's. A change that got no answer may have been saved: the dialog says so and offers to reload. A
+ * success closes the dialog; the launcher refreshes the form (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards'
+ * convention). A key-field change that was saved with notices keeps the dialog open: it shows each message, verbatim, as a warning until
+ * the person closes it.
  *
  * Two render modes, as the wizards: non-embedded inside `FormModal` (the `SprkModal` light-edit preset, ADR-050; the in-app
  * form-level host), and embedded (the code page under the platform dialog chrome): the same body and footer without an envelope.
@@ -282,6 +284,9 @@ const NO_STAGES: IIpStageChoice[] = [];
 /** The 409 codes of the three routes that mean the right changed since it was read. Any other code is about the right as it is. */
 const CHANGED_SINCE_READ = ['ip_change_conflict'];
 
+/** The refusal of a filing date that is not the PCT application's. */
+const NOT_THE_PCT_DATE = 'ip_filing_date_not_pct';
+
 const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   open,
   onClose,
@@ -300,6 +305,10 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const [loadCount, setLoadCount] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState<IIpActionProblem | null>(null);
+  /** The change that was sent last had the filing date that the dialog showed as the PCT application's. */
+  const [sentPctDate, setSentPctDate] = React.useState(false);
+  /** A change of this right got no answer, so what is behind the dialog may be old. */
+  const maybeSaved = React.useRef(false);
   /** What the server said about the saved change; while there is any, the dialog shows only that. */
   const [notices, setNotices] = React.useState<readonly string[]>(NO_ITEMS);
   /** What the rights below a PCT application hold after its date was saved, as the server said; shown with the notices. */
@@ -352,6 +361,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   React.useEffect(() => {
     setNotices(NO_ITEMS);
     setFollowed(NO_ITEMS);
+    maybeSaved.current = false;
   }, [open, rightId]);
 
   // ── Load the right, its stages and the closed reasons (as the caller); again after a 409 "Reload" ──────────────────────
@@ -475,6 +485,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     if (!current || busy) return;
     setBusy(true);
     setProblem(null);
+    setSentPctDate(tab === 'dates' && loaded?.pctFilingDate != null);
     let said: string[] = [];
     let rights: IIpFollowedRight[] = [];
     try {
@@ -490,17 +501,20 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         said = await changeIpRightKeyFields(authenticatedFetch, bffBaseUrl, current.id, keysBody);
       else return;
     } catch (err) {
-      setProblem(problemOfThrown(err));
+      const failed = problemOfThrown(err);
+      if (failed.mayBeSaved) maybeSaved.current = true;
+      setProblem(failed);
       return;
     } finally {
       setBusy(false);
     }
+    maybeSaved.current = false;
     onChanged?.();
     if (said.length > 0 || rights.length > 0) {
       setNotices(said);
       setFollowed(rights);
     } else onClose();
-  }, [current, busy, tab, stageBody, datesBody, keysBody, authenticatedFetch, bffBaseUrl, onChanged, onClose]);
+  }, [current, loaded, busy, tab, stageBody, datesBody, keysBody, authenticatedFetch, bffBaseUrl, onChanged, onClose]);
 
   /** Sends a reinstatement (the form's, or the one whose answer was lost); its refusal is the reinstatement's own state. */
   const sendReinstatement = async (send: () => Promise<boolean>) => {
@@ -531,12 +545,14 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const outcomeUnknown = reinstatement.lost !== null;
   const guardedClose = React.useCallback(() => {
     if (busy) return;
-    // The right may have been reinstated: what is behind the dialog has to be read again.
-    if (outcomeUnknown) onChanged?.();
+    // The right may have been reinstated or changed: what is behind the dialog has to be read again.
+    if (outcomeUnknown || maybeSaved.current) onChanged?.();
     onClose();
   }, [busy, outcomeUnknown, onChanged, onClose]);
 
   const staleRead = problem?.status === 409 && (!problem.code || CHANGED_SINCE_READ.includes(problem.code));
+  const stalePctDate = sentPctDate && problem?.code === NOT_THE_PCT_DATE;
+  const canReload = staleRead || stalePctDate || problem?.mayBeSaved === true;
 
   // ── Body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const errorArea = problem && (
@@ -545,11 +561,16 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         <MessageBarTitle>{problem.title}</MessageBarTitle>
         {problem.detail}
         {staleRead && <div>The right changed since this dialog read it. Reload to see its current values.</div>}
+        {stalePctDate && (
+          <div>
+            The filing date of the PCT application changed since this dialog read it. Reload to see its current date.
+          </div>
+        )}
       </MessageBarBody>
-      {(staleRead || lapsedNow || (problem.code === 'ip_base_date_required' && tab === 'stage')) && (
+      {(canReload || lapsedNow || (problem.code === 'ip_base_date_required' && tab === 'stage')) && (
         <MessageBarActions>
           {lapsedNow && <Button onClick={() => showReinstatement(lapsedNow)}>Reinstate this right</Button>}
-          {staleRead && <Button onClick={reload}>Reload</Button>}
+          {canReload && <Button onClick={reload}>Reload</Button>}
           {problem.code === 'ip_base_date_required' && tab === 'stage' && (
             <Button onClick={() => selectTab('dates')}>Set dates</Button>
           )}

@@ -7,7 +7,8 @@
  *      (set one, clear the other), Change key fields (only the changed fields).
  *   3. Success: `onChanged` then `onClose` (the launcher refreshes the form when the dialog closes).
  *   4. Negative: a 400/403/404/409/500 is shown verbatim (ProblemDetails title and detail), the dialog stays open, and nothing
- *      else is sent; a 409 that says the right changed offers Reload (which reads the right again), no other 409 does; a 400 ip_base_date_required on a stage move offers Set dates.
+ *      else is sent; a 409 that says the right changed offers Reload (which reads the right again), no other 409 does; nor does another refusal,
+ *      except the one of a filing date shown as the PCT application's; a change that got no answer may have been saved, and offers Reload; a 400 ip_base_date_required on a stage move offers Set dates.
  *   5. Negative: nothing is written through the data service (`Xrm.WebApi`) at any point; Apply is disabled while nothing changed.
  *   6. A right on a PCT phase route: the filing date is the international one, and its PCT application's date is shown, not edited.
  *      A filing type change into or out of those routes asks for the filing date, or shows the PCT application's.
@@ -364,6 +365,47 @@ describe('IpRightActionsDialog', () => {
     if (!changed) expect(alert).toHaveTextContent(/^ConflictThe words of the server\.$/);
   });
 
+  test('a change that got no answer may have been saved: Reload reads the right again, and closing tells the launcher', async () => {
+    const { data, onChanged, onClose } = renderDialog({
+      patchAnswer: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('The change may have been saved')).toBeInTheDocument();
+    expect(alert).toHaveTextContent('The server gave no answer. Reload to see the current values.');
+    expect(alert).not.toHaveTextContent(/could not be sent|Failed to fetch/);
+    expect(onChanged).not.toHaveBeenCalled();
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(data.retrieveRecord).toHaveBeenCalledTimes(2));
+    await ready();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('a change that certainly was not sent says so, without Reload, and closing tells nothing', async () => {
+    const { onChanged, onClose } = renderDialog({
+      patchAnswer: async () => {
+        throw Object.assign(new Error('No access token could be acquired.'), { name: 'AuthError', code: 'no_token' });
+      },
+    });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('The change could not be sent')).toBeInTheDocument();
+    expect(within(alert).queryByRole('button')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
   test('a stage move refused for its base date offers Set dates, which opens that section', async () => {
     renderDialog({
       patchAnswer: async () =>
@@ -666,6 +708,38 @@ describe('IpRightActionsDialog: the international filing date', () => {
       }
     );
 
+    test.each<[string, Parent, string, boolean]>([
+      ["the PCT application's date is shown", PCT, 'ip_filing_date_not_pct', true],
+      ['the date is a field', NO_DATE, 'ip_filing_date_not_pct', false],
+      ["the PCT application's date is shown", PCT, 'ip_filing_date_has_action', false],
+    ])('%s (%j) and the server refuses with %s: Reload offered: %s', async (_name, parent, errorCode, offered) => {
+      const detail = 'The filing date must be the filing date of the PCT application.';
+      const { data } = renderRight({ ...PHASE_ROW, sprk_filingdate: '2026-02-01' }, parent, {
+        patchAnswer: async () => response({ title: 'Invalid request', detail, errorCode }, 400),
+      });
+      await ready();
+      openTab('Set dates');
+      if (parent === NO_DATE)
+        fireEvent.change(screen.getByLabelText('International filing date'), { target: { value: '2024-07-08' } });
+      fireEvent.click(applyButton('Save dates'));
+      const alert = await screen.findByRole('alert');
+      expect(within(alert).getByText(detail)).toBeInTheDocument();
+      expect(within(alert).queryAllByText(/changed since this dialog read it/)).toHaveLength(offered ? 1 : 0);
+      expect(within(alert).queryAllByRole('button', { name: 'Reload' })).toHaveLength(offered ? 1 : 0);
+      if (!offered) return;
+
+      const newer = (data.retrieveRecord as jest.Mock).getMockImplementation() as (t: string, id: string) => unknown;
+      (data.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) =>
+        table === 'sprk_ipright' && id === PCT_APPLICATION
+          ? { sprk_filingdate: '2024-06-07', _sprk_filingtypeid_value: PCT_TYPE }
+          : newer(table, id)
+      );
+      fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+      await waitFor(async () => expect(await shownDate()).toHaveTextContent('7 June 2024'));
+      expect(screen.getByRole('tab', { name: 'Set dates', selected: true })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
     test('routes that could not be read are said, and the date keeps its plain name', async () => {
       renderRight(PHASE_ROW, PCT, { typesFail: true });
       await ready();
@@ -696,45 +770,74 @@ describe('IpRightActionsDialog: the international filing date', () => {
 
     test.each([
       ['Planned', 659490000],
+      ['Pending', 659490001],
+      ['In force', 659490002],
       ['Closed', 659490003],
-    ])('%s: "No filing date yet" disables the date and sends null with the change', async (_name, lifecycle) => {
-      const { bff, onClose } = renderRight({ ...PLAIN_ROW, sprk_lifecycle: lifecycle }, NO_DATE);
+    ])(
+      '%s: "No filing date yet" on a PCT phase route disables the date and sends null with the change',
+      async (_name, lifecycle) => {
+        const { bff, onClose } = renderRight({ ...PLAIN_ROW, sprk_lifecycle: lifecycle }, NO_DATE);
+        await openKeys();
+        expect(screen.queryByRole('checkbox', { name: 'No filing date yet' })).not.toBeInTheDocument();
+        choose(/^Filing type/, NS);
+        const box = () => screen.getByRole('checkbox', { name: 'No filing date yet' });
+        const field = () => screen.getByLabelText(/^International filing date/) as HTMLInputElement;
+        const hint = () =>
+          screen.queryByText("Without this date, deadlines and renewals that depend on it can't be calculated.");
+        expect(box()).not.toBeChecked();
+        expect(applyButton('Save key fields')).toBeDisabled();
+        expect(hint()).toBeInTheDocument();
+
+        fireEvent.change(field(), { target: { value: '2024-05-06' } });
+        expect(hint()).not.toBeInTheDocument();
+        fireEvent.click(box());
+        expect(hint()).toBeInTheDocument();
+        expect(field()).toBeDisabled();
+        expect(field().value).toBe('');
+        expect(screen.queryByText('Give the filing date for the new filing type.')).not.toBeInTheDocument();
+        // Unchecked again, the date is asked for again.
+        fireEvent.click(box());
+        expect(field()).toBeEnabled();
+        expect(applyButton('Save key fields')).toBeDisabled();
+        // The answer belongs to the filing type it was given for.
+        fireEvent.click(box());
+        choose(/^Filing type/, G(10));
+        choose(/^Filing type/, NS);
+        expect(box()).not.toBeChecked();
+
+        fireEvent.click(box());
+        fireEvent.click(applyButton('Save key fields'));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: null }]);
+      }
+    );
+
+    test('another route asks an active right for the date without "No filing date yet"', async () => {
+      renderRight({ ...PHASE_ROW, sprk_lifecycle: 659490001 }, NO_DATE);
       await openKeys();
-      expect(screen.queryByRole('checkbox', { name: 'No filing date yet' })).not.toBeInTheDocument();
-      choose(/^Filing type/, NS);
-      const box = () => screen.getByRole('checkbox', { name: 'No filing date yet' });
-      const field = () => screen.getByLabelText(/^International filing date/) as HTMLInputElement;
-      expect(box()).not.toBeChecked();
-      expect(applyButton('Save key fields')).toBeDisabled();
-
-      fireEvent.change(field(), { target: { value: '2024-05-06' } });
-      fireEvent.click(box());
-      expect(field()).toBeDisabled();
-      expect(field().value).toBe('');
-      expect(screen.queryByText('Give the filing date for the new filing type.')).not.toBeInTheDocument();
-      // Unchecked again, the date is asked for again.
-      fireEvent.click(box());
-      expect(field()).toBeEnabled();
-      expect(applyButton('Save key fields')).toBeDisabled();
-      // The answer belongs to the filing type it was given for.
-      fireEvent.click(box());
       choose(/^Filing type/, G(10));
-      choose(/^Filing type/, NS);
-      expect(box()).not.toBeChecked();
-
-      fireEvent.click(box());
-      fireEvent.click(applyButton('Save key fields'));
-      await waitFor(() => expect(onClose).toHaveBeenCalled());
-      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: null }]);
+      expect(screen.getByLabelText(/^Filing date/)).toBeRequired();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Without this date/)).not.toBeInTheDocument();
+      expect(applyButton('Save key fields')).toBeDisabled();
     });
 
-    test('an active right is asked for the date without "No filing date yet"', async () => {
-      renderRight({ ...PLAIN_ROW, sprk_lifecycle: 659490001 }, NO_DATE);
+    test('an active right without the entry date: the refusal of the server is shown', async () => {
+      const detail = 'Nothing was changed: the right needs its national-phase entry date.';
+      const { bff } = renderRight(
+        { ...PLAIN_ROW, sprk_lifecycle: 659490001, sprk_nationalphaseentrydate: null },
+        NO_DATE,
+        {
+          patchAnswer: async () =>
+            response({ title: 'Invalid request', detail, errorCode: 'ip_base_date_required' }, 400),
+        }
+      );
       await openKeys();
       choose(/^Filing type/, NS);
-      expect(screen.getByLabelText(/^International filing date/)).toBeRequired();
-      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-      expect(applyButton('Save key fields')).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'No filing date yet' }));
+      fireEvent.click(applyButton('Save key fields'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+      expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: NS, sprk_filingdate: null }]);
     });
 
     test('a PCT application with a date takes the place of "No filing date yet", also when it was checked', async () => {
@@ -902,7 +1005,7 @@ describe('IpRightActionsDialog: the international filing date', () => {
         expect(await items()).toEqual([
           'Phase right 2: Followed',
           'Phase right 4: Followed',
-          'Phase right 3: Has another date',
+          'Phase right 3: Keeps its own date',
           'Phase right 1: Will follow',
         ])
       );
@@ -922,7 +1025,7 @@ describe('IpRightActionsDialog: the international filing date', () => {
       const { retrieve } = await saveDates({ rights: RIGHTS, notices: FOLLOW }, names);
       await waitFor(() => expect(retrieve.mock.calls.filter(([entity]) => entity === 'sprk_ipright')).toHaveLength(1));
       await act(async () => undefined);
-      expect(await items()).toEqual(['Followed: 2', 'Has another date: 1', 'Will follow: 1']);
+      expect(await items()).toEqual(['Followed: 2', 'Keeps its own date: 1', 'Will follow: 1']);
     });
 
     test('saved dates about which the server says nothing close the dialog', async () => {

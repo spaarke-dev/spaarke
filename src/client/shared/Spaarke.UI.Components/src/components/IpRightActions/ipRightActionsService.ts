@@ -181,6 +181,8 @@ export interface IIpActionProblem {
   detail?: string;
   /** The stable `ip_` code (`errorCode` / `reasonCode`), when the BFF gave one. */
   code?: string;
+  /** The change got no answer: it may have been saved. */
+  mayBeSaved?: true;
 }
 
 /** Thrown by the calls: the problem, verbatim, and what the fetch threw when it threw. */
@@ -431,7 +433,9 @@ export function keyFieldsProblem(form: IIpKeyFieldsForm): string | null {
  *   - `pending`: whether the new parent is a PCT application with a date is still being read;
  *   - `fromPct`: the right gets that date: shown, and not sent;
  *   - `ask`: the filing type enters or leaves the PCT phase routes and the right has a filing date, so the route takes the filing
- *     date for the new type with the change. `noneYet`: the right is not in an active stage, so it can also be left without one.
+ *     date for the new type with the change. `noneYet`: the right can also be left without one. On a PCT phase route that is so in
+ *     every stage, because the base date an active right needs there is its entry date; on another route only while the right is not in
+ *     an active stage.
  */
 export type IpFilingDateWithType =
   | { kind: 'none' }
@@ -467,7 +471,8 @@ export function filingDateWithType(
   const international = phaseTypes.has(form.sprk_filingtypeid);
   if (!current.filingDate || phaseTypes.has(current.filingType.id) === international) return NO_FILING_DATE_CHANGE;
   // A lifecycle that was not read counts as active: the server refuses the clear when the filing type needs the date.
-  return { kind: 'ask', international, noneYet: current.lifecycle !== null && !isActiveIpLifecycle(current.lifecycle) };
+  const notActive = current.lifecycle !== null && !isActiveIpLifecycle(current.lifecycle);
+  return { kind: 'ask', international, noneYet: international || notActive };
 }
 
 /**
@@ -526,6 +531,23 @@ export interface IIpFailureTitles {
 }
 
 const CHANGE_TITLES: IIpFailureTitles = { failed: 'The change failed', notSent: 'The change could not be sent' };
+
+/** A change that got no answer: it may have been sent, and saved. */
+const NO_ANSWER: IIpActionProblem = {
+  status: 0,
+  title: 'The change may have been saved',
+  detail: 'The server gave no answer. Reload to see the current values.',
+  mayBeSaved: true,
+};
+
+/**
+ * Whether a fetch that threw certainly carried nothing out: the session has no valid sign-in, or the page has not started it. Any other
+ * failure can come after the request was sent.
+ */
+function wasNotCarriedOut(err: unknown): boolean {
+  const { name, code } = (typeof err === 'object' && err !== null ? err : {}) as { name?: unknown; code?: unknown };
+  return name === 'AuthError' && code !== 'no_response';
+}
 
 function problemFromBody(
   status: number,
@@ -595,13 +617,20 @@ export async function sendIpRequest(
   return response;
 }
 
+/** One change of the right: the successful response, or an {@link IpRightActionError}; one that got no answer says that it may have been saved. */
 async function patch(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   path: string,
   body: Record<string, unknown>
 ): Promise<Response> {
-  return sendIpRequest(authenticatedFetch, bffBaseUrl, 'PATCH', path, body);
+  try {
+    return await sendIpRequest(authenticatedFetch, bffBaseUrl, 'PATCH', path, body);
+  } catch (err) {
+    if (err instanceof IpRightActionError && err.problem.status === 0 && !wasNotCarriedOut(err.thrown))
+      throw new IpRightActionError(NO_ANSWER, err.thrown);
+    throw err;
+  }
 }
 
 /** The body of a saved change; one that can't be read is empty: the change is saved either way. */
@@ -678,7 +707,7 @@ export async function readIpRightNames(
   return names;
 }
 
-/** `PATCH /api/ip/rights/{id}/stage`. Rejects with an {@link IpRightActionError}: nothing was changed. */
+/** `PATCH /api/ip/rights/{id}/stage`. Rejects with an {@link IpRightActionError}: nothing was changed, unless its problem says `mayBeSaved`. */
 export async function changeIpRightStage(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
@@ -690,7 +719,7 @@ export async function changeIpRightStage(
 
 /**
  * `PATCH /api/ip/rights/{id}/base-date`. Resolves with what the server said about the saved dates (nothing for a 204). Rejects with an
- * {@link IpRightActionError}: nothing was changed.
+ * {@link IpRightActionError}: nothing was changed, unless its problem says `mayBeSaved`.
  */
 export async function changeIpRightBaseDates(
   authenticatedFetch: ResponseFetchFn,
@@ -706,7 +735,7 @@ export async function changeIpRightBaseDates(
 
 /**
  * `PATCH /api/ip/sprk_ipright/{id}/key-fields`. Resolves with the notices of the saved change (none for a 204). Rejects with an
- * {@link IpRightActionError}: nothing was changed.
+ * {@link IpRightActionError}: nothing was changed, unless its problem says `mayBeSaved`.
  */
 export async function changeIpRightKeyFields(
   authenticatedFetch: ResponseFetchFn,

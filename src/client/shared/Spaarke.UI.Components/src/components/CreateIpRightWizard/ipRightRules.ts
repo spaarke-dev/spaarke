@@ -244,6 +244,10 @@ export type IpInternationalDateNeed =
 
 export const CHECKING_INTERNATIONAL_DATE = 'Checking the international filing date.';
 
+/** Shown beside an international filing date that is asked for and not given. */
+export const NO_INTERNATIONAL_DATE_HINT =
+  "Without this date, deadlines and renewals that depend on it can't be calculated.";
+
 export function ipInternationalDateNeed(
   filingType: IIpFilingTypeOption | undefined,
   read: IIpActionCodeRead,

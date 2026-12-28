@@ -13,7 +13,7 @@ import { readIpRightNames, type IIpFollowedRight, type IpFollowOutcome } from '.
 /** The outcomes in the order they are shown, with their words. */
 const OUTCOMES: ReadonlyArray<[IpFollowOutcome, string]> = [
   ['FOLLOWED', 'Followed'],
-  ['OTHER_DATE', 'Has another date'],
+  ['OTHER_DATE', 'Keeps its own date'],
   ['NOT_YET', 'Will follow'],
 ];
 

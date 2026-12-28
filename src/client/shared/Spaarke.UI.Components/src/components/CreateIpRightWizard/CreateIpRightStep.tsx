@@ -62,6 +62,7 @@ import {
   type IIpStageOption,
 } from './ipRightService';
 import {
+  NO_INTERNATIONAL_DATE_HINT,
   clearAfterFamilyChange,
   clearAfterFilingTypeChange,
   clearAfterOfficeChange,
@@ -426,11 +427,7 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
         label={IP_BASE_DATE_COLUMNS.internationalFiling.label}
         validationState={internationalDateProblem ? 'error' : undefined}
         validationMessage={internationalDateProblem ?? undefined}
-        hint={
-          form.internationalFilingDate
-            ? undefined
-            : "Without this date, deadlines and renewals that depend on it can't be calculated."
-        }
+        hint={form.internationalFilingDate ? undefined : NO_INTERNATIONAL_DATE_HINT}
       >
         <Input type="date" value={form.internationalFilingDate} onChange={onInternationalDateChange} />
       </Field>

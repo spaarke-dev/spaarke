@@ -203,14 +203,13 @@ describe('the filing date with a filing type or parent change', () => {
     });
   });
 
-  it('no filing date yet: open to a right that is not in an active stage, and only there', () => {
-    const noneYet = (lifecycle: number | null) =>
-      need({ ...plain, lifecycle }, { sprk_filingtypeid: G(12) }, NOTHING) as { noneYet?: boolean };
-    expect(noneYet(PLANNED).noneYet).toBe(true);
-    expect(noneYet(CLOSED).noneYet).toBe(true);
-    expect(noneYet(PENDING).noneYet).toBe(false);
-    // Not read: as an active one.
-    expect(noneYet(null).noneYet).toBe(false);
+  it('no filing date yet: open in every stage on a PCT phase route, elsewhere only while the right is not in an active stage', () => {
+    const noneYet = (was: IIpRightCurrent, type: number, lifecycle: number | null) =>
+      (need({ ...was, lifecycle }, { sprk_filingtypeid: G(type) }, NOTHING) as { noneYet?: boolean }).noneYet;
+    // null: not read, so as an active one.
+    const stages = [PLANNED, CLOSED, PENDING, null];
+    expect(stages.map(lifecycle => noneYet(plain, 12, lifecycle))).toEqual([true, true, true, true]);
+    expect(stages.map(lifecycle => noneYet(phase, 10, lifecycle))).toEqual([true, true, false, false]);
 
     const form = { ...currentKeyFields(plain), sprk_filingtypeid: G(12) };
     const ask = (open: boolean) => ({ kind: 'ask', international: true, noneYet: open }) as const;
@@ -219,7 +218,7 @@ describe('the filing date with a filing type or parent change', () => {
       sprk_filingtypeid: G(12),
       sprk_filingdate: null,
     });
-    // An empty date is not "none yet", and an active right never sends the clear.
+    // An empty date is not "none yet", and where none is not offered the clear is never sent.
     expect(buildKeyFieldChange(plain, form, ask(true), '')).toBeNull();
     expect(filingDateWithTypeProblem(ask(false), null)).toBe('Give the filing date for the new filing type.');
     expect(buildKeyFieldChange(plain, form, ask(false), null)).toBeNull();
@@ -365,6 +364,39 @@ describe('the calls', () => {
       detail: 'The right changed.',
       code: 'ip_change_conflict',
     });
+  });
+
+  const NO_ANSWER = {
+    status: 0,
+    title: 'The change may have been saved',
+    detail: 'The server gave no answer. Reload to see the current values.',
+    mayBeSaved: true,
+  };
+  const signIn = (code?: string) => Object.assign(new Error('Sign-in failed.'), { name: 'AuthError', code });
+  const notSent = { status: 0, title: 'The change could not be sent', detail: 'Sign-in failed.' };
+
+  it.each([
+    ['no connection', new TypeError('Failed to fetch'), NO_ANSWER],
+    ['a request that was stopped', Object.assign(new Error('aborted'), { name: 'AbortError' }), NO_ANSWER],
+    ['a session that got no response', signIn('no_response'), NO_ANSWER],
+    ['no access token', signIn('no_token'), notSent],
+    ['a sign-in that has not started', signIn('not_initialized'), notSent],
+    ['a sign-in that was refused each time', signIn('auth_exhausted'), notSent],
+  ])('%s: the change may have been saved, unless it certainly was not carried out', async (_name, thrown, problem) => {
+    const fetch = jest.fn(async () => {
+      throw thrown;
+    });
+    const base = 'https://bff.test';
+    const calls: Array<() => Promise<unknown>> = [
+      () => changeIpRightStage(fetch, base, RIGHT, { sprk_stageid: G(21) }),
+      () => changeIpRightBaseDates(fetch, base, RIGHT, { sprk_filingdate: null }),
+      () => changeIpRightKeyFields(fetch, base, RIGHT, { sprk_register: 'X' }),
+    ];
+    for (const call of calls) {
+      const err = (await call().catch(e => e)) as IpRightActionError;
+      expect(err.problem).toEqual(problem);
+      expect(err.thrown).toBe(thrown);
+    }
   });
 
   it('negative: a body that is not ProblemDetails gives the status alone, never the body', async () => {

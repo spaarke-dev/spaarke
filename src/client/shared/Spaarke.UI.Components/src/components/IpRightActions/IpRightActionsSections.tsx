@@ -29,6 +29,7 @@ import {
   type IIpParentOption,
 } from '../CreateIpRightWizard/ipRightService';
 import { IpPctFilingDate } from '../CreateIpRightWizard/IpPctFilingDate';
+import { NO_INTERNATIONAL_DATE_HINT } from '../CreateIpRightWizard/ipRightRules';
 import {
   IP_ENTITY_SIZE_OPTIONS,
   IP_KIND_OF_MARK_OPTIONS,
@@ -487,6 +488,9 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
             />
           )}
         </div>
+      )}
+      {filingDateNeed.kind === 'ask' && filingDateNeed.international && !filingDate && (
+        <Text className={styles.hint}>{NO_INTERNATIONAL_DATE_HINT}</Text>
       )}
       <div className={styles.row}>
         <Field label="Application number">
