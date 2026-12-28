@@ -268,18 +268,22 @@ public class RelocationTerminalAndHomeRuleTests
         return (world, new T.Rig(world), ids);
     }
 
-    /// <summary>A clock that moves only by the waits asked of it: each is over at once and counted, so no result depends on the machine's load.</summary>
+    /// <summary>A clock that moves only by the waits for a busy lock: each is over at once and counted, so no result depends on the machine's load.
+    /// Any other timer (a lease's renewal) runs on the system's clock and is not counted.</summary>
     private sealed class WaitingClock : TimeProvider
     {
         private static readonly DateTimeOffset Start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
-        /// <summary>All waits together.</summary>
+        /// <summary>All waits for a lock together.</summary>
         public TimeSpan Waited { get; private set; }
 
         public override DateTimeOffset GetUtcNow() => Start + Waited;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
+            if (dueTime != DocumentContainerRelocator.ReleaseLockRetryInterval)
+                return System.CreateTimer(callback, state, dueTime, period);
+
             Waited += dueTime;
             return System.CreateTimer(callback, state, TimeSpan.Zero, period);
         }
