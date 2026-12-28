@@ -76,17 +76,20 @@ internal static class Answers
 /// <summary>The model answers of one live run, one line per item. An answer is reused only for exactly the request it was given for.</summary>
 internal sealed class Recording : IDisposable
 {
-    private sealed record Line(string Id, string Request, string Model, string Json, int[] Bytes, double[] LogProbs, string? AnsweredBy = null);
+    private sealed record Line(string Id, string Request, string Model, string Json, int[] Bytes, double[] LogProbs, string? AnsweredBy = null, string? ActionVersion = null);
 
     private readonly Dictionary<string, Line> _lines = new(StringComparer.Ordinal);
     private readonly StreamWriter? _writer;
     private readonly Lock _gate = new();
     private readonly HashSet<string> _answeredBy = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _actionVersions = new(StringComparer.Ordinal);
+    private readonly string _actionVersion;
     private int _stale;
     private int _missing;
 
-    private Recording(string path, bool append)
+    private Recording(string path, bool append, string actionVersion)
     {
+        _actionVersion = actionVersion;
         if (File.Exists(path))
         {
             foreach (var line in File.ReadLines(path).Where(l => l.Length > 0).Select(l => JsonSerializer.Deserialize<Line>(l)!))
@@ -110,8 +113,14 @@ internal sealed class Recording : IDisposable
     /// <summary>The models that gave the answers used in this run, as the service named them; "" for an answer recorded without one.</summary>
     public IReadOnlyList<string> AnsweredBy => [.. _answeredBy.Order(StringComparer.Ordinal)];
 
-    public static Recording Open(string path, bool append) =>
-        append || File.Exists(path) ? new Recording(path, append) : throw new FileNotFoundException("no recording", path);
+    /// <summary>The Action versions the answers used in this run were given for; "" for an answer recorded without one.</summary>
+    public IReadOnlyList<string> ActionVersions => [.. _actionVersions.Order(StringComparer.Ordinal)];
+
+    /// <param name="path">The recording.</param>
+    /// <param name="append">Whether new answers may be added.</param>
+    /// <param name="actionVersion">The version of the Action that runs now, stored with each new answer.</param>
+    public static Recording Open(string path, bool append, string actionVersion) =>
+        append || File.Exists(path) ? new Recording(path, append, actionVersion) : throw new FileNotFoundException("no recording", path);
 
     public bool Has(string id) => _lines.ContainsKey(id);
 
@@ -136,7 +145,7 @@ internal sealed class Recording : IDisposable
                 position += length;
             }
 
-            Note(line.AnsweredBy);
+            Note(line.AnsweredBy, line.ActionVersion);
             return new StructuredCompletion(line.Json, tokens, line.AnsweredBy);
         }
 
@@ -151,22 +160,23 @@ internal sealed class Recording : IDisposable
             throw;
         }
 
-        var recorded = new Line(id, hash, model, answer.Json, answer.Tokens.Select(t => t.Utf8.Length).ToArray(), answer.Tokens.Select(t => t.LogProbability).ToArray(), answer.Model);
+        var recorded = new Line(id, hash, model, answer.Json, answer.Tokens.Select(t => t.Utf8.Length).ToArray(), answer.Tokens.Select(t => t.LogProbability).ToArray(), answer.Model, _actionVersion);
         lock (_gate)
         {
             _writer!.WriteLine(JsonSerializer.Serialize(recorded));
         }
 
-        Note(answer.Model);
+        Note(answer.Model, _actionVersion);
 
         return answer;
     }
 
-    private void Note(string? answeredBy)
+    private void Note(string? answeredBy, string? actionVersion)
     {
         lock (_gate)
         {
             _answeredBy.Add(answeredBy ?? "");
+            _actionVersions.Add(actionVersion ?? "");
         }
     }
 

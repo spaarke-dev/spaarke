@@ -148,6 +148,17 @@ The examples now use only facts that the catalog declares, today none, and the i
 - **The gate** gives no threshold unless every answer names one and the same model with its version, and that name is not just the deployment's (`modelNotKnown`). The recording of 2026-12-27 has no names. They are not filled in from the Azure settings read at the time: that would be a claim, not a record. Every type is red-only anyway, and the next run records them.
 - Component justification: (1) existing: the client already receives the name and dropped it; (2) extension: three records get one optional field and the options one setting, no new service; (3) without it a changed model keeps thresholds that were measured with another one.
 
+## The version of the Action that ran (2026-12-28, #4774 condition 3)
+
+- **What was missing.** The thresholds file named the Action's version, but the BFF did not compare it. An Action row edited in an environment would have kept the old thresholds.
+- **The comparison.** `Rules:Interpreter:CalibratedActionVersion` holds the version the thresholds were measured with. The BFF computes the version of the row it runs and compares exactly. Another version, or none, is red, and the log warns with the version only. Thresholds without it fail the settings check.
+- **What the version covers.** Everything the row adds to the request: prompt, output schema, the row's name (it names the schema), temperature and the switch for reference knowledge. The model tier has its own check. A renamed row is therefore another version too.
+- **Formatting does not count.** The scripts that write the row and the eval format and escape the same JSON differently, so a plain hash would never have matched. JSON is compared by content, in its order. One function (`DocketActionVersion`) serves both sides.
+- **The file's `actionVersion` changed** because it is computed differently. The Action did not change, and the recorded answers still match their requests.
+- **The gate** also gives no threshold unless every recorded answer was given for the version that runs now (`actionVersionNotKnown`). The recording of 2026-12-27 does not say, so every type gets this reason; the next run records it. The printed report now shows this reason, `modelNotKnown` and `notMeasured`; before, only the thresholds file had the last two.
+- **Before the row is written (task 710):** `Deploy-ActionMirrors.ps1` damages lists in a prompt of this shape (#3763). A row written that way has another version, so it would be red, but it must not be used: fix #3763 first or write the row another way.
+- Component justification: (1) existing: `actionVersion` in the thresholds file, computed in the eval only; (2) extension: that computation moves to one internal function in the BFF, with one setting and one optional field on two records; (3) without it an edited prompt keeps thresholds that were measured with another one.
+
 ## Options for a larger corpus (no work started)
 
 Needed for U-11: at least 299 right notices at or above 0.999 with no error, at least 30 for each type, and no non-notice above it. Today the 12 offered types have 8 each (96). 30 each is 360, so at least 264 more; plan about 40 each (480), because some right answers score below 0.999.

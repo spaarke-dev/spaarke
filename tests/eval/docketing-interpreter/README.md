@@ -41,6 +41,8 @@ An error counts even if another check would have made that item red.
 
 A recorded answer is used only for exactly the request and model it was given for, so a change of the Action, its schema, the candidates, an item or the model needs a new recording. A recording with an item missing is refused. Each answer is recorded with the model and version that the service says gave it (`AnsweredBy`), because a deployment can get another model under the same name. Without one such name for every answer there are no thresholds (`modelNotKnown`). An environment that gets the thresholds must also get their `answeringModel`, as `Rules:Interpreter:CalibratedModel`: the BFF compares it with every answer, and an answer of another model is red. The recording of 2026-12-27 was made before this and has no such name, so it can never calibrate a type.
 
+The same holds for the Action. Each answer is recorded with the version of the Action it was given for (`ActionVersion`); without that version for every answer there are no thresholds (`actionVersionNotKnown`). An environment that gets the thresholds must also get their `actionVersion`, as `Rules:Interpreter:CalibratedActionVersion`: the BFF compares it with the Action it runs, and an edited Action row is red.
+
 ## Notes
 
 - The corpus is synthetic; the runner refuses an item not marked `synthetic: true` (ADR-015).

@@ -114,11 +114,14 @@ internal sealed record DocketInterpretationResult
     /// <summary>The calibrated score of the chosen code in [0, 1], or null when there is none. Never the model's self-reported confidence.</summary>
     public double? Score { get; init; }
 
-    /// <summary>The high threshold of the chosen Action type, or null when it has none or it was measured with another model (red-only).</summary>
+    /// <summary>The high threshold of the chosen Action type, or null when it has none or it was measured with another model or Action version (red-only).</summary>
     public double? HighThreshold { get; init; }
 
     /// <summary>The model and version that answered, as the service names it; null when none did or it gave no name.</summary>
     public string? AnsweringModel { get; init; }
+
+    /// <summary>The version of the Action that ran (<c>DocketActionVersion</c>); null when none did.</summary>
+    public string? ActionVersion { get; init; }
 
     /// <summary>Stable code when Unresolved (<c>rules.interpreter.*</c>); otherwise null.</summary>
     public string? FailureCode { get; init; }
