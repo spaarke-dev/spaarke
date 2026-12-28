@@ -176,6 +176,13 @@ public sealed partial class EmailDocumentFilingMirror
         /// </summary>
         internal RecordOwnerLookupCache? OwnerLookups { get; init; }
 
+        /// <summary>
+        /// Task 172: the copy of a sent attachment. A document created NOT filed like C (left as built, or C not confirmed) still
+        /// gets the decided Access Permission in its create: the most restrictive of its own and its parents' (C included), as a
+        /// filed one does. Where that cannot be decided it is created as built and the reconciliation job looks at it again.
+        /// </summary>
+        internal bool DecidesAccessWhenNotFiled { get; init; }
+
         /// <param name="appOnly">THE app-only entity service (the BFF's own identity): C is read and its marker written through it.</param>
         /// <param name="shares">uac-r2's per-child sharee mirror (<see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/>),
         /// run for a document created filed (round 5b, item 6); <see langword="null"/> where the host composes none (the */2
@@ -270,9 +277,22 @@ public sealed partial class EmailDocumentFilingMirror
 
             if (plan.Outcome == CreateFilingOutcome.Filed)
                 Apply(document, plan);
+            else if (DecidesAccessWhenNotFiled)
+                await ApplyAccessOnlyAsync(document, communicationId, ct).ConfigureAwait(false);
 
             var documentId = await _appOnly.CreateAsync(document, ct).ConfigureAwait(false);
             return await AfterCreateAsync(documentId, communicationId, current, plan).ConfigureAwait(false);
+        }
+
+        private async Task ApplyAccessOnlyAsync(Entity document, Guid communicationId, CancellationToken ct)
+        {
+            var access = await DecideAccessOnlyAsync(document, communicationId, ct).ConfigureAwait(false);
+            if (!access.IsDecided)
+                return;
+            if (access.Permission is { } level)
+                document[InheritedAccessPermission.Column] = new OptionSetValue(level);
+            if (access.Record is { } record)
+                document[AccessInheritance.Column] = record;
         }
 
         /// <summary>

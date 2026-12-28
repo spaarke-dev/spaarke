@@ -4751,7 +4751,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private async Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
         DataverseEntity document, Guid communicationId,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null,
+        bool decideAccessWhenNotFiled = false)
     {
         using var scope = _scopeFactory?.CreateScope();
         var shares = scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>();
@@ -4762,6 +4763,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         return await new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger, shares, mirror)
         {
             OwnerLookups = ownerLookups,
+            DecidesAccessWhenNotFiled = decideAccessWhenNotFiled,
         }
             .CreateAsync(document, communicationId, current: null, requestedBy, ct);
     }
@@ -4796,7 +4798,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex,
-                    "An embedded attachment's source document Access Permission could not be read; the archived .eml is " +
+                    "A sent attachment's source document Access Permission could not be read; the stored file that carries it is " +
                     "created Restricted (fail closed) | CommunicationId: {CommunicationId}", communicationId);
                 values.Add(restricted);
             }
@@ -5253,6 +5255,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
                 };
 
+                // Task 172: the copy takes over its own source's Access Permission, as the .eml that embeds the same bytes does.
+                StageEmbeddedAttachmentNarrowing(
+                    attachmentDoc, await EmbeddedSourcesAccessPermissionAsync([sources[i]], communicationId, ct));
+
                 var driveId = communicationDriveId;
                 var copyOwner = docOwner;
                 if (placement.SecureContainerId is { } secureContainerId)
@@ -5294,7 +5300,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
                 // its filing, owner and Access Permission in this one create. A secure source's copy, carrying a record link outside
                 // the email's filing, is left exactly as built here (round 5b; owner ruling 2026-10-06, option A): no filing of C.
-                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, requestedBy, ct, ownerLookups))
+                // Task 172: not filed like it, its Access Permission is still the most restrictive of its own and its parents'.
+                var documentId = (await CreateEmailDocumentAsync(
+                        attachmentDoc, communicationId, requestedBy, ct, ownerLookups, decideAccessWhenNotFiled: true))
                     .DocumentId;
 
                 _logger.LogInformation(
