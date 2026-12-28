@@ -69,6 +69,53 @@ public sealed class SubmitAsRequestProposalTests
         world.ActionSeam.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(InheritedAccessPermission.Standard, InheritedAccessPermission.Standard, null)]
+    [InlineData(null, InheritedAccessPermission.Limited, InheritedAccessPermission.Limited)]
+    [InlineData(InheritedAccessPermission.Limited, null, InheritedAccessPermission.Limited)]
+    public async Task ACopy_StartsWithTheStricterLevelOfItsDocumentAndItsEmail(int? emailLevel, int? documentLevel, int? copyLevel)
+    {
+        var world = new World();
+        SetLevel(world, World.Communication, World.Email, emailLevel);
+        SetLevel(world, IntakeRunStore.DocumentEntity, World.FirstDocument, documentLevel);
+
+        await world.AcceptAsync();
+
+        var copies = world.Intake.DocumentCreates.ToDictionary(c => c.Name);
+        copies.Should().HaveCount(2);
+        IsAt(copies[World.FirstName], copyLevel);
+        IsAt(copies[World.SecondName], emailLevel == InheritedAccessPermission.Limited ? emailLevel : null);
+
+        static void IsAt(Spaarke.Dataverse.CreateDocumentRequest copy, int? level)
+        {
+            copy.AccessPermission.Should().Be(level);
+            copy.AccessInheritanceRecord.Should().Be(
+                level is { } own ? Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(own).Serialize() : null, "the level goes with its record");
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACopy_WhoseLevelCannotBeTold_IsNotMade(bool ofTheEmail)
+    {
+        var world = new World();
+        var (table, id) = ofTheEmail ? (World.Communication, World.Email) : (IntakeRunStore.DocumentEntity, World.FirstDocument);
+        world.Dataverse.Mock.Setup(d => d.RetrieveAsync(
+                table, id, It.Is<string[]>(columns => columns.SequenceEqual(new[] { InheritedAccessPermission.Column })), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        (await RefusalOf(() => world.AcceptAsync())).StatusCode.Should().Be(503);
+
+        world.Intake.Uploads.Should().BeEmpty();
+        world.Intake.DocumentCreates.Should().BeEmpty();
+        world.Runs.Should().BeEmpty();
+    }
+
+    private static void SetLevel(World world, string table, Guid id, int? level) =>
+        world.Set(table, id, InheritedAccessPermission.Column, level is { } value ? new OptionSetValue(value) : null);
+
     [Fact]
     public async Task AnEmailWithoutAttachments_IsSubmittedWithNoFile()
     {

@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -32,7 +33,8 @@ public sealed record IntakeSubmission(
     IntakeRunPass Pass, int Channel, IntakeSubmitCaller Caller, string IdempotencyKey, string SourceKey, int? RequestType, IntakeSubmitFile File);
 
 /// <summary>One file of an email. <paramref name="Key"/> names it within the email the same way on every run.</summary>
-public sealed record IntakeMailFile(string Key, IntakeSubmitFile File);
+/// <param name="SourceDocumentId">The document the file is a copy of, whose access level the new document takes over; null for a file of the mailbox.</param>
+public sealed record IntakeMailFile(string Key, IntakeSubmitFile File, Guid? SourceDocumentId = null);
 
 /// <summary>
 /// Who turns an email into a request, and with it the request's channel and owner. Exactly one of the two cases: the channel is never given
@@ -524,11 +526,18 @@ public class IntakeRequestSubmitService
                 return Result(IntakeSubmitOutcome.ContainerRefused);
             }
 
-            var (key, file) = mailFile;
+            var (key, file, source) = mailFile;
+            var level = InheritedAccessPermission.Standard;
+            if (source is { } sourceId
+                && (level = await LevelOfCopyAsync(mail.CommunicationId, sourceId, ct).ConfigureAwait(false)) == InheritedAccessPermission.Restricted)
+            {
+                return Result(IntakeSubmitOutcome.Unavailable); // the caller has just said that neither is Restricted, so it could not be told
+            }
+
             var documentId = DocumentIdFor(requestId, $"{mail.CommunicationId:N}|{key}");
             // The document's id in the stored name: two files of one name, or a reply with the same name, never replace each other.
             if (await EnsureDocumentAsync(requestId, documentId, containerId, file, $"intake-{documentId:N}_{file.FileName}", acceptedBy?.Person.ObjectId,
-                    MailDocumentSource, correlation, ct).ConfigureAwait(false) is { } refusal)
+                    MailDocumentSource, correlation, ct, level).ConfigureAwait(false) is { } refusal)
             {
                 return Result(IntakeSubmitOutcome.OwnerUnresolved, refusal);
             }
@@ -762,7 +771,7 @@ public class IntakeRequestSubmitService
     /// </summary>
     private async Task<string?> EnsureDocumentAsync(
         Guid requestId, Guid documentId, string containerId, IntakeSubmitFile file, string storedName, string? callerObjectId, string source,
-        string? correlationId, CancellationToken ct)
+        string? correlationId, CancellationToken ct, int level = InheritedAccessPermission.Standard)
     {
         var existing = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest, HasFileColumn], ct).ConfigureAwait(false);
         if (existing is not null && existing.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest)?.Id != requestId)
@@ -806,6 +815,8 @@ public class IntakeRequestSubmitService
                     CreatedByPersonId = owner.CreatedByPerson,
                     FilePointer = new DocumentFilePointer(containerId, handle.Id, handle.WebUrl),
                     RelatedServiceRequestId = requestId,
+                    AccessPermission = level == InheritedAccessPermission.Standard ? null : level,
+                    AccessInheritanceRecord = level == InheritedAccessPermission.Standard ? null : AccessInheritance.OwnNarrowing(level).Serialize(),
                 }, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -848,6 +859,20 @@ public class IntakeRequestSubmitService
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The access level a copy of an attachment document starts with: the stricter of the document's own and its email's. A request has no
+    /// level itself, so the copies carry the email's. Restricted when either is, or is not known.
+    /// </summary>
+    private async Task<int> LevelOfCopyAsync(Guid communicationId, Guid sourceDocumentId, CancellationToken ct)
+    {
+        var email = await _entities.RetrieveAsync(CommunicationEntity, communicationId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+        return InheritedAccessPermission.MostRestrictive(
+            [
+                await SourceDocumentAccessPermission.ReadAsync(_entities, sourceDocumentId, _logger, ct).ConfigureAwait(false),
+                email.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value,
+            ]) ?? InheritedAccessPermission.Restricted;
     }
 
     private async Task<Entity?> RetrieveOrNullAsync(string entity, Guid id, string[] columns, CancellationToken ct)

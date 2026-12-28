@@ -360,7 +360,7 @@ public class SubmitAsRequestAccept
             }, ct).ConfigureAwait(false) ?? throw FilesRefused(communicationId);
             if (content.Length > 0)
             {
-                files.Add(new IntakeMailFile(documentId.ToString("N"), new IntakeSubmitFile(name, content, row.GetAttributeValue<string>("sprk_mimetype"))));
+                files.Add(new IntakeMailFile(documentId.ToString("N"), new IntakeSubmitFile(name, content, row.GetAttributeValue<string>("sprk_mimetype")), documentId));
             }
         }
 
