@@ -138,7 +138,9 @@ internal interface IIpRulesEngineGateway
     Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct);
 
     /// <summary>
-    /// Says that the filing date, the parent or the filing type of right <paramref name="rightId"/> changed, or that the right follows one that did.
+    /// Says that a fact of right <paramref name="rightId"/> changed (<see cref="IpFactsChangeKind"/>): its filing date, its national-phase entry date, its parent,
+    /// its filing type, or the base date of its creating Action while both dates stay; or that the right descends from one whose filing date, parent or filing
+    /// type changed.
     /// <paramref name="changeId"/> is the change request (<see cref="IpProcessingJobStore"/>), the same for every right of one change and on every repeat.
     /// <paramref name="passStartedOn"/> is when the pass started that tells of the right: UTC, a whole second, the same value on every repeat in that pass.
     /// <paramref name="actingUserId"/> is the person who made the change, for the engine's record only. An implementation reads the right itself. Neither
