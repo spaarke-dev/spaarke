@@ -1,20 +1,27 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-28 (after PR #4798 merged)
+> **Last Updated:** 2026-12-28 (context-handoff, #4482 in progress)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
-## ACTIVE NOW (2026-12-28): nothing in flight
+## ACTIVE NOW (2026-12-28): #4482, who published / re-dated / retired is not recorded
 
-- The package source for the ACME update is on master: PR #4798, merge commit 8819e50e066cdfc8d46d02c6628909ce509d9ccc. provisioning-r1 was told; it now edits the Matter and Project forms and cuts the release. An import of the package has not been tested by us.
-- CI runs our form and package tests in the job "Rules engine script tests (Pester)". The form script finds a billing section by its fields, whatever its name.
-- Filed: #4799 (the Matter form names a column that does not exist; older than our work).
-- **NEXT:** the owner's answers to the two open questions below; the ribbon recheck (task 196) on the coordinator's message.
+- **Owner, 2026-12-28: "Yes, fix it first"** (before the ACME release). provisioning-r1 was told to hold the release cut until this is merged; it wants the exact tables and files, then the merge commit. PR #4798 (package source) is merged as 8819e50e06.
+- Worktree `C:\wt4482`, branch `feat/ebilling-publish-actor` from master 286edf0c59. **Nothing committed yet.**
+- **Design:** the person (systemuser, live, from `FinanceAuthorizationFilter.EvaluateStepZeroAsync` through `ProcedureEndpoints.CallerPersonAsync`) and the UTC time go into the same conditional update as the change. No person: 403, nothing written. The services take a required `Guid personId`. Columns: `sprk_procedureversion` publishedby, dateschangedby/on, retiredby/on (publishedon existed); `sprk_procedure` retiredby/on; `sprk_ratecard` publishedby/on. Optional, audited, not secured; no backfill. The columns must exist in an environment BEFORE the BFF build.
+- **Written in C:\wt4482** (see `git log` / `git status` there): the server change; the package source with nine new columns, ten locked columns (the nine plus `sprk_procedureversion.sprk_publishedon`), profile rows and Assign hides on `sprk_procedure` and `sprk_ratecard`; the column script; the lock target `ProcedurePeople` in `scripts/Set-DocumentPointerFieldSecurity.ps1` with entry point `scripts/ebilling/Set-EbillingProcedurePeopleFieldSecurity.ps1`; three membership exclusions with ADR-034 text and both cache versions raised; docs; tests.
+- **Independent review done (one Opus pass): four fix-now findings, all fixed** (owner census entry for RateCardImportService, registry pins, native-create-surfaces.json, chat refusal wording).
+- **Test state 2026-12-28:** affected server tests 20018 passed, 3 failed: two expectations (rate card "publish again" seeding; ISS-084 wording for `sprk_ratecard`) being fixed, one timing test (`RecordCreationServiceMappingSeamTests...OverlapsTheMappingReads`) to rerun alone. Golden file regenerated: calls in both files unchanged; six old multi-key combinations replaced. Pester: ribbon 19, locks 21, columns 9 pass; surfaces rerun running. ApExport jest (`ribbonScript`) changed, not run yet (needs node_modules in the worktree).
+- **uac-r2 agreed the lists** (9 columns, 20 profile rows) and is asking the owner ONE question: columns + lock on dev, with `sprk_publishedon` as a part the owner can leave out (reverses DEF-061). It sends the exact words. **Do not merge with `sprk_publishedon` in the lock before that answer**; on "no", take it out of the target list, Entity.xml, both profiles, guard, tests, docs. It wants a live before/after dry run of the default target and one billing target: InvoiceFamilyLinks "no difference"; DocumentPointers was still running.
+- **Order after a yes:** PR reviewed (uac-r2 AGREE and ontology-r1 at the full SHA) -> columns on dev -> the lock's real dry run must equal the list -> lock -> -Verify -> the BFF running on dev still publishes a marked test version -> the build that writes the new columns. All dev runs through the release coordinator.
+- **provisioning-r1** has the planned list and the answer on the older ACME build (6dfc10772c writes only sprk_publishedon, same grant as sprk_status); owed: the final list and the merge commit.
+- **NEXT:** commit; merge master; ArchTests in turn; publish-size delta; PR (name the callers of the five methods; registry entries change nothing for Repair and the generic create stays refused, only its words change; no reasons for the lock in git); SHA to uac-r2 and ontology-r1.
+- Browser check 2026-12-28 (owner's account, read only): the Billing tab on PRJ-000055 is right in light mode; dark mode not checked.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Task** | Task 196 (Procedures page), open for the ribbon only |
+| **Task** | #4482 above; task 196 (Procedures page) is open for the ribbon only |
 | **Status** | PR #4642 merged and LIVE on dev (build 101, 2026-12-25). Browser check passed 2026-12-27: Procedures page, Invoice Review, Financials and Accruals sections on a matter (light mode) |
 | **Task 196** | #4570: both forms now show "Manage in Procedures page"; New, Deactivate and Delete are still offered on them. The coordinator knows. The owner said "later" about Regenerate ribbon metadata: do not ask again. Recheck forms, grid and subgrid with cleared site data on the coordinator's message; send uac-r2 the result; then close 196 (POML, TASK-INDEX, checklist, portfolio sync) |
 | **Next Action** | The NEXT line above |
@@ -42,7 +49,7 @@
 
 ## Open owner questions
 
-- Asked 2026-12-26, open: (1) fix #4482 (who published, re-dated or retired a version is not recorded) before ACME, or accept the gap; (2) start #4351, #4003, #3859, #4300, or first tidy the backlog.
+- Asked 2026-12-26, open: start #4351, #4003, #3859, #4300, or first tidy the backlog.
 - (Settled 2026-12-23) Merging own finished PRs needs no owner go: root `CLAUDE.md` section 6 on master. Conditions: every check green, unit-test verdict pass, reviews done at the head commit. Tell the owner afterwards.
 - ISS-081 (#4433): who may open the Spaarke Administration app. Can wait.
 - Owner checks on dev: ISS-076 (#4301, Rule Review) and task 201 (Copilot matter finance alerts); close both once accepted.
