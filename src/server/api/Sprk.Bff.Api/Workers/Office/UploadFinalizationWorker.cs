@@ -1228,13 +1228,23 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 return Array.Empty<string>(); // Skip all attachment processing
             }
 
+            // Task 172: the .eml may have moved since the save queued this message. The attachments still go where the save chose.
+            (var emlDriveId, itemId) = await WhereTheEmlIsAsync(
+                parentDocumentId, driveId, itemId, payload.AttachmentsOnly,
+                scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>, cancellationToken);
+
             // Download the .eml file from SPE
-            var emlStream = await speFileStore.DownloadFileAsync(driveId, itemId, cancellationToken);
+            var emlStream = await speFileStore.DownloadFileAsync(emlDriveId, itemId, cancellationToken);
             if (emlStream == null)
             {
+                if (!payload.AttachmentsOnly)
+                {
+                    throw new EmlNotReadException("The email's stored file was not found, so its attachments were not saved.");
+                }
+
                 _logger.LogWarning(
                     "Failed to download .eml from SPE for attachment extraction. DriveId={DriveId}, ItemId={ItemId}",
-                    driveId, itemId);
+                    emlDriveId, itemId);
                 return NotCreatedNames(hashedPicks);
             }
 
@@ -1438,7 +1448,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 parentDocumentId, uploadedCount, failedCount);
             return payload.AttachmentsOnly ? NotCreatedNames(notCreated) : Array.Empty<string>();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not EmlNotReadException)
         {
             _logger.LogError(ex,
                 "Error processing attachments for document {DocumentId}",
@@ -1448,6 +1458,35 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             return NotCreatedNames(notCreated.Concat(hashedPicks));
         }
     }
+
+    /// <summary>
+    /// Task 172: where the <c>.eml</c> is now, by its document: the re-file pass may have moved it since the save queued its place.
+    /// </summary>
+    /// <exception cref="EmlNotReadException">On a first save, it moved and the container the save chose is no longer one its files may be
+    /// in (its record became secure): no attachment may be stored there. An add asks that itself, right before it stores.</exception>
+    private async Task<(string DriveId, string ItemId)> WhereTheEmlIsAsync(
+        Guid emlDocumentId, string savedDriveId, string savedItemId, bool attachmentsOnly,
+        Func<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver> resolver, CancellationToken cancellationToken)
+    {
+        var document = await _documentService.GetDocumentAsync(emlDocumentId.ToString(), cancellationToken);
+        if (string.IsNullOrWhiteSpace(document?.GraphDriveId) || string.IsNullOrWhiteSpace(document.GraphItemId)
+            || document.GraphItemId == savedItemId)
+        {
+            return (savedDriveId, savedItemId);
+        }
+
+        if (!attachmentsOnly
+            && await resolver().DeriveDocumentContainersAsync(emlDocumentId, cancellationToken) is var place
+            && (place.IsSecure || !place.Allows(savedDriveId)))
+        {
+            throw new EmlNotReadException("The email's files no longer belong where the save put them, so its attachments were not saved.");
+        }
+
+        return (document.GraphDriveId, document.GraphItemId);
+    }
+
+    /// <summary>Task 172: a first save's attachments cannot be read. Unlike one failed attachment, it fails the job, which is retried.</summary>
+    private sealed class EmlNotReadException(string message) : Exception(message);
 
     /// <summary>
     /// Task 168: <paramref name="ex"/>'s text, stack and inner errors included, without <paramref name="names"/> or the stored

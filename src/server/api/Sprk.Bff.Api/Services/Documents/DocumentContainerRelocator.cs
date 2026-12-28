@@ -3030,7 +3030,14 @@ public sealed class DocumentContainerRelocator
                 continue;
             }
 
-            if (!derivation.Allows(currentDrive))
+            // Task 172: a stricter email's own attachment record does not follow another document's file into a record's container.
+            if (derivation.IsPlaceUnknown)
+            {
+                unknown.Add($"sprk_communicationattachment {attachment.Id} ({derivation.Reason})");
+                continue;
+            }
+
+            if (!derivation.Allows(currentDrive) || derivation.MovesFrom(currentDrive))
             {
                 keptFor.Add($"sprk_communicationattachment:{attachment.Id}");
                 continue;

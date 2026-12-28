@@ -772,7 +772,12 @@ public sealed partial class RecordContainerResolver
                     : (await PrimaryOfFiledEmailAsync(place, archive, otherwise: archive, documents: [], ct).ConfigureAwait(false)).Container;
                 return new DocumentContainerDerivation(
                     true, both, primary, IsSecure: false,
-                    "the communication's container or its record's (not secure)" + (primary is null ? LevelNotKnown : string.Empty));
+                    "the communication's container or its record's (not secure)" + (primary is null ? LevelNotKnown : string.Empty))
+                {
+                    // Only the way back: an attachment row never keeps a file out of the archive.
+                    MovesTo = _filedEmailContainerSince is not null && IsSameContainerId(primary, archive) ? archive : null,
+                    IsPlaceUnknown = _filedEmailContainerSince is not null && primary is null,
+                };
             }
 
             return decision.Outcome switch
@@ -969,6 +974,7 @@ public sealed partial class RecordContainerResolver
             .Append(ParentDocumentColumn)
             .Append(OwningBusinessUnitColumn)
             .Append(EmailDocumentClassifier.SourceTypeColumn)
+            .Append(EmailDocumentClassifier.EmailArchiveColumn)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var row = await _entityService.RetrieveAsync("sprk_document", documentId, columns, ct).ConfigureAwait(false);
@@ -983,8 +989,8 @@ public sealed partial class RecordContainerResolver
         var linkedRecords = new List<Guid>();
         string? archive = null;
         FiledEmailPlace? filedEmail = null;
-        var isEmailFile = row.GetAttributeValue<OptionSetValue>(EmailDocumentClassifier.SourceTypeColumn)?.Value
-            is EmailDocumentClassifier.SourceTypeEmailArchive or EmailDocumentClassifier.SourceTypeEmailAttachment;
+        var isUnconfirmedEmail = false;
+        var isEmailFile = EmailDocumentClassifier.IsFileOfEmail(row);
         var unverifiable = new List<(Guid Record, ExceptionDispatchInfo Refusal)>();
 
         foreach (var link in DocumentLinkFields.All)
@@ -1013,6 +1019,7 @@ public sealed partial class RecordContainerResolver
                 {
                     archive = archiveContainer;
                     filedEmail = await PlaceOfFiledEmailAsync(read.Row, ct).ConfigureAwait(false);
+                    isUnconfirmedEmail = IsUnconfirmedEmail(read.Row);
                 }
             }
             else if (ChildAncestorLinks.KindOf(link.TargetEntityLogicalName) is ChildAncestorLinks.RecordKind.Root
@@ -1102,12 +1109,20 @@ public sealed partial class RecordContainerResolver
         {
             // Task 172: a filed email's file, unless the document is also linked to a record the email is not filed to. With one
             // container there is nothing to choose, so nothing more is read.
-            var primary = withPrimary && distinctPlain.Count > 1 && filedEmail is not null && archive is not null
-                          && linkedRecords.All(filedEmail.Email.Records.Contains)
-                ? await PrimaryOfFiledEmailAsync(
-                    filedEmail, archive, otherwise: distinctPlain[0], child is { } c ? [documentId, c.Id] : [documentId], ct)
-                    .ConfigureAwait(false)
-                : new FiledEmailPrimary(distinctPlain[0], IsSettled: false);
+            IReadOnlyList<Guid> documents = child is { } c ? [documentId, c.Id] : [documentId];
+            var primary = new FiledEmailPrimary(distinctPlain[0], IsSettled: false);
+            if (withPrimary && distinctPlain.Count > 1 && archive is not null)
+            {
+                if (filedEmail is not null && linkedRecords.All(filedEmail.Email.Records.Contains))
+                {
+                    primary = await PrimaryOfFiledEmailAsync(filedEmail, archive, otherwise: distinctPlain[0], documents, ct)
+                        .ConfigureAwait(false);
+                }
+                else if (isUnconfirmedEmail && _filedEmailContainerSince is not null)
+                {
+                    primary = await PrimaryOfUnconfirmedEmailAsync(archive, otherwise: distinctPlain[0], documents, ct).ConfigureAwait(false);
+                }
+            }
 
             // Slice 2: only while the setting is set, and only for an email file: a child document put under the .eml by hand stays.
             var mayMove = _filedEmailContainerSince is not null && child is not { IsEmailFile: false };

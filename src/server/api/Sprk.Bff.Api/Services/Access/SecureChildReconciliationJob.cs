@@ -1883,7 +1883,8 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
             files.Unresolvable, passComplete);
         return new MakeSecureRelocationRun(mode, owing.Count, stranded.Count, files, passComplete, null)
         {
-            Taken = outcomes.Where(o => DocumentRelocationBatchResult.IsSettled(o)
+            // Task 172: "in place" here is only "in an allowed container"; the re-file pass also asks which of them.
+            Taken = outcomes.Where(o => (DocumentRelocationBatchResult.IsSettled(o) && o.State != RelocationState.InPlace)
                                         || o.State is RelocationState.HeldIsolated or RelocationState.CheckedOut
                                         || terminal.ContainsKey(o.DocumentId))
                 .Select(o => o.DocumentId).ToHashSet(),
