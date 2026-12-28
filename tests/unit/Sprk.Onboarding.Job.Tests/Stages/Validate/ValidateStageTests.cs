@@ -427,6 +427,17 @@ public class ValidateStageTests
         (sample.Report(), sample.Job.Status).Should().Be((null, ImportBatchStatus.Staged));
     }
 
+    [Fact]
+    public async Task Validate_AFindingForATableTheMappingSummaryDoesNotHave_EndsWithoutAReport()
+    {
+        using var sample = await MappedAsync();
+        sample.StandIns["referential"] = new StandInCheck("referential", false, Finding("sprk_document", 1, RowFindingSeverity.Rejected));
+
+        (await sample.ValidateAsync()).Should().Be("ONBOARDING_STAGE_FAILED");
+
+        (sample.Report(), sample.Job.Status).Should().Be((null, ImportBatchStatus.Staged));
+    }
+
     // ---- one planted defect per check of this slice ----
 
     [Fact]
@@ -622,6 +633,28 @@ public class ValidateStageTests
         section["reason"]!.GetValue<string>().Should().Be("The chosen team is not allowed, has nobody in it, or could not be checked.");
         Names(section["codes"]!["entries"]).Should().Equal(
             columnsKnown ? ["ONBOARDING_FALLBACK_TEAM_UNCHECKED"] : ["ONBOARDING_FALLBACK_TEAM_UNCHECKED", "ONBOARDING_CONFERRING_COLUMNS_UNKNOWN"]);
+    }
+
+    [Theory]
+    [InlineData("undecided")]
+    [InlineData("no response")]
+    [InlineData("loading")]
+    public async Task Validate_ABatchWithoutATeam_WhoseAnswerIsUndecided_SaysThatTheTeamCouldNotBeChecked(string how)
+    {
+        using var sample = await MappedAsync();
+        sample.Change("sprk_fallbackteam", null);
+        sample.Routes.Team = null;
+        sample.Routes.Owners = response => how switch
+        {
+            "undecided" => response with { Answers = response.Answers!.Skip(1).ToList() },
+            "loading" => response with { BatchStatus = OwnerAnswersContract.LoadingStatus },
+            _ => null,
+        };
+
+        var section = (await BlocksAsync(sample, "ownerAnswers"))["sections"]!["ownerAnswers"]!;
+
+        section["reason"]!.GetValue<string>().Should().Be("Whether the batch has a fallback team could not be checked.");
+        Names(section["codes"]!["entries"]).Should().Contain("ONBOARDING_FALLBACK_TEAM_UNCHECKED");
     }
 
     [Fact]

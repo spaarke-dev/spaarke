@@ -57,6 +57,17 @@ public class SchemaCheckTests
         { "sprk_openeddate", "1752-12-31T23:59:59+00:00", OutOfRange },
         { "sprk_openeddate", "2026-02-30T00:00:00+00:00", WrongType },
         { "sprk_openeddate", "2026-02-01", WrongType },
+        { "sprk_openeddate", "9999-12-30T23:59:59+00:00", null },
+        { "sprk_openeddate", "9999-12-31T00:00:00+00:00", OutOfRange },
+        // A date-only column takes the day shown.
+        { "sprk_openeddate", "9999-12-30T00:00:00-05:00", null },
+        { "sprk_openeddate", "9999-12-31T00:00:00+14:00", OutOfRange },
+        // A date-time column takes the moment.
+        { "sprk_openeddate", "9999-12-30T23:59:59+02:00", null },
+        { "sprk_openeddate", "9999-12-30T20:00:00-05:00", OutOfRange },
+        { "sprk_openeddate", "1753-01-01T00:00:00+02:00", OutOfRange },
+        { "sprk_openeddate", "1753-01-01T02:00:00+02:00", null },
+        { "sprk_openeddate", "1752-12-31T20:00:00-05:00", OutOfRange },
         { "sprk_highpriority", true, null },
         { "sprk_highpriority", "true", WrongType },
         { "sprk_count", 10L, null },
@@ -151,6 +162,18 @@ public class SchemaCheckTests
             + """{"field":"statuscode","code":"record_repair.mapped_option_not_accepted","count":1}]}}}""");
         _dataverse.MetadataReads.Should().ContainSingle();
         _dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheSectionsFindings_AreInOrdinalOrder()
+    {
+        // A linguistic order places "alpha" first.
+        _rules.Add(new QualityCheck("alpha", "required", ["sprk_mattername"]));
+        _rules.Add(new QualityCheck("Zeta", "required", ["sprk_mattername"]));
+
+        var result = await CheckAsync(Row("1"));
+
+        result.Content["tables"]![Table]!["findings"]!.AsArray().Select(finding => finding!["field"]!.GetValue<string>()).Should().Equal("Zeta", "alpha");
     }
 
     private void Column(

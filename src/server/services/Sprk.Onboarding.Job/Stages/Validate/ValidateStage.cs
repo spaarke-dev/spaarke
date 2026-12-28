@@ -66,7 +66,7 @@ public sealed class ValidateStage(
         }
 
         await using var csv = new RowsCsv(staging, batchId);
-        var findings = new ValidationFindings(csv, AllOrNothingTables(context.Definition));
+        var findings = new ValidationFindings(csv, context.Tables, AllOrNothingTables(context.Definition));
         Take(findings, RequiredChecks.TriggerPolicy, policy.Content, blocks: policy.Policy is null);
         Take(findings, OwnerStep.SectionName, owner.Content, owner.Blocks);
         await CheckAsync(runId, context, findings, ct).ConfigureAwait(false);
@@ -347,6 +347,6 @@ public sealed class ValidateStage(
     }
 
     /// <summary>The tables of which one rejected row holds the batch back: those an entity of the mapping marks so.</summary>
-    private static HashSet<string> AllOrNothingTables(MappingDefinition definition) =>
+    internal static HashSet<string> AllOrNothingTables(MappingDefinition definition) =>
         [.. definition.Entities.Where(entity => definition.QualityRules.GetValueOrDefault(entity.Name)?.AllOrNothing == true).Select(entity => entity.Table)];
 }

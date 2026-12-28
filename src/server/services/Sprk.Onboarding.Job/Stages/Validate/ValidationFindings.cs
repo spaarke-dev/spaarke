@@ -12,9 +12,10 @@ namespace Sprk.Onboarding.Job.Stages.Validate;
 /// <see cref="RowsCsv"/>, a list for people. Extension: it cannot say how many rows its lines name. Cost of doing nothing: a row with two
 /// defects counts twice, and nothing tells which rows to leave out.
 /// </remarks>
-internal sealed class ValidationFindings(RowsCsv csv, IReadOnlySet<string> allOrNothing)
+internal sealed class ValidationFindings(RowsCsv csv, IReadOnlyList<string> tables, IReadOnlySet<string> allOrNothing)
 {
-    private readonly Dictionary<string, (HashSet<StagedRowPosition> Rejected, HashSet<StagedRowPosition> Warned)> _rows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (HashSet<StagedRowPosition> Rejected, HashSet<StagedRowPosition> Warned)> _rows =
+        tables.ToDictionary(table => table, _ => (new HashSet<StagedRowPosition>(), new HashSet<StagedRowPosition>()), StringComparer.Ordinal);
 
     /// <summary>The report's sections by name.</summary>
     public Dictionary<string, JsonObject> Sections { get; } = new(StringComparer.Ordinal);
@@ -32,11 +33,12 @@ internal sealed class ValidationFindings(RowsCsv csv, IReadOnlySet<string> allOr
     public bool Blocks => Blocking.Count + NotRun.Count > 0 || NotBuilt.Exists(name => !RequiredChecks.NotBlocking.Contains(name));
 
     /// <summary>Takes one finding of the check <paramref name="check"/>. A rejected row of an all-or-nothing table blocks under its name.</summary>
+    /// <exception cref="InvalidOperationException">The mapping summary has no such table, so no count would hold the finding.</exception>
     public ValueTask AddAsync(string check, RowFinding finding, CancellationToken ct)
     {
         if (!_rows.TryGetValue(finding.Table, out var rows))
         {
-            _rows[finding.Table] = rows = ([], []);
+            throw new InvalidOperationException($"The check '{check}' names a table that the mapping summary does not have.");
         }
 
         if (finding.Severity is RowFindingSeverity.Rejected)

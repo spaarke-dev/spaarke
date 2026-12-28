@@ -5,6 +5,7 @@ using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Staging;
 using Sprk.Onboarding.Job.Tests.Staging;
@@ -30,6 +31,22 @@ public class VolumeCheckTests
 
     private MappingDefinition Definition { get; set; } = ValidationContexts.Definition(ValidationContexts.Entity("matters", MappedRowsFixture.Table));
 
+    private static readonly ExtractedSet OtherSet = new("set_002", "PEOPLE", ["PERSON_ID"], Rows: 0, Errors: 0);
+
+    private static EntityQuality Quality(bool allOrNothing) => new(allOrNothing, [], []);
+
+    private void AddOtherSetToTheProfile() =>
+        Profile["generic"]!["sets"]!.AsArray().Add(new JsonObject { ["key"] = "set_002", ["name"] = "PEOPLE", ["rows"] = 0L, ["errors"] = 0L });
+
+    private void AddOtherTable(bool allOrNothing)
+    {
+        OtherTable = new MappedTableCounts("contact", 0, 0, [new MappedEntityCounts("people", "set_002", 0, 0, 0, 0, [])]);
+        Definition = ValidationContexts.Definition([.. Definition.Entities, ValidationContexts.Entity("people", "contact", "PEOPLE")]) with
+        {
+            QualityRules = new Dictionary<string, EntityQuality> { ["people"] = Quality(allOrNothing) },
+        };
+    }
+
     private static JsonObject Profiled(long rows, long errors) => new()
     {
         ["generic"] = new JsonObject
@@ -37,6 +54,12 @@ public class VolumeCheckTests
             ["sets"] = new JsonArray(new JsonObject { ["key"] = "set_001", ["name"] = "CASES", ["rows"] = rows, ["errors"] = errors, ["columns"] = new JsonArray() }),
         },
     };
+
+    /// <summary>A second table with an entity of its own, whose source set has no row.</summary>
+    private MappedTableCounts? OtherTable { get; set; }
+
+    /// <summary>A second entity of the first table, whose source set has no row.</summary>
+    private MappedEntityCounts? SecondEntity { get; set; }
 
     private Task<ValidationCheckResult> CheckAsync() => new VolumeCheck(new ExtractReader(_staging)).CheckAsync(
         new ValidationContext(
@@ -48,9 +71,13 @@ public class VolumeCheckTests
                 ExtractRunId = Extract,
                 MappingVersion = 1,
                 MappingHash = MappedRowsFixture.Hash,
-                Tables = [new MappedTableCounts(MappedRowsFixture.Table, 1, TableRows, [Entity])],
+                Tables =
+                [
+                    new MappedTableCounts(MappedRowsFixture.Table, 1, TableRows, SecondEntity is { } second ? [Entity, second] : [Entity]),
+                    .. OtherTable is { } other ? new[] { other } : [],
+                ],
             },
-            new ExtractSummary { RunId = Extract, MappingVersion = 1, Sets = [Set] },
+            new ExtractSummary { RunId = Extract, MappingVersion = 1, Sets = OtherTable is null && SecondEntity is null ? [Set] : [Set, OtherSet] },
             Profile),
         _ => throw new InvalidOperationException("The check names no row."),
         CancellationToken.None);
@@ -143,6 +170,86 @@ public class VolumeCheckTests
         result.Blocks.Should().Be(blocks);
         result.Content["unreadable"]!.ToJsonString().Should().Be(
             $$"""[{"set":"CASES","code":"{{code}}","count":2,"rowsMissing":{{(blocks ? "true" : "false")}}}]""");
+    }
+
+    [Theory]
+    [InlineData("cell-error", true)]
+    [InlineData("encoding-invalid", true)]
+    [InlineData("cell-error", false)]
+    public async Task AnUnreadableRow_OfASetThatAnAllOrNothingTableReads_Blocks(string code, bool allOrNothing)
+    {
+        Definition = Definition with { QualityRules = new Dictionary<string, EntityQuality> { ["matters"] = Quality(allOrNothing) } };
+        await ErrorsAsync(null, code);
+
+        var result = await CheckAsync();
+
+        result.Blocks.Should().Be(allOrNothing);
+        result.Content["differences"]!["total"]!.GetValue<long>().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AnUnreadableRow_Blocks_WhenAnotherEntityMarksTheTableAllOrNothing()
+    {
+        SecondEntity = new MappedEntityCounts("patents", "set_002", 0, 0, 0, 0, []);
+        Definition = ValidationContexts.Definition([.. Definition.Entities, ValidationContexts.Entity("patents", MappedRowsFixture.Table)]) with
+        {
+            QualityRules = new Dictionary<string, EntityQuality> { ["patents"] = Quality(true) },
+        };
+        await ErrorsAsync(null, "cell-error");
+        AddOtherSetToTheProfile();
+
+        var result = await CheckAsync();
+
+        result.Content["differences"]!["total"]!.GetValue<long>().Should().Be(0);
+        result.Blocks.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnreadableRow_OfASetThatNoAllOrNothingTableReads_DoesNotBlock(bool otherIsAllOrNothing)
+    {
+        AddOtherTable(otherIsAllOrNothing);
+        await ErrorsAsync(null, "cell-error");
+        AddOtherSetToTheProfile();
+
+        var result = await CheckAsync();
+
+        result.Content["differences"]!["total"]!.GetValue<long>().Should().Be(0);
+        result.Blocks.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task UnreadableRows_AreListedPerSet_ByRowNumberAndCode_WithoutAValue()
+    {
+        await ErrorsAsync(null, "cell-error", "column-count");
+
+        var result = await CheckAsync();
+
+        result.Content["unreadableRows"]!.ToJsonString().Should().Be(
+            """[{"set":"CASES","rows":{"total":2,"entries":[{"row":0,"code":"cell-error"},{"row":1,"code":"column-count"}]}}]""");
+        result.Content.ToJsonString().Should().NotContain("Sample reason");
+    }
+
+    [Fact]
+    public async Task UnreadableRows_AreListedUpToTheBound_AndCountedInFull()
+    {
+        await ErrorsAsync(null, [.. Enumerable.Repeat("cell-error", ReportList.MaxEntries + 1)]);
+
+        var rows = (await CheckAsync()).Content["unreadableRows"]![0]!["rows"]!;
+
+        (rows["total"]!.GetValue<long>(), rows["entries"]!.AsArray().Count).Should().Be((ReportList.MaxEntries + 1L, ReportList.MaxEntries));
+    }
+
+    [Fact]
+    public async Task TheCountsOfUnreadableRows_AreInOrdinalOrder()
+    {
+        // A linguistic order places "alpha" first.
+        await ErrorsAsync(null, "alpha-code", "Zeta-code");
+
+        var result = await CheckAsync();
+
+        result.Content["unreadable"]!.AsArray().Select(count => count!["code"]!.GetValue<string>()).Should().Equal("Zeta-code", "alpha-code");
     }
 
     [Fact]

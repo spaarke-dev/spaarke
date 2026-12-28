@@ -25,6 +25,9 @@ public sealed class OwnerStep(OwnerAnswersClient owners)
     /// <summary>What the report says when the team does not hold.</summary>
     internal const string TeamUnchecked = "The chosen team is not allowed, has nobody in it, or could not be checked.";
 
+    /// <summary>What the report says when the batch has no team and the answer is undecided.</summary>
+    internal const string NoTeamUnchecked = "Whether the batch has a fallback team could not be checked.";
+
     /// <param name="batchId">The batch.</param>
     /// <param name="chosen">Its fallback team as read; the empty id when the column names no team.</param>
     /// <param name="tables">The tables of its mapping.</param>
@@ -43,8 +46,8 @@ public sealed class OwnerStep(OwnerAnswersClient owners)
         var isStaged = result.BatchStatus == OwnerAnswersContract.StagedStatus;
         var team = isStaged ? result.FallbackTeam : null;
         long? people = chosen is not null && team?.Id == chosen ? team.EnabledPeople : null;
-        var teamHolds = isStaged
-            && result.Answers.Values.All(answer => answer.State is not OwnerAnswerState.Undecided)
+        var isDecided = isStaged && result.Answers.Values.All(answer => answer.State is not OwnerAnswerState.Undecided);
+        var teamHolds = isDecided
             && team?.Id == chosen
             && (chosen is null || people >= 1);
 
@@ -60,7 +63,7 @@ public sealed class OwnerStep(OwnerAnswersClient owners)
         if (!teamHolds)
         {
             codes.Add((JsonNode)StageCodes.FallbackTeamUnchecked);
-            content["reason"] = TeamUnchecked;
+            content["reason"] = chosen is null && !isDecided ? NoTeamUnchecked : TeamUnchecked;
         }
 
         if (columns.Values.Any(named => named is null))

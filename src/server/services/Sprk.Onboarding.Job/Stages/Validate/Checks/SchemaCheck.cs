@@ -47,7 +47,7 @@ internal sealed class SchemaCheck(
         var lookups = descriptors.Find(table)!.ParentLookups.ToDictionary(lookup => lookup.Column, StringComparer.Ordinal);
         long checkedRows = 0;
         long rejected = 0;
-        var counts = new SortedDictionary<(string Field, string Code), long>();
+        var counts = new Dictionary<(string Field, string Code), long>();
         await foreach (var row in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
         {
             checkedRows++;
@@ -67,8 +67,9 @@ internal sealed class SchemaCheck(
         {
             ["rows"] = checkedRows,
             ["rejected"] = rejected,
-            ["findings"] = new JsonArray([.. counts.Select(count =>
-                (JsonNode)new JsonObject { ["field"] = count.Key.Field, ["code"] = count.Key.Code, ["count"] = count.Value })]),
+            ["findings"] = new JsonArray([.. counts
+                .OrderBy(count => count.Key.Field, StringComparer.Ordinal).ThenBy(count => count.Key.Code, StringComparer.Ordinal)
+                .Select(count => (JsonNode)new JsonObject { ["field"] = count.Key.Field, ["code"] = count.Key.Code, ["count"] = count.Value })]),
         };
     }
 
@@ -109,11 +110,11 @@ internal sealed class SchemaCheck(
     {
         // A value that has no form for the column's type stays as it is, and is then of the wrong type.
         var type = columns.GetValueOrDefault(column)?.AttributeType;
+        var date = type is "DateTime" ? Moment(value) : null;
         var bound = lookup is not null ? Reference(value, lookup.TargetTable, isId: lookup.Reference || isContact)
             : type is "Picklist" or "State" or "Status" ? value is long and >= int.MinValue and <= int.MaxValue ? new OptionSetValue((int)(long)value) : value
-            : type is "DateTime" ? Moment(value)
-            : value;
-        if (bound is DateTime moment && DateOnly.FromDateTime(moment) < TriggerPolicyRequest.MinDate)
+            : date?.DateTime ?? value;
+        if (date is { } moment && !IsInDateRange(moment))
         {
             return FieldMappingReason.ValueOutOfRange;
         }
@@ -125,11 +126,20 @@ internal sealed class SchemaCheck(
     private static object Reference(object value, string table, bool isId) =>
         value is string { Length: > 0 } text && (!isId || Guid.TryParseExact(text, "D", out _)) ? new EntityReference(table) : value;
 
-    /// <summary>The day and time the text shows, whatever its offset.</summary>
-    private static object Moment(object value) =>
+    /// <summary>The day, time and offset the text states, or null when it states none.</summary>
+    private static DateTimeOffset? Moment(object value) =>
         value is string text && DateTimeOffset.TryParseExact(text, StagedDateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment)
-            ? moment.DateTime
-            : value;
+            ? moment
+            : null;
+
+    /// <summary>
+    /// Whether the date is in the range of Dataverse. A date-only column takes the day shown, any other column the moment, and the metadata
+    /// read here does not say which the column is: both have to be in the range.
+    /// </summary>
+    private static bool IsInDateRange(DateTimeOffset date) =>
+        IsInRange(DateOnly.FromDateTime(date.DateTime)) && IsInRange(DateOnly.FromDateTime(date.UtcDateTime));
+
+    private static bool IsInRange(DateOnly day) => day >= TriggerPolicyRequest.MinDate && day <= TriggerPolicyRequest.MaxDate;
 
     private static string Words(string code) => code switch
     {

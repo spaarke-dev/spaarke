@@ -8,8 +8,9 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// <summary>
 /// The section <c>volume</c>: the control totals. Per mapping entity the rows read are those filtered out and those mapped, and they are the
 /// rows of its source set as the extract and the profile count them; per table the staged rows are those its entities mapped. Any
-/// difference blocks, and so does a source row the extract reports as lost with others. The section also counts the unreadable rows by code
-/// and warns per entity of source columns no row shows.
+/// difference blocks. So does a source row the extract reports as lost with others, and an unreadable row of a source set that an entity of an
+/// all-or-nothing table reads. The section also counts the unreadable rows by code, lists them per source set by row number and code, and
+/// warns per entity of source columns no row shows.
 /// </summary>
 /// <remarks>
 /// It reads the summaries and the extract's error rows; that the staged rows are as many as stated is <see cref="MappedRowReader"/>'s.
@@ -82,26 +83,46 @@ internal sealed class VolumeCheck(ExtractReader extracts) : IValidationCheck
             Compare("unreadable rows in the profile", set.Name, set.Errors, profiled.GetValueOrDefault(set.Key)?["errors"]?.GetValue<long>());
         }
 
-        var unreadable = new SortedDictionary<(string Set, string Code), long>();
+        var unreadable = new Dictionary<(string Set, string Code), long>();
+        var unreadableRows = new Dictionary<string, ReportList>(StringComparer.Ordinal);
         await foreach (var error in extracts.ReadErrorsAsync(context.BatchId, context.Extract, ct).ConfigureAwait(false))
         {
             unreadable[(error.SetKey, error.Code)] = unreadable.GetValueOrDefault((error.SetKey, error.Code)) + 1;
+            if (!unreadableRows.TryGetValue(error.SetKey, out var list))
+            {
+                unreadableRows[error.SetKey] = list = new ReportList();
+            }
+
+            list.Add(new JsonObject { ["row"] = error.RowNumber, ["code"] = error.Code });
         }
+
+        // The source sets of which one unreadable row holds the batch back.
+        var allOrNothing = ValidateStage.AllOrNothingTables(context.Definition);
+        var wholeSets = context.Mapping.Tables!.Where(table => allOrNothing.Contains(table.Table))
+            .SelectMany(table => table.Entities).Select(entity => entity.Set).ToHashSet(StringComparer.Ordinal);
 
         var content = new JsonObject
         {
             ["entities"] = entities.ToJson(),
             ["differences"] = differences.ToJson(),
             ["warnings"] = warnings.ToJson(),
-            ["unreadable"] = new JsonArray([.. unreadable.Select(count => (JsonNode)new JsonObject
+            ["unreadable"] = new JsonArray([.. unreadable
+                .OrderBy(count => count.Key.Set, StringComparer.Ordinal).ThenBy(count => count.Key.Code, StringComparer.Ordinal)
+                .Select(count => (JsonNode)new JsonObject
+                {
+                    ["set"] = sets.GetValueOrDefault(count.Key.Set)?.Name,
+                    ["code"] = count.Key.Code,
+                    ["count"] = count.Value,
+                    ["rowsMissing"] = RowsMissing.Contains(count.Key.Code),
+                })]),
+            ["unreadableRows"] = new JsonArray([.. unreadableRows.OrderBy(set => set.Key, StringComparer.Ordinal).Select(set => (JsonNode)new JsonObject
             {
-                ["set"] = sets.GetValueOrDefault(count.Key.Set)?.Name,
-                ["code"] = count.Key.Code,
-                ["count"] = count.Value,
-                ["rowsMissing"] = RowsMissing.Contains(count.Key.Code),
+                ["set"] = sets.GetValueOrDefault(set.Key)?.Name,
+                ["rows"] = set.Value.ToJson(),
             })]),
         };
-        return new ValidationCheckResult(content, found > 0 || unreadable.Keys.Any(error => RowsMissing.Contains(error.Code)));
+        return new ValidationCheckResult(
+            content, found > 0 || unreadable.Keys.Any(error => RowsMissing.Contains(error.Code) || wholeSets.Contains(error.Set)));
     }
 
     /// <summary>The source sets of the section <c>generic</c> of the profile, by key.</summary>
