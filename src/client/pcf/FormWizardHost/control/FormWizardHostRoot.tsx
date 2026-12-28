@@ -6,8 +6,8 @@
  *    page already published one, this instance renders nothing: a second `InAppWizardHost` in the same bundle would
  *    replace the first one's registration (task 060 step 4). An idle instance retries on every render (each
  *    `updateView`), so it takes over when the owner's provider element has left the document or the owner crashed.
- * 2. Bootstraps `@spaarke/auth` exactly as the wizard code pages do (`ensureAuthFromRuntimeConfig`, the runtime-config
- *    bootstrap of `useWizardPageBootstrap`). Until it is ready, or if it fails, no host is registered, so the opener
+ * 2. Bootstraps `@spaarke/auth` from the runtime config (`ensureAuthFromRuntimeConfig`), silent steps only: this runs on
+ *    every form load, so it must never open a sign-in popup (spaarke-sso-binding INV-10). Until it is ready, or if it fails, no host is registered, so the opener
  *    reports `not-handled` and the script opens the code page with `navigateTo`, as today.
  * 3. Mounts the shared `InAppWizardHost` (unchanged; it registers itself with the `wizardLaunchers` seam) inside a
  *    `FluentProvider` themed from the stored choice (`usePcfTheme`, T2/T4), with the user's `uiScale`.
@@ -90,7 +90,7 @@ export const FormWizardHostRoot: React.FC<IFormWizardHostRootProps> = ({ context
     if (!ownsWindow) return undefined;
     let cancelled = false;
     const bootstrap = async (): Promise<void> => {
-      const bffBaseUrl = await ensureAuthFromRuntimeConfig();
+      const bffBaseUrl = await ensureAuthFromRuntimeConfig({ requireSilentOnly: true });
       const config = await resolveRuntimeConfig(); // cached by the call above
       if (!cancelled) setAuth({ bffBaseUrl, tenantId: config.tenantId ?? '' });
     };

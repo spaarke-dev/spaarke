@@ -29,7 +29,7 @@ import {
 import { DataverseLookupField } from '../LookupField/DataverseLookupField';
 import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../LookupField/lookupFilters';
 import type { ILookupItem } from '../../types/LookupTypes';
-import { useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
+import { useAiPrefill, type IAiPrefillSession, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
 import type { IUploadedFile } from '../FileUpload/fileUploadTypes';
 import { searchMatterTypes, searchPracticeAreas, searchContactsAsLookup } from './workAssignmentService';
 import type { ICreateWorkAssignmentFormState } from './formTypes';
@@ -63,6 +63,8 @@ export interface IEnterInfoStepProps {
   uploadedFiles?: IUploadedFile[];
   /** True when initialValues came from a selected record (skip AI pre-fill). */
   hasInitialValues?: boolean;
+  /** The dialog's pre-fill session (#4272; `useAiPrefill`): this step records the fields the user changes in it. */
+  prefillSession?: IAiPrefillSession;
   /** Authenticated fetch function for BFF API calls. */
   authenticatedFetch: AuthenticatedFetchFn;
   /** BFF API base URL. */
@@ -125,6 +127,7 @@ export const EnterInfoStep: React.FC<IEnterInfoStepProps> = ({
   initialValues,
   uploadedFiles = [],
   hasInitialValues = false,
+  prefillSession,
   authenticatedFetch,
   bffBaseUrl,
   navigationService,
@@ -164,6 +167,15 @@ export const EnterInfoStep: React.FC<IEnterInfoStepProps> = ({
       appliedPrefillRef.current = true;
     }
   }, [initialValues]);
+
+  // The user's own change to a pre-fill field: a later run leaves it alone (#4272). A lookup is recorded under its name
+  // field, which covers its id too.
+  const markEdited = React.useCallback(
+    (field: 'name' | 'description' | 'matterTypeName' | 'practiceAreaName') => {
+      prefillSession?.editedFields.add(field);
+    },
+    [prefillSession]
+  );
 
   // -- AI Pre-fill via shared hook --------------------------------------------
   const handlePrefillApply = React.useCallback((resolved: IResolvedPrefillFields) => {
@@ -205,6 +217,7 @@ export const EnterInfoStep: React.FC<IEnterInfoStepProps> = ({
     },
     onApply: handlePrefillApply,
     skipIfInitialized: hasInitialValues,
+    session: prefillSession,
     logPrefix: 'WorkAssignment',
   });
 
@@ -239,27 +252,44 @@ export const EnterInfoStep: React.FC<IEnterInfoStepProps> = ({
     onFormValues,
   ]);
 
-  const handleNameChange = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value), []);
-
-  const handleDescriptionChange = React.useCallback(
-    (e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value),
-    []
+  const handleNameChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      markEdited('name');
+      setName(e.target.value);
+    },
+    [markEdited]
   );
 
-  const handleMatterTypeChange = React.useCallback((item: ILookupItem | null) => {
-    setMatterTypeId(item?.id ?? '');
-    setMatterTypeName(item?.name ?? '');
-  }, []);
+  const handleDescriptionChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      markEdited('description');
+      setDescription(e.target.value);
+    },
+    [markEdited]
+  );
+
+  const handleMatterTypeChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      markEdited('matterTypeName');
+      setMatterTypeId(item?.id ?? '');
+      setMatterTypeName(item?.name ?? '');
+    },
+    [markEdited]
+  );
 
   const handleSearchMatterTypes = React.useCallback(
     (query: string) => searchMatterTypes(dataService, query),
     [dataService]
   );
 
-  const handlePracticeAreaChange = React.useCallback((item: ILookupItem | null) => {
-    setPracticeAreaId(item?.id ?? '');
-    setPracticeAreaName(item?.name ?? '');
-  }, []);
+  const handlePracticeAreaChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      markEdited('practiceAreaName');
+      setPracticeAreaId(item?.id ?? '');
+      setPracticeAreaName(item?.name ?? '');
+    },
+    [markEdited]
+  );
 
   const handleSearchPracticeAreas = React.useCallback(
     (query: string) => searchPracticeAreas(dataService, query),

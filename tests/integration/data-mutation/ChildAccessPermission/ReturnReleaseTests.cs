@@ -266,6 +266,64 @@ public class ReturnReleaseTests
         _transactions.Should().BeEmpty("nothing to write: no transaction is sent");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReturnRelease_AnOutputFiledUnderAnotherOutputOfThePlan_IsReleasedWithIt_WhateverTheOrder(bool parentFirst)
+    {
+        // The hold this plan lifts from the parent is not a level on the child's way; the reconciler has already filled both records.
+        var matter = Root("sprk_matter", Standard);
+        var parent = HeldOutput(("sprk_matter", "sprk_matter", matter));
+        var child = HeldOutput(("sprk_parentdocument", Document, parent));
+        await Resolver().RefreshInheritedAccessPermissionAsync(Document, parent);
+        await Resolver().RefreshInheritedAccessPermissionAsync(Document, child);
+        RecordOf(child).FloorPermission.Should().Be(Restricted, "until the Return, the parent's hold counts for the child");
+
+        var plan = await Resolver().PlanReturnReleaseAsync(parentFirst ? [parent, child] : [child, parent], default);
+        await Resolver().ExecuteReturnReleaseAsync(plan, default);
+
+        plan.Rows.Should().HaveCount(2).And.OnlyContain(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.Release);
+        StoredLevel(parent).Should().Be(Standard);
+        StoredLevel(child).Should().Be(Standard);
+        RecordOf(child).FloorPermission.Should().Be(Standard);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReturnRelease_AnOutputUnderAParentlessOutputOfThePlan_IsReleasedWithIt_WhateverTheOrder(bool parentFirst)
+    {
+        var parent = HeldOutput();
+        var child = HeldOutput(("sprk_parentdocument", Document, parent));
+
+        var plan = await Resolver().PlanReturnReleaseAsync(parentFirst ? [parent, child] : [child, parent], default);
+        await Resolver().ExecuteReturnReleaseAsync(plan, default);
+
+        StoredLevel(parent).Should().Be(Standard);
+        StoredLevel(child).Should().Be(Standard);
+    }
+
+    [Theory]
+    [InlineData("a hold outside the plan")]
+    [InlineData("an output of the plan kept by hand")]
+    public async Task ReturnRelease_ANarrowingThePlanDoesNotLift_StillCountsForTheOutputBelowIt(string shape)
+    {
+        var matter = Root("sprk_matter", Standard);
+        var parent = HeldOutput(("sprk_matter", "sprk_matter", matter));
+        var child = HeldOutput(("sprk_parentdocument", Document, parent));
+        var inThePlan = shape == "an output of the plan kept by hand";
+        if (inThePlan)
+            _world.Set(Document, parent, AccessInheritance.Column, AccessInheritance.OwnNarrowing(Restricted).Serialize());
+
+        var plan = await Resolver().PlanReturnReleaseAsync(inThePlan ? [child, parent] : [child], default);
+        await Resolver().ExecuteReturnReleaseAsync(plan, default);
+
+        StoredLevel(parent).Should().Be(Restricted);
+        StoredLevel(child).Should().Be(Restricted, "the parent's own level counts");
+        RecordOf(child).OwnPermission.Should().BeNull("its own hold is lifted; what it holds is inherited");
+        RecordOf(child).FloorPermission.Should().Be(Restricted);
+    }
+
     // ── harness ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static string Hold() => AccessInheritance.OwnNarrowingUntilReturn(Restricted).Serialize();

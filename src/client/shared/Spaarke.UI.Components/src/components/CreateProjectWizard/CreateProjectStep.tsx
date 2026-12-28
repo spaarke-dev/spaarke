@@ -57,7 +57,7 @@ import { SecureProjectSection } from './SecureProjectSection';
 import type { ILookupItem } from '../../types/LookupTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { IHostStagedFile, IUploadedFile } from '../FileUpload/fileUploadTypes';
-import { useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
+import { useAiPrefill, type IAiPrefillSession, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -95,12 +95,10 @@ export interface ICreateProjectStepProps {
    */
   hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
   /**
-   * Host mode only (task 030 fix round 1): true once the host pre-fill has been applied in this wizard session, so a
-   * Back-then-Next remount of this step does not re-run it over the user's edits. Ignored without `hostStagedFiles`.
+   * The wizard's pre-fill session (#4272; `useAiPrefill`): this step records the fields the user changes in it, so a
+   * Back-then-Next remount neither re-runs an applied pre-fill nor overwrites them. Omitted: every mount pre-fills.
    */
-  hostPrefillDone?: boolean;
-  /** Host mode only: called after the pre-fill has been applied to the form (the wizard keeps the "done" flag). */
-  onHostPrefillApplied?: () => void;
+  prefillSession?: IAiPrefillSession;
   /**
    * Initial form values from the parent. When provided with non-empty values
    * (e.g. on remount after navigating back), the step initialises from these
@@ -252,8 +250,7 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   onFormValues,
   uploadedFiles = [],
   hostStagedFiles,
-  hostPrefillDone,
-  onHostPrefillApplied,
+  prefillSession,
   initialFormValues,
   authenticatedFetch: authFetch,
   bffBaseUrl,
@@ -263,12 +260,11 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   const styles = useStyles();
 
   // ── Form state ──────────────────────────────────────────────────────────
-  // When initialFormValues is provided with non-empty values (remount after
-  // user navigated back), start from those to preserve user edits and
-  // Assign Resources overrides. Otherwise start empty for first mount.
+  // Start from the parent's values: on a first mount they are empty or the hand-off seed, on a remount (the user
+  // navigated back) they are what the user left, a cleared Project Name included (#4272).
   const hasInitialValues = initialFormValues && initialFormValues.projectName.trim() !== '';
   const [formState, setFormState] = React.useState<ICreateProjectFormState>(() =>
-    hasInitialValues ? { ...initialFormValues } : { ...EMPTY_PROJECT_FORM }
+    initialFormValues ? { ...initialFormValues } : { ...EMPTY_PROJECT_FORM }
   );
 
   // ── AI draft description (task 239) ─────────────────────────────────────
@@ -305,11 +301,20 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     onFormValuesRef.current(formState);
   }, [formState]);
 
+  // The user's own change to a pre-fill field ("Generate with AI" included): a later run leaves it alone (#4272).
+  // A lookup is recorded under its name field, which covers its id too.
+  const editFields = React.useCallback(
+    (
+      field: 'projectName' | 'description' | 'projectTypeName' | 'practiceAreaName',
+      updates: Partial<ICreateProjectFormState>
+    ) => {
+      prefillSession?.editedFields.add(field);
+      setFormState(prev => ({ ...prev, ...updates }));
+    },
+    [prefillSession]
+  );
+
   // ── AI Pre-fill via shared hook ────────────────────────────────────────
-  const onHostPrefillAppliedRef = React.useRef(onHostPrefillApplied);
-  React.useEffect(() => {
-    onHostPrefillAppliedRef.current = onHostPrefillApplied;
-  }, [onHostPrefillApplied]);
   const handlePrefillApply = React.useCallback((resolved: IResolvedPrefillFields, _prefilledFieldNames: string[]) => {
     const updates: Partial<ICreateProjectFormState> = {};
     const pfFields = new Set<keyof ICreateProjectFormState>();
@@ -318,6 +323,10 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
       if (typeof value === 'string') {
         (updates as Record<string, string>)[key] = value;
         pfFields.add(key as keyof ICreateProjectFormState);
+        // A lookup name with no matching row: drop the earlier row's id, or the form would show the new name and save
+        // the old row.
+        const idKey = key.replace(/Name$/, 'Id');
+        if (idKey !== key && idKey in EMPTY_PROJECT_FORM) (updates as Record<string, string>)[idKey] = '';
       } else {
         // Lookup resolved: set both id and name fields
         const idKey = key.replace(/Name$/, 'Id');
@@ -331,7 +340,6 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
       setFormState(prev => ({ ...prev, ...updates }));
     }
     setAiState({ status: 'success', prefilledFields: pfFields });
-    onHostPrefillAppliedRef.current?.();
   }, []);
 
   // The AI pre-fill runs only through the host's authenticatedFetch (mcp-r3 task 027): with none it is skipped, and
@@ -371,10 +379,9 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     // useAiPrefill re-evaluates this per run, so an async-arriving file still triggers it.
     // mcp-r3 task 027: no authenticatedFetch → no pre-fill (it used to fall back to the global fetch).
     // mcp-r3 task 030: a host-staged file counts as a file to analyze.
-    // Host mode: once the host pre-fill has been applied, a Back-then-Next remount must not re-run it (task 030 fix 1).
-    skipIfInitialized: hostStagedFiles?.length
-      ? !authFetch || !!hostPrefillDone
-      : !authFetch || (!!hasInitialValues && uploadedFiles.length === 0 && !hostStagedFiles?.length),
+    skipIfInitialized: !authFetch || (!hostStagedFiles?.length && !!hasInitialValues && uploadedFiles.length === 0),
+    // #4272 (and task 030 fix 1 for host files): a Back-then-Next remount does not re-run an applied pre-fill.
+    session: prefillSession,
     logPrefix: 'CreateProject',
   });
 
@@ -401,30 +408,39 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
 
   // ── Lookup change handlers ─────────────────────────────────────────────
 
-  const handleProjectTypeChange = React.useCallback((item: ILookupItem | null) => {
-    setFormState(prev => ({
-      ...prev,
-      projectTypeId: item?.id ?? '',
-      projectTypeName: item?.name ?? '',
-    }));
-  }, []);
+  const handleProjectTypeChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editFields('projectTypeName', { projectTypeId: item?.id ?? '', projectTypeName: item?.name ?? '' });
+    },
+    [editFields]
+  );
 
-  const handlePracticeAreaChange = React.useCallback((item: ILookupItem | null) => {
-    setFormState(prev => ({
-      ...prev,
-      practiceAreaId: item?.id ?? '',
-      practiceAreaName: item?.name ?? '',
-    }));
-  }, []);
+  const handlePracticeAreaChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editFields('practiceAreaName', { practiceAreaId: item?.id ?? '', practiceAreaName: item?.name ?? '' });
+    },
+    [editFields]
+  );
 
   // ── Text field change handlers ─────────────────────────────────────────
 
-  const handleProjectNameChange = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormState(prev => ({ ...prev, projectName: e.target.value }));
-  }, []);
+  const handleProjectNameChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => editFields('projectName', { projectName: e.target.value }),
+    [editFields]
+  );
 
-  const handleDescriptionChange = React.useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setFormState(prev => ({ ...prev, description: e.target.value }));
+  const handleDescriptionChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => editFields('description', { description: e.target.value }),
+    [editFields]
+  );
+
+  // A draft that finishes after the step is gone (Back) must not mark the field as edited: its text went nowhere.
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   // "Generate with AI": drafts the description from the name, type and practice area; the user edits the result.
@@ -445,15 +461,16 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
         authFetch,
         bffBaseUrl
       );
+      if (!mountedRef.current) return;
       if (result.isFallback) {
         setDescriptionDraftFailed(true);
       } else {
-        setFormState(prev => ({ ...prev, description: result.summary }));
+        editFields('description', { description: result.summary });
       }
     } finally {
       setIsGeneratingDescription(false);
     }
-  }, [formState.projectName, formState.projectTypeName, formState.practiceAreaName, authFetch, bffBaseUrl]);
+  }, [formState.projectName, formState.projectTypeName, formState.practiceAreaName, authFetch, bffBaseUrl, editFields]);
 
   const handleSecureChange = React.useCallback((value: boolean) => {
     setFormState(prev => ({ ...prev, isSecure: value }));

@@ -476,7 +476,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const { candidate } = card;
   const open = candidate.status === 'open';
   const finishing = candidate.status === 'finishing';
-  const stopped = (open || finishing) && card.stopReason ? stoppedCard(card.stopReason) : null;
+  const stopped = (open || finishing) && card.stopReason ? stoppedCard(card.stopReason, open) : null;
   const confirmAgain = finishing && stopped?.confirmAgain === true;
   /** True when this card would offer a decision, given a version. */
   const decidable = open || confirmAgain;

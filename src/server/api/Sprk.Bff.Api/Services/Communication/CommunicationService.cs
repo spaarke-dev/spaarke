@@ -4671,7 +4671,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Resolved off `speScope` rather than injected: CommunicationContainerResolver is Scoped and
         // this class is not, which is the same reason SpeFileStore is resolved here. The decision
         // therefore had to move BELOW the scope creation — it used to sit above it.
-        var driveId = await ResolveCommunicationContentContainerAsync(speScope, communicationId, ct);
+        var driveId = await ResolveCommunicationContentContainerAsync(speScope, communicationId, ct, contentIsNarrowed: embeddedNarrowing is not null);
 
         if (string.IsNullOrWhiteSpace(driveId))
         {
@@ -4810,8 +4810,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// The container a communication's archived CONTENT is written to — its <c>.eml</c> and (task 097) the copies of its
-    /// outbound attachments. One decision for both, so an email and its attachments always land together: the
-    /// communication's secure regarding's own container when it has one, else <c>Communication:ArchiveContainerId</c>
+    /// outbound attachments. One decision for both, asked per file only for what that file carries itself: the
+    /// communication's secure regarding's own container when it has one, else (task 172, when switched on) the container of the
+    /// record a filed email is filed to, unless the file is narrowed itself, else <c>Communication:ArchiveContainerId</c>
     /// (INV-7's tier-3 default). This is the same <see cref="Engine.CommunicationContainerResolver"/> call the inbound
     /// attachment archive makes (<c>IncomingCommunicationProcessor.ResolveContainerForContentAsync</c>).
     /// </summary>
@@ -4820,10 +4821,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// (<c>secure_record_container_missing</c>) or ambiguous ownership — fail closed, never the shared archive. Returns
     /// null only when nothing is secure AND no archive container is configured.
     /// </remarks>
-    private Task<string?> ResolveCommunicationContentContainerAsync(IServiceScope speScope, Guid communicationId, CancellationToken ct)
+    private Task<string?> ResolveCommunicationContentContainerAsync(
+        IServiceScope speScope, Guid communicationId, CancellationToken ct, bool contentIsNarrowed = false)
         => speScope.ServiceProvider
             .GetRequiredService<Engine.CommunicationContainerResolver>()
-            .ResolveContainerAsync(communicationId, _options.ArchiveContainerId, ct);
+            .ResolveContainerAsync(communicationId, _options.ArchiveContainerId, ct, contentIsNarrowed);
 
     /// <summary>The 409 code of a post-send archive whose recorded attachment version cannot be read (task 020 review fix,
     /// owner decision #archive-pin): nothing is archived and the job raises the archive bell at once.</summary>
@@ -5159,6 +5161,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new InvalidOperationException("ArchiveContainerId not configured for SPE archival");
         }
 
+        // Task 172: where the copy of a narrowed source goes, as an .eml that embeds one does. Asked once, when the first one comes.
+        string? narrowedDriveId = null;
+
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Task 146: how many of the send's attachments carry each own name (case-insensitive, as the stored names are kept
@@ -5236,10 +5241,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 };
 
                 // Task 172: the copy takes over its own source's Access Permission, as the .eml that embeds the same bytes does.
-                StageEmbeddedAttachmentNarrowing(
-                    attachmentDoc, await EmbeddedSourcesAccessPermissionAsync([sources[i]], ct));
+                var ownNarrowing = await EmbeddedSourcesAccessPermissionAsync([sources[i]], ct);
+                StageEmbeddedAttachmentNarrowing(attachmentDoc, ownNarrowing);
 
                 var driveId = communicationDriveId;
+                if (ownNarrowing is not null && placement.SecureContainerId is null)
+                {
+                    narrowedDriveId ??= await ResolveCommunicationContentContainerAsync(speScope, communicationId, ct, contentIsNarrowed: true);
+                    driveId = !string.IsNullOrWhiteSpace(narrowedDriveId)
+                        ? narrowedDriveId
+                        : throw new InvalidOperationException("ArchiveContainerId not configured for SPE archival");
+                }
+
                 var copyOwner = docOwner;
                 if (placement.SecureContainerId is { } secureContainerId)
                 {

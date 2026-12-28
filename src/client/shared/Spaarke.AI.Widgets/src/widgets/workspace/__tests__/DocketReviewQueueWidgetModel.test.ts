@@ -63,6 +63,11 @@ describe('sentences', () => {
     [403, 'sdap.access.deny.insufficient_privilege', 'Your role does not allow creating events.'],
     [403, 'sdap.access.error.system_failure', 'It could not be checked whether you may use this. Try again later.'],
     [403, 'rules.admin.system_failure', 'It could not be checked whether you may use this. Try again later.'],
+    [
+      422,
+      'rules.candidate.right_closed',
+      'The right is closed. Nothing was recorded. If the Action should be recorded, the right must be reopened first.',
+    ],
     [404, 'sdap.access.deny.record_unavailable', 'This suggestion is not available.'],
     [null, null, 'It is not known whether this was saved.'],
     [500, 'something.else', 'It is not known whether this was saved.'],

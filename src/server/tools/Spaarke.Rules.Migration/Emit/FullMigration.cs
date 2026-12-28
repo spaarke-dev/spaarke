@@ -1077,6 +1077,14 @@ public static class FullMigration
                 gaps.Add(FullGaps.EarlierReading);
             }
 
+            // The final date is the head's Task again, unless the table names the Task it really is.
+            var (barTaskCode, barLabelKey) = (taskCode, labelKey + " (final)");
+            if (bar is not null && PhaseDateTaxonomy.FinalDateLabels.TryGetValue(rule.Id, out var finalLabel))
+            {
+                (barTaskCode, barLabelKey) = (CodeTaxonomy.TaskCode(Text.Key(finalLabel)), Text.Key(finalLabel));
+                _registry.Task(barTaskCode, finalLabel, CodeTaxonomy.TaskCategory(finalLabel), OfficeTaxonomy.Area(context.IpTypes[0]), [rule.Id]);
+            }
+
             var split = triggers.Count > 1;
             for (var i = 0; i < triggers.Count; i++)
             {
@@ -1128,8 +1136,8 @@ public static class FullMigration
                     family.Members.Add(new FamilyMember
                     {
                         Key = "bar",
-                        TaskCode = taskCode,
-                        LabelKey = labelKey + " (final)",
+                        TaskCode = barTaskCode,
+                        LabelKey = barLabelKey,
                         Class = "Mandatory",
                         Activation = new JsonObject { ["on"] = "trigger" },
                         Anchor = b.Anchor,
@@ -1456,7 +1464,8 @@ public static class FullMigration
                     continue;
                 }
 
-                var offset = new Offset(due.BaseField, due.Unit, fromDue ? due.Amount : due.Amount + (moved?.Amount ?? 0));
+                var months = PhaseDateTaxonomy.CorrectedTierMonths.GetValueOrDefault(tier.Rule.Id, due.Amount);
+                var offset = new Offset(due.BaseField, due.Unit, fromDue ? months : months + (moved?.Amount ?? 0));
                 var activation = extension
                     ? new JsonObject { ["on"] = "outcome", ["member"] = previous.Key, ["outcome"] = "Extended" }
                     : fromDue ? new JsonObject { ["on"] = "missed", ["member"] = previous.Key } : new JsonObject { ["on"] = "trigger" };
