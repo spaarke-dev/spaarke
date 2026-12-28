@@ -476,7 +476,7 @@ public sealed class IntakeMailboxStepTests
         });
 
     /// <summary>The trail of a filing that considered these records and lost none.</summary>
-    private static string Trail(bool incomplete = false, params (string Field, string Table, Guid Id)[] candidates) =>
+    internal static string Trail(bool incomplete = false, params (string Field, string Table, Guid Id)[] candidates) =>
         System.Text.Json.JsonSerializer.Serialize(new AssociationProvenance
         {
             Direction = "Incoming",
@@ -750,6 +750,64 @@ public sealed class IntakeMailboxStepTests
         world.Mail.All("sprk_communication").Should().HaveCount(3);
         world.Requests.Should().ContainSingle();
         world.Runs.Should().ContainSingle();
+    }
+
+    public enum AcceptedEmail
+    {
+        WithoutARun,
+        Old,
+        WithTooManyFiles,
+        UnderASecureMatter,
+        WithARunThatWasNotSent,
+        WithItsCurrentRun,
+    }
+
+    /// <summary>Task 041: a person accepted the email's suggestion before the door took it. The request is that person's, whatever else holds.</summary>
+    [Theory]
+    [InlineData(AcceptedEmail.WithoutARun)]
+    [InlineData(AcceptedEmail.Old)]
+    [InlineData(AcceptedEmail.WithTooManyFiles)]
+    [InlineData(AcceptedEmail.UnderASecureMatter)]
+    [InlineData(AcceptedEmail.WithARunThatWasNotSent)]
+    [InlineData(AcceptedEmail.WithItsCurrentRun)]
+    public async Task MailThatAPersonSubmitted_IsFiledOnly(AcceptedEmail shape)
+    {
+        var world = new DoorWorld();
+        SeedSecureMatter(world);
+        if (shape == AcceptedEmail.Old)
+            world.Mail.ReceivedAt = DaysAgo(world, 4);
+        if (shape == AcceptedEmail.WithTooManyFiles)
+            world.Mail.Attachments = [.. Enumerable.Range(1, IntakeMailboxStep.MaxFiles + 1).Select(i =>
+                new InboundMailWorld.MailFile($"att-{i:D2}", $"file-{i:D2}.pdf", InboundMailWorld.Bytes((byte)i)))];
+        world.Filed = email =>
+        {
+            if (shape is AcceptedEmail.UnderASecureMatter or AcceptedEmail.WithARunThatWasNotSent)
+                email["sprk_regardingmatter"] = new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
+            var request = new Entity(IntakeRunStore.RequestEntity, IntakeRequestSubmitService.MailRequestIdFor(email.Id))
+            {
+                [IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.Console),
+                [IntakeRequestSubmitService.RequestCommunication] = new EntityReference("sprk_communication", email.Id),
+            };
+            if (shape == AcceptedEmail.WithItsCurrentRun)
+                request[IntakeRunStore.RequestCurrentRun] = new EntityReference(IntakeRunStore.RunEntity, Guid.NewGuid());
+            world.Intake.Bed.Dataverse.Seed(request);
+            if (shape == AcceptedEmail.WithARunThatWasNotSent)
+                world.Intake.Bed.Store.CreateRunAsync(request.Id, IntakeMailboxStep.PassFor(email.Id).PassKey, [], email.Id.ToString("D"),
+                    IntakeSubmitTestWorld.SystemUserId, CancellationToken.None).GetAwaiter().GetResult();
+        };
+
+        var outcome = await world.Mail.DeliverAsync();
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Mail.Communication.Should().NotBeNull();
+        NeedsAPerson(world).Should().BeFalse();
+        world.Requests.Should().ContainSingle().Which.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel).Value.Should().Be(IntakeChannels.Console);
+        world.Intake.Uploads.Should().BeEmpty();
+        world.Intake.RunJobsSent.Should().Be(0);
+        world.Runs.Should().HaveCount(shape == AcceptedEmail.WithARunThatWasNotSent ? 1 : 0);
+        foreach (var run in world.Runs)
+            world.Intake.Bed.Run(run.Id).State.Held.Should().BeNull("the run is the person's, not the door's to hold");
+        world.Intake.Bed.Logs.AllText().Contains("which has no current run", StringComparison.Ordinal).Should().Be(shape != AcceptedEmail.WithItsCurrentRun);
     }
 
     [Fact]
