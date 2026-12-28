@@ -57,7 +57,8 @@
     the saved copies, delete the views and the web resource by id).
 
 .PARAMETER EnvironmentUrl
-    Must be the DEV environment (spaarkedev1). Any other host is refused: another environment needs the owner's OK.
+    -Apply and the dry run take the DEV environment (spaarkedev1) only: another environment gets the components with the SpaarkeMaster
+    package. -Verify is read-only and takes any environment.
 
 .PARAMETER SolutionUniqueName
     Unmanaged solution the new components are added to. Default SpaarkeMaster.
@@ -93,8 +94,8 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; pass at most one.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
-if (([uri]$EnvironmentUrl).Host -ne 'spaarkedev1.crm.dynamics.com') {
-    throw "Refusing $EnvironmentUrl : task 040 is authorised for DEV (spaarkedev1) only. Another environment needs the owner's OK."
+if (-not $Verify -and ([uri]$EnvironmentUrl).Host -ne 'spaarkedev1.crm.dynamics.com') {
+    throw "Refusing $EnvironmentUrl : only -Verify runs outside DEV (spaarkedev1). Another environment gets the components with the SpaarkeMaster package."
 }
 . (Join-Path $PSScriptRoot 'lib/Publish-SolutionComponents.ps1')
 . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
