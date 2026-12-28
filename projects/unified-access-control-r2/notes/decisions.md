@@ -3626,3 +3626,7 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4196 pushed at 47b0d4f80d and PR 2153 at c8ec6e0cc7 (ready for review); related tests pass locally (3,423 and 2,711). Next: full checks, merge, dev build, one live check for 4196.
 - 2026-12-28 word-add-in: attachment copies of a sent email take over their source document's Access Permission, own small PR before slice 1.
 - 2026-12-28 candidate columns of sprk_event on dev: dry runs done, owner asked.
+- 2026-12-28 PR 4196 merged as 31aac5e0f66453bfc575c35359ebd96798ca24fd. Next: dev build 106, one live check. PR 2153: checks and a second review running at c8ec6e0cc7; PR 4781 merged as 74617e89ed.
+- 2026-12-28 spa-r4 D-25 (PR 4210): PASS at 6f3618bc63 (three grid-configuration ids on the external allow-list). The rows must exist in an environment before its portal deploy.
+- 2026-12-28 IP: base dates of a right become a field-security target before the first IP role holder and before the PCT date setting; shape to uac-r2 first. 064c-4 section 8 agreed with conditions (by message).
+- 2026-12-28 word-add-in 172 slice 1: container order agreed (narrowed = archive; else the record's container when the setting applies; else today's order); full SHA to uac-r2.
