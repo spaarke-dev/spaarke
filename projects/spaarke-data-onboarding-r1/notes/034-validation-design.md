@@ -12,7 +12,7 @@
 - **The report's name holds its own hash.** A new report never replaces an older one.
 - **Load reads the accepted rows through the same class that validate hashed them with.**
 - **No real batch can be approved after the first slices, and that is correct.** The registry answers `RulesIncomplete` for all six R1 tables that have entries (`RecordInvariants.ClosedToLoads`), and `sprk_organization` has no entry. A table leaves that set in slice 4f of task 015. Until then the whole path is proven in tests, with test doubles for the missing checks.
-- **One point must be ruled on before slice 8** (section 9, U1): the registry asks for facts that do not exist before the approval. The POML says STOP and escalate, so this design proposes and does not settle it.
+- **Facts that do not exist before the approval** (slice 8): ruled by uac-r2, section 9, U1.
 
 ## 1. Slices
 
@@ -484,16 +484,36 @@ A first load asks little: tops name no parent, so their questions differ by crea
 
 ## 9. Open questions
 
-### For uac-r2 (access, owners, people)
-- **U1. Record rules before the approval (blocks slice 8).** Three things the registry is given do not exist yet when a batch is validated:
-  1. **The approver.** `InvariantPrincipal.Migration` refuses an empty approver. Proposal: validate judges as `SystemPrincipal("OnboardingValidation")`. Of the R1 rules only `SameBatchRefill` looks at the principal, and it then allows less. No approver is made up.
-  2. **Ids of parents in the same batch.** Proposal: a provisional id made from batch, table and source key, known only to validate's own loaders, which answer from the staged rows as the 015 notes foresee. It is never sent to the BFF and never written.
-  3. **The owner of a row under a batch parent.** The BFF cannot answer. The Secure rule (275), the owner rules (300, 310) and what follows them then refuse as undecided. Proposal: for such rows these rules are listed as "decided at the load", per table and with the count, and all other rules are judged. The writer still runs every rule on every row. This needs the registry to say which rule was undecided for want of this fact. Is "decided at the load" allowed, or must such a batch wait?
-- **U2.** The shape of section 6: who may confirm, whether the approver may be the same person, the Decision Record as the place, and the new entry form of person-answers.
-- **U3.** The report's new name (section 2.1) changes what the approval reads. The size cap and hash comparison stay as they are. Agreed?
-- **U4.** May the two answer routes get a rate policy of their own for the import application, for example 60 calls a minute? If not, a large delta is split.
-- **U5.** A Validated batch goes back to Staged only through 042's start, with the person who starts it. Agreed?
-- **U6.** A role gap or an automation without a disposition is shown in the report and refused by 037, not at Validated. Agreed?
+### Rulings of uac-r2, 2026-12-28 (U1 to U6 agreed; these conditions bind and win over the sections above)
+
+**U1. Record rules before the approval (slice 8).**
+- a. Validate judges as `SystemPrincipal("OnboardingValidation")`. One test per registered R1 rule: it never passes what the migration principal would refuse. The load never uses it.
+- b. The provisional id of a parent in the batch is a type of its own, not a `Guid`, so it cannot be given to the BFF client, a Dataverse query or the writer. It never leaves the run: not in the report, `rows.csv` or a decision list.
+- c. "Decided at the load" is allowed and the batch need not wait, when all of this holds:
+  1. only for rows under a parent of the same batch, only for that one missing fact, and only for a closed list: 275, 300, 310 and the rules that wait for them, each named. Any other undecided rule rejects the row;
+  2. what the staged rows tell is judged now: a Secure row, a Secure parent in the batch, and a batch parent that hangs under a Secure record in Dataverse. These rows have a count of their own;
+  3. the report shows the number per table and rule where the approver reads it;
+  4. at the load the owner is asked after the parents exist and before the first row of the table is written. A refusal stops an all-or-nothing table before its first row; elsewhere the row is left out and listed, and the batch does not end as if everything was loaded.
+
+**U2. Confirmation of a match (slice 10).** The shape of section 6, with:
+1. The body carries the row's compared values. The server reads the record's values with the person's own access and makes the hash from both. Values are not stored and not logged, only the hash.
+2. The person sees both sides before confirming. There is no "confirm all". At most 50 pairs a call, only while Staged.
+3. The Decision Record has the owner and visibility of the approval's.
+4. The match form of person-answers is for the import application only. A confirmed contact still gets every answer a source key gets (linked, inactive, access removed).
+5. Two records for one row, or two rows on one record: nothing to confirm, blocked.
+6. A wrong confirmation is undone by changing the mapping so that the pair is no match, before the approval. The guide says so.
+7. Asked again at the load. False or not known stops before the first write.
+8. Not a stager; may be the later approver.
+
+**U3. Report name (slice 3).** Job and BFF in one pull request; the BFF is live before the job writes the new name. No fallback to the old name. A guard test: no code that decides anything reads `validation-latest.json`. The stored bytes are hashed at every read, and the hash compared is the batch's own, not only the one in the request.
+
+**U4. Rate policy.** 60 calls a minute for both answer routes together, partitioned by application id, only for the import application's own token; every other caller stays on `job-submission`. 200 questions a call stays. At most 4 calls at once. The job follows `Retry-After` on a 429. (Section 5's table then reads: 100,000 questions, about 9 minutes.)
+
+**U5. Validated back to Staged (task 042).** Only through 042's start. One write on the row version clears report hash, mapping version, policy and any approval. An approval never counts again, also when the new report has the same hash. The person who starts it counts as a stager: neither they nor the first stager may approve or confirm a match.
+
+**U6. Role and automations (slice 9, task 037).** 037 asks both again directly before the first write and refuses on a gap, on a right too many, and on "could not be checked". No load is possible before that refusal exists. The report says "not checked" in words where the approver sees it.
+
+**uac-r2 reads, each at the full SHA:** slice 3's BFF part (one Opus pass before), slice 7 (one), slice 8 (one, with the U1 tests), slice 10 (two), and the rate policy with whichever comes first.
 
 ### For the owner (product)
 - **O1. Rows that are refused in a table that is not marked "all or nothing".** (a) The batch can still be approved; the rows are left out and listed. (b) Any refused row holds the whole batch. **Recommended: (a).** A few bad rows in an old system should not stop everything, the approver sees the number and the list, and a table can be marked "all or nothing" where it matters.
