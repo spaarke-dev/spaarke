@@ -332,6 +332,44 @@ public sealed class UsersMapTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_MoreUsersThanAreKept_CountsTheRowsOfTheOthersPerCode_AndStillBlocks()
+    {
+        _route.Refused(Upn("None"), "user-without-contact", Guid.NewGuid());
+        await PrepareAsync(Definition([User("None")]));
+        for (var i = 1; i <= 10_001; i++)
+        {
+            Apply(FormattableString.Invariant($"u{i:D5}"));
+        }
+
+        Apply("U10001"); // not kept
+        Apply("U00001"); // kept
+        Apply("None"); // a code of its own
+
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
+        var result = await CheckAsync();
+
+        result.Blocks.Should().BeTrue();
+        var users = result.Content["user-unmapped"]!.AsArray();
+        users.Should().HaveCount(10_000);
+        users[0]!.ToJsonString().Should().Be("""{"user":"u00001","count":2}""");
+        users.Sum(user => (long)user!["count"]!).Should().Be(10_003 - 2, "with the rows left out it is every row");
+        result.Content["user-without-contact"]!.ToJsonString().Should().Be("""[{"user":"None","count":1}]""");
+        result.Content["leftOut"]!.ToJsonString().Should().Be("""{"user-unmapped":2}""");
+    }
+
+    [Fact]
+    public async Task Check_ALongUser_IsKeptShortened_AndSaysSo()
+    {
+        await PrepareAsync(Definition([User("ABLE")]));
+        Apply(new string('u', 257));
+
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
+
+        (await CheckAsync()).Content.ToJsonString().Should().Be(
+            $$"""{"user-unmapped":[{"user":"{{new string('u', 256)}}","count":1,"shortened":true}]}""");
+    }
+
+    [Fact]
     public async Task Check_EveryUserTaken_DoesNotBlock()
     {
         await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);

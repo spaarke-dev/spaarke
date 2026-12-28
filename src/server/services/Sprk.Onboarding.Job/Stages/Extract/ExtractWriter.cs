@@ -21,7 +21,7 @@ internal sealed class ExtractWriter(IStagingStore staging, Guid batchId, Guid ru
         long failed = 0;
         var (_, staged) = await RowPartWriter.WriteAsync(
             staging, batchId, StagingArea.Raw, StagingPaths.ExtractTable(runId, key), rowsPerPart, ReadableAsync(), ct).ConfigureAwait(false);
-        return new ExtractedSet(key, set.Name, set.Columns, staged, failed);
+        return new ExtractedSet(key, set.Name, set.Columns, staged, failed, set.ColumnsFromData);
 
         async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadableAsync()
         {

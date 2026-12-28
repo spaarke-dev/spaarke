@@ -47,8 +47,16 @@ public static class StageCodes
     /// <summary>The batch has no extract run, or its last one is not Completed.</summary>
     public const string ExtractNotFinished = "ONBOARDING_EXTRACT_NOT_FINISHED";
 
-    /// <summary>The newest mapping version reads a source set or a column that the last extract did not take: extract again.</summary>
+    /// <summary>
+    /// The last extract does not serve the newest mapping version: that version reads a source set or a column the extract did not take, or
+    /// names another source format or other options than the version the extract used, or that version cannot be read. Extract again. The
+    /// mapping summary names what is missing.
+    /// </summary>
     public const string ExtractOutdated = "ONBOARDING_EXTRACT_OUTDATED";
+
+    /// <summary>The mapping names a source set or a column the source does not have, and the extract used the same version: correct the
+    /// mapping. The mapping summary names them.</summary>
+    public const string MappingSourceUnknown = "ONBOARDING_MAPPING_SOURCE_UNKNOWN";
 
     /// <summary>A code list names a target that Dataverse does not have; the mapping summary names them.</summary>
     public const string CodeListsInvalid = "ONBOARDING_CODE_LISTS_INVALID";

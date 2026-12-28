@@ -5,6 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Stages.Map;
 using Sprk.Onboarding.Job.Staging;
 using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
@@ -110,7 +112,8 @@ public class MapStageTests
 
         public Guid ExtractRun { get; private set; }
 
-        public static async Task<Sample> ExtractedAsync(string definition = Definition, string cases = Cases)
+        public static async Task<Sample> ExtractedAsync(
+            string definition = Definition, string cases = Cases, params (string Name, string Text)[] files)
         {
             var sample = new Sample();
             sample.People.Resolved("yak@example.test", YakContact, YakUser);
@@ -119,6 +122,11 @@ public class MapStageTests
             sample.Job.Settings["Onboarding:Bff:BaseUrl"] = "https://bff.example.test";
             sample.Job.Settings["Onboarding:Bff:Scope"] = "api://sample/.default";
             sample.Job.Files.Add("CASES.csv", cases).Add("CLIENTS.csv", "CLIENT_ID\n10\n11\n").Add("PEOPLE.csv", "PERSON_ID,LAST_NAME\n");
+            foreach (var (name, text) in files)
+            {
+                sample.Job.Files.Add(name, text);
+            }
+
             await sample.Job.SaveDefinitionAsync(definition);
             await sample.ExtractAsync();
             return sample;
@@ -132,16 +140,21 @@ public class MapStageTests
         }
 
         /// <summary>Runs the map stage; it may write its own run row and no other row.</summary>
-        public async Task<(Guid Run, string? Code)> MapAsync()
+        public async Task<(Guid Run, string? Code)> MapAsync(params ITransformFunction[] functions)
         {
             var run = Job.Queue("map");
             var batch = Job.Tables[OnboardingTables.Batches, StageFixture.BatchId].RowVersion;
             Job.Tables.Updates.Clear();
             Job.Tables.Writable.Remove(OnboardingTables.Batches);
 
-            var exit = await Job.JobAsync("map", run, services => services
-                .AddSingleton<IHttpClientFactory>(People)
-                .AddSingleton<TokenCredential>(new FakeCredential()));
+            var exit = await Job.JobAsync("map", run, services =>
+            {
+                services.AddSingleton<IHttpClientFactory>(People).AddSingleton<TokenCredential>(new FakeCredential());
+                foreach (var function in functions)
+                {
+                    services.AddSingleton(function);
+                }
+            });
 
             Job.Tables.Writable.Add(OnboardingTables.Batches);
             var (status, code) = Job.Run(run);
@@ -175,6 +188,20 @@ public class MapStageTests
             People.Calls.Should().BeEmpty();
         }
 
+        /// <summary>The run stops before anything is prepared and writes nothing but its summary, which says why.</summary>
+        public async Task<MappingStop> StopsAsync(string code)
+        {
+            var (run, found) = await MapAsync();
+
+            found.Should().Be(code);
+            Job.Staging.Writes.Should().Equal("report MappingSummary");
+            People.Calls.Should().BeEmpty();
+            var summary = (await SummaryAsync())!;
+            (summary.IsFinished, summary.Tables, summary.MapRunId).Should().Be((false, null, run));
+            (summary.Stop!.Code, summary.Stop.CodeLists.Count, summary.Stop.UserCauses.Count).Should().Be((code, 0, 0));
+            return summary.Stop;
+        }
+
         public void Dispose()
         {
             People.Dispose();
@@ -202,9 +229,10 @@ public class MapStageTests
         summary.Tables!.Select(table => (table.Table, table.Parts, table.Rows)).Should().BeEquivalentTo(
             [(Clients, 1, 2L), (People, 0, 0L), (Matters, 1, 4L)]);
         summary.Tables![^1].Table.Should().Be(Matters, "its parents load first");
-        summary.Tables[^1].Entities.Should().Equal(
-            new MappedEntityCounts("patents", "set_001", 6, 3, 3, 2), new MappedEntityCounts("trademarks", "set_001", 6, 5, 1, 0));
-        summary.Tables.Single(table => table.Table == People).Entities.Should().Equal(new MappedEntityCounts("people", "set_003", 0, 0, 0, 0));
+        summary.Tables[^1].Entities.Should().BeEquivalentTo(
+            [new MappedEntityCounts("patents", "set_001", 6, 3, 3, 2, []), new MappedEntityCounts("trademarks", "set_001", 6, 5, 1, 0, [])],
+            options => options.WithStrictOrdering());
+        summary.Tables.Single(table => table.Table == People).Entities.Should().BeEquivalentTo([new MappedEntityCounts("people", "set_003", 0, 0, 0, 0, [])]);
     }
 
     [Fact]
@@ -223,6 +251,7 @@ public class MapStageTests
             ["$row"] = 3L,
             ["$creator"] = "Vole-User",
             ["$creatorid"] = null, // a contact is no acting user
+            ["$creatorcode"] = "creator-contact",
             ["sprk_sourceid"] = rows[0]["sprk_sourceid"],
             ["sprk_mattername"] = "Walrus-Title",
             ["$error.sprk_openeddate"] = rows[0]["$error.sprk_openeddate"],
@@ -236,13 +265,211 @@ public class MapStageTests
 
         rows[1].Should().Contain("$user.sprk_assignedparalegal1", "Ibis-User").And.Contain("$error.sprk_assignedparalegal1", "user-unmapped")
             .And.NotContainKeys("sprk_assignedparalegal1", "$userkind.sprk_assignedparalegal1");
-        rows[1].Should().Contain("statuscode", 2L).And.Contain("sprk_mattername", null).And.Contain("$creatorid", null);
+        rows[1].Should().Contain("statuscode", 2L).And.Contain("sprk_mattername", null).And.Contain("$creatorid", null)
+            .And.Contain("$creatorcode", "creator-blank");
+        rows[1].Should().NotContainKey("$rule.statuscode", "the definition alone tells which list gave it");
 
         rows[2].Should().Contain("$creatorid", YakUser.ToString("D")).And.Contain("$userkind.sprk_assignedparalegal1", "parent");
+        rows[2].Should().NotContainKey("$creatorcode");
         rows[2]["sprk_assignedparalegal1"].Should().BeOfType<string>();
         rows[2].Should().Contain("sprk_openeddate", null).And.Contain("statuscode", null).And.Contain("sprk_assignedlawfirm1", null);
 
         rows[3].Keys.Should().BeEquivalentTo("$entity", "$set", "$row", "sprk_sourceid");
+    }
+
+    [Theory]
+    [InlineData("", "creator-blank")]
+    [InlineData("Ibis-User", "user-unmapped")]
+    [InlineData("Vole-User", "creator-contact")] // from the users map
+    [InlineData("Yak-User", null)] // a user
+    public async Task Map_ARowWhoseCreatorGivesNoUser_HoldsTheCode(string creator, string? code)
+    {
+        using var sample = await Sample.ExtractedAsync(
+            cases: $"CASE_ID,KIND,TITLE,OPENED,LAWYER,OPENED_BY,CLIENT,STATE\n1,PAT,Zebra-Title,2020-01-02,Yak-User,{creator},10,OPEN\n");
+
+        var (run, _) = await sample.MapAsync();
+
+        var row = (await sample.PartsAsync(run, Matters, 1)).Single().Single();
+        if (code is null)
+        {
+            row.Should().Contain("$creatorid", YakUser.ToString("D")).And.NotContainKey("$creatorcode");
+        }
+        else
+        {
+            row.Should().Contain("$creatorid", null).And.Contain("$creatorcode", code);
+        }
+    }
+
+    [Fact]
+    public async Task Map_ADateANumberAndATwoOptionValue_AreStagedInTheirTypes()
+    {
+        const string definition = """
+            mapping:
+              name: Sample deadlines
+              source: { system: legacy-ipms, format: csv }
+              entities:
+                deadlines:
+                  table: sprk_event
+                  source: CASES
+                  fields:
+                    sprk_sourceid: { fn: source_key, args: [ID] }
+                    sprk_duedate: { fn: parse_date, args: [DUE, { const: dd.MM.yyyy }, { const: Europe/Berlin }] }
+                    sprk_plannedduration: { fn: parse_number, args: [HOURS, { const: de-DE }] }
+                    sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y] }, { const: [N] }] }
+            """;
+        using var sample = await Sample.ExtractedAsync(
+            definition, "ID,DUE,HOURS,URGENT\n1,02.07.2026,\"1.234,50\",Y\n2,02.01.2026,12,N\n3,,,\n");
+
+        var (run, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        (await sample.PartsAsync(run, "sprk_event", 1)).Single()
+            .Select(row => (row["sprk_duedate"], row["sprk_plannedduration"], row["sprk_highpriority"])).Should().Equal(
+                ("2026-07-02T00:00:00+02:00", 1234.50m, true), ("2026-01-02T00:00:00+01:00", 12L, false), (null, null, null));
+    }
+
+    [Fact]
+    public async Task Map_ARowWithoutItsKey_OrWithHalfOfItsParents_HoldsTheCodes()
+    {
+        using var sample = await Sample.ExtractedAsync(
+            Definition.Replace("args: [CLIENT_ID]", "args: [OFFICE, CLIENT_ID]").Replace("args: [CLIENT] }", "args: [OFFICE, CLIENT] }"),
+            "CASE_ID,KIND,TITLE,OPENED,LAWYER,OPENED_BY,CLIENT,STATE,OFFICE\n,PAT,Zebra-Title,,,,10,,\n2,PAT,Zebra-Title,,,,,,\n",
+            ("CLIENTS.csv", "OFFICE,CLIENT_ID\nA,10\n"));
+
+        var (run, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        var rows = (await sample.PartsAsync(run, Matters, 1)).Single();
+        rows[0].Should().Contain("$error.sprk_sourceid", "source-key-empty").And.Contain("$error.sprk_assignedlawfirm1", "parent-key-incomplete")
+            .And.NotContainKeys("sprk_sourceid", "sprk_assignedlawfirm1");
+        rows[1].Should().Contain("sprk_sourceid", "2").And.Contain("sprk_assignedlawfirm1", null).And.NotContainKey("$error.sprk_assignedlawfirm1");
+        (await sample.SummaryAsync())!.Tables![^1].Entities[0].WithFieldError.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("in: [PAT]", 1L)] // the row with a value
+    [InlineData("in: [PAT, \"\"]", 1L, 2L, 3L)]
+    [InlineData("notIn: [PAT]", 2L, 3L)]
+    [InlineData("notIn: [PAT, \"\"]")]
+    public async Task Map_AFilterOverABlankValue_TakesItAsTheEmptyText(string filter, params long[] taken)
+    {
+        using var sample = await Sample.ExtractedAsync(
+            Definition.Replace("KIND: { in: [PAT] }", $"KIND: {{ {filter} }}"),
+            "CASE_ID,KIND,TITLE,OPENED,LAWYER,OPENED_BY,CLIENT,STATE\n1,PAT,,,,,,\n2,,,,,,,\n3,\"  \",,,,,,\n");
+
+        var (run, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        var parts = (await sample.SummaryAsync())!.Tables![^1].Parts;
+        (await sample.PartsAsync(run, Matters, parts)).SelectMany(part => part).Select(row => (long)row["$row"]!).Should().Equal(taken);
+    }
+
+    /// <summary>A function of a later task: which entry gave the value depends on the row.</summary>
+    private sealed class EntryFunction : ITransformFunction
+    {
+        public string Name => "sample_entry";
+
+        public int MinArguments => 1;
+
+        public int? MaxArguments => 1;
+
+        public IReadOnlyList<string> CheckArguments(IReadOnlyList<TransformArgument> arguments) => [];
+
+        public TransformResult Apply(IReadOnlyList<object?> arguments) =>
+            arguments[0] is string text ? TransformResult.Of(text.Length, $"sample_entry:{text.Length:D4}") : TransformResult.Of(null);
+    }
+
+    [Fact]
+    public async Task Map_AFieldWhoseRuleDependsOnTheRow_HoldsWhichRuleGaveIt()
+    {
+        using var sample = await Sample.ExtractedAsync();
+        await sample.Job.StoreVersionAsync(2, Definition.Replace("fn: trim, args: [TITLE]", "fn: sample_entry, args: [TITLE]"));
+
+        var (run, code) = await sample.MapAsync(new EntryFunction());
+
+        code.Should().BeNull();
+        var rows = (await sample.PartsAsync(run, Matters, 1)).Single();
+        rows[0].Should().Contain("sprk_mattername", 12L).And.Contain("$rule.sprk_mattername", "sample_entry:0012");
+        rows[1].Should().Contain("sprk_mattername", null);
+        rows.SelectMany(row => row.Keys).Where(key => key.StartsWith("$rule.", StringComparison.Ordinal)).Should().HaveCount(2)
+            .And.OnlyContain(key => key == "$rule.sprk_mattername", "every other rule follows from the definition");
+    }
+
+    // ---- columns a source does not show ----
+
+    private static readonly string JsonDefinition = Definition.Replace("format: csv }", "format: json }");
+
+    [Fact]
+    public async Task Map_JsonFilesWithoutARow_IsAFinishedRunWithoutRows()
+    {
+        using var sample = await Sample.ExtractedAsync(JsonDefinition, files: [("CASES.json", "[]"), ("CLIENTS.json", "[]"), ("PEOPLE.json", "[]")]);
+
+        var (_, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        var summary = (await sample.SummaryAsync())!;
+        summary.IsFinished.Should().BeTrue();
+        summary.Tables.Should().HaveCount(3).And.OnlyContain(table => table.Rows == 0 && table.Parts == 0);
+        summary.Tables!.SelectMany(table => table.Entities).Should().HaveCount(4).And.OnlyContain(entity => entity.In == 0 && entity.AbsentColumns.Count == 0);
+    }
+
+    [Fact]
+    public async Task Map_AMemberThatNoObjectHas_ReadsAsNull_AndTheSummaryListsIt()
+    {
+        using var sample = await Sample.ExtractedAsync(JsonDefinition, files:
+        [
+            ("CASES.json", """[{"CASE_ID":1,"KIND":"PAT","TITLE":"Zebra-Title"},{"CASE_ID":2,"KIND":"TM"}]"""),
+            ("CLIENTS.json", """[{"CLIENT_ID":10}]"""),
+            ("PEOPLE.json", "[]"),
+        ]);
+
+        var (run, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        var entities = (await sample.SummaryAsync())!.Tables!.SelectMany(table => table.Entities).ToDictionary(entity => entity.Entity);
+        entities["patents"].AbsentColumns.Should().Equal("CLIENT", "LAWYER", "OPENED", "OPENED_BY", "STATE");
+        entities["patents"].WithFieldError.Should().Be(0);
+        entities.Values.Where(entity => entity.Entity != "patents").Should().OnlyContain(entity => entity.AbsentColumns.Count == 0);
+        var report = await sample.Job.Staging.Inner.GetReportAsync(StageFixture.BatchId, StagingReportName.MappingSummary);
+        report!.ToString().Should().Contain("\"absentColumns\":[\"CLIENT\"");
+        (await sample.PartsAsync(run, Matters, 1)).Single()[0].Should().Contain("sprk_mattername", "Zebra-Title").And.Contain("sprk_openeddate", null)
+            .And.Contain("statuscode", null).And.Contain("sprk_assignedparalegal1", null).And.Contain("sprk_assignedlawfirm1", null)
+            .And.Contain("$creator", null).And.Contain("$creatorcode", "creator-blank");
+    }
+
+    [Fact]
+    public async Task Map_AFilterOnAMemberThatNoObjectHas_TakesItAsBlank()
+    {
+        using var sample = await Sample.ExtractedAsync(
+            JsonDefinition, files: [("CASES.json", """[{"CASE_ID":1}]"""), ("CLIENTS.json", "[]"), ("PEOPLE.json", "[]")]);
+
+        await sample.MapAsync();
+
+        var trademarks = (await sample.SummaryAsync())!.Tables![^1].Entities.Single(entity => entity.Entity == "trademarks");
+        (trademarks.In, trademarks.Filtered).Should().Be((1, 1));
+        trademarks.AbsentColumns.Should().Equal("KIND");
+    }
+
+    [Theory]
+    [InlineData("PERSON_ID,LAST_NAME\n")] // no row
+    [InlineData("")] // no byte
+    public async Task Map_ASetWithoutARow_IsNotAskedForItsColumns(string people)
+    {
+        using var sample = await Sample.ExtractedAsync(Definition.Replace("args: [LAST_NAME]", "args: [SURNAME]"), files: ("PEOPLE.csv", people));
+
+        var (_, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        (await sample.SummaryAsync())!.Tables!.Single(table => table.Table == People).Entities.Single().AbsentColumns.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Map_ASetWhoseRowsCannotBeRead_IsAskedForItsColumns()
+    {
+        using var sample = await Sample.ExtractedAsync(
+            Definition.Replace("args: [LAST_NAME]", "args: [SURNAME]"), files: ("PEOPLE.csv", "PERSON_ID,LAST_NAME\n1\n"));
+
+        (await sample.StopsAsync("ONBOARDING_MAPPING_SOURCE_UNKNOWN")).Sources.Should().ContainSingle().Which.MissingColumns.Should().Equal("SURNAME");
     }
 
     [Fact]
@@ -382,18 +609,128 @@ public class MapStageTests
     }
 
     [Theory]
-    [InlineData("source: CLIENTS", "source: Clients")] // a set, by its exact name
-    [InlineData("args: [CLIENT_ID]", "args: [CLIENT_NO]")] // a field
-    [InlineData("KIND: { in: [TM] }", "SORT: { in: [TM] }")] // a filter
-    [InlineData("args: [CLIENT] }", "args: [FIRM] }")] // a relationship
-    [InlineData("patents: OPENED_BY", "patents: MADE_BY")] // the creator
-    public async Task Map_WhenTheNewestMappingReadsWhatTheExtractDidNotTake_IsRefused(string text, string replacement)
+    [InlineData("source: CLIENTS", "source: Clients", "clients", "Clients", null)] // a set, by its exact name
+    [InlineData("args: [CLIENT_ID]", "args: [CLIENT_NO]", "clients", null, "CLIENT_NO")] // a field
+    [InlineData("KIND: { in: [TM] }", "SORT: { in: [TM] }", "trademarks", null, "SORT")] // a filter
+    [InlineData("args: [CLIENT] }", "args: [FIRM] }", "patents", null, "FIRM")] // a relationship
+    [InlineData("patents: OPENED_BY", "patents: MADE_BY", "patents", null, "MADE_BY")] // the creator
+    public async Task Map_ASetOrAColumnTheSourceDoesNotHave_StopsWithItsName_AndTheCodeSaysWhatToRepair(
+        string text, string replacement, string entity, string? set, string? column)
+    {
+        Definition.Split(text).Should().HaveCount(2);
+        var changed = Definition.Replace(text, replacement);
+
+        using var newer = await Sample.ExtractedAsync();
+        await newer.Job.SaveDefinitionAsync(changed);
+        var outdated = await newer.StopsAsync("ONBOARDING_EXTRACT_OUTDATED");
+        using var same = await Sample.ExtractedAsync(changed);
+        var unknown = await same.StopsAsync("ONBOARDING_MAPPING_SOURCE_UNKNOWN");
+
+        MappingStopSource[] expected = [new(entity, set, column is null ? [] : [column])];
+        outdated.Sources.Should().BeEquivalentTo(expected);
+        unknown.Sources.Should().BeEquivalentTo(expected);
+        foreach (var log in new[] { newer.Job.Logs, same.Job.Logs })
+        {
+            log.Lines.Should().NotContain(line => line.Contains(set ?? column!, StringComparison.Ordinal)); // an exception's text is a line too
+        }
+    }
+
+    [Fact]
+    public async Task Map_SeveralSetsAndColumnsTheSourceDoesNotHave_NamesThemAll()
+    {
+        using var sample = await Sample.ExtractedAsync(Definition
+            .Replace("source: CLIENTS", "source: Clients").Replace("source: PEOPLE", "source: Folk")
+            .Replace("args: [TITLE]", "args: [TITEL]").Replace("patents: OPENED_BY", "patents: MADE_BY").Replace("KIND: { in: [TM] }", "SORT: { in: [TM] }"));
+
+        var stop = await sample.StopsAsync("ONBOARDING_MAPPING_SOURCE_UNKNOWN");
+
+        stop.Sources.Should().BeEquivalentTo<MappingStopSource>(
+            [new("clients", "Clients", []), new("people", "Folk", []), new("patents", null, ["MADE_BY", "TITEL"]), new("trademarks", null, ["SORT"])]);
+    }
+
+    [Fact]
+    public async Task Map_ThatStopsAtAMissingColumn_WhenAnExtractStartsMeanwhile_WritesNoSummary()
     {
         using var sample = await Sample.ExtractedAsync();
-        Definition.Split(text).Should().HaveCount(2);
-        await sample.Job.SaveDefinitionAsync(Definition.Replace(text, replacement));
+        await sample.Job.SaveDefinitionAsync(Definition.Replace("args: [TITLE]", "args: [TITEL]"));
+        sample.Job.Staging.OnLedgerRead = () => sample.Job.Tables.Change(
+            OnboardingTables.Runs, sample.Job.Queue("extract"), ("sprk_status", new OptionSetValue(Running)));
 
-        await sample.RefusesAsync("ONBOARDING_EXTRACT_OUTDATED");
+        await sample.RefusesAsync("ONBOARDING_BATCH_CHANGED");
+    }
+
+    [Theory]
+    [InlineData("format: csv }", "format: xlsx }")]
+    [InlineData("format: csv }", "format: CSV }")] // ordinal
+    [InlineData("format: csv }", "format: csv, options: { delimiter: \";\" } }")] // an option more
+    [InlineData("format: csv, options: { delimiter: \",\" } }", "format: csv }")] // an option less
+    [InlineData("format: csv, options: { delimiter: \",\" } }", "format: csv, options: { delimiter: \";\" } }")] // another value
+    public async Task Map_WhenTheNewestMappingNamesAnotherSourceThanTheExtractUsed_Stops(string used, string newest)
+    {
+        using var sample = await Sample.ExtractedAsync(Definition.Replace("format: csv }", used));
+        await sample.Job.SaveDefinitionAsync(Definition.Replace("format: csv }", newest));
+
+        (await sample.StopsAsync("ONBOARDING_EXTRACT_OUTDATED")).Sources.Should().BeEmpty("the names belong to another source");
+    }
+
+    [Theory]
+    [InlineData("format: csv }", "format: csv }")]
+    [InlineData("format: csv, options: { delimiter: \",\", encoding: utf-8 } }", "format: csv, options: { encoding: utf-8, delimiter: \",\" } }")]
+    public async Task Map_WhenTheNewestMappingDiffersInAFieldRuleOnly_TakesIt(string used, string newest)
+    {
+        using var sample = await Sample.ExtractedAsync(Definition.Replace("format: csv }", used));
+        await sample.Job.SaveDefinitionAsync(Definition.Replace("format: csv }", newest)
+            .Replace("sprk_mattername: { fn: trim, args: [TITLE] }", "sprk_mattername: { fn: copy, args: [TITLE] }"));
+
+        var (_, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        (await sample.SummaryAsync())!.MappingVersion.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Map_WhenTheVersionTheExtractUsedIsNotStored_Stops()
+    {
+        using var sample = await Sample.ExtractedAsync();
+        var extract = (await sample.Job.SummaryAsync())!;
+        await sample.Job.Staging.Inner.PutReportAsync(
+            StageFixture.BatchId, StagingReportName.ExtractSummary, ExtractReader.Write(extract with { MappingVersion = 9 }), overwrite: true);
+
+        (await sample.StopsAsync("ONBOARDING_EXTRACT_OUTDATED")).Sources.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Map_WhenTheVersionTheExtractUsedNoLongerLoads_Stops()
+    {
+        using var sample = await Sample.ExtractedAsync();
+        var extract = (await sample.Job.SummaryAsync())!;
+        await sample.Job.StoreVersionAsync(2, Definition.Replace("fn: trim", "fn: withdrawn"));
+        await sample.Job.StoreVersionAsync(3, Definition);
+        await sample.Job.Staging.Inner.PutReportAsync(
+            StageFixture.BatchId, StagingReportName.ExtractSummary, ExtractReader.Write(extract with { MappingVersion = 2 }), overwrite: true);
+
+        (await sample.StopsAsync("ONBOARDING_EXTRACT_OUTDATED")).Sources.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Map_WhenTheNewestVersionNoLongerLoads_IsRefused()
+    {
+        using var sample = await Sample.ExtractedAsync();
+        await sample.Job.StoreVersionAsync(2, Definition.Replace("fn: trim", "fn: withdrawn"));
+
+        await sample.RefusesAsync("ONBOARDING_MAPPING_INVALID");
+    }
+
+    [Fact]
+    public async Task Map_WhenTheExtractUsedTheNewestMapping_ReadsNoOtherVersion()
+    {
+        using var sample = await Sample.ExtractedAsync();
+        sample.Job.Staging.LedgerReads.Clear();
+
+        var (_, code) = await sample.MapAsync();
+
+        code.Should().BeNull();
+        sample.Job.Staging.LedgerReads.Should().Equal([null], "the newest version is found by reading all entries, once");
     }
 
     [Theory]
@@ -459,7 +796,7 @@ public class MapStageTests
             MappingVersion = 1,
             MappingHash = "00",
             Tables = tables ? [] : null,
-            Stop = stop ? new MappingStop("CODE", [], new Dictionary<string, long>()) : null,
+            Stop = stop ? new MappingStop("CODE", [], new Dictionary<string, long>(), []) : null,
         };
         await fixture.Staging.PutReportAsync(StageFixture.BatchId, StagingReportName.MappingSummary, MappingSummaryReader.Write(summary));
 

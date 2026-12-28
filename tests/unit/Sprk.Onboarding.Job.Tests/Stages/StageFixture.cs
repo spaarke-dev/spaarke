@@ -93,6 +93,20 @@ internal sealed class StageFixture : IDisposable
         }
     }
 
+    /// <summary>Stores <paramref name="definition"/> as version <paramref name="version"/> without loading it, as an earlier release could have.</summary>
+    public Task StoreVersionAsync(int version, string definition) => Staging.Inner.AppendLedgerEntryAsync(
+        MappingVersionStore.HistoryIdFor(Customer, "legacy-ipms"),
+        "mapping_versions",
+        FormattableString.Invariant($"v{version:D9}"),
+        BinaryData.FromObjectAsJson(new MappingVersion
+        {
+            Version = version,
+            Hash = new string('0', 64),
+            Files = new MappingFiles(definition, new Dictionary<string, string>()),
+            Changes = [],
+            Content = new Dictionary<string, string>(),
+        }));
+
     /// <summary>A queued run, as the BFF creates one: the next attempt of the batch and stage.</summary>
     public Guid Queue(string stage, Guid? batch = null)
     {
@@ -188,6 +202,12 @@ internal sealed class HookedStagingStore : IStagingStore
     /// <summary>Every write through the stages: rows, reports and removals.</summary>
     public List<string> Writes { get; } = [];
 
+    /// <summary>The entry asked for by each ledger read; null for a read of every entry.</summary>
+    public List<string?> LedgerReads { get; } = [];
+
+    /// <summary>Runs once, when the ledger is read.</summary>
+    public Action? OnLedgerRead { get; set; }
+
     /// <summary>Runs once, when the raw tables are listed.</summary>
     public Func<Task>? OnList { get; set; }
 
@@ -241,6 +261,11 @@ internal sealed class HookedStagingStore : IStagingStore
     public Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default) =>
         throw new InvalidOperationException("The stages write no ledger entry.");
 
-    public IAsyncEnumerable<StagingLedgerEntry> ReadLedgerAsync(Guid batchId, string table, string? chunkId = null, CancellationToken ct = default) =>
-        Inner.ReadLedgerAsync(batchId, table, chunkId, ct);
+    public IAsyncEnumerable<StagingLedgerEntry> ReadLedgerAsync(Guid batchId, string table, string? chunkId = null, CancellationToken ct = default)
+    {
+        LedgerReads.Add(chunkId);
+        (var hook, OnLedgerRead) = (OnLedgerRead, null);
+        hook?.Invoke();
+        return Inner.ReadLedgerAsync(batchId, table, chunkId, ct);
+    }
 }

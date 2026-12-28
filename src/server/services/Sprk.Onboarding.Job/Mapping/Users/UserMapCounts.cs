@@ -4,9 +4,10 @@ namespace Sprk.Onboarding.Job.Mapping.Users;
 
 /// <summary>
 /// The source users a run could not take while the rows were mapped: how often each failed a row, by code. A name is compared without
-/// regard to case, and the first spelling met is kept. The map stage writes the counts to staging under its run id and
-/// <see cref="UnresolvedUsersCheck"/> reads them there, as the code lists' counts go. A run that stopped because the BFF could not tell who
-/// an entry is has mapped no row: it writes the entries with their cause in the same place, without a count.
+/// regard to case, and the first spelling met is kept, within the bounds of <see cref="ValueCounts"/> per code. The map stage writes the
+/// counts to staging under its run id and <see cref="UnresolvedUsersCheck"/> reads them there, as the code lists' counts go. A run that
+/// stopped because the BFF could not tell who an entry is has mapped no row: it writes the entries with their cause in the same place,
+/// without a count and without a bound, since the map bounds them.
 /// </summary>
 /// <remarks>They are customer values: staging only, never a log line (NFR-07).</remarks>
 public sealed class UserMapCounts
@@ -16,13 +17,13 @@ public sealed class UserMapCounts
 
     internal const string UserColumn = "user";
     internal const string CodeColumn = "code";
-    internal const string CountColumn = "count";
+    internal const string CountColumn = ValueCounts.CountColumn;
 
     /// <summary>The column of the last row, which states how many rows stand before it.</summary>
     internal const string RowsColumn = "rows";
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, Dictionary<string, long>> _counts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ValueCounts> _counts = new(StringComparer.Ordinal);
 
     internal void Add(string user, string code)
     {
@@ -30,10 +31,10 @@ public sealed class UserMapCounts
         {
             if (!_counts.TryGetValue(code, out var users))
             {
-                _counts[code] = users = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                _counts[code] = users = new ValueCounts(StringComparer.OrdinalIgnoreCase);
             }
 
-            users[user] = users.GetValueOrDefault(user) + 1;
+            users.Add(user);
         }
     }
 
@@ -43,12 +44,7 @@ public sealed class UserMapCounts
         List<Dictionary<string, object?>> rows;
         lock (_gate)
         {
-            rows = [.. _counts.SelectMany(code => code.Value.Select(user => new Dictionary<string, object?>
-            {
-                [UserColumn] = user.Key,
-                [CodeColumn] = code.Key,
-                [CountColumn] = user.Value,
-            }))];
+            rows = [.. _counts.SelectMany(code => code.Value.Rows(UserColumn).Select(row => new Dictionary<string, object?>(row) { [CodeColumn] = code.Key }))];
         }
 
         await WriteAsync(staging, batchId, mapRunId, rows, ct).ConfigureAwait(false);

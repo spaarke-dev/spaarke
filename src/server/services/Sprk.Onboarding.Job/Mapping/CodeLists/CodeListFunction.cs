@@ -37,21 +37,20 @@ internal sealed class CodeListFunction(CodeListTranslator translator, CodeListCo
     public TransformResult Apply(IReadOnlyList<object?> arguments)
     {
         var list = translator.Translated((string)arguments[1]!);
-        var rule = $"{FunctionName}:{list.List.Name}";
         if (TransformValues.Trimmed(arguments[0]) is not { } source)
         {
             counts.AddBlank(list.List);
-            return TransformResult.Of(null, rule);
+            return TransformResult.Of(null);
         }
 
         if (list.Values.TryGetValue(source, out var target))
         {
-            return TransformResult.Of(target, rule);
+            return TransformResult.Of(target);
         }
 
         counts.Add(list.List, source, defaulted: list.Default is not null);
         return list.Default is { } fallback
-            ? TransformResult.Of(fallback, rule)
+            ? TransformResult.Of(fallback)
             : TransformResult.Failed(TransformErrorCodes.CodeUnmapped, $"The value is not in the code list '{list.List.Name}'.");
     }
 }

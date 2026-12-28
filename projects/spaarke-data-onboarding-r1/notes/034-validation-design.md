@@ -175,10 +175,11 @@ A line of the decision list, only for a row that is not simply accepted:
 | `$entity`, `$set`, `$row` | mapping entity, source set, source row number |
 | `$user.{column}` | the source value that `user_ref` was given |
 | `$userkind.{column}` | `contact` (an id) or `parent` (a key) (C1) |
-| `$creator`, `$creatorid` | the source value of `users.creators` and the user id it gave |
+| `$creator`, `$creatorid`, `$creatorcode` | the source value of `users.creators`, the user id it gave, and the code when it gave none |
+| `$rule.{column}` | the detail of the rule, only when it depends on the row (a crosswalk entry) |
 | `$error.{column}` | code of a field that could not be mapped |
 
-Which rule and source columns made a field is not stored per row: it follows from the mapping version and `$entity`. Task 038 derives it.
+Which rule and source columns made a field follows from the mapping version and `$entity`; task 038 derives it. Only a detail that depends on the row is stored (`$rule.{column}`).
 
 ### 2.5 The last extract is finished (C25, C26, C33)
 **Decision:** `ReadLatestAsync(batchId, stage)` reads the batch's run rows of the stage, without signal claims, at most 500. For each attempt number from 1 it computes `RunIdFor(batch, stage, attempt)` and finds the row. The highest number is the last run.
@@ -202,7 +203,7 @@ The rows may be used only when the last extract is Completed **and** `ExtractSum
 - The run ends Failed for a blocked batch so that nobody reads "Completed" as "may be approved". Alternative: Completed with a flag. It needs a new column or a second read.
 
 ### 2.7 How the runs are tied together
-The mapping summary holds `mapRunId`, `extractRunId`, mapping version and the definition's hash, and per table and entity: rows in, filtered out, mapped, with a field error, parts. On a stop it holds the code, the code-list errors by list, target and reason, or the users cause.
+The mapping summary holds `mapRunId`, `extractRunId`, mapping version and the definition's hash, and per table and entity: rows in, filtered out, mapped, with a field error, parts. On a stop it holds the code, and the code-list errors by list, target and reason, or the users cause, or each entity's missing set and columns.
 The report holds `extractRunId` and `mapRunId`. It holds **no** validate run id and no time: these would make two equal runs differ. Which validate run wrote a report is in `validation-latest.json` and the logs.
 **The mapping version** is the one the map run used. The batch pins none before Validated, so the map takes the newest version, as extract does. When the newest version reads a set or column that the extract did not take, the map refuses with `ONBOARDING_EXTRACT_OUTDATED`: extract again. A version saved after the map run changes nothing; the report says which one was used.
 
@@ -536,6 +537,9 @@ A first load asks little: tops name no parent, so their questions differ by crea
 ### Decided by the main session, 2026-12-28
 - **M1.** Yes: a profile section over 512 KiB is left out of the report, with its size and hash in its place (section 3.3).
 - **M2.** Accepted: validate cannot run in an environment before the fallback-team columns are there. On DEV they wait for 042.
+- **Columns the source does not show** (slice 2). A set without rows gets no column check. In a set whose columns come from its data (JSON, Excel without a header) an absent column reads as null and stands in the summary's `absentColumns`: **slice 3 shows that list as a warning per entity.** Any other absent column or set stops the map, named in the summary: `ONBOARDING_MAPPING_SOURCE_UNKNOWN` when the extract used the same mapping version, `ONBOARDING_EXTRACT_OUTDATED` when it used an older one or another source section.
+- **Counts of values** keep at most 10,000 distinct values per list and outcome; `leftOut` counts the rows of the others, so totals are exact.
+- **For slice 8:** a whole decimal reads back from staging as a whole number, so `RowBinder` takes both for a decimal column. **For slices 3 and 7:** what a users-map entry gave is not in staging; ask person-answers again from the pinned definition.
 - **Slices 1 and 2 are one pull request:** nothing reads slice 1 before the map stage exists.
 - **An older run that is still Queued or Running** does not change which run is the last. Task 042 starts no second run while the first may still work, and closes its row (constraint there). Rows and counts carry the run id, so an older run cannot mix into a newer one.
 - **M3, M4.** POML 064 and POML 037 have the new names.

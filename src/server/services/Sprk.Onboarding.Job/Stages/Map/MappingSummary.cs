@@ -55,14 +55,26 @@ public sealed record MappedTableCounts(string Table, int Parts, long Rows, IRead
 /// <param name="Filtered">The rows a filter left out.</param>
 /// <param name="Mapped">The rows staged.</param>
 /// <param name="WithFieldError">The staged rows of which at least one field could not be mapped.</param>
-public sealed record MappedEntityCounts(string Entity, string Set, long In, long Filtered, long Mapped, long WithFieldError);
+/// <param name="AbsentColumns">The source columns the entity reads and no row of the set shows, by name: each was read as null. Empty for a
+/// set without a row.</param>
+public sealed record MappedEntityCounts(
+    string Entity, string Set, long In, long Filtered, long Mapped, long WithFieldError, IReadOnlyList<string> AbsentColumns);
 
 /// <summary>Why a map run stopped before its first row.</summary>
 /// <param name="Code">The run's failure code.</param>
 /// <param name="CodeLists">The errors of the code lists; empty for another reason.</param>
 /// <param name="UserCauses">The number of entries of the users map that were not told, by cause; empty for another reason. The entries
 /// themselves stand in staging under the run (<see cref="Mapping.Users.UserMapCounts"/>).</param>
-public sealed record MappingStop(string Code, IReadOnlyList<MappingStopCodeList> CodeLists, IReadOnlyDictionary<string, long> UserCauses);
+/// <param name="Sources">What the mapping reads and the source or the extract does not have, by entity; empty for another reason. Empty with
+/// <see cref="StageCodes.ExtractOutdated"/>: the version the extract used names another source, or cannot be read.</param>
+public sealed record MappingStop(
+    string Code, IReadOnlyList<MappingStopCodeList> CodeLists, IReadOnlyDictionary<string, long> UserCauses, IReadOnlyList<MappingStopSource> Sources);
+
+/// <summary>What one mapping entity reads that is not there: its source set, or columns of it.</summary>
+/// <param name="Entity">The entity's name in the definition.</param>
+/// <param name="MissingSet">The name of the source set when there is none of that name; otherwise null.</param>
+/// <param name="MissingColumns">The columns the set does not have, by name; empty when the set itself is missing.</param>
+public sealed record MappingStopSource(string Entity, string? MissingSet, IReadOnlyList<string> MissingColumns);
 
 /// <summary>One error of a code list.</summary>
 /// <param name="List">The list's name.</param>
