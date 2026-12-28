@@ -6989,6 +6989,11 @@ public partial class RouteAuthorizationGuardTests
         Assert.Null(WaiverOf(chatContext));
         Assert.False(byKey.ContainsKey("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
         Assert.Null(WaiverOf("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
+        // The lookup of a session by Analysis asks for the caller's Read on the Analysis: the same filter, credited per resource.
+        var sessionByAnalysis = "GET /api/ai/chat/sessions/by-analysis/{analysisId:guid}";
+        Assert.Equal(Credit.PerResource, byKey[sessionByAnalysis].Credit);
+        Assert.Contains(byKey[sessionByAnalysis].Route.Chain, c => c.Name == "AddAnalysisRecordAuthorizationFilter");
+        Assert.Null(WaiverOf(sessionByAnalysis));
         // GET /api/reporting/reports: task 166 r1 runs its query AS THE CALLER — a verified HandlerDecision, no waiver.
         Assert.Equal(Credit.HandlerDecision, byKey["GET /api/reporting/reports"].Credit);
         Assert.Null(WaiverOf("GET /api/reporting/reports"));

@@ -1731,8 +1731,9 @@ public partial class RouteAuthorizationGuardTests
             + "by the caller (CandidateFactVisibility; 403 rules.review.source_withheld): CandidateAuthorization.cs:133-164 (spaarke-rules-engine-r1 task 501)."),
         new CreditedForm("AddAnalysisRecordAuthorizationFilter", "Api/Filters/AnalysisAuthorizationFilter.cs",
             "Task 162 (was NonDeciding): AnalysisAccess mode resolves the analysis-read rule (ResolveAnalysisReadTargetsAsync) "
-            + "and hands it to FinanceAuthorizationFilter (AnalysisAuthorizationFilter.cs:382-401, :860-879) — Read on EVERY "
-            + "populated anchor, or the verified creator for a personal analysis; every failure is the uniform 404."),
+            + "and hands it to FinanceAuthorizationFilter (AnalysisAuthorizationFilter.cs:461-493, :1329-1347) — Read on EVERY "
+            + "populated anchor, or the verified creator for a personal analysis; every failure is the uniform 404, and a route "
+            + "that passes faultIsUnavailable: true answers 503 instead of 404 when a read failed (never a pass-through)."),
         new CreditedForm("AddAnalysisCreateAuthorizationFilter", "Api/Filters/AnalysisAuthorizationFilter.cs",
             "Task 162 f1 (G5): the Create privilege on sprk_analysis, analysis.attach (Read + AppendTo) on the body document, "
             + "the playbook-use decision and Read on every scope row, as the caller through FinanceAuthorizationFilter "
@@ -1775,7 +1776,7 @@ public partial class RouteAuthorizationGuardTests
         new CreditedForm("AddEndpointFilter<IntakeSubmitAuthorizationFilter>", "Api/Intake/IntakeSubmitAuthorizationFilter.cs",
             "spaarke-intake-pipeline-r1 task 022: the route acts only on a session the caller owns: the one lookup of "
             + "SessionOwnershipFilterExtensions.FindOwnedSessionAsync (OwnerOid equals the caller; the same rule as AddSessionOwnershipFilter, "
-            + "SessionOwnershipFilter.cs:217) answers the one 404 for a missing, unowned or foreign session or a missing chat store "
+            + "SessionOwnershipFilter.cs:231) answers the one 404 for a missing, unowned or foreign session or a missing chat store "
             + "(IntakeSubmitAuthorizationFilter.cs:61-64, :71-74); a caller with no identity is 401 (:55-58); the door switch off is 503 before "
             + "anything is read (:30-34). It creates nothing itself."),
         new CreditedForm("AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>", "Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs",
@@ -4060,10 +4061,9 @@ public partial class RouteAuthorizationGuardTests
         // GET /api/ai/chat/context-mappings/analysis/{analysisId:guid} — RESOLVED by GitHub #4309 and its waiver deleted:
         // re-keyed to {analysisId:guid} behind AddAnalysisRecordAuthorizationFilter (the same analysis-read rule as
         // GET /api/ai/analysis/{analysisId:guid}), so it is credited per resource by that form (CreditedForms above).
-        Pending("GET /api/ai/chat/sessions/by-analysis/{analysisId:guid}", "164", Gap.NoDecision,
-            "[medium] The handler returns the most recent session bound to ANY analysis with no owner check "
-            + "(ChatEndpoints.cs:2278-2303). Safe today only because AiAuthorizationFilter authorizes the "
-            + "analysis id as a DOCUMENT id and so always denies."),
+        // GET /api/ai/chat/sessions/by-analysis/{analysisId:guid} — the lookup of a session by Analysis asks for the caller's
+        // Read on the Analysis (AddAnalysisRecordAuthorizationFilter, credited per resource by CreditedForms above) and returns
+        // the caller's own session (SessionOwnershipFilterExtensions.FindOwnedSessionAsync; SessionOwnershipGuardTests Rule 4).
         Pending("DELETE /api/ai/chat/context-mappings/cache", "164", Gap.NoDecision,
             "[low] Any signed-in user evicts EVERY cached context mapping, not tenant-scoped "
             + "(EvictAllCachedMappingsAsync, ChatEndpoints.cs:1946). An operator action with no admin policy."),
