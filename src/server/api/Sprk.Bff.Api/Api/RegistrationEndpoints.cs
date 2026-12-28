@@ -531,18 +531,17 @@ public static class RegistrationEndpoints
     ///  - Trailing slash on <paramref name="envUrl"/> is trimmed before concatenation.
     ///  - <paramref name="envAppId"/> when set becomes an <c>appid=</c> query parameter
     ///    (preserved as <c>appid=…&amp;</c> immediately before <c>pagetype=</c>).
-    ///  - When <paramref name="envUrl"/> is null or empty, the historical generic
-    ///    fallback <c>https://spaarkedev1.crm.dynamics.com</c> is used so the admin
-    ///    still receives a best-effort deep link if environment lookup fails.
+    ///  - A null, empty or blank <paramref name="envUrl"/> throws. There is no default
+    ///    environment: a link into another environment opens "Record Is Unavailable".
+    ///    <c>RegistrationDataverseService</c> refuses to start without DATAVERSE_URL, so
+    ///    the only caller always has a value.
     /// customer-provisioning-orchestration-r1 task 081.
     /// </summary>
-    internal static string BuildRegistrationRecordUrl(string? envUrl, string? envAppId, Guid recordId)
+    internal static string BuildRegistrationRecordUrl(string envUrl, string? envAppId, Guid recordId)
     {
-        var effectiveUrl = string.IsNullOrEmpty(envUrl)
-            ? "https://spaarkedev1.crm.dynamics.com"
-            : envUrl;
+        ArgumentException.ThrowIfNullOrWhiteSpace(envUrl);
         var appIdParam = !string.IsNullOrEmpty(envAppId) ? $"appid={envAppId}&" : "";
-        return $"{effectiveUrl.TrimEnd('/')}/main.aspx?{appIdParam}pagetype=entityrecord&etn=sprk_registrationrequest&id={recordId}";
+        return $"{envUrl.TrimEnd('/')}/main.aspx?{appIdParam}pagetype=entityrecord&etn=sprk_registrationrequest&id={recordId}";
     }
 
     /// <summary>
