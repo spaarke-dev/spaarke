@@ -594,7 +594,7 @@ The required status check `CI / Router` (the ruleset also requires `Client lint 
 |-----|---------|
 | `classify-tier1` | Fine-grained path classification (auth, AI/semantic-search/workspace/reporting surfaces, `datagrid_gate`, `xrm_guard`) feeding `changed-surface-smoke`, `auth-smoke`, `datagrid-external-host-gate` and `xrm-capability-guard` |
 | `compile` | `dotnet build` the **whole solution**, Debug, no `-warnaserror` (policy lives in `Directory.Build.props`) |
-| `arch-tests` | The **full** NetArchTest suite (197 tests as of authoring) — no inclusion filter, so a renamed/new test can never silently drop out of the gate |
+| `arch-tests` | The **full** NetArchTest suite, in three parallel parts by the first letter of the test class (`i`, `e-r`, `rest`). `rest` runs whatever the other two do not select, so a renamed or new test can never silently drop out of the gate. Enforced by: `ArchTestPartitionGuardTests` |
 | `changed-surface-smoke` | `Spe.Integration.Tests` filtered to namespaces matching the changed BFF surface; no-op if nothing matches |
 | `auth-smoke` | Runs only when `Infrastructure/Auth/**`, `Infrastructure/Graph/**`, claims, or an `*Authorization*`/`*AuthFilter*` file changed |
 | `eval-gate` | Golden-utterance eval suite (`Category=GoldenUtteranceEval`) |
@@ -1083,11 +1083,11 @@ ADR violations appear in two places (Tier 1 `arch-tests` also blocks the merge o
 # Run local ADR check
 /adr-check
 
-# View the Tier 1 full ArchTests run
-gh run view {run-id} --log --job="Arch Tests (full suite, blocking)"
+# View a Tier 1 ArchTests part (job ids: gh run view {run-id})
+gh run view {run-id} --log --job={job-id}
 
-# Download the Tier 1 full ArchTests results artifact
-gh run download {run-id} --name tier1-arch-full-results
+# Download the Tier 1 ArchTests results of all three parts
+gh run download {run-id} --pattern "tier1-arch-results-*"
 
 ```
 

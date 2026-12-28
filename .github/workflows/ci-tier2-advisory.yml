@@ -899,7 +899,7 @@ jobs:
             comment += fmt('Full Unit Tests (Debug)',      process.env.UNIT_RESULT,       process.env.UNIT_OUTPUT)       + '\n';
             // ci-router.yml no longer runs adr-compliance (R4, 2026-12-09): the same full suite runs blocking in Tier 1.
             comment += (process.env.ADR_RESULT === 'skipped'
-              ? '- ⏭️ **ADR Compliance (NetArchTest)**: runs once, in Tier 1 `Arch Tests (full suite, blocking)`'
+              ? '- ⏭️ **ADR Compliance (NetArchTest)**: runs once, in Tier 1 `Arch Tests` (three parts, blocking)'
               : fmt('ADR Compliance (NetArchTest)', process.env.ADR_RESULT, process.env.ADR_OUTPUT)) + '\n';
             comment += fmt('Markdown Link Validator',      process.env.MARKDOWN_RESULT,   process.env.MARKDOWN_OUTPUT)   + '\n';
             comment += fmt('Last Reviewed Stamp',          process.env.LASTREVIEW_RESULT, process.env.LASTREVIEW_OUTPUT) + '\n';

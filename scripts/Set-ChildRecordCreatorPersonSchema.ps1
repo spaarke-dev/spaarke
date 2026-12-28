@@ -61,6 +61,9 @@
                      NEVER creates a missing column or relationship (that would put them in SpaarkeCore, the wrong
                      solution): it reports FAIL "import the owning solution first" and exits 1. The D-136 narrow profile
                      is checked in, and added to, SpaarkeMaster -- not SpaarkeCore.
+                     OntologyPlatformSolution is a development solution and is never delivered to a customer: where it is absent
+                     AND SpaarkeMaster is installed as a managed solution, its check is an INFO line. Where SpaarkeMaster is
+                     unmanaged or missing (a development environment), its absence is still a FAIL.
       (e) PUBLISH    every child table.
 
     INFORMATIONAL (never written): how many existing rows of each table were created by an application user and carry no
@@ -192,6 +195,8 @@ function Find-CreatorPersonRelationship([string]$Table, [scriptblock]$Read) {
     }
     return $null
 }
+# Solutions that exist only in a development environment and are never delivered to a customer (see section (d)).
+$DevelopmentSolutions = @('OntologyPlatformSolution')
 # Where a table's column travels when it is NOT SpaarkeCore. D-135 (c)(d), closed on dev 2026-10-12: the column on these
 # tables is in BOTH solutions below, each of which holds the whole table, and not in SpaarkeCore. For such a table section (d)
 # checks those solutions instead of SpaarkeCore, so it does not report a false gap -- and never writes to them (a product
@@ -583,9 +588,23 @@ else {
         }
         $homeMemberships[$Name]
     }
+    # A development solution is not part of the product: a customer receives SpaarkeMaster, managed, and nothing else.
+    function Test-DevelopmentSolutionNotExpected([string]$Name) {
+        if ($Name -notin $DevelopmentSolutions) { return $false }
+        $master = @((Invoke-DvGet "solutions?`$select=uniquename,ismanaged&`$filter=uniquename eq 'SpaarkeMaster'").value) | Select-Object -First 1
+        return [bool]($master -and $master.ismanaged -eq $true)
+    }
+    $notExpected = @{}
     foreach ($c in $homeComponents) {
         foreach ($homeName in $SolutionHomes[$c.Table]) {
             $null = Get-HomeMembership $homeName
+            if (-not $homeMemberships[$homeName]) {
+                if (-not $notExpected.ContainsKey($homeName)) {
+                    $notExpected[$homeName] = Test-DevelopmentSolutionNotExpected $homeName
+                    if ($notExpected[$homeName]) { Report 'INFO' "solution '$homeName' is not installed and is not expected here: it is a development solution, and SpaarkeMaster is installed managed" }
+                }
+                if ($notExpected[$homeName]) { continue }
+            }
             if (-not $homeMemberships[$homeName]) { Report 'FAIL' "solution '$homeName' (which carries $($c.Table)) not found"; continue }
             $how = Test-DvInSolution -Membership $homeMemberships[$homeName] -ComponentId $c.Id -TableMetadataId $c['TableId']
             if ($how -eq 'Direct') { Report 'OK' "$($c.Label) in $homeName" }
