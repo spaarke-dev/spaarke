@@ -70,6 +70,30 @@ public sealed class ChatDispatchRunRecordSeamTests
         ErrorCode(row).Should().BeNull();
     }
 
+    [Fact]
+    public async Task ACallerThatSendsNoCorrelationId_GetsTheRequestsTraceId()
+    {
+        var h = await Harness.CreateAsync(ActionKind.Prompted);
+
+        await h.DispatchAsync(Harness.NewRequest() with { CorrelationId = null });
+
+        h.Rows.Should().ContainSingle().Subject.GetAttributeValue<string>("sprk_correlationid").Should().Be(
+            "trace-4635", "the Assistant's capability tool and the confirmation route send none, and the row must still be found from the request");
+    }
+
+    [Fact]
+    public async Task AnAdvisoryRun_IsRecordedAsPrompted()
+    {
+        var h = await Harness.CreateAsync(ActionKind.Prompted, groundedTools: ["spaarke.grid_overview"]);
+
+        await h.DispatchAsync();
+
+        h.AdvisoryRuns.Should().Be(1, "the run went through the advisory runner");
+        var row = h.Rows.Should().ContainSingle().Subject;
+        Option(row, "sprk_runkind").Should().Be((int)PlaybookRunKind.Prompted);
+        Option(row, "sprk_status").Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Completed));
+    }
+
     [Theory]
     [InlineData(ActionKind.Prompted)]
     [InlineData(ActionKind.Coded)]
@@ -87,13 +111,14 @@ public sealed class ChatDispatchRunRecordSeamTests
     }
 
     [Fact]
-    public async Task TheArguments_AreNeverOnTheRow()
+    public async Task TheArgumentsAndTheOutput_AreNeverOnTheRow()
     {
         var h = await Harness.CreateAsync(ActionKind.Prompted);
+        h.Execute = _ => new { acknowledgement = SecretText };
 
         await h.DispatchAsync();
 
-        AllText(h.Rows.Should().ContainSingle().Subject).Should().NotContain(SecretText, "the arguments can carry document text (ADR-015)");
+        AllText(h.Rows.Should().ContainSingle().Subject).Should().NotContain(SecretText, "both can carry document text (ADR-015)");
     }
 
     [Fact]
@@ -172,6 +197,16 @@ public sealed class ChatDispatchRunRecordSeamTests
         h.Rows.Should().ContainSingle("the write was tried");
     }
 
+    [Fact]
+    public async Task AFailedWrite_DoesNotReplaceTheDispatchsOwnError()
+    {
+        var h = await Harness.CreateAsync(ActionKind.Prompted, writeFails: true, router: FailingRouter());
+
+        var act = () => h.DispatchAsync();
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("the ledger is not available");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -219,6 +254,8 @@ public sealed class ChatDispatchRunRecordSeamTests
 
         public Mock<ICallerSystemUserResolver> Callers { get; } = new();
 
+        public int AdvisoryRuns { get; private set; }
+
         /// <summary>What the prompted or the coded executor does.</summary>
         public Func<CancellationToken, object> Execute { get; set; } = _ => new { acknowledgement = "done" };
 
@@ -230,7 +267,8 @@ public sealed class ChatDispatchRunRecordSeamTests
             BindingRisk risk = BindingRisk.None,
             bool inputsResolve = true,
             bool writeFails = false,
-            IOutputRouter? router = null)
+            IOutputRouter? router = null,
+            string[]? groundedTools = null)
         {
             var h = new Harness();
             var sessions = new ChatSessionManager(
@@ -264,7 +302,7 @@ public sealed class ChatDispatchRunRecordSeamTests
             var scope = new Mock<IScopeResolverService>();
             scope
                 .Setup(s => s.GetActionAsync(ActionId, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new AnalysisAction { Id = ActionId, Name = "Run record", SystemPrompt = "n/a", OutputSchemaJson = "{}" });
+                .ReturnsAsync(new AnalysisAction { Id = ActionId, Name = "Run record", SystemPrompt = "n/a", OutputSchemaJson = "{}", GroundedToolAllowList = groundedTools ?? [] });
 
             var binder = new Mock<IContextBinder>();
             binder.Setup(c => c.HasStructuredOperand(It.IsAny<string?>(), It.IsAny<JsonElement?>())).Returns(true);
@@ -283,6 +321,14 @@ public sealed class ChatDispatchRunRecordSeamTests
                 .Setup(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
                 .Returns((AnalysisAction _, BoundInputs _, LinearRunContext _, CancellationToken ct) =>
                     Task.FromResult(JsonSerializer.SerializeToElement(h.Execute(ct))));
+            var advisory = new Mock<IAdvisoryCapabilityRunner>();
+            advisory
+                .Setup(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<ChatSession>(), It.IsAny<SessionDispatchRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((AnalysisAction _, ChatSession _, SessionDispatchRequest _, CancellationToken ct) =>
+                {
+                    h.AdvisoryRuns++;
+                    return Task.FromResult(JsonSerializer.SerializeToElement(h.Execute(ct)));
+                });
             var workflow = new Mock<ICodedWorkflow>();
             workflow
                 .Setup(w => w.ExecuteAsync(It.IsAny<CodedWorkflowContext>(), It.IsAny<CancellationToken>()))
@@ -308,7 +354,7 @@ public sealed class ChatDispatchRunRecordSeamTests
                 .ReturnsAsync(CallerSystemUserResolution.Resolved(StarterId.ToString("D")));
 
             // A stub, not HttpContextAccessor: that one is async-local, so a value set in this async method would not reach the test.
-            HttpContext httpContext = new DefaultHttpContext { User = user };
+            HttpContext httpContext = new DefaultHttpContext { User = user, TraceIdentifier = "trace-4635" };
             h.Orchestrator = new SessionDispatchOrchestrator(
                 sessions, routing.Object, scope.Object, runner.Object, binder.Object, workflows.Object,
                 Mock.Of<ISessionFileTextSource>(),
@@ -317,6 +363,7 @@ public sealed class ChatDispatchRunRecordSeamTests
                 Options.Create(new EventRulesOptions { ReadinessProbeAttempts = 1, ReadinessProbeDelayMs = 0 }),
                 new Sprk.Bff.Api.Telemetry.AiTelemetry(),
                 Mock.Of<ILogger<SessionDispatchOrchestrator>>(),
+                advisoryRunner: advisory.Object,
                 runRecords: new PlaybookRunRecordStore(dataverse.Object),
                 callerResolver: h.Callers.Object,
                 httpContextAccessor: Mock.Of<IHttpContextAccessor>(a => a.HttpContext == httpContext));
@@ -326,10 +373,10 @@ public sealed class ChatDispatchRunRecordSeamTests
         public static SessionDispatchRequest NewRequest() => new(
             TenantId, SessionId, BindingId, JsonSerializer.SerializeToElement(new { documentText = SecretText }), CorrelationId: "corr-4635");
 
-        public async Task<List<AnalysisChunk>> DispatchAsync(CancellationToken cancellationToken = default)
+        public async Task<List<AnalysisChunk>> DispatchAsync(SessionDispatchRequest? request = null, CancellationToken cancellationToken = default)
         {
             var chunks = new List<AnalysisChunk>();
-            await foreach (var chunk in Orchestrator.DispatchAsync(NewRequest(), cancellationToken))
+            await foreach (var chunk in Orchestrator.DispatchAsync(request ?? NewRequest(), cancellationToken))
             {
                 chunks.Add(chunk);
             }

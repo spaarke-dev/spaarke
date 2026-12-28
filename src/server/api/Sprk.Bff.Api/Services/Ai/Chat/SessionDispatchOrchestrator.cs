@@ -223,9 +223,9 @@ public class SessionDispatchOrchestrator
         }
         finally
         {
-            // Also reached when the client leaves and the stream is disposed early. It runs after the last chunk, so the two streaming
-            // routes have already sent the answer; a caller that reads the stream to its end (BindingCapabilityTool, the confirm route)
-            // waits for this write, which is why it is bounded.
+            // Also reached when the client leaves and the stream is disposed early. On the two streaming routes it runs
+            // after the answer was sent. A caller that reads the stream to its end (BindingCapabilityTool, the confirm route) waits for it,
+            // and so does an error thrown before the first chunk; that is why it is bounded.
             await RecordRunAsync(run, cancellationToken.IsCancellationRequested).ConfigureAwait(false);
         }
     }
@@ -812,6 +812,8 @@ public class SessionDispatchOrchestrator
         {
             State = state,
             ErrorCode = errorCode,
+            // Two callers (BindingCapabilityTool, the confirm route) send no correlation id; the trace id is what the other two send.
+            CorrelationId = started.CorrelationId ?? _httpContextAccessor?.HttpContext?.TraceIdentifier,
             CompletedAt = run.EndedAt ?? _timeProvider.GetUtcNow(),
             TriggeredBy = await ResolveStarterAsync(started.RunId).ConfigureAwait(false),
         };
