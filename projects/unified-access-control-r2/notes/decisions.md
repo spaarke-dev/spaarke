@@ -3747,3 +3747,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4852 landed as 0a8d645cbe76b96ff66038c46dc389e97c9028d7, equal to the agreed head merged into master.
 - 2026-12-28 consolidation-r1 #4636 at 7f6a3f40fde1ea996848bbe65993c8fa2a46b1cf: changes asked for (nine points, by private note); new SHA after one Opus pass over the difference and a look in a real browser.
 - 2026-12-28 PR 4853 (rules 511 match step) landed as edebb686bd8e26d7e0226a92bf76da56406370ee, equal to the agreed head e2501c205f merged into master. The two moved conditions are in the task file (PR 4854, agreed at dffa28ed04986f0564708a1bda32ec70316bdd7d).
+- 2026-12-28 PR 4854 (conditions of the 511 persist step): noted commit is now 922851bc12f5e45588de878ec47c917009ae8ace; the persist step and the registration wait for 063c, 063d and intake's prerequisite, in that order.
