@@ -57,7 +57,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// 062's trust check holds (<see cref="IpCreatingActionWriter.IsAppWrittenActionOf"/>: created by the application, not on a user's behalf,
 /// regarding this right); when a row is there but none passes, the whole change is 500 <see cref="IpErrorCodes.CheckFailed"/> (Warning
 /// <see cref="ActionUntrustedCode"/>), nothing written. The update sets <c>sprk_basedate</c> only
-/// (<see cref="IpCreatingActionWriter.BaseDateUpdate"/>, whose one caller this is). A clear, a change of the other date, a <c>NONE</c> code or
+/// (<see cref="IpCreatingActionWriter.BaseDateUpdate"/>). A clear, a change of the other date, a <c>NONE</c> code or
 /// a right with no creating Action (e.g. Planned since create) leaves the Action alone, and so does an Action whose own code is not the filing
 /// type's current one: the filing type was changed after it, and it runs from the date its own code names. With an Action there, no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/> and a code that cannot be read, is empty or names no known date fails closed (500).</para>

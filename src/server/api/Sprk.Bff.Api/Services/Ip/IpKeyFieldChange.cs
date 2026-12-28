@@ -68,7 +68,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// write (<see cref="IpCreatingActionWriter.ReadActionsOfAsync"/>; a fault is 500 and nothing is changed). With an Action of the earlier type there,
 /// the change is saved and the answer says that it stays and isn't recalculated, or, with <see cref="RefusesTypeChangeBesideAction"/> on, it is 409
 /// <see cref="IpErrorCodes.FilingTypeHasAction"/>. With none there, an active right raises CONFIRMED after the write
-/// (<see cref="IpCreatingActionRaiser.AfterStageMoveHookAsync"/>), unless a person deleted the Action of the new code, which the answer says
+/// (<see cref="IpCreatingActionRaiser.AfterStageMoveHookAsync"/>), also after a write without a known outcome that may be saved
+/// (<see cref="ChangeMayBeSavedAsync"/>), unless a person deleted the Action of the new code, which the answer says
 /// (<see cref="KeyChangeNotices"/>). A filing type change that ends with an Action of the new type's own code on another date than the right has
 /// after it (the type was changed back and the date in between) is saved, and the answer says so.</para>
 /// <para><b>The change request.</b> A change of a right's parent, filing type or filing date first creates its row in <c>sprk_processingjob</c>
@@ -572,10 +573,10 @@ internal static class IpKeyFieldChange
         }
         else
         {
+            // A change that calls for a creating Action is not cut off by the request ending: once it is saved, the raise is made.
+            var token = action.Raises ? CancellationToken.None : ct;
             try
             {
-                // A change that calls for a creating Action is not cut off by the request ending: once it is saved, the raise is made.
-                var token = action.Raises ? CancellationToken.None : ct;
                 using var send = limit?.StartSend(token);
                 written = await user.PatchAsync(path, patch.ToJsonString(), version, send?.Token ?? token).ConfigureAwait(false);
             }
@@ -586,7 +587,7 @@ internal static class IpKeyFieldChange
                 return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                     "A check could not be completed, so nothing was changed.", traceId);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
             {
                 written = NoAnswer(ex, id, logger, traceId);
             }
@@ -639,7 +640,48 @@ internal static class IpKeyFieldChange
             return NotFound(traceId);
 
         // A 5xx, a timeout, or no answer to a write that was sent may have landed: never "nothing was changed".
-        return writeSent && !WriteRefused(written.StatusCode) ? NotConfirmed(written, traceId) : CallerFailure(written, traceId);
+        if (!writeSent || WriteRefused(written.StatusCode))
+            return CallerFailure(written, traceId);
+
+        // A change that calls for a creating Action and may be saved: the raise is made, and this answer stays. A family is changed on its own
+        // (ParseChange), so a move never calls for one.
+        if (action.Raises && await ChangeMayBeSavedAsync(id, version, entities, logger, traceId).ConfigureAwait(false))
+        {
+            await IpCreatingActionRaiser.AfterStageMoveHookAsync(
+                creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
+        }
+
+        return NotConfirmed(written, traceId);
+    }
+
+    /// <summary>The log code of a change without a known outcome that was not saved: no creating Action is raised.</summary>
+    internal const string RaiseNotSavedCode = "ip_key_change.not_saved_not_raised";
+
+    /// <summary>The log code of a change without a known outcome that may be saved: its creating Action is raised.</summary>
+    internal const string RaiseMayBeSavedCode = "ip_key_change.may_be_saved_raised";
+
+    /// <summary>
+    /// Whether a change whose write has no known outcome may be saved, by the application's read of the right. <c>false</c> only when the right is still at
+    /// <paramref name="versionBefore"/>. Anything else, and a read that fails, is <c>true</c>: the raise reads the right and decides itself, and writes at most
+    /// one Action. One log line either way.
+    /// </summary>
+    private static async Task<bool> ChangeMayBeSavedAsync(Guid id, long versionBefore, IGenericEntityService entities, ILogger logger, string traceId)
+    {
+        long? now = null;
+        var fault = "none";
+        try
+        {
+            now = (await StoredStatusAsApplicationAsync(id, entities, CancellationToken.None).ConfigureAwait(false))?.Version;
+        }
+        catch (Exception ex)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        var mayBeSaved = now != versionBefore;
+        logger.LogWarning("[IP-KEY-CHANGE] {Id}: a change that calls for a creating action got no answer | Code: {Code} | ExceptionType: {ExceptionType} (traceId={TraceId})",
+            id, mayBeSaved ? RaiseMayBeSavedCode : RaiseNotSavedCode, fault, traceId);
+        return mayBeSaved;
     }
 
     /// <summary>Whether the write's own answer says it was refused, so wrote nothing: a 4xx that is not a timeout (408).</summary>
@@ -806,7 +848,7 @@ internal static class IpKeyFieldChange
 
     /// <summary>
     /// The right's version, stage and lifecycle now, by the application's read of <see cref="StoredStatusRefusalAsync"/>, for the one question whether a
-    /// stage change whose write has no known outcome was saved (<see cref="IpStageChange"/>). <c>null</c>: no row or no version. A fault is thrown. It
+    /// change whose write has no known outcome was saved (<see cref="IpStageChange"/>, <see cref="ChangeMayBeSavedAsync"/>). <c>null</c>: no row or no version. A fault is thrown. It
     /// reaches no answer to the caller.
     /// </summary>
     internal static async Task<(long Version, Guid? Stage, long? Lifecycle)?> StoredStatusAsApplicationAsync(

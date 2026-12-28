@@ -221,6 +221,9 @@ internal static class IpPctFilingDateCorrection
     }
 
     /// <summary>What a phase right that holds <paramref name="held"/> comes to without a write; <c>null</c>: it gets the date.</summary>
+    /// <remarks>A PCT date that is cleared, and later set again to another one, is not followed by itself: a cleared date is copied to no right, and the change
+    /// that sets the new one replaced no date. A right that still holds the date from before is <see cref="IpDateCopyOutcome.OtherDate"/>, and on the
+    /// administrators' list (<see cref="IpUnfinishedList"/>). A person sets its date.</remarks>
     internal static IpDateCopyOutcome? Settled(DateOnly? held, IpDateToCopy copy) =>
         held == copy.Date ? IpDateCopyOutcome.Followed
         : copy.Date is null || (held is not null && held != copy.Replaced) ? IpDateCopyOutcome.OtherDate

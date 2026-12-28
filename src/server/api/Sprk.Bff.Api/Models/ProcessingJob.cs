@@ -154,7 +154,8 @@ public enum ProcessingJobType
     RulesEvaluation = 9,
 
     /// <summary>
-    /// One change of an IP right's filing date, parent or filing type (spaarke-ip-module-r1): what the follow-up of that change starts from.
+    /// One change of an IP right's filing date, national-phase entry date, parent or filing type, or of the base date of its creating Action alone
+    /// (spaarke-ip-module-r1; <c>IpFactsChangeKind</c>): what the follow-up of that change starts from.
     /// Written and read only by <c>IpProcessingJobStore</c>. Not an Office job and not a run: every reader of the other kinds leaves it out. The
     /// option value 10 ("IP facts changed", <c>scripts/Set-IpFactsChangedJobType.ps1</c>) must exist on <c>sprk_jobtype</c> before the
     /// first such change.

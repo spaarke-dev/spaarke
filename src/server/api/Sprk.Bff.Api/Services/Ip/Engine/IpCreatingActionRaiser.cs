@@ -49,7 +49,8 @@ internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null,
 /// through the child-record routes, and the landing columns are never read on the user path (task 029d, <c>IpLandingColumnGuardTests</c>). (1) AppendTo on the right AS THE ACTING USER
 /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>, which takes the same time for an unknown and a denied
 /// record): a denied or unknown right fails closed, writes nothing, and both log the one code <see cref="NotAuthorizedCode"/>.
-/// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id; at most one per right, whatever its code). (3) <see cref="IIpRulesEngineGateway"/> with the
+/// (2) The Action, through <see cref="IpCreatingActionWriter"/> (app-only, deterministic id; at most one per right, whatever its code). One created now gets
+/// the date the right has then, when that is another one than in (0). (3) <see cref="IIpRulesEngineGateway"/> with the
 /// acting user's id, for the Action written now or the one this writer already holds for the right (CREATED or CONFIRMED): a duplicate
 /// delivery, a second move out of Planned, a right that went back to Planned or a Closed right reopened writes nothing new, and the engine (idempotent per Action) is asked
 /// again about the existing Action, so a transient Unavailable is retried by the next trigger.</para>
@@ -105,6 +106,19 @@ internal sealed class IpCreatingActionRaiser
     /// <summary>A right created already Closed (create admits routine closed stages) is a dead right: nothing is written or raised at create.</summary>
     internal const string ClosedCode = "ip_creating_action.closed";
     internal const string NotAuthorizedCode = "ip_creating_action.not_authorized";
+
+    /// <summary>The right's date changed while its Action was created: the Action runs from the new one (Information).</summary>
+    internal const string BaseDateFollowedCode = "ip_creating_action.base_date_followed";
+
+    /// <summary>The right has no date any more for the Action just created, or is gone: the Action keeps the date it was created with (Warning).</summary>
+    internal const string BaseDateGoneCode = "ip_creating_action.base_date_gone";
+
+    /// <summary>The Action just created was changed twice while it was to get the right's date: it keeps what it has (Warning).</summary>
+    internal const string BaseDateConflictCode = "ip_creating_action.base_date_conflict";
+
+    /// <summary>Whether the Action just created runs from the right's date could not be read, or its new date not written (Warning).</summary>
+    internal const string BaseDateNotCheckedCode = "ip_creating_action.base_date_not_checked";
+
     internal const string RaiseFailedCode = "ip_creating_action.raise_failed";
     internal const string FaultCode = "ip_creating_action.fault";
 
@@ -191,11 +205,14 @@ internal sealed class IpCreatingActionRaiser
                 return new IpRaiseDecision(null, null, ClosedCode);
         }
 
-        var baseDate = column == FilingDateColumn ? right.FilingDate : right.NationalPhaseEntryDate;
+        var baseDate = BaseDateIn(right, column);
         return baseDate is null
             ? new IpRaiseDecision(null, null, NoBaseDateCode)
             : new IpRaiseDecision(trigger, baseDate, RaiseCode);
     }
+
+    private static DateOnly? BaseDateIn(IpRightRaiseFacts right, string column) =>
+        column == FilingDateColumn ? right.FilingDate : right.NationalPhaseEntryDate;
 
     // =====================================================================================
     // The raise
@@ -252,6 +269,10 @@ internal sealed class IpCreatingActionRaiser
             if (written.Outcome is not (IpCreatingActionWriteOutcome.Created or IpCreatingActionWriteOutcome.AlreadyRaised))
                 return Done(rightId, written.Code, written.ActionId, warn: true);
 
+            // 2b. The right's date may have changed since step 0, by a change that found no Action to keep in step: the new Action follows it.
+            if (written.Outcome == IpCreatingActionWriteOutcome.Created)
+                await FollowBaseDateAsync(rightId, written.ActionId, BaseDateColumnOf(code)!, decision.BaseDate!.Value, ct).ConfigureAwait(false);
+
             // 3. The engine, with the acting user's id, for the Action written now OR the one already there: the engine is idempotent per Action,
             //    so a delivery that finds the Action still reaches it (a transient Unavailable is retried by the next trigger). A failure never
             //    reaches the right's result.
@@ -287,6 +308,47 @@ internal sealed class IpCreatingActionRaiser
                 rightId, FaultCode, ex.GetType().Name);
             return new IpCreatingRaiseResult(FaultCode);
         }
+    }
+
+    /// <summary>
+    /// The right's date in <paramref name="column"/> read again after its Action was created with <paramref name="written"/>. Another date is set on the Action
+    /// (<see cref="IpCreatingActionWriter.FollowBaseDateAsync"/>); when the Action was changed in between, both are read once more. Nothing here stops the raise.
+    /// </summary>
+    private async Task FollowBaseDateAsync(Guid rightId, Guid actionId, string column, DateOnly written, CancellationToken ct)
+    {
+        try
+        {
+            for (var again = false; ; again = true)
+            {
+                if (await ReadRightAsync(rightId, ct).ConfigureAwait(false) is not { } right || BaseDateIn(right, column) is not { } date)
+                {
+                    Log(LogLevel.Warning, BaseDateGoneCode);
+                    return;
+                }
+
+                if (!again && date == written)
+                    return;
+                if (await _writer.FollowBaseDateAsync(rightId, actionId, date, ct).ConfigureAwait(false))
+                {
+                    Log(LogLevel.Information, BaseDateFollowedCode);
+                    return;
+                }
+
+                if (again)
+                {
+                    Log(LogLevel.Warning, BaseDateConflictCode);
+                    return;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Log(LogLevel.Warning, BaseDateNotCheckedCode, ex.GetType().Name);
+        }
+
+        void Log(LogLevel level, string code, string fault = "none") => _logger.Log(level,
+            "[IP-ENGINE] the right's date was read again after its creating action was created | RightId: {RightId} | ActionId: {ActionId} | Code: {Code} | Fault: {Fault}",
+            rightId, actionId, code, fault);
     }
 
     private IpCreatingRaiseResult Done(Guid rightId, string code, Guid? actionId = null, bool warn = false)

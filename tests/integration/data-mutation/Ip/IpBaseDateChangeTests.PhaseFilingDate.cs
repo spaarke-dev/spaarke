@@ -208,7 +208,7 @@ public sealed partial class IpBaseDateChangeTests
 
     // ── The write's time limit ───────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The date of the right changes, so its change request rides in the transaction; or only the entry day does.</summary>
+    /// <summary>The filing date of the right changes, so its change request rides in the transaction.</summary>
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]

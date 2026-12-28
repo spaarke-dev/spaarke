@@ -93,3 +93,4 @@ Notes:
 - **Before `IpRulesEngineCapabilities.TakesClosedByMistake` goes true:** the Ontology writer's identity in an environment is not changed while renewal period records exist there, unless a way to carry the earlier records over has been agreed with uac-r2 first.
 - **Until the first build in which the creating Action has its id from the right, the trigger and the code:** no IP right is created or imported in a customer environment, test records included. Right before that build, the number of creating Actions there is 0.
 - **Before IP is opened to users in an environment:** its SpaarkeMaster release has the IP forms, views and menu entries that `Deploy-IpMatterManagementUi.ps1` specifies, and that script's `-Verify` passes there.
+- **Renewal outcome `CANCELLED`:** no code writes it. Before anything does, its meaning is agreed in the fact contract, and the next period never follows it by itself. An import of renewal rows (OQ-7) refuses or translates it.

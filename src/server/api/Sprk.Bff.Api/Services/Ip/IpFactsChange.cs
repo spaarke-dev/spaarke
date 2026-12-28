@@ -34,7 +34,9 @@ public sealed record IpRefusedRight(Guid RightId, string Code);
 /// <param name="StartedOn">When the pass started, before it read anything: UTC, rounded down to the whole second (<see cref="StartingAt"/>).</param>
 /// <param name="After">The last right the pass came to; null before the first one.</param>
 /// <param name="NotAllCopied">True when the pass left a right without the corrected date; null otherwise.</param>
-public sealed record IpFactsPlace([property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null)
+/// <param name="NotAllAnswered">True when the pass went past a right the engine did not answer for; null otherwise.</param>
+public sealed record IpFactsPlace(
+    [property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null, bool? NotAllAnswered = null)
 {
     /// <summary>The place of a pass that starts now. Rounded before its first use, so the engine gets the same start from memory and from the stored row. Down, so
     /// a pass never counts as started later than it did, and no row closes earlier for it.</summary>
@@ -54,8 +56,9 @@ public sealed record IpFactsPlace([property: JsonRequired] DateTimeOffset Starte
 /// <param name="Place">Where the follow-up is; null when its next run starts a new pass, and once the row is closed.</param>
 /// <param name="Refused">The rights refused in the last pass, at most <see cref="MaxRefused"/>; null when there are none.</param>
 /// <param name="MoreRefused">True when more rights were refused than <paramref name="Refused"/> holds; null otherwise.</param>
-/// <param name="LastPassOn">When the last complete pass that could not close an old row started (<see cref="IpFactsChangedJob.RareAfter"/>); null for any other
-/// row, while a pass is under way, and once the row is closed.</param>
+/// <param name="LastPassOn">When the last complete pass started, where the next one waits for some time after that: the row is old
+/// (<see cref="IpFactsChangedJob.RareAfter"/>), or the engine did not answer for every right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any
+/// other row, while a pass is under way, and once the row is closed.</param>
 public sealed record IpFactsChange(
     [property: JsonRequired] Guid RightId,
     [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,

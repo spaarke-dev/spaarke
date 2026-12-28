@@ -116,7 +116,8 @@ public partial class IpKeyFieldChangeTests
     }
 
     /// <summary>The route's change to <paramref name="type"/>; a saved one is stored, as Dataverse does.</summary>
-    private async Task<IResult> ChangeType(Guid type, bool refuses = IpKeyFieldChange.RefusesTypeChangeBesideAction, IpDeletedActionMark? mark = null)
+    private async Task<IResult> ChangeType(Guid type, bool refuses = IpKeyFieldChange.RefusesTypeChangeBesideAction, IpDeletedActionMark? mark = null,
+        CancellationToken ct = default)
     {
         _caller.OnPatch = () =>
         {
@@ -124,7 +125,7 @@ public partial class IpKeyFieldChangeTests
                 StoredRightRow["_sprk_filingtypeid_value"] = type.ToString("D");
         };
         return await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(new { sprk_filingtypeid = type.ToString("D") }),
-            _caller, _appOnly.Object, IpJobRows.Configuration, _changeLog, "trace-type", CancellationToken.None,
+            _caller, _appOnly.Object, IpJobRows.Configuration, _changeLog, "trace-type", ct,
             creatingAction: new IpKeyFieldChange.CreatingActionStep(new IpStageChange.ConfirmedRaise(ActionRaiser, ActionToken))
             {
                 RefusesBesideAction = refuses,
@@ -390,6 +391,145 @@ public partial class IpKeyFieldChangeTests
         await HeldAction(IpCreatingTrigger.Created);
         (await ChangeType(EntryType)).Should().BeOfType<ProblemHttpResult>();
         Counted().Should().BeEmpty();
+    }
+
+    // ── A write without a known outcome ─────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The write to a type gets no answer that says what became of it; <paramref name="lands"/> is what became of it.</summary>
+    private void TheWriteGetsNoAnswer(string how, Action? lands = null)
+    {
+        _caller.PatchStatus = StatusCodes.Status503ServiceUnavailable; // only what lands says is stored
+        _caller.OnSend = _ =>
+        {
+            lands?.Invoke();
+            return how switch
+            {
+                "timeout" => throw new TaskCanceledException("scripted"),
+                "fault" => throw new HttpRequestException("scripted"),
+                _ => Task.FromResult(DataverseUserResponse.Fail(int.Parse(how, CultureInfo.InvariantCulture), DataverseUserClientErrorCodes.ServiceError, "Scripted.")),
+            };
+        };
+    }
+
+    private void StoresTheType(Guid type)
+    {
+        StoredRightRow["_sprk_filingtypeid_value"] = type.ToString("D");
+        StoredRightRow["versionnumber"] = Version + 1;
+    }
+
+    private List<string> RaiseLines() => [.. _changeLog.Entries.Where(e => e.Message.Contains("calls for a creating action", StringComparison.Ordinal)).Select(e => e.Message)];
+
+    /// <summary>The change is stored though its write got no answer: the right gets its Action, once, and the answer to the person stays the same.</summary>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("408")]
+    [InlineData("503")]
+    [InlineData("timeout")]
+    [InlineData("fault")]
+    public async Task AWriteWithoutAnAnswer_ThatIsStored_RaisesTheAction_AndTheAnswerStays(string how)
+    {
+        ActionWorld(NoneType);
+        TheWriteGetsNoAnswer(how, () => StoresTheType(EntryType));
+
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError)
+            .ProblemDetails.Detail.Should().Be(OutcomeUnknown);
+
+        _actions.Keys.Should().Equal(IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed, EntryActionCode));
+        _actionEngine.Calls.Should().ContainSingle();
+        RaiseLines().Should().ContainSingle().Which.Should().Contain("ip_key_change.may_be_saved_raised").And.Contain("trace-type");
+    }
+
+    /// <summary>The right is still at the version the change was made on: it was not stored, and nothing is raised.</summary>
+    [Fact]
+    public async Task AWriteWithoutAnAnswer_ThatIsNotStored_RaisesNothing()
+    {
+        ActionWorld(FilingType);
+        TheWriteGetsNoAnswer("503");
+
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError)
+            .ProblemDetails.Detail.Should().Be(OutcomeUnknown);
+
+        _actions.Should().BeEmpty();
+        _actionEngine.Calls.Should().BeEmpty();
+        RaiseLines().Should().ContainSingle().Which.Should().Contain("ip_key_change.not_saved_not_raised");
+    }
+
+    /// <summary>The right can't be read after the write: the raise is made, and what it reads decides.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWriteWithoutAnAnswer_WhoseRightCanNotBeReadAfterwards_LeavesItToTheRaise(bool stored)
+    {
+        ActionWorld(NoneType);
+        TheWriteGetsNoAnswer("503", () =>
+        {
+            if (stored)
+                StoresTheType(EntryType);
+            _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("scripted"));
+        });
+
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+
+        _actions.Should().HaveCount(stored ? 1 : 0, "the raise reads the filing type the right has");
+        RaiseLines().Should().ContainSingle().Which.Should().Contain("ip_key_change.may_be_saved_raised").And.Contain(nameof(TimeoutException));
+    }
+
+    /// <summary>Somebody else moved the version: the raise reads the right as it is, which has no type that calls for an Action.</summary>
+    [Fact]
+    public async Task AWriteWithoutAnAnswer_OnARightSomebodyElseChanged_RaisesWhatTheRightHas()
+    {
+        ActionWorld(NoneType);
+        TheWriteGetsNoAnswer("503", () => StoredRightRow["versionnumber"] = Version + 1);
+
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+
+        _actions.Should().BeEmpty();
+    }
+
+    /// <summary>A write that was refused is known: the right is not read again, and nothing is raised.</summary>
+    [Theory]
+    [InlineData("403")]
+    [InlineData("404")]
+    [InlineData("412")]
+    public async Task AWriteThatWasRefused_IsNotReadAgain_AndRaisesNothing(string status)
+    {
+        ActionWorld(FilingType);
+        TheWriteGetsNoAnswer(status, () => StoresTheType(EntryType));
+
+        (await ChangeType(EntryType)).Should().BeOfType<ProblemHttpResult>();
+
+        _actions.Should().BeEmpty();
+        RaiseLines().Should().BeEmpty();
+    }
+
+    /// <summary>A change that calls for no Action is not read again either.</summary>
+    [Fact]
+    public async Task AWriteWithoutAnAnswer_ThatCallsForNoAction_IsNotReadAgain()
+    {
+        ActionWorld(FilingType);
+        TheWriteGetsNoAnswer("503", () => StoresTheType(NoneType));
+
+        Problem(await ChangeType(NoneType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+
+        _actions.Should().BeEmpty();
+        RaiseLines().Should().BeEmpty();
+    }
+
+    /// <summary>The request ends while the write is out, and the write gets no answer in its own time: the raise is made all the same.</summary>
+    [Fact]
+    public async Task AWriteWithoutAnAnswer_OfARequestThatEnded_StillRaisesTheAction()
+    {
+        ActionWorld(NoneType);
+        using var request = new CancellationTokenSource();
+        TheWriteGetsNoAnswer("timeout", () =>
+        {
+            StoresTheType(EntryType);
+            request.Cancel();
+        });
+
+        Problem(await ChangeType(EntryType, ct: request.Token), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+
+        _actions.Should().ContainSingle();
     }
 
     // ── An Action a person deleted ──────────────────────────────────────────────────────────────────────────────────────────

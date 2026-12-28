@@ -58,6 +58,8 @@ public sealed partial class IpFactsChangedJobTests
     private Exception? _listFault;
     private int _pageSize = 5000;
     private IIpRulesEngineGateway? _gateway;
+    private IpFactsChangedJob? _job;
+    private readonly IConfiguration _configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
 
     public IpFactsChangedJobTests()
     {
@@ -148,16 +150,19 @@ public sealed partial class IpFactsChangedJobTests
 
     private IEnumerable<Guid> Told(Guid? change = null) => _engine.FactsCalls.Where(c => c.ChangeId == (change ?? ChangeId)).Select(c => c.RightId);
 
+    /// <summary>A run of the one instance of the job there is in a process.</summary>
     private async Task<JobRunResult> Run(string? setting = "true", CancellationToken ct = default)
     {
-        using var provider = new ServiceCollection()
+        _configuration["Ip:PctFilingDateCorrection:Enabled"] = setting;
+        _job ??= new IpFactsChangedJob(new ServiceCollection()
             .AddSingleton(_app.Object)
-            .AddSingleton(_gateway ?? _engine)
-            .BuildServiceProvider();
-        var job = new IpFactsChangedJob(provider.GetRequiredService<IServiceScopeFactory>(),
-            new ConfigurationBuilder().AddInMemoryCollection([new("Ip:PctFilingDateCorrection:Enabled", setting)]).Build(), _time, _log);
-        return await job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr", JobRunTrigger.Scheduled, new Dictionary<string, object>()), ct);
+            .AddTransient(_ => _gateway ?? _engine)
+            .BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _configuration, _time, _log);
+        return await _job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr", JobRunTrigger.Scheduled, new Dictionary<string, object>()), ct);
     }
+
+    private void NoAnswerFor(params Guid[] rights) =>
+        _engine.FactsAnswer = right => rights.Contains(right) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
 
     private async Task RunLate()
     {
@@ -381,28 +386,142 @@ public sealed partial class IpFactsChangedJobTests
         Content().Place.Should().BeNull("that pass started too early to be the last");
     }
 
-    [Fact]
-    public async Task WhenTheEngineIsNotThere_TheRowIsLeftAtItsPlace_AndTheOtherRowsAreFollowed()
+    /// <summary>Three rights in a row without an answer: the row stays before the first of them, and no other row is told in that run. The dates of the other rows
+    /// are copied all the same.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenTheEngineIsNotThere_TheRowIsLeftBeforeTheThreeRights_AndTheOtherRowsAreCopiedOnly(bool throws)
+    {
+        foreach (var n in Enumerable.Range(1, 6))
+            Right(N(n), Pct, DirectType, Old);
+        var other = N(500);
+        Right(other, null, PctType, New);
+        Right(N(501), other, NationalType, Old);
+        Changed();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Changed(SecondChangeId, other);
+        _engine.FactsAnswer = right => right != N(3) && right != N(4) && right != N(5) ? IpFactsChangedOutcome.Accepted
+            : throws ? throw new HttpRequestException("down") : IpFactsChangedOutcome.Unavailable;
+
+        (await Run()).Success.Should().BeTrue("no answer is no fault of the row");
+
+        Told().Should().Equal(Pct, N(1), N(2), N(3), N(4), N(5));
+        Content().Place.Should().Be(new IpFactsPlace(Start.AddMinutes(1), N(2)));
+        Told(SecondChangeId).Should().BeEmpty();
+        DateOf(N(501)).Should().Be(New);
+
+        _engine.FactsCalls.Clear();
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await Run();
+        Told().Should().Equal(N(3), N(4), N(5), N(6));
+        Told(SecondChangeId).Should().Equal(other, N(501));
+    }
+
+    /// <summary>The three may be the changed right itself and the ones after it, or of rows that have fewer rights each.</summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(0)]
+    public async Task ThreeRightsWithoutAnAnswer_AreCountedFromTheRightItself_AndAcrossRows(int below)
+    {
+        var rows = Enumerable.Range(1, 4).Select(i => (Change: N(600 + i), Right: N(100 * i))).ToList();
+        foreach (var (change, right) in rows)
+        {
+            Right(right, null, DirectType, Old);
+            foreach (var n in Enumerable.Range(1, below))
+                Right(Guid.Parse(right.ToString("D")[..^1] + n), right, DirectType, Old);
+            Changed(change, right, kinds: IpFactsChangeKind.Parent);
+            _time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Unavailable;
+
+        await Run();
+
+        _engine.FactsCalls.Should().HaveCount(3);
+        _engine.FactsCalls.Select(c => c.ChangeId).Distinct().Should().HaveCount(below == 2 ? 1 : 3);
+        rows.Should().OnlyContain(r => Content(r.Change).Place == null);
+        rows.Select(r => Content(r.Change).LastPassOn is not null).Should().Equal(below == 2 ? [false, false, false, false] : [true, true, false, false]);
+    }
+
+    /// <summary>One right without an answer does not hold back the ones after it. The pass says so, does not close the row, and the next one starts an hour after
+    /// it did.</summary>
+    [Theory]
+    [InlineData("the changed right")]
+    [InlineData("one in the middle")]
+    [InlineData("the last one")]
+    [InlineData("two in a row")]
+    public async Task ARightWithoutAnAnswer_IsPassedOver_AndTheNextPassStartsAnHourLater(string which)
     {
         foreach (var n in Enumerable.Range(1, 5))
             Right(N(n), Pct, DirectType, Old);
-        var other = N(500);
-        Right(other, null, DirectType, Old);
         Changed();
-        _time.Advance(TimeSpan.FromMinutes(1));
-        Changed(SecondChangeId, other, kinds: IpFactsChangeKind.Parent);
-        _engine.FactsAnswer = right => right == N(3) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        var started = _time.GetUtcNow();
+        Guid[] silent = which switch { "the changed right" => [Pct], "one in the middle" => [N(2)], "the last one" => [N(5)], _ => [N(2), N(3)] };
+        NoAnswerFor(silent);
+        Guid[] all = [Pct, N(1), N(2), N(3), N(4), N(5)];
+
+        Count(await Run(), "accepted").Should().Be(6 - silent.Length);
+        Told().Should().Equal(all);
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        Content().Should().BeEquivalentTo(new IpFactsChange(Pct, [IpFactsChangeKind.FilingDate], Person, Old, LastPassOn: started));
+
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        _engine.FactsCalls.Clear();
+        _time.Advance(TimeSpan.FromHours(1) - TimeSpan.FromSeconds(1));
+        await Run();
+        _engine.FactsCalls.Should().BeEmpty();
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await Run();
+        Told().Should().Equal(all);
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>The mark stays in the place while the pass goes on in later runs.</summary>
+    [Fact]
+    public async Task ARightWithoutAnAnswer_IsRememberedByAPassThatGoesOnInAnotherRun()
+    {
+        foreach (var n in Enumerable.Range(1, 5))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        var started = _time.GetUtcNow();
+        _engine.FactsAnswer = right =>
+        {
+            if (right == N(3))
+                _time.Advance(IpFactsChangedJob.RunTimeLimit);
+            return right == N(1) || right == N(3) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        };
 
         await Run();
-        Told().Should().Equal(Pct, N(1), N(2), N(3));
-        Content().Place!.After.Should().Be(N(2));
-        Told(SecondChangeId).Should().Equal(other);
+        Content().Place.Should().Be(new IpFactsPlace(started, N(3), NotAllAnswered: true), "a right that took the run's time is not asked first again");
 
-        _engine.FactsCalls.Clear();
-        _engine.FactsAnswer = _ => throw new HttpRequestException("down");
-        (await Run()).Success.Should().BeTrue("no answer is no fault of the row");
-        Content().Place!.After.Should().Be(N(2));
-        Told().Should().Equal(N(3));
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await Run();
+        Told().Should().Equal(Pct, N(1), N(2), N(3), N(4), N(5));
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        Content().LastPassOn.Should().Be(started);
+    }
+
+    /// <summary>While a row waits for its next pass its date is still copied with every run.</summary>
+    [Fact]
+    public async Task ARowThatWaitsForItsNextPass_IsStillCopied()
+    {
+        Right(Pct, null, PctType, Old);
+        Right(N(1), Pct, NationalType, Old);
+        Changed();
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Unavailable;
+        await Run();
+        Content().LastPassOn.Should().Be(Start);
+
+        Right(Pct, null, PctType, New); // the change is stored after its row
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Run();
+
+        DateOf(N(1)).Should().Be(New);
+        Told().Should().Equal(Pct, N(1));
     }
 
     [Fact]
@@ -448,11 +567,11 @@ public sealed partial class IpFactsChangedJobTests
     [Fact]
     public async Task TheEngineIsToldWhenThePassStarted_TheSameForTheWholePass_AndAnotherForTheNext()
     {
-        foreach (var n in Enumerable.Range(1, 3))
+        foreach (var n in Enumerable.Range(1, 4))
             Right(N(n), Pct, DirectType, Old);
         _time.Advance(TimeSpan.FromMilliseconds(987));
         Changed();
-        _engine.FactsAnswer = right => right == N(2) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        NoAnswerFor(N(2), N(3), N(4));
         await Run();
         Content().Place!.StartedOn.Should().Be(Start, "the stored start is the one that was handed over");
         ((string)_rows.Stored[ChangeId]["sprk_payload"]).Should().Contain("2026-12-01T09:00:00+00:00");
@@ -460,14 +579,14 @@ public sealed partial class IpFactsChangedJobTests
         _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
         _time.Advance(TimeSpan.FromMinutes(5));
         await Run();
-        Told().Should().Equal(Pct, N(1), N(2), N(2), N(3));
+        Told().Should().Equal(Pct, N(1), N(2), N(3), N(4), N(2), N(3), N(4));
         _engine.FactsPassStarts.Should().OnlyContain(s => s == Start && s.Offset == TimeSpan.Zero);
 
         _engine.FactsCalls.Clear();
         _engine.FactsPassStarts.Clear();
         _time.Advance(TimeSpan.FromMinutes(5));
         await Run();
-        Told().Should().Equal(Pct, N(1), N(2), N(3));
+        Told().Should().Equal(Pct, N(1), N(2), N(3), N(4));
         _engine.FactsPassStarts.Should().OnlyContain(s => s == Start.AddMinutes(10));
     }
 
@@ -499,24 +618,124 @@ public sealed partial class IpFactsChangedJobTests
         read!.Place!.StartedOn.EqualsExact(place.StartedOn).Should().BeTrue();
     }
 
+    /// <summary>A pass that started early copies with every run and goes on from its place. It never closes the row: the rights it told before were told what
+    /// they held then.</summary>
     [Fact]
-    public async Task APassThatStartedEarly_IsFollowedByAnother_HoweverLateItEnds()
+    public async Task APassThatStartedEarly_CopiesWithEveryRun_AndIsFollowedByAnother_HoweverLateItEnds()
+    {
+        foreach (var n in Enumerable.Range(2, 3))
+            Right(N(n), Pct, DirectType, Old);
+        Right(N(1), Pct, NationalType, New);
+        Changed();
+        NoAnswerFor(N(2), N(3), N(4));
+        await Run();
+        Content().Place!.After.Should().Be(N(1));
+
+        Right(N(1), Pct, NationalType, Old); // before the place
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Run();
+        DateOf(N(1)).Should().Be(New, "the copy does not wait for the engine");
+        Content().Place.Should().Be(new IpFactsPlace(Start, N(1)), "that copy left nothing over");
+
+        _engine.FactsCalls.Clear();
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await RunLate();
+        Told().Should().Equal(N(2), N(3), N(4));
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+
+        await Run();
+        Told().TakeLast(5).Should().Equal(Pct, N(1), N(2), N(3), N(4));
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>A copy in the middle of a pass that leaves a right over is noted in the place, and the walk goes on.</summary>
+    [Fact]
+    public async Task ACopyInTheMiddleOfAPass_ThatLeavesARightOver_IsNoted_AndTheWalkGoesOn()
+    {
+        foreach (var n in Enumerable.Range(1, 4))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        NoAnswerFor(N(1), N(2), N(3));
+        await Run();
+        Content().Place.Should().Be(new IpFactsPlace(Start, Pct));
+
+        Right(N(5), Pct, NationalType, Old);
+        _beforeRightWrite = id => _rights[id]["versionnumber"] = 99L;
+        await Run();
+        Content().Place.Should().Be(new IpFactsPlace(Start, Pct, NotAllCopied: true));
+
+        _engine.FactsCalls.Clear();
+        Right(N(5), Pct, NationalType, Old);
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await Run();
+        Told().Should().Equal(N(1), N(2), N(3), N(4), N(5));
+        Content().Place.Should().BeNull("the pass is complete");
+        DateOf(N(5)).Should().Be(Old);
+    }
+
+    /// <summary>A pass that started late and left a right over: every run copies again, and the pass still does not close the row.</summary>
+    [Fact]
+    public async Task ALatePassThatLeftARightOver_CopiesWithEveryRun_AndDoesNotCloseTheRow()
+    {
+        Right(N(1), Pct, NationalType, Old);
+        foreach (var n in Enumerable.Range(2, 3))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        var started = _time.GetUtcNow();
+        NoAnswerFor(N(2), N(3), N(4));
+        _beforeRightWrite = id => _rights[id]["versionnumber"] = 99L;
+        await Run();
+        Content().Place.Should().Be(new IpFactsPlace(started, N(1), NotAllCopied: true));
+
+        _beforeRightWrite = null;
+        await Run();
+        DateOf(N(1)).Should().Be(New);
+        Content().Place.Should().Be(new IpFactsPlace(started, N(1), NotAllCopied: true), "the engine was told about it before");
+
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>The run's limit of copies, met in the middle of a pass, does not stop its walk.</summary>
+    [Fact]
+    public async Task ACopyInTheMiddleOfAPass_ThatMeetsALimit_DoesNotStopTheWalk()
+    {
+        foreach (var n in Enumerable.Range(1, 4))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        NoAnswerFor(N(2), N(3), N(4));
+        await Run();
+        var many = Enumerable.Range(1000, IpFactsChangedJob.MaxCopiesPerRun + 1).Select(N).ToList();
+        many.ForEach(id => Right(id, Pct, NationalType, Old));
+
+        _engine.FactsCalls.Clear();
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await Run();
+
+        _writes.Should().HaveCount(IpFactsChangedJob.MaxCopiesPerRun);
+        Told().Should().Equal([N(2), N(3), N(4), .. many]);
+    }
+
+    /// <summary>A pass that started late enough and copied everything is not copied again: what the engine was told still holds.</summary>
+    [Fact]
+    public async Task ALatePassThatCopiedEverything_IsNotCopiedAgain_AndClosesTheRow()
     {
         foreach (var n in Enumerable.Range(1, 3))
             Right(N(n), Pct, DirectType, Old);
         Changed();
-        _engine.FactsAnswer = right => right == N(2) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        NoAnswerFor(N(1), N(2), N(3));
         await Run();
 
-        Right(N(0), Pct, NationalType, Old); // before the place
+        Right(N(4), Pct, NationalType, Old);
         _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
-        await RunLate();
-        StatusOf().Should().Be(ProcessingJobStatus.Pending);
-        DateOf(N(0)).Should().Be(Old, "that pass went on from its place");
-
         await Run();
-        DateOf(N(0)).Should().Be(New);
-        Told().TakeLast(5).Should().Equal(Pct, N(0), N(1), N(2), N(3));
+
+        _writes.Should().BeEmpty();
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
@@ -527,8 +746,9 @@ public sealed partial class IpFactsChangedJobTests
         Right(N(1), Pct, NationalType, Old); // the first correction did not come to it
         Right(N(2), Pct, NationalType, New); // the first one did
         Right(N(3), Pct, NationalType, null);
+        Right(N(4), Pct, DirectType, Old);
         Changed(ChangeId, replaced: Old);
-        _engine.FactsAnswer = right => right == N(2) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        NoAnswerFor(N(2), N(3), N(4));
         await Run();
         Content().Place!.After.Should().Be(N(1));
         DateOf(N(2)).Should().Be(New, "the first change does not own that date");
@@ -539,8 +759,8 @@ public sealed partial class IpFactsChangedJobTests
         await Run();
 
         new[] { N(1), N(2), N(3) }.Select(DateOf).Should().OnlyContain(d => d == Newer);
-        Told().Should().Equal(N(2), N(3));
-        Told(SecondChangeId).Should().Equal(Pct, N(1), N(2), N(3));
+        Told().Should().Equal(N(2), N(3), N(4));
+        Told(SecondChangeId).Should().Equal(Pct, N(1), N(2), N(3), N(4));
 
         await RunLate();
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
@@ -688,50 +908,79 @@ public sealed partial class IpFactsChangedJobTests
         Content().ReplacedDate.Should().Be(Old);
         Content().LastPassOn.Should().NotBe(due, "that pass did not end");
         DateOf(N(1)).Should().Be(Old);
+        Content().Place.Should().Be(how == "fault" ? null : new IpFactsPlace(due, NotAllCopied: true), "a read that faults stores no pass");
 
         _engine.FactsCalls.Clear();
+        _engine.FactsPassStarts.Clear();
         _listFault = null;
         _time.Advance(TimeSpan.FromMinutes(5));
         await Run();
         Told().Should().Equal([Pct, N(1)], "the next run starts it again, or goes on with it");
+        _engine.FactsPassStarts.Should().OnlyContain(s => s == (how == "fault" ? due.AddMinutes(5) : due));
     }
 
-    /// <summary>The engine answers for no right: the pass stays under way, so its copy is not repeated with every run, and a new one starts a day later.</summary>
+    /// <summary>The engine is not there: the pass of an old row stays under way, so its copy is not repeated with every run, and a new one starts a day later.</summary>
     [Fact]
     public async Task AnOldRowTheEngineHasNoAnswerFor_KeepsItsPass_AndGoesOnWithItWhenTheEngineAnswers()
     {
         ARightThatCanNotBeWritten();
+        Right(N(2), Pct, DirectType, Old);
         _time.Advance(IpFactsChangedJob.RareAfter);
         _engine.FactsAnswer = _ => IpFactsChangedOutcome.Unavailable;
+        var tries = 0;
+        _beforeRightWrite += _ => tries++;
 
         (await PassesIn(IpFactsChangedJob.RareInterval)).Should().Be(1);
+        tries.Should().Be(1);
         (await PassesIn(TimeSpan.FromHours(1))).Should().Be(1);
         Content().Place!.StartedOn.Should().Be(Start + (2 * IpFactsChangedJob.RareInterval), "a day later the date is copied again");
 
         _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
         _engine.FactsCalls.Clear();
         await Run();
-        Told().Should().Equal(Pct, N(1));
+        Told().Should().Equal(Pct, N(1), N(2));
         Content().Place.Should().BeNull();
     }
 
-    /// <summary>A pass that has told the engine about a right goes on with every run, whatever the row's age.</summary>
+    /// <summary>In an old row a right without an answer waits for the next day's pass, not for an hour.</summary>
     [Fact]
-    public async Task AnOldRowInTheMiddleOfItsPass_GoesOnAsBefore()
+    public async Task AnOldRowWithARightWithoutAnAnswer_StartsItsNextPassADayLater()
     {
-        foreach (var n in Enumerable.Range(1, 3))
+        Right(N(1), Pct, DirectType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.RareAfter);
+        NoAnswerFor(N(1));
+
+        (await PassesIn(IpFactsChangedJob.RareInterval)).Should().Be(1);
+        (await PassesIn(TimeSpan.FromMinutes(5))).Should().Be(1);
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+    }
+
+    /// <summary>In an old row a pass goes on with every run for a day. After that a new one starts, wherever it is.</summary>
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task AnOldRowInTheMiddleOfItsPass_GoesOnForADay_AndThenStartsAgain(int secondsPast)
+    {
+        foreach (var n in Enumerable.Range(1, 4))
             Right(N(n), Pct, DirectType, Old);
         Changed();
         _time.Advance(3 * IpFactsChangedJob.RareAfter);
-        _engine.FactsAnswer = right => right == N(2) ? IpFactsChangedOutcome.Unavailable : IpFactsChangedOutcome.Accepted;
+        var started = _time.GetUtcNow();
+        NoAnswerFor(N(2), N(3), N(4));
         await Run();
-        _time.Advance(2 * IpFactsChangedJob.RareInterval);
-        await Run();
+        Content().Place.Should().Be(new IpFactsPlace(started, N(1)));
+        Right(N(5), Pct, NationalType, Old);
+
+        _engine.FactsCalls.Clear();
+        _engine.FactsPassStarts.Clear();
         _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        _time.Advance(IpFactsChangedJob.RareInterval + TimeSpan.FromSeconds(secondsPast));
         await Run();
 
-        Told().Should().Equal(Pct, N(1), N(2), N(2), N(2), N(3));
-        _engine.FactsPassStarts.Distinct().Should().ContainSingle();
+        Told().Should().Equal(secondsPast < 0 ? [N(2), N(3), N(4), N(5)] : [Pct, N(1), N(2), N(3), N(4), N(5)]);
+        _engine.FactsPassStarts.Should().OnlyContain(s => s == (secondsPast < 0 ? started : started + IpFactsChangedJob.RareInterval));
+        DateOf(N(5)).Should().Be(secondsPast < 0 ? Old : New);
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
@@ -750,6 +999,135 @@ public sealed partial class IpFactsChangedJobTests
         await Run();
         many.Should().OnlyContain(id => DateOf(id) == New);
         Told().Should().Equal([Pct, .. many]);
+    }
+
+    // ── Taking turns ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A row that uses up the run comes last in the next one, so it can't hold the newer ones back.</summary>
+    [Fact]
+    public async Task ARowThatUsesUpTheRun_ComesLastInTheNextOne()
+    {
+        var (second, third) = (N(500), N(501));
+        Right(second, null, DirectType, Old);
+        Right(third, null, DirectType, Old);
+        Right(N(1), Pct, DirectType, Old);
+        Changed(kinds: IpFactsChangeKind.Parent);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Changed(SecondChangeId, second, kinds: IpFactsChangeKind.Parent);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Changed(N(600), third, kinds: IpFactsChangeKind.Parent);
+        _engine.FactsAnswer = right =>
+        {
+            if (right == Pct || right == N(1))
+                _time.Advance(IpFactsChangedJob.RunTimeLimit);
+            return IpFactsChangedOutcome.Accepted;
+        };
+
+        await Run();
+        _engine.FactsCalls.Select(c => c.RightId).Should().Equal(Pct);
+
+        await Run();
+        _engine.FactsCalls.Select(c => c.RightId).Should().Equal(Pct, second, third, N(1));
+    }
+
+    /// <summary>A row that is cut off after others had their turn has not had its own: it is the first of the next run.</summary>
+    [Fact]
+    public async Task ARowThatIsCutOffAfterAnother_ComesFirstInTheNextRun()
+    {
+        var second = N(500);
+        Right(second, null, DirectType, Old);
+        Right(N(501), second, DirectType, Old);
+        Changed(kinds: IpFactsChangeKind.Parent);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Changed(SecondChangeId, second, kinds: IpFactsChangeKind.Parent);
+        _engine.FactsAnswer = _ =>
+        {
+            _time.Advance(IpFactsChangedJob.RunTimeLimit / 2);
+            return IpFactsChangedOutcome.Accepted;
+        };
+
+        await Run();
+        await Run();
+
+        _engine.FactsCalls.Select(c => c.RightId).Should().Equal(Pct, second, N(501), Pct);
+    }
+
+    /// <summary>The row the last run ended with is closed or gone: the rows after it still come first.</summary>
+    [Fact]
+    public async Task WhenTheLastRowIsGone_TheNextRunStartsWithTheOnesAfterIt()
+    {
+        var second = N(500);
+        Right(second, null, DirectType, Old);
+        Changed(kinds: IpFactsChangeKind.Parent);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Changed(SecondChangeId, second, kinds: IpFactsChangeKind.Parent);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Changed(N(600), Pct, kinds: IpFactsChangeKind.Parent);
+        _engine.FactsAnswer = _ =>
+        {
+            _time.Advance(IpFactsChangedJob.RunTimeLimit);
+            return IpFactsChangedOutcome.Accepted;
+        };
+        await Run();
+        await Run();
+        _engine.FactsCalls.Select(c => c.ChangeId).Should().Equal(ChangeId, SecondChangeId);
+        _rows.Stored.Remove(SecondChangeId);
+
+        await Run();
+
+        _engine.FactsCalls.Last().ChangeId.Should().Be(N(600));
+    }
+
+    /// <summary>The copy of one row ends after a minute. With a right that could not be written the walk goes on; with progress only, the next run goes on with
+    /// the copy first.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheCopyOfOneRow_EndsAfterAMinute_AndTheWalkGoesOnWhenARightWasLeftOver(bool leftOver)
+    {
+        foreach (var n in Enumerable.Range(1, 4))
+            Right(N(n), Pct, NationalType, Old);
+        var other = N(500);
+        Right(other, null, DirectType, Old);
+        Changed();
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Changed(SecondChangeId, other, kinds: IpFactsChangeKind.Parent);
+        _beforeRightWrite = id =>
+        {
+            _time.Advance(TimeSpan.FromSeconds(30));
+            if (leftOver && id == N(1))
+                _rights[id]["versionnumber"] = (long)_rights[id]["versionnumber"] + 1;
+        };
+
+        await Run();
+
+        _writes.Select(w => w.Id).Should().Equal(leftOver ? [N(2)] : [N(1), N(2)]);
+        Told().Should().Equal(leftOver ? [Pct, N(1), N(2), N(3), N(4)] : []);
+        Told(SecondChangeId).Should().Equal([other], "the other rows have their turn");
+        Content().Place.Should().BeNull();
+        IpFactsChangedJob.CopyTimeLimit.Should().Be(TimeSpan.FromMinutes(1));
+    }
+
+    /// <summary>One right that takes longer than the copy may: the ones after it come first in the next run.</summary>
+    [Fact]
+    public async Task ARightThatTakesLong_DoesNotHoldBackTheSameOnesWithEveryRun()
+    {
+        foreach (var n in Enumerable.Range(1, 3))
+            Right(N(n), Pct, NationalType, Old);
+        Changed();
+        _beforeRightWrite = id =>
+        {
+            if (id != N(1))
+                return;
+            _time.Advance(IpFactsChangedJob.CopyTimeLimit);
+            throw new TimeoutException("down");
+        };
+
+        await Run();
+        _writes.Should().BeEmpty();
+
+        await Run();
+        _writes.Select(w => w.Id).Should().Equal(N(2), N(3));
     }
 
     // ── The walk ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -936,8 +1314,85 @@ public sealed partial class IpFactsChangedJobTests
         _listFault = null;
         await Run();
         DateOf(N(1)).Should().Be(New);
-        Told().Should().Equal(Pct, Pct, N(1));
+        Told().Should().Equal([Pct, N(1)], "nothing was told before the rights could be read");
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>Each read the copy looks for the rights with: when it faults the row is tried again by the next run, and nothing is stored of that try.</summary>
+    [Theory]
+    [InlineData("the PCT application")]
+    [InlineData("its type")]
+    [InlineData("the rights below")]
+    [InlineData("a phase right's type")]
+    public async Task AReadOfTheCopyThatFaults_IsNoPass_AndTheNextRunTriesAgain(string read)
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Changed();
+        _time.Advance(2 * IpFactsChangedJob.RareAfter);
+        var fail = true;
+        _listFault = read == "the rights below" ? new TimeoutException("down") : null;
+        foreach (var (table, id, name) in new[]
+                 {
+                     ("sprk_ipright", Pct, "the PCT application"), ("sprk_ipfilingtype_ref", PctType, "its type"),
+                     ("sprk_ipfilingtype_ref", NationalType, "a phase right's type"),
+                 })
+        {
+            _app.Setup(a => a.RetrieveAsync(table, id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid _, string[] columns, CancellationToken _) => fail && name == read
+                    ? Task.FromException<Entity>(new TimeoutException("down"))
+                    : Task.FromResult(Only(table == "sprk_ipright" ? _rights[id] : TypeRow(id), columns)));
+        }
+
+        var result = await Run();
+
+        (Count(result, "faulted"), result.Success).Should().Be((1, false));
+        _rows.Updates.Should().BeEmpty();
+        _engine.FactsCalls.Should().BeEmpty();
+
+        fail = false;
+        _listFault = null;
+        await Run();
+        DateOf(N(1)).Should().Be(New);
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>What is read but can't be used is no fault: the right is left over, the others get the date, and the engine is told about all of them.</summary>
+    [Theory]
+    [InlineData("a type that isn't there")]
+    [InlineData("a route that is no choice")]
+    [InlineData("a date that is no date")]
+    [InlineData("the PCT application's date is no date")]
+    public async Task WhatCanNotBeUsed_LeavesTheRightOver_AndTheWalkGoesOn(string what)
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Right(N(2), Pct, RegionalType, Old);
+        switch (what)
+        {
+            case "a type that isn't there":
+                _app.Setup(a => a.RetrieveAsync("sprk_ipfilingtype_ref", NationalType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(IpJobRows.Fault(unchecked((int)0x80040217)));
+                break;
+            case "a route that is no choice":
+                _app.Setup(a => a.RetrieveAsync("sprk_ipfilingtype_ref", NationalType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new Entity("sprk_ipfilingtype_ref", NationalType) { ["sprk_route"] = "PCT" });
+                break;
+            case "a date that is no date":
+                _rights[N(1)]["sprk_filingdate"] = "soon";
+                break;
+            default:
+                _rights[Pct]["sprk_filingdate"] = "soon";
+                break;
+        }
+
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        var result = await Run();
+
+        Count(result, "faulted").Should().Be(0);
+        _writes.Select(w => w.Id).Should().Equal(what.StartsWith("the PCT", StringComparison.Ordinal) ? [] : [N(2)]);
+        Told().Should().Equal(Pct, N(1), N(2));
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
     }
 
     [Fact]
