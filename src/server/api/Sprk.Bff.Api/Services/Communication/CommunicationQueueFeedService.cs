@@ -241,12 +241,13 @@ public sealed class CommunicationQueueFeedService
 
         // 5) Rank: ascending sprk_triagepriority (lower int = more urgent; untriaged sorts last), then descending
         // sprk_riconfidence, then descending recency. Reuses existing signals only (D-08).
-        var ranked = exceptionItems.Concat(proposalItems)
+        var candidates = exceptionItems.Concat(proposalItems)
             .OrderBy(i => i.TriagePriority ?? int.MaxValue)
             .ThenByDescending(i => i.RiConfidence ?? 0.0)
             .ThenByDescending(i => i.SentAt ?? DateTimeOffset.MinValue)
-            .Take(pageSize)
             .ToList();
+        await AskForRequestsAsync(candidates, pageSize, isExternal, ct).ConfigureAwait(false);
+        var ranked = candidates.Take(pageSize).ToList();
 
         await AddSubmitAsRequestFactsAsync(ranked, callerSystemUserId, isExternal, ct).ConfigureAwait(false);
 
@@ -417,7 +418,7 @@ public sealed class CommunicationQueueFeedService
                     Reason: null,
                     RequireConfirm: suggestion?.RequireConfirm,
                     PrivilegeFlagged: null,
-                    // Already asked for a dismissed one; the open ones of the page are asked after ranking.
+                    // Already asked for a dismissed one; the open ones are asked after ranking.
                     RequestExists: dismissedWithARequest.Contains(row.Id) ? true : null));
                 continue;
             }
@@ -453,10 +454,42 @@ public sealed class CommunicationQueueFeedService
     // ── what the "Submit as request" card shows beside its suggestion (intake-pipeline-r1 task 041) ─────────────
 
     /// <summary>
-    /// Adds the stored file names, whether an attachment is not stored, the attachment count and whether a request exists to the page's
-    /// submit-as-request items. One batched read each (the first two share theirs), only when the page holds such an item. A read that fails
-    /// leaves its fields null ("not known") and never fails the feed. An item whose email has a request that Accept did not make is taken off
-    /// the page. An external caller, who cannot submit, gets none of the four.
+    /// Says of each submit-as-request item whether its request exists, and removes an item whose request Accept did not make: that email is
+    /// submitted already, and Accept cannot finish it. It runs before the page is cut, so the next item takes the free place. One read, only
+    /// when the page would hold such an item; when it fails the items stay and it is not known. An external caller, who cannot submit, is told
+    /// nothing.
+    /// </summary>
+    private async Task AskForRequestsAsync(List<QueueFeedItem> ranked, int pageSize, bool isExternal, CancellationToken ct)
+    {
+        static bool IsUnasked(QueueFeedItem item) => item is { Kind: QueueFeedItemKinds.SubmitAsRequest, RequestExists: null };
+        if (isExternal || !ranked.Take(pageSize).Any(IsUnasked))
+        {
+            return;
+        }
+
+        var emails = ranked.Where(IsUnasked).Select(i => i.CommunicationId).Distinct().ToList();
+        var requests = await TryReadFactAsync(
+            "requests", () => ReadRequestsAsync(emails, new ColumnSet(IntakeRunStore.RequestChannel), ct), ct).ConfigureAwait(false);
+        if (requests is null)
+        {
+            return;
+        }
+
+        var madeByAccept = requests.ToDictionary(r => r.Email, r => IsMadeByAccept(r.Request));
+        ranked.RemoveAll(i => IsUnasked(i) && madeByAccept.TryGetValue(i.CommunicationId, out var byAccept) && !byAccept);
+        for (var index = 0; index < ranked.Count; index++)
+        {
+            if (IsUnasked(ranked[index]))
+            {
+                ranked[index] = ranked[index] with { RequestExists = madeByAccept.ContainsKey(ranked[index].CommunicationId) };
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds the stored file names, whether an attachment is not stored and the attachment count to the page's submit-as-request items. One
+    /// batched read each (the first two share theirs), only when the page holds such an item. A read that fails leaves its fields null
+    /// ("not known") and never fails the feed. An external caller, who cannot submit, gets none of them.
     /// </summary>
     private async Task AddSubmitAsRequestFactsAsync(List<QueueFeedItem> page, Guid callerSystemUserId, bool isExternal, CancellationToken ct)
     {
@@ -468,19 +501,6 @@ public sealed class CommunicationQueueFeedService
 
         var files = await TryReadFactAsync("attachment files", () => ReadAttachmentFilesAsync(emails, callerSystemUserId, ct), ct).ConfigureAwait(false);
         var counts = await TryReadFactAsync("attachment counts", () => ReadAttachmentCountsAsync(emails, callerSystemUserId, ct), ct).ConfigureAwait(false);
-        var unasked = page.Where(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest && i.RequestExists is null)
-            .Select(i => i.CommunicationId).Distinct().ToList();
-        var requested = unasked.Count == 0
-            ? null
-            : await TryReadFactAsync(
-                "requests", () => ReadRequestsAsync(unasked, new ColumnSet(IntakeRunStore.RequestChannel), ct), ct).ConfigureAwait(false);
-        var withARequest = requested?.Select(r => r.Email).ToHashSet();
-        if (requested is not null)
-        {
-            // Another door's request: the email is submitted already, and Accept cannot finish it.
-            var notToFinish = requested.Where(r => !IsMadeByAccept(r.Request)).Select(r => r.Email).ToHashSet();
-            page.RemoveAll(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest && notToFinish.Contains(i.CommunicationId));
-        }
 
         for (var index = 0; index < page.Count; index++)
         {
@@ -491,7 +511,6 @@ public sealed class CommunicationQueueFeedService
                     AttachmentNames = files is null ? null : files.Names.GetValueOrDefault(item.CommunicationId) ?? [],
                     HasUnstoredAttachment = files?.WithAnUnstoredRow.Contains(item.CommunicationId),
                     AttachmentCount = counts?.GetValueOrDefault(item.CommunicationId),
-                    RequestExists = item.RequestExists ?? withARequest?.Contains(item.CommunicationId),
                 };
             }
         }

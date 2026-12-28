@@ -669,6 +669,27 @@ public class CommunicationQueueFeedServiceTests
     }
 
     [Fact]
+    public async Task GetQueueFeedAsync_OpenSuggestionWhoseRequestAnotherDoorMade_LeavesItsPlaceToTheNextItem()
+    {
+        var world = WorldWithNamedAttachments();
+        world.Dataverse.Seed(new Entity("sprk_servicerequest", SubmitAsRequestWorld.RequestId)
+        {
+            ["sprk_intakechannel"] = new OptionSetValue(IntakeChannels.Email),
+        });
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_triagepriority", new OptionSetValue(100000000));
+        var next = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, next));
+        world.Dataverse.Seed(SubmitRequestRow(next));
+
+        var result = await Feed(world, new WorldQuery(world)).GetQueueFeedAsync(regarding: null, top: 1, Caller(), CancellationToken.None);
+
+        var item = result.Items.Should().ContainSingle().Which;
+        item.CommunicationId.Should().Be(next);
+        item.RequestExists.Should().BeFalse("the item that takes the place was asked too");
+        RequestQueries(world).Should().Be(1);
+    }
+
+    [Fact]
     public async Task GetQueueFeedAsync_OpenSuggestionWhoseRequestByAnotherDoorCannotBeRead_Stays()
     {
         var world = WorldWithNamedAttachments();
