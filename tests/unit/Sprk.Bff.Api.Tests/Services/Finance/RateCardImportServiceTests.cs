@@ -203,7 +203,8 @@ public sealed class RateCardImportServiceTests
         public TimeProvider Clock = TimeProvider.System;
 
         public RateCardImportService Service() => new(
-            Entities.Object, Files.Service, Ownership.Object, Mock.Of<ILogger<RateCardImportService>>()) { Clock = Clock };
+            Entities.Object, Files.Service, Ownership.Object, Mock.Of<ILogger<RateCardImportService>>())
+        { Clock = Clock };
 
         /// <summary>A plain update faults and changes nothing.</summary>
         public bool UpdateIsLost;

@@ -1753,7 +1753,10 @@ public sealed class ProcedureEndpointsTests
     /// <summary>A body that names someone else in every spelling a caller might try: no route reads any of them.</summary>
     private static JsonContent BodyNamingSomeoneElse() => JsonContent.Create(new Dictionary<string, object>
     {
-        ["personId"] = Guid.NewGuid(), ["publishedBy"] = Guid.NewGuid(), ["retiredBy"] = Guid.NewGuid(), ["sprk_publishedby"] = Guid.NewGuid(),
+        ["personId"] = Guid.NewGuid(),
+        ["publishedBy"] = Guid.NewGuid(),
+        ["retiredBy"] = Guid.NewGuid(),
+        ["sprk_publishedby"] = Guid.NewGuid(),
     });
 
     [Theory(DisplayName = "#4482: publish, date change and both retires hand on the signed-in person, whatever the request body says")]
