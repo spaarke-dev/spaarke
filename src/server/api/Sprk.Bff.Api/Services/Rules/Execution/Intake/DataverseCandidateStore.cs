@@ -194,6 +194,8 @@ internal sealed class DataverseCandidateStore : ICandidateStore
                 cases.Add(new CandidateCase(id, CandidateCaseKind.ReviewerCannotRead, null, right));
             if (entry.Candidate.EventNotTold)
                 cases.Add(new CandidateCase(id, CandidateCaseKind.EventNotTold, null, right));
+            if (entry.Candidate.ActionMismatch is { } difference)
+                cases.Add(new CandidateCase(id, CandidateCaseKind.ActionNotAsConfirmed, difference, right));
         }
 
         // A refused row that its entry does not name yet, or that has none.

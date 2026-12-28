@@ -1840,3 +1840,39 @@ internal static class InheritedAccessPermission
         };
     }
 }
+
+/// <summary>Task 172 (word-add-in-r1): the Access Permission of a document whose content is copied into a new one.</summary>
+internal static class SourceDocumentAccessPermission
+{
+    /// <summary>
+    /// Task 172 (word-add-in-r1): the level ONE document carries itself, for a new document made from its content: Standard, Limited or
+    /// Restricted. Read as the app. A document that cannot be read or does not exist, and an unknown level, are Restricted (fail
+    /// closed). Never throws, cancellation aside.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): moved out of <c>CommunicationService</c>, so every path that copies a document's
+    /// content asks the same question the same way. Not in <see cref="InheritedAccessPermission"/>, which decides and never reads
+    /// Dataverse itself.</remarks>
+    internal static async Task<int> ReadAsync(
+        IGenericEntityService dataverse, Guid documentId, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        if (documentId == Guid.Empty)
+            return InheritedAccessPermission.Restricted;
+
+        try
+        {
+            var row = await dataverse.RetrieveAsync("sprk_document", documentId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+            return row is null
+                ? InheritedAccessPermission.Restricted
+                : InheritedAccessPermission.MostRestrictive([row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value])
+                    ?? InheritedAccessPermission.Restricted;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "The Access Permission of source document {DocumentId} could not be read; what is made from it counts as Restricted "
+                + "(fail closed).", documentId);
+            return InheritedAccessPermission.Restricted;
+        }
+    }
+}

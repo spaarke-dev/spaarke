@@ -179,7 +179,7 @@ public class ExternalMessageSendTests
             _entities.Object,
             Mock.Of<IDocumentDataverseService>(MockBehavior.Strict),
             accountService,
-            null!, // JobSubmissionService — a thread post enqueues nothing
+            null!, // JobSubmissionService: the announcement cannot be queued (#4678), so it runs in the request
             Mock.Of<ICommunicationEnrichmentService>(MockBehavior.Strict),
             Options.Create(options),
             CoreAncestorResolverFixtures.Inert(),
