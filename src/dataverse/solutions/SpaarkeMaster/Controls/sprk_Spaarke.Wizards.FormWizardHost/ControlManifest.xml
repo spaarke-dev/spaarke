@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <manifest>
-  <control namespace="Spaarke.Wizards" constructor="FormWizardHost" version="1.0.1" display-name-key="Form Wizard Host" description-key="Opens Spaarke create wizards launched from this form in-app (themed, one header) instead of the platform dialog. Renders nothing until a launch. v1.0.1" control-type="virtual" api-version="1.3.18">
+  <control namespace="Spaarke.Wizards" constructor="FormWizardHost" version="1.0.2" display-name-key="Form Wizard Host" description-key="Opens Spaarke create wizards launched from this form in-app (themed, one header) instead of the platform dialog. Renders nothing until a launch. v1.0.2" control-type="virtual" api-version="1.3.18">
     <property name="boundField" display-name-key="Bound field" description-key="Any SingleLine.Text column on the host table. The value is not used." of-type="SingleLine.Text" usage="bound" required="true"/>
     <resources>
       <code path="bundle.js" order="1"/>
