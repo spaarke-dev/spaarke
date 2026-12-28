@@ -370,15 +370,28 @@ public class IntakeRunStore
     /// conditional on the row version read, and BEFORE the message is re-driven, so a re-drive that then fails still shows that one was
     /// tried. A terminal run (Completed, Failed, Cancelled) is never marked, and the check is repeated on every re-read: a run that
     /// finished while the marker was retried is refused. Only those two columns are written, never the state, so a live delivery's claim
-    /// is untouched (its next write re-reads on the new version).
+    /// is untouched (its next write re-reads on the new version). Only for a hold that waits for a decision
+    /// (<see cref="IntakeRunHold.AwaitsDecision"/>) is the state in the same write: who decided, and whether the run finishes without
+    /// documents. The first decision stands: another person's re-drive of that hold is <see cref="IntakeRedriveMarkOutcome.NotHeld"/>, and
+    /// only the same decision by the same person is taken again (its job may not have been sent). A decision that no delivery took up within
+    /// <see cref="ClaimLease"/> can be made anew.
     /// </summary>
     /// <param name="requireHeld">
     /// True for the run re-drive (#3353): the run must also be held for an administrator, checked on every re-read, so a run that was
     /// resumed while the marker was retried is refused (<see cref="IntakeRedriveMarkOutcome.NotHeld"/>). False for the DLQ re-drive, whose
     /// message is the run's own delivery.
     /// </param>
-    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(Guid runId, CancellationToken ct, bool requireHeld = false)
+    /// <param name="decidedBy">With <paramref name="requireHeld"/>: the administrator's Entra object id.</param>
+    /// <param name="withoutDocuments">Finish the run without documents. Needs <paramref name="decidedBy"/>; refused for any hold that does not
+    /// wait for that decision (<see cref="IntakeRedriveMarkOutcome.NotAwaitingDecision"/>).</param>
+    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(
+        Guid runId, CancellationToken ct, bool requireHeld = false, string? decidedBy = null, bool withoutDocuments = false)
     {
+        if (withoutDocuments && (!requireHeld || string.IsNullOrWhiteSpace(decidedBy)))
+        {
+            throw new ArgumentException("A run finishes without documents only by a named administrator's re-drive of the held run.", nameof(decidedBy));
+        }
+
         for (var attempt = 1; ; attempt++)
         {
             var run = await ReadRunAdminAsync(runId, ct).ConfigureAwait(false);
@@ -404,14 +417,33 @@ public class IntakeRunStore
             }
 
             var next = run.RedriveCount + 1;
+            var now = _time.GetUtcNow();
+            var write = new Dictionary<string, object> { [RunRedriveCount] = next, [RunLastRedrive] = now.UtcDateTime };
+            if (requireHeld && run.State is { Held: { } held } state)
+            {
+                if (!held.AwaitsDecision)
+                {
+                    if (withoutDocuments)
+                    {
+                        return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotAwaitingDecision);
+                    }
+                }
+                else if (held.DecidedAt is { } decidedAt && now - decidedAt < ClaimLease
+                    && (held.DecidedBy != decidedBy || (state.WithoutDocuments is not null) != withoutDocuments))
+                {
+                    return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotHeld);
+                }
+                else
+                {
+                    state.Held = held with { DecidedBy = decidedBy, DecidedAt = now };
+                    state.WithoutDocuments = withoutDocuments ? new IntakeWithoutDocuments(decidedBy!, now) : null;
+                    write[RunState] = Serialize(state, runId);
+                }
+            }
+
             try
             {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                    new Dictionary<string, object>
-                    {
-                        [RunRedriveCount] = next,
-                        [RunLastRedrive] = _time.GetUtcNow().UtcDateTime,
-                    }, ct).ConfigureAwait(false);
+                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion, write, ct).ConfigureAwait(false);
                 return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Marked, next);
             }
             catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)

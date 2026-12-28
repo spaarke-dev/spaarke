@@ -96,6 +96,24 @@ public sealed class SubmitAsRequestProposalTests
     }
 
     [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(InheritedAccessPermission.Limited, null, true)]
+    [InlineData(null, InheritedAccessPermission.Limited, true)] // only the second of the two files
+    public async Task ARequestWithALimitedCopy_IsNotNamedAfterAFile(int? emailLevel, int? secondDocumentLevel, bool neutral)
+    {
+        var world = new World();
+        SetLevel(world, World.Communication, World.Email, emailLevel);
+        SetLevel(world, IntakeRunStore.DocumentEntity, World.SecondDocument, secondDocumentLevel);
+
+        await world.AcceptAsync();
+
+        var request = world.Requests.Should().ContainSingle().Subject;
+        request.GetAttributeValue<string>("sprk_name").Should().Be(neutral
+            ? $"Email request {request.GetAttributeValue<DateTime>("createdon"):yyyy-MM-dd}"
+            : Path.GetFileNameWithoutExtension(World.FirstName));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ACopy_WhoseLevelCannotBeTold_IsNotMade(bool ofTheEmail)

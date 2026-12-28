@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
@@ -130,11 +131,15 @@ public sealed partial class RecordContainerResolver
     /// the setting set or not; with the setting on and the email new enough, its record's container (the archive when the record's
     /// filing cannot be verified); else <paramref name="otherwise"/>, the answer before task 172.
     /// </summary>
-    /// <returns><see langword="null"/>: the level could not be told, so nothing is moved.</returns>
-    private async Task<string?> PrimaryOfFiledEmailAsync(
-        FiledEmailPlace place, string archive, string otherwise, Guid? documentId, CancellationToken ct)
+    /// <param name="place">The email's place beside the archive.</param>
+    /// <param name="archive">The archive.</param>
+    /// <param name="otherwise">The answer before task 172.</param>
+    /// <param name="documents">The file's document, and the child document that takes its answer: the level of each counts.</param>
+    /// <param name="ct">Cancellation token.</param>
+    private async Task<FiledEmailPrimary> PrimaryOfFiledEmailAsync(
+        FiledEmailPlace place, string archive, string otherwise, IReadOnlyList<Guid> documents, CancellationToken ct)
     {
-        var level = documentId is { } id ? await LevelOfDocumentAsync(id, ct).ConfigureAwait(false) : EmailLevel.Standard;
+        var level = await LevelOfDocumentsAsync(documents, ct).ConfigureAwait(false);
         if (level != EmailLevel.Narrowed)
         {
             var ofEmail = await LevelOfEmailAsync(place.Email.Communication, ct).ConfigureAwait(false);
@@ -143,12 +148,34 @@ public sealed partial class RecordContainerResolver
 
         return level switch
         {
-            EmailLevel.Narrowed => archive,
-            EmailLevel.Unknown => null,
-            _ when !place.Email.IsNewEnough => otherwise,
-            _ => place.IsUnverifiable ? archive : place.Container ?? otherwise,
+            EmailLevel.Narrowed => new FiledEmailPrimary(archive, IsSettled: true),
+            EmailLevel.Unknown => new FiledEmailPrimary(null, IsSettled: false),
+            _ when !place.Email.IsNewEnough => new FiledEmailPrimary(otherwise, IsSettled: false),
+            _ when place.IsUnverifiable => new FiledEmailPrimary(archive, IsSettled: true),
+            _ => new FiledEmailPrimary(place.Container ?? otherwise, IsSettled: place.Container is not null),
         };
     }
+
+    /// <summary>
+    /// The same for the file of an email whose filing is not confirmed (undone, or saved from Outlook to a record the user picked): only
+    /// the way back. The document's own Access Permission, which follows its records, decides: stricter than Standard, the archive;
+    /// else it stays. Asked only while the setting is set.
+    /// </summary>
+    private async Task<FiledEmailPrimary> PrimaryOfUnconfirmedEmailAsync(
+        string archive, string otherwise, IReadOnlyList<Guid> documents, CancellationToken ct) =>
+        await LevelOfDocumentsAsync(documents, ct).ConfigureAwait(false) switch
+        {
+            EmailLevel.Narrowed => new FiledEmailPrimary(archive, IsSettled: true),
+            EmailLevel.Unknown => new FiledEmailPrimary(null, IsSettled: false),
+            _ => new FiledEmailPrimary(otherwise, IsSettled: false),
+        };
+
+    /// <summary>
+    /// <see cref="PrimaryOfFiledEmailAsync"/>'s answer. <paramref name="Container"/> is <see langword="null"/> when the level could not
+    /// be told, so nothing is moved. <paramref name="IsSettled"/>: the filed-email rule itself chose it, so a file in another allowed
+    /// container may be moved there (<see cref="DocumentContainerDerivation.MovesTo"/>).
+    /// </summary>
+    private readonly record struct FiledEmailPrimary(string? Container, bool IsSettled);
 
     private const string LevelNotKnown = "; its Access Permission could not be told, so which one it belongs in is not known";
 
@@ -182,10 +209,16 @@ public sealed partial class RecordContainerResolver
         RegardingRecordIdColumn, RegardingRecordTypeColumn, .. RegardingFieldMap.FilingRegardingFields,
     ];
 
+    /// <summary>An Email only: EmailDocumentFilingMirror.IsEmail is true for a Message too, and a Message's files stay in the archive.</summary>
+    private static bool IsAnEmail([NotNullWhen(true)] Entity? communication) =>
+        communication?.GetAttributeValue<OptionSetValue>(EmailDocumentClassifier.CommunicationTypeColumn)?.Value == (int)CommunicationType.Email;
+
+    private static bool IsUnconfirmedEmail(Entity? communication) =>
+        IsAnEmail(communication) && !EmailDocumentFilingMirror.IsConfirmed(communication);
+
     private FiledEmail? FiledEmailOf(Entity? communication)
     {
-        // An Email only: EmailDocumentFilingMirror.IsEmail is true for a Message too, and a Message's files stay in the archive.
-        if (communication?.GetAttributeValue<OptionSetValue>(EmailDocumentClassifier.CommunicationTypeColumn)?.Value != (int)CommunicationType.Email
+        if (!IsAnEmail(communication)
             || !EmailDocumentFilingMirror.IsConfirmed(communication)
             || EmailDocumentFilingMap.GoverningOf(communication, RegardingFieldMap.All) is not { } governing
             || ChildAncestorLinks.KindOf(governing.LogicalName)
@@ -208,14 +241,25 @@ public sealed partial class RecordContainerResolver
 
     /// <summary>
     /// The Access Permission a filed email's document carries itself: a sent email's <c>.eml</c> that embeds a Restricted document has
-    /// one, while the email does not.
+    /// one, while the email does not. A stored value that is no known level is not ranked by guess: it cannot be told.
     /// </summary>
     private async Task<EmailLevel> LevelOfDocumentAsync(Guid documentId, CancellationToken ct)
     {
         try
         {
             var rows = await LevelWalk().RowsAsync("sprk_document", [documentId], ct).ConfigureAwait(false);
-            return rows.Count != 1 ? EmailLevel.Unknown : IsStricterThanStandard(rows[0]) ? EmailLevel.Narrowed : EmailLevel.Standard;
+            if (rows.Count != 1)
+            {
+                return EmailLevel.Unknown;
+            }
+
+            var stored = rows[0].GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+            return InheritedAccessPermission.MostRestrictive([stored]) switch
+            {
+                null => EmailLevel.Unknown,
+                InheritedAccessPermission.Standard => EmailLevel.Standard,
+                _ => EmailLevel.Narrowed,
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -223,6 +267,19 @@ public sealed partial class RecordContainerResolver
                 "[DOCUMENT-CONTAINER] The Access Permission of email document {DocumentId} could not be told.", documentId);
             return EmailLevel.Unknown;
         }
+    }
+
+    /// <summary>The highest of <see cref="LevelOfDocumentAsync"/> over <paramref name="documents"/>.</summary>
+    private async Task<EmailLevel> LevelOfDocumentsAsync(IReadOnlyList<Guid> documents, CancellationToken ct)
+    {
+        var level = EmailLevel.Standard;
+        foreach (var id in documents)
+        {
+            var ofDocument = await LevelOfDocumentAsync(id, ct).ConfigureAwait(false);
+            level = ofDocument > level ? ofDocument : level;
+        }
+
+        return level;
     }
 
     private static bool IsStricterThanStandard(Entity row) =>

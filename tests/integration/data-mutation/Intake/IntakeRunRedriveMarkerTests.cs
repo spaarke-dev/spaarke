@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Xunit;
 
@@ -140,5 +141,123 @@ public sealed class IntakeRunRedriveMarkerTests
 
         mark.Outcome.Should().Be(IntakeRedriveMarkOutcome.Terminal, "the terminal check is repeated on every re-read");
         MarkerWrites(bed).Should().BeEmpty();
+    }
+
+    // ── A hold that waits for an administrator's decision ───────────────────────────────────────────────────────
+
+    private const string Decision = CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted;
+
+    [Theory]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand, true)]
+    [InlineData(EmailReturn.Holds.OutputKeptRestricted, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject, false)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned, false)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.ReadFailed, false)]
+    [InlineData("output_not_approved", false)]
+    [InlineData(null, false)]
+    public async Task RecordRedrive_WithoutDocuments_IsTakenOnlyForAHoldThatWaitsForIt(string? detail, bool taken)
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, detail);
+        var writes = bed.Dataverse.Writes.Count;
+
+        var mark = await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true);
+
+        mark.Outcome.Should().Be(taken ? IntakeRedriveMarkOutcome.Marked : IntakeRedriveMarkOutcome.NotAwaitingDecision);
+        bed.Dataverse.Writes.Count.Should().Be(writes + (taken ? 1 : 0), "the decision and the marker are one write");
+        bed.Run(runId).State.WithoutDocuments.Should().Be(taken ? new IntakeWithoutDocuments("admin-1", bed.Time.GetUtcNow()) : null);
+        bed.Run(runId).State.Held.Should().NotBeNull("the delivery ends the hold");
+    }
+
+    [Fact]
+    public async Task RecordRedrive_WithoutDocuments_OfARunThatIsNotHeld_IsNotHeld()
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.CreateRunAsync();
+
+        (await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true))
+            .Outcome.Should().Be(IntakeRedriveMarkOutcome.NotHeld);
+        MarkerWrites(bed).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, "admin-1")]
+    [InlineData(true, null)]
+    public async Task RecordRedrive_WithoutDocuments_NeedsTheRunReDriveAndAPerson(bool requireHeld, string? who)
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, Decision);
+
+        var act = () => bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld, who, withoutDocuments: true);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        MarkerWrites(bed).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task RecordRedrive_TwoAdministratorsAtOnce_TheFirstDecisionStands_AndTheRunEndsOnce(bool firstWithout, bool secondWithout)
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, Decision);
+        (bed.Door.HoldWith, bed.Door.HoldDetail) = (null, null);
+
+        // The other administrator's write lands between this one's read and write.
+        IntakeRedriveMark? first = null;
+        var gate = 1;
+        bed.Dataverse.RunReadGate = async () =>
+        {
+            if (Interlocked.Exchange(ref gate, 0) == 1)
+            {
+                first = await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", firstWithout);
+            }
+        };
+        var second = await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-2", secondWithout);
+
+        first!.Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        second.Outcome.Should().Be(IntakeRedriveMarkOutcome.NotHeld);
+        Count(bed, runId).Should().Be(1);
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+        bed.Door.WithoutDocuments.Should().Equal([false, firstWithout], "one held return, then one that ends the run as the first administrator decided");
+        bed.Run(runId).State.WithoutDocuments?.By.Should().Be("admin-1");
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+    }
+
+    [Theory]
+    [InlineData("admin-1", true, IntakeRedriveMarkOutcome.Marked)]
+    [InlineData("admin-1", false, IntakeRedriveMarkOutcome.NotHeld)]
+    [InlineData("admin-2", true, IntakeRedriveMarkOutcome.NotHeld)]
+    public async Task RecordRedrive_ADecisionWhoseJobWasNotSent_CanBeRepeatedByItsPerson_AndMadeAnewAfterTheLease(
+        string who, bool without, IntakeRedriveMarkOutcome atOnce)
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, Decision);
+        await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true);
+
+        (await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, who, without)).Outcome.Should().Be(atOnce);
+        bed.Run(runId).State.WithoutDocuments!.By.Should().Be("admin-1");
+
+        bed.Time.Advance(IntakeRunStore.ClaimLease);
+        (await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, who, without)).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        bed.Run(runId).State.WithoutDocuments?.By.Should().Be(who);
+        (bed.Run(runId).State.WithoutDocuments is not null).Should().Be(without, "a new decision replaces the one no delivery took up");
+    }
+
+    [Fact]
+    public async Task RecordRedrive_OfTheDeadLetteredMessage_LeavesTheDecisionAlone()
+    {
+        var bed = new IntakeRunTestBed();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, Decision);
+        await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true);
+
+        (await bed.Store.RecordRedriveAsync(runId, CancellationToken.None)).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+
+        bed.Run(runId).State.WithoutDocuments!.By.Should().Be("admin-1");
     }
 }
