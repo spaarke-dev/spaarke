@@ -10,9 +10,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4812 (AI marks after Back then Next): PR #4819 merged 2026-12-28 (`949dc35e9e`). Not live yet. |
-| **Step** | Copilot form retest PASSED on BFF build 108 (cancelled, no record made). Console and wizard pages: the release coordinator publishes them from `f74ba49091` and sends LIVE. |
-| **Next Action** | (1) After that LIVE, retest `sprk_spaarkeai`, `sprk_creatematterwizard`, `sprk_createprojectwizard`, `sprk_summarizefileswizard`: AI fill, Back, Next, marks stay; an edited field gets none. (2) The checks left below, then 049, 080 `[done]`, 090. Branch `task/mcp-r3-closeout-notes` (notes only, no PR). |
+| **Task** | None active. #4812 (AI marks after Back then Next) is done: PR #4819 merged (`949dc35e9e`). |
+| **Step** | Live retest PASSED on 2026-12-28 everywhere: Copilot form (BFF build 108), Console, Create Matter, Create Project, Summarize Files. Nothing saved. Results sent to the release coordinator. |
+| **Next Action** | The live checks left below, then 049, 080 `[done]`, 090. Branch `task/mcp-r3-closeout-notes` (notes and the corrected publish rule in the project CLAUDE.md; no PR yet, carry it with 049/080). |
 
 DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
