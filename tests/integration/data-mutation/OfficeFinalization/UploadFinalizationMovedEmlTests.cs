@@ -51,12 +51,18 @@ public class UploadFinalizationMovedEmlTests
     }
 
     [Theory(DisplayName = "Task 172 slice 2: a fault while the .eml is located or read is retried, never Completed without the attachments")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AFaultWhileReadingTheEml_IsRetried(bool dataverse)
+    [InlineData("where it is")]
+    [InlineData("its bytes")]
+    [InlineData("its saved attachments")]
+    public async Task AFaultWhileReadingTheEml_IsRetried(string read)
     {
         var world = Moved(readable: true);
-        if (dataverse)
+        if (read == "its saved attachments")
+        {
+            world.Documents.Setup(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Test: Dataverse is busy."));
+        }
+        else if (read == "where it is")
         {
             world.Documents.Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("Test: Dataverse is busy."));
@@ -86,7 +92,11 @@ public class UploadFinalizationMovedEmlTests
 
         world.Created.Should().BeEmpty();
         world.Spe.Verify(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        if (!attachmentsOnly)
+        if (attachmentsOnly)
+        {
+            world.JobUpdates.Should().Contain(u => u.ErrorMessage != null && u.ErrorMessage.Contains(S.SameName), "the add is reported as incomplete");
+        }
+        else
         {
             outcome.IsSuccess.Should().BeFalse();
         }
@@ -119,6 +129,39 @@ public class UploadFinalizationMovedEmlTests
 
         outcome.IsSuccess.Should().BeTrue(outcome.ErrorMessage);
         world.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Task 172 slice 2: a retry does not save again what the first attempt saved, when only the attachment moved")]
+    public async Task ARetry_ChecksWhatIsAlreadySaved()
+    {
+        var world = new S.World(S.Attachment("a1", S.SameName, S.First));
+        world.Documents.Setup(d => d.GetDocumentsByParentAsync(S.EmlDocumentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new DocumentEntity
+            {
+                Id = Guid.NewGuid().ToString(), Name = S.SameName, FileName = S.SameName, GraphDriveId = MovedDrive,
+                GraphItemId = "item-moved-child", ParentDocumentId = S.EmlDocumentId.ToString(),
+            }]);
+
+        var outcome = await world.Worker.ProcessAsync(
+            world.Message(world.Payload([S.SameName])) with { Attempt = 2 }, CancellationToken.None);
+
+        outcome.IsSuccess.Should().BeTrue(outcome.ErrorMessage);
+        world.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Task 172 slice 2: a retry that cannot tell whether a same-named attachment is saved fails visibly")]
+    public async Task AnUndecidedAttachment_FailsTheFirstSave()
+    {
+        var world = new S.World(S.Attachment("a1", S.SameName, S.First), S.Attachment("a2", S.SameName, S.Second));
+        world.SeedOldRuleChild(S.SameName, S.First);
+        world.UnreadableItems.Add("item-1");
+
+        var outcome = await world.Worker.ProcessAsync(
+            world.Message(world.Payload([S.SameName])) with { Attempt = 2 }, CancellationToken.None);
+
+        outcome.IsSuccess.Should().BeFalse();
+        outcome.Retryable.Should().BeTrue();
+        world.JobUpdates.Should().NotContain(u => u.Status == Completed);
     }
 
     [Fact(DisplayName = "Task 172 slice 2: the retry ends: the job is recorded as Failed with the reason, and the email's own work is done once")]

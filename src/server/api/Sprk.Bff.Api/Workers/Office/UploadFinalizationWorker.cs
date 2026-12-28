@@ -351,7 +351,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                         payload,
                         message.UserId,
                         message.JobId,
-                        cancellationToken);
+                        cancellationToken,
+                        isRetry: message.Attempt > 1);
                 }
                 catch (EmlNotReadException ex) when (message.Attempt >= message.MaxAttempts)
                 {
@@ -1221,7 +1222,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         UploadFinalizationPayload payload,
         string userId,
         Guid jobId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isRetry = false)
     {
         _logger.LogInformation(
             "Processing email attachments for document {DocumentId}",
@@ -1230,6 +1232,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         // Task 145 (review S1): what an add did not create that the caller's name check cannot see (see the returns).
         var notCreated = new List<string>();
         var hashedPicks = new List<string>();
+        var nothingStoredYet = true;
         try
         {
             // SpeFileStore, IEmailToEmlConverter and AttachmentFilterService are Scoped — resolve them
@@ -1260,22 +1263,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             }
 
             // Task 172: the .eml may have moved since the save queued this message. The attachments still go where the save chose.
-            EmlPlace eml;
-            Stream? emlStream;
-            try
-            {
-                eml = await WhereTheEmlIsAsync(
-                    parentDocumentId, driveId, itemId, payload.AttachmentsOnly,
-                    scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>, cancellationToken);
+            var eml = await WhereTheEmlIsAsync(
+                parentDocumentId, driveId, itemId, payload.AttachmentsOnly,
+                scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>, cancellationToken);
 
-                // Download the .eml file from SPE
-                emlStream = await speFileStore.DownloadFileAsync(eml.DriveId, eml.ItemId, cancellationToken);
-            }
-            catch (Exception ex) when (!payload.AttachmentsOnly && ex is not EmlNotReadException && !cancellationToken.IsCancellationRequested)
-            {
-                throw new EmlNotReadException("The email's stored file could not be read, so its attachments were not saved.", ex);
-            }
-
+            // Download the .eml file from SPE
+            var emlStream = await speFileStore.DownloadFileAsync(eml.DriveId, eml.ItemId, cancellationToken);
             if (emlStream == null)
             {
                 if (!payload.AttachmentsOnly && eml.HasDocument)
@@ -1335,10 +1328,11 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     parentDocumentId);
             }
 
-            // Task 172: also on a first save whose .eml moved: an earlier attempt's children moved with it, so the paths they were
-            // stored under are free again and would not refuse a second copy.
+            // Task 172: also when an earlier attempt of a first save may have saved some: once those moved, the paths they were stored
+            // under are free again and would not refuse a second copy.
             List<DocumentEntity>? existingChildren = null;
-            if (payload.AttachmentsOnly || eml.Moved)
+            var undecidedOnFirstSave = false;
+            if (payload.AttachmentsOnly || eml.Moved || isRetry)
             {
                 // Task 138: a re-save adds only what the .eml does not already have. Read just before creating, so a
                 // second add of the same attachment that runs after this one creates nothing (two at the same moment
@@ -1354,8 +1348,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>(),
                     cancellationToken);
                 notCreated.AddRange(decision.Undecided.Select(a => a.FileName));
+                undecidedOnFirstSave = !payload.AttachmentsOnly && decision.Undecided.Count > 0;
                 _logger.LogInformation(
-                    "Attachments-only finalization for document {DocumentId}: {AlreadySaved} already saved, {ToCreate} to create, "
+                    "Existing attachments of document {DocumentId}: {AlreadySaved} already saved, {ToCreate} to create, "
                     + "{Undecided} not decided",
                     parentDocumentId, filteredAttachments.Count - decision.ToAdd.Count - decision.Undecided.Count, decision.ToAdd.Count,
                     decision.Undecided.Count);
@@ -1369,7 +1364,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             if (filteredAttachments.Count == 0)
             {
                 _logger.LogDebug("All attachments were filtered out for document {DocumentId}", parentDocumentId);
-                return NotCreatedNames(notCreated);
+                return undecidedOnFirstSave ? throw new EmlNotReadException(NotDecidedMessage) : NotCreatedNames(notCreated);
             }
 
             // Get container ID from drive ID
@@ -1423,6 +1418,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             // Process each attachment (sequential to avoid overwhelming SPE)
             var uploadedCount = 0;
             var failedCount = 0;
+            nothingStoredYet = false;
 
             foreach (var attachment in filteredAttachments)
             {
@@ -1491,7 +1487,18 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             _logger.LogInformation(
                 "Attachment processing complete for document {DocumentId}: {UploadedCount} uploaded, {FailedCount} failed",
                 parentDocumentId, uploadedCount, failedCount);
+            if (undecidedOnFirstSave)
+            {
+                throw new EmlNotReadException(NotDecidedMessage);
+            }
+
             return payload.AttachmentsOnly ? NotCreatedNames(notCreated) : Array.Empty<string>();
+        }
+        catch (Exception ex) when (nothingStoredYet && !payload.AttachmentsOnly && ex is not EmlNotReadException
+                                   && !cancellationToken.IsCancellationRequested)
+        {
+            // Task 172: a fault before the first attachment of a first save is stored loses them all, so the job is retried.
+            throw new EmlNotReadException("The email's stored file could not be read, so its attachments were not saved.", ex);
         }
         catch (Exception ex) when (payload.AttachmentsOnly || ex is not EmlNotReadException)
         {
@@ -1539,6 +1546,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     }
 
     private readonly record struct EmlPlace(string DriveId, string ItemId, bool Moved, bool HasDocument);
+
+    private const string NotDecidedMessage =
+        "Whether some of the email's attachments are already saved could not be told, so those were not saved.";
 
     /// <summary>Task 172: a first save's attachments cannot be read. Unlike one failed attachment, it fails the job, which is retried.</summary>
     private sealed class EmlNotReadException(string message, Exception? inner = null) : Exception(message, inner);
