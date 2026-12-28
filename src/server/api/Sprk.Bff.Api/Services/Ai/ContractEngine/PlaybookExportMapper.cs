@@ -75,7 +75,7 @@ internal static class PlaybookExportMapper
 {
     /// <summary>The topic id rule of the schema (<c>^[a-z]+\.[a-z0-9-]+$</c>); <c>\z</c> because .NET's <c>$</c> also matches before a final line feed.</summary>
     private static readonly Regex TopicId = new(
-        @"^[a-z]+\.[a-z0-9-]+\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
+        @"^[a-z]+\.[a-z0-9-]+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly string[] PlaybookMembers = ["title", "meta", "topics", "silent_topics"];
     private static readonly string[] MetaMembers = ["version", "owner", "effective", "jurisdiction_default", "side", "status"];

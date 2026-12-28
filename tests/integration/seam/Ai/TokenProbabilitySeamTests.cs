@@ -84,7 +84,7 @@ public sealed class TokenProbabilitySeamTests : IDisposable
             ["id"] = "c1",
             ["object"] = "chat.completion",
             ["created"] = 1,
-            ["model"] = "fast-model",
+            ["model"] = "answering-model-2025-04-14", // The service names the model behind the deployment, not the deployment.
             ["choices"] = new JsonArray(choice),
             ["usage"] = new JsonObject { ["prompt_tokens"] = 1, ["completion_tokens"] = 1, ["total_tokens"] = 2 },
         };
@@ -106,6 +106,8 @@ public sealed class TokenProbabilitySeamTests : IDisposable
 
         result.Output.GetProperty("actionTypeCode").GetString().Should().Be("US.A");
         result.Probability.Should().BeApproximately(Math.Exp(-0.6), 1e-6);
+        result.Model.Should().Be("answering-model-2025-04-14");
+        Sent()["model"]!.GetValue<string>().Should().Be("fast-model");
     }
 
     [Fact]

@@ -31,7 +31,7 @@ The **Word legal plugin stays on**. Phase 1 exports each attorney's positions to
 | Id | Decision | Source |
 |---|---|---|
 | D-A7 | Functions run on the server; Copilot routes and renders and does not apply positions | G1 v2 |
-| D-A12 | One agent per practice area, carried in the one Spaarke plugin, with a starter per function. Layers: review id, route code, instruction tuning, direct paths. Hard routing rules plus a measured call rate; **nothing switches off automatically** | owner 2026-12-05 |
+| D-A12 | One agent per practice area, carried in the one Spaarke plugin, with a starter per function. Layers: review id, route code, instruction tuning, direct paths. Hard routing rules plus a measured call rate; **nothing switches off automatically**. *"One agent per practice area" was replaced on 2026-12-23 by one Spaarke agent (`docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §6.1); the rest stands* | owner 2026-12-05 |
 | D-A13 | Legal for Cowork is off for Spaarke users (admin Block or group scope, applied per tenant once rows 23–24 ship). The Word legal plugin stays on. Recommend, never compose. Adapted texts keep their MIT/Apache notices; no Microsoft skill names or primary triggers. The collision gate stays | owner 2026-12-05; protocol |
 | D-A3 / D-A18 | Profiles live in a new server-written `sprk_agentprofile` / `sprk_agentprofileversion` pair, anchored on `sprk_userprofile`; `sprk_aipersona` stays the template's voice | umbrella design v0.8 |
 | D-A8 | No supervision protocol in Phase 1, but nothing may block agent chaining later (§3.15) | owner 2026-11-25 |

@@ -1516,6 +1516,8 @@ Per [`azure-inventory.md`](../../projects/ai-spaarke-insights-engine-r1/azure-in
 | **Prod** | Spaarke Dev (prod RG in dev sub) | `rg-spaarke-platform-prod` | P1v3 | 2 (HA-appropriate) | None | None |
 | **demo-prod** (intermediate?) | Spaarke Dev | `rg-spaarke-demo-prod` | None | None | None | None — purpose TBD (open question in inventory) |
 
+> The Prod row is historical: `rg-spaarke-platform-prod` was deleted on 2026-08-31.
+
 **Cost-savings flags from inventory** (not Engine-specific but relevant context):
 - Dev App Service Plan P2v3 → P1v3: ~$140/mo savings, low risk.
 - Dev AI Search 2 replicas → 1 replica: ~$125/mo savings, no HA needed in dev.

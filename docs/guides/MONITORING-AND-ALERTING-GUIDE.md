@@ -1,10 +1,21 @@
 # Monitoring and Alerting Setup Guide
 
-> **Last Updated**: 2026-10-04 (analysis-export metrics and alert removed with the deleted export route, task 162)
+> **Last Updated**: 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
 >
 > **Scope**: Spaarke production environment monitoring via Azure Application Insights, Log Analytics, and Azure Monitor alerts.
 >
-> **Prerequisite**: Platform deployed via `Deploy-Platform.ps1` (task 020), which provisions the monitoring stack.
+> **Prerequisite**: A customer environment deployed by the provisioning control plane.
+
+> ⚠️ **What exists today (checked 2026-12-28).** The shared production stack this guide was written for was deleted on
+> 2026-08-31. A customer environment gets its own Application Insights and Log Analytics (`customer.bicep`, module
+> `monitoring.bicep`). It does **not** get the alert rules, action group or dashboard: `customer.bicep` does not deploy
+> `alerts.bicep` or `dashboard.bicep`. Until someone deploys them for a customer, the [Alert Rules](#alert-rules) and
+> [Dashboard Setup](#dashboard-setup) sections describe a design, and
+> **no Azure e-mail is sent, not even when the whole service is down**. The in-app [System Alerts List](#system-alerts-list)
+> cannot cover that case, because the BFF itself writes it.
+>
+> In the commands below, replace `{customerId}` and run them against the customer's own subscription
+> (`--subscription <customer subscription id>`).
 
 ---
 
@@ -14,25 +25,26 @@
 2. [Application Insights Configuration](#application-insights-configuration)
 3. [Key Metrics by Service](#key-metrics-by-service)
 4. [Alert Rules](#alert-rules)
-5. [Dashboard Setup](#dashboard-setup)
-6. [Customer-Scoped Log Queries (KQL)](#customer-scoped-log-queries-kql)
-7. [Cost Monitoring](#cost-monitoring)
-8. [On-Call Procedures](#on-call-procedures)
-9. [Maintenance and Tuning](#maintenance-and-tuning)
+5. [System Alerts List](#system-alerts-list)
+6. [Dashboard Setup](#dashboard-setup)
+7. [Customer-Scoped Log Queries (KQL)](#customer-scoped-log-queries-kql)
+8. [Cost Monitoring](#cost-monitoring)
+9. [On-Call Procedures](#on-call-procedures)
+10. [Maintenance and Tuning](#maintenance-and-tuning)
 
 ---
 
 ## Architecture Overview
 
-The Spaarke monitoring stack consists of three Azure resources deployed by `infrastructure/bicep/modules/monitoring.bicep`:
+The Spaarke monitoring stack was designed as the resources below. Customer environments have Application Insights and Log Analytics, deployed by `infrastructure/bicep/modules/monitoring.bicep`:
 
 ```
 ┌──────────────────────────────────────────────────┐
 │              Azure Monitor                        │
 │  ┌─────────────────────┐  ┌────────────────────┐ │
 │  │  Application Insights│  │  Log Analytics     │ │
-│  │  (spaarke-appins-    │  │  (spaarke-laws-    │ │
-│  │   prod)              │──│   prod)            │ │
+│  │  (sprk-{customerId}- │  │  (sprk-{customerId}│ │
+│  │   prod-insights)     │──│   -prod-logs)      │ │
 │  │                      │  │  Retention: 90 days│ │
 │  │  - Request telemetry │  │  - Raw log storage │ │
 │  │  - Custom metrics    │  │  - KQL queries     │ │
@@ -50,16 +62,16 @@ The Spaarke monitoring stack consists of three Azure resources deployed by `infr
          │
 ┌────────┴──────────┐
 │  BFF API           │
-│  (spaarke-bff-prod)│
+│  (sprk-{id}-prod-api)
 │                    │
 │  Connection string │
-│  from Key Vault:   │
-│  ApplicationInsights│
-│  --ConnectionString │
+│  from app setting  │
+│  APPLICATIONINSIGHTS│
+│  _CONNECTION_STRING │
 └────────────────────┘
 ```
 
-**Data flow**: BFF API sends telemetry to Application Insights via the connection string stored in Key Vault. Application Insights ingests data into the connected Log Analytics workspace. Alert rules evaluate metrics from Application Insights. The Azure Dashboard visualizes key metrics.
+**Data flow**: BFF API sends telemetry to Application Insights via the connection string in its app settings. Application Insights ingests data into the connected Log Analytics workspace. Alert rules evaluate metrics from Application Insights. The Azure Dashboard visualizes key metrics.
 
 ---
 
@@ -69,32 +81,18 @@ The Spaarke monitoring stack consists of three Azure resources deployed by `infr
 
 | Property | Value |
 |----------|-------|
-| Resource Name | `spaarke-appins-prod` |
-| Resource Group | `spe-infrastructure-westus2` |
+| Resource Name | `sprk-{customerId}-prod-insights` |
+| Resource Group | `rg-spaarke-{customerId}-prod` |
 | Type | `web` |
 | Ingestion Mode | `LogAnalytics` |
-| Workspace | `spaarke-laws-prod` |
+| Workspace | `sprk-{customerId}-prod-logs` |
 | SKU | `PerGB2018` (pay-per-GB) |
 | Retention | 90 days |
 
 ### Connection String
 
-The BFF API connects to Application Insights via a connection string stored in Key Vault:
-
-```
-Key Vault: sprk-platform-prod-kv
-Secret Name: ApplicationInsights--ConnectionString
-```
-
-The BFF API loads this automatically via `appsettings.Production.json`:
-
-```json
-{
-  "ApplicationInsights": {
-    "ConnectionString": "@Microsoft.KeyVault(SecretUri=https://sprk-platform-prod-kv.vault.azure.net/secrets/ApplicationInsights--ConnectionString)"
-  }
-}
-```
+`customer.bicep` sets the App Service setting `APPLICATIONINSIGHTS_CONNECTION_STRING` and also stores the value in
+the customer's Key Vault (`sprk-{customerId}-prod-kv`) as `AppInsights-ConnectionString`.
 
 ### Verifying Telemetry Ingestion
 
@@ -103,8 +101,8 @@ After deployment, confirm telemetry is flowing:
 ```bash
 # Check App Insights for recent requests (last 5 minutes)
 az monitor app-insights query \
-  --app spaarke-appins-prod \
-  --resource-group spe-infrastructure-westus2 \
+  --app sprk-{customerId}-prod-insights \
+  --resource-group rg-spaarke-{customerId}-prod \
   --analytics-query "requests | where timestamp > ago(5m) | count"
 ```
 
@@ -237,31 +235,31 @@ All alerts are deployed via `infrastructure/bicep/modules/alerts.bicep`. The act
 
 ### Configuring the Action Group
 
-The default action group sends email notifications. To customize:
+No action group exists for customer environments yet. Once one is deployed with `alerts.bicep`, customize it with:
 
 ```bash
 # Update action group email
 az monitor action-group update \
-  --name "spaarke-prod-action-group" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<action group>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --add-action email "Ops Team" ops@spaarke.com
 
 # Add SMS notification
 az monitor action-group update \
-  --name "spaarke-prod-action-group" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<action group>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --add-action sms "On-Call" 1 5551234567
 
 # Add webhook (e.g., for Slack/Teams)
 az monitor action-group update \
-  --name "spaarke-prod-action-group" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<action group>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --add-action webhook "Slack" "https://hooks.slack.com/services/..."
 ```
 
 ### Adding Custom Alerts
 
-To add a new alert rule, add it to `infrastructure/bicep/modules/alerts.bicep` and redeploy the platform:
+To add a new alert rule, add it to `infrastructure/bicep/modules/alerts.bicep` and deploy that module to the customer's resource group (no pipeline does this today):
 
 ```bicep
 resource customAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
@@ -297,9 +295,84 @@ resource customAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
 
 ---
 
+## System Alerts List
+
+"System alerts" is one shared list inside the app for problems in Spaarke's own operation. The BFF writes it to the Dataverse table [`sprk_systemalert`](../data-model/sprk_systemalert.md). It is off by default and is switched on per environment.
+
+It does not replace the [Alert Rules](#alert-rules) above. The BFF writes the list, so when the whole service is down it can write nothing: **the Azure e-mail stays the alarm for "the whole service is down"**.
+
+### What the List Shows
+
+One row per problem, not one per occurrence. A repeat raises "Times Seen" on the same row. Where the list is deployed, open **System alerts** in the ADMIN area of the model-driven app:
+
+| View | Shows |
+|---|---|
+| Active system alerts (default) | Open and acknowledged alerts, most severe first, then last seen |
+| All system alerts | Every alert, newest last seen first |
+
+Each row says what to do in one or two sentences. "Correlation Id" finds the matching entry in the application log. An administrator can change three fields: Alert Status, Handled By and Note. Don't enter client or matter names in the note.
+
+Alerts in the code today:
+
+| Code | Severity | Opens or counts one more when | Closes when |
+|---|---|---|---|
+| `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
+
+This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
+
+### The Three Statuses
+
+| Status | Meaning | Set by |
+|---|---|---|
+| Open | The problem exists and nobody has taken it on | The BFF |
+| Acknowledged | Someone is on it. Repeats still count, but the status stays and no bell follows | An administrator |
+| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row |
+
+A closed problem that comes back opens the same row again: the counter restarts at 1, and "Handled By" and the note are cleared.
+
+### Who Gets the Bell
+
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row.
+
+- **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
+- **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.
+- **Not sent**: a bell that could not be sent is not sent again in the same opening. The row stays, so the list is what to rely on.
+
+### Switching It On
+
+The order matters: the table first, the setting last. Changes to a live environment go through the [release procedure](../procedures/release-coordination.md).
+
+1. Create the table, then the views, form and menu entry: [`scripts/Set-SystemAlertSchema.ps1`](../../scripts/Set-SystemAlertSchema.ps1) and [`scripts/Deploy-SystemAlertUi.ps1`](../../scripts/Deploy-SystemAlertUi.ps1). Both only report by default, and `-Verify` checks the result. They write to dev only; other environments get these parts with the SpaarkeMaster solution.
+2. Set the rights: [`scripts/Set-SystemAlertRole.ps1`](../../scripts/Set-SystemAlertRole.ps1) (dev only; elsewhere the SpaarkeMaster solution brings them) creates the role "Spaarke System Alert Administrator" and gives the BFF its rights on the table. Then give the role to each administrator: only someone who can read the list gets a bell.
+3. Choose the administrator group: a Dataverse Access team that grants nothing. Check it with [`scripts/Test-NoticeGroups.ps1`](../../scripts/Test-NoticeGroups.ps1) `-TeamId <id>`.
+4. Set the two App Service settings of the BFF ([Configuration Matrix](CONFIGURATION-MATRIX.md)):
+
+| Setting | App Service name | Value |
+|---|---|---|
+| `SystemAlerts:AdministratorTeamId` | `SystemAlerts__AdministratorTeamId` | The team's id. Empty: rows are written and nobody gets a bell |
+| `SystemAlerts:Enabled` | `SystemAlerts__Enabled` | `true`. Default `false`: the BFF reads and writes nothing |
+
+To switch the list off, set `SystemAlerts__Enabled` to `false`. Existing rows stay as they are and are not closed.
+
+If no row or bell appears, search the log for `System alert`. A failure to write a row or send a bell is logged there, and never fails the job that caused it.
+
+### Adding an Alert Code
+
+Alert texts are fixed in code, so a row can never contain a client, matter, person or document name. The code is in `src/server/api/Sprk.Bff.Api/Services/SystemAlerts/`.
+
+1. In `SystemAlertCodes.cs`, add one `Define` line to `SystemAlertCode`: area, kind, severity, kind of subject, title and what to do. `JobsFailed` is the example. A new reason is one line in `SystemAlertReason`; a link must be on the list in `SystemAlertLinks`.
+2. Get the subject from a factory method of `AlertSubject`: `Job`, `Queue` or `Reason`. A subject is never a business record.
+3. Inject `SystemAlertService`. Call `RaiseAsync` when the problem occurs and `ResolveAsync` when its cause is gone; without the second call the row stays open. Neither call throws. A call can take up to 10 seconds, and up to 30 more when a bell is due, so don't make a user wait for it.
+4. Add tests. `SystemAlertCodesTests` checks every code on the list by itself; the producer needs a test that it raises and resolves.
+5. Add the code to the table in [What the List Shows](#what-the-list-shows).
+
+A scheduled job needs none of this: its failures are covered already.
+
+---
+
 ## Dashboard Setup
 
-The production dashboard is deployed via `infrastructure/bicep/modules/dashboard.bicep` and is named **SDAP AI Monitoring Dashboard**.
+The dashboard is defined in `infrastructure/bicep/modules/dashboard.bicep` as **SDAP AI Monitoring Dashboard**. It is not deployed to any customer environment yet.
 
 ### Dashboard Layout
 
@@ -326,7 +399,7 @@ The dashboard has 4 rows:
 **Add a new chart**:
 1. Click **Edit** on the dashboard
 2. Click **+ Add** and select **Metrics chart**
-3. Select the `spaarke-appins-prod` resource
+3. Select the `sprk-{customerId}-prod-insights` resource
 4. Choose the metric namespace and metric name
 5. Configure aggregation and time range
 6. Save the dashboard
@@ -344,14 +417,14 @@ For customer-specific dashboards, clone the existing dashboard and add customer 
 ```bash
 # Export current dashboard
 az portal dashboard show \
-  --name "spaarke-prod-dashboard" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<dashboard>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --output json > dashboard-template.json
 
 # Modify and re-import with customer filters
 az portal dashboard create \
-  --name "spaarke-prod-dashboard-{customerId}" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<dashboard>-{customerId}" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --input-path dashboard-template.json
 ```
 
@@ -499,7 +572,7 @@ customMetrics
 # Create a budget alert for the monitoring resource group
 az consumption budget create \
   --budget-name "monitoring-monthly" \
-  --resource-group spe-infrastructure-westus2 \
+  --resource-group rg-spaarke-{customerId}-prod \
   --amount 100 \
   --category cost \
   --time-grain monthly \
@@ -509,7 +582,7 @@ az consumption budget create \
 # Add notification at 80% threshold
 az consumption budget create \
   --budget-name "monitoring-monthly" \
-  --resource-group spe-infrastructure-westus2 \
+  --resource-group rg-spaarke-{customerId}-prod \
   --amount 100 \
   --category cost \
   --time-grain monthly \
@@ -525,8 +598,8 @@ az consumption budget create \
 3. **Daily cap**: Set a daily ingestion cap in Application Insights to prevent cost overruns:
    ```bash
    az monitor app-insights component update \
-     --app spaarke-appins-prod \
-     --resource-group spe-infrastructure-westus2 \
+     --app sprk-{customerId}-prod-insights \
+     --resource-group rg-spaarke-{customerId}-prod \
      --ingestion-access Enabled \
      --query-access Enabled
    ```
@@ -558,13 +631,13 @@ For any alert:
 
 1. **Check the BFF API health endpoint**:
    ```bash
-   curl -s https://api.spaarke.com/healthz | jq .
-   curl -s https://api.spaarke.com/healthz/dataverse | jq .
+   curl -s https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
+   curl -s https://sprk-{customerId}-prod-api.azurewebsites.net/healthz/dataverse
    ```
 
 2. **Check App Service status**:
    ```bash
-   az webapp show --name spaarke-bff-prod --resource-group spe-infrastructure-westus2 --query state
+   az webapp show --name sprk-{customerId}-prod-api --resource-group rg-spaarke-{customerId}-prod --query state
    ```
 
 3. **Check recent errors in Application Insights**:
@@ -612,9 +685,9 @@ For any alert:
 #### High AI Failure Rate
 
 1. Check Azure OpenAI service health: https://status.azure.com
-2. Verify API key in Key Vault is valid:
+2. Verify the customer's managed identity (`mi-spaarke-{customerId}-prod`) still has its role on the OpenAI account:
    ```bash
-   az keyvault secret show --vault-name sprk-platform-prod-kv --name AzureOpenAI--ApiKey --query value -o tsv | head -c 5
+   az role assignment list --scope $(az cognitiveservices account show --name sprk-{customerId}-prod-openai --resource-group rg-spaarke-{customerId}-prod --query id -o tsv) -o table
    ```
 3. Check for rate limiting (HTTP 429):
    ```kql
@@ -630,7 +703,7 @@ For any alert:
 
 1. Check Redis connectivity:
    ```bash
-   az redis show --name sprk-platform-prod-redis --resource-group spe-infrastructure-westus2 --query provisioningState
+   az resource show --name sprk-{customerId}-prod-redis --resource-group rg-spaarke-{customerId}-prod --resource-type Microsoft.Cache/redisEnterprise --query properties.provisioningState
    ```
 2. Check Redis memory usage (should be < 80%)
 3. Review eviction policy -- if keys are being evicted, consider increasing Redis size
@@ -686,4 +759,4 @@ When the BFF API emits a new custom metric:
 
 ---
 
-*This guide covers the monitoring stack deployed by task 020 (Deploy shared platform). For incident response procedures, see [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md). For secret rotation, see [SECRET-ROTATION-PROCEDURES.md](SECRET-ROTATION-PROCEDURES.md).*
+*For incident response procedures, see [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md). For secret rotation, see [SECRET-ROTATION-PROCEDURES.md](SECRET-ROTATION-PROCEDURES.md).*
