@@ -3645,3 +3645,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4794 (task 600): AGREE at 4247dec62ff0b0279d9adbe87b2f6ad1f1d23f41, 18 files equal to the agreed 41b6025b69.
 - 2026-12-28 joined head for the IP branch 22dac88e17ed02b1aa01ddf0bf485dd9638faad0 (master 36cd7eb08e + ReadDeletedByPersonAsync): AGREE, with the complete run green.
 - 2026-12-28 change tracking on sprk_iprenewal: a one-line PR to master ends that hold; the cut for ACME needn't wait for the IP branch.
+- 2026-12-28 merged: PR 4790 as 6899aa1dbb, PR 4794 as 901e4ac66a, PR 4795 as 3bd0440b8b (ends the change tracking hold on sprk_iprenewal).
+- 2026-12-28 #4636: consolidation-r1's rows and three proposals agreed with points (by message); code may start. Every route for a playbook run asks for its starter: own small PR.
