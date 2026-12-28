@@ -30,7 +30,7 @@
 | 026 | Rules: Tasks nobody could be given, run stopped at its limit | 3 | 🔲 [open] | 017 | — | opus | FULL | FR-24 | blocked: lapse of rights in spaarke-rules-engine-r1; uac-r2 reviews the producer |
 | 027 | Rules: job outside the BFF | 3 | 🔲 [open] | 020 | — | sonnet | FULL | FR-24 | blocked: the completion message of the rules job in spaarke-rules-engine-r1 |
 | 028 | Step 2 on dev | 3 | 🔲 [open] | 018, 020, 021 | — | sonnet | STANDARD | FR-21 to FR-25 | release coordinator; 023 to 027 follow when they are ready |
-| 030 | Azure alerts: names, codes and permission | 4 | 🔲 [open] | 017 | F | sonnet | STANDARD | FR-26 | after 017 |
+| 030 | Azure alerts: names, codes and permission | 4 | ✅ [done] | 017 | F | sonnet | STANDARD | FR-26 | after 017 |
 | 031 | Read fired Azure alerts in the sweep | 4 | 🔲 [open] | 020, 030 | — | sonnet | FULL | FR-26 | after 020, 030 |
 | 032 | Step 3 on dev | 4 | 🔲 [open] | 028, 031 | — | sonnet | STANDARD | FR-26 | owner yes: permission to read Azure alerts on dev |
 | 090 | Project wrap-up | Wrap-up | 🔲 [open] | 005, 018, 023, 024, 025, 026, 027, 028, 032 | — | sonnet | FULL | all | all other tasks done or deferred by the owner |
