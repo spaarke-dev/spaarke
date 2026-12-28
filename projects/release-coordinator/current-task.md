@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing running. Build 107 `c439983a87` live on dev, watch PASSED; FINAL (uac-r2's job check passed); open on it: intake's next inbound email |
-| **Next action** | The other PCFs (6), a Console publish with #4810, removing the old checkouts, `C:/wtcon-4b9813e656` too. The PC is very slow: one heavy step at a time |
+| **Next action** | HOLD all builds on this PC: program starts hang since ~13:51Z; wait for the system monitor's all-clear or the owner's restart. Then: the eight PCFs (6), a Console publish with #4810, next server build (#4809, uac-r2's #4813 when merged), removing the old checkouts, `C:/wtcon-4b9813e656` too. After a restart: re-create the two-hourly check if CronList is empty |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
 | **Uncommitted** | None |
