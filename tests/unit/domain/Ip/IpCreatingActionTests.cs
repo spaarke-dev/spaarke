@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
@@ -48,6 +49,26 @@ public class IpCreatingActionTests
         rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == IpCreatingActionRaiser.NoActionSentinel).Should().Be(1);
         rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == Npe).Should().Be(6);
         rows.Count(r => r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString() == Filing).Should().Be(43);
+    }
+
+    /// <summary>
+    /// The copy of a corrected PCT filing date (<see cref="IpPctFilingDateCorrection"/>) writes the filing date of a right on a phase route and leaves its
+    /// creating Action alone. That holds only while such an Action runs from another date. A type that breaks it: the copy must move the Action too, or answer
+    /// <see cref="IpDateCopyOutcome.NotYet"/>.
+    /// </summary>
+    [Fact]
+    public void TheSeed_NoTypeOnAPhaseRoute_HasACreatingActionThatRunsFromTheFilingDate()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(SeedFolder(), "sprk_ipfilingtype_ref.json")));
+
+        var phase = doc.RootElement.GetProperty("rows").EnumerateArray()
+            .Where(r => IpInternationalFilingDate.IsPhaseRoute(r.GetProperty("sprk_route").GetInt64()))
+            .ToDictionary(r => r.GetProperty("sprk_code").GetString()!,
+                r => IpCreatingActionRaiser.BaseDateColumnOf(r.GetProperty(IpCreatingActionRaiser.CreatingActionCodeColumn).GetString()));
+
+        phase.Keys.Should().BeEquivalentTo(NationalPhaseEntryTypes);
+        phase.Values.Should().OnlyContain(column => column == IpBaseDateMap.NationalPhaseEntryDateColumn);
+        IpCreatingActionRaiser.BaseDateColumnOf(Filing).Should().Be(IpBaseDateMap.FilingDateColumn, "the other code would be found");
     }
 
     [Theory]
