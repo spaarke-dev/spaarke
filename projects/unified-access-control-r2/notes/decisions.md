@@ -3638,3 +3638,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4775: AGREE at the new head a4d6b91cb8a2193fc301d6dbd06ab033218a96a9; one limit for the switch-on list (refused entries first in the daily group).
 - 2026-12-28 PR 4775 merged as 36cd7eb08e. Row 130 PR also refuses a confirm on a closed or inactive right: agreed with four points (by message).
 - 2026-12-28 word-add-in 172: two readings for slice 1 confirmed; a follow-up in the shared document-level rule is uac-r2's (private note).
+- 2026-12-28 PR 4790 (attachment copies take over their source document's Access Permission) at cb2e7d1d02: NOT YET, one required fix (the reading method gets a class of its own; the guard stays as it is). Only the difference is read next.
+- 2026-12-28 #4636 (restored tabs): consolidation-r1's shape AGREED with conditions (by message); two Opus passes, then the full SHA.
+- 2026-12-28 IP branch a819ac465e: merge 85bd27f900 and corrections f0d01f6cba read, AGREE.
