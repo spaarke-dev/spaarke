@@ -34,7 +34,6 @@ export interface PendingNoticesState<N extends PendingNotice> {
   /** The notices whose last dismissal did not work. */
   notDismissed: ReadonlySet<string>;
   dismiss(outboxRowId: string): void;
-  refresh(): void;
 }
 
 const withId = (set: ReadonlySet<string>, id: string, present: boolean): ReadonlySet<string> => {
@@ -114,7 +113,7 @@ export function usePendingNotices<N extends PendingNotice>(
     [service, drop, onChanged]
   );
 
-  return { items, reads, readFailed, sending, notDismissed, dismiss, refresh };
+  return { items, reads, readFailed, sending, notDismissed, dismiss };
 }
 
 const useStyles = makeStyles({
