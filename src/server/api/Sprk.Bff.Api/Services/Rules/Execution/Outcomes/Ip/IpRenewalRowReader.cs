@@ -35,8 +35,14 @@ internal enum IpRenewalPeriodRowState
     /// <summary>IP's own row, with no outcome or on hold.</summary>
     Open,
 
-    /// <summary>IP's own row, finished: paid, paid by another channel, not payable, cancelled, abandoned by a person, lapsed, or not paid.</summary>
+    /// <summary>IP's own row, finished: paid, paid by another channel, not payable, abandoned by a person, lapsed, or not paid.</summary>
     Finished,
+
+    /// <summary>
+    /// IP's own row with the outcome Cancelled, not left behind by a reinstatement: finished, but it has no agreed meaning for the next period, so a
+    /// person must look.
+    /// </summary>
+    Cancelled,
 
     /// <summary>IP's own row, abandoned under the client's standing instruction.</summary>
     StandingAbandoned,
@@ -295,7 +301,8 @@ internal static class IpRenewalRowReader
 
     /// <summary>
     /// What a TRUSTED row says of its period. Finished is IP's own <see cref="IpRenewalDecisionRules.IsSettled"/>, or any other known outcome than open or on
-    /// hold. An abandonment under the standing instruction has a value of its own, and so has an outcome this build does not know, whatever else the row says.
+    /// hold. An abandonment under the standing instruction has a value of its own, and so have the outcome Cancelled and an outcome this build does not know,
+    /// whatever else the row says.
     /// A row that the right's reinstatements leave behind (<see cref="IpRenewalHistory.IsSkipped"/>) is finished, also when it is open.
     /// </summary>
     /// <param name="row">The row.</param>
@@ -307,6 +314,8 @@ internal static class IpRenewalRowReader
             return IpRenewalPeriodRowState.UnknownOutcome;
         if (IpRenewalHistory.IsSkipped(row, skippedThroughPeriod))
             return IpRenewalPeriodRowState.Finished;
+        if (row.Outcome == IpRenewalDecisionRules.OutcomeCancelled)
+            return IpRenewalPeriodRowState.Cancelled;
         if (IpRenewalDecisionRules.IsSettled(row, new IpRenewalRightStatus(Active: true, Lifecycle: null, ClosedReasonCode: null)))
             return IpRenewalPeriodRowState.Finished;
         if (HoldsStandingAbandon(row))
@@ -321,6 +330,21 @@ internal static class IpRenewalRowReader
     /// <summary><see cref="IpRenewalHistory.IsSkipped"/> for a period that a plan names, through the last period it covers, whether or not it has a row.</summary>
     internal static bool IsPeriodSkipped(int period, int throughPeriod, int? skippedThroughPeriod) =>
         IpRenewalHistory.IsSkipped(new IpRenewalDecisionRow { Id = Guid.Empty, PeriodNumber = period, PeriodsCovered = throughPeriod - period + 1 }, skippedThroughPeriod);
+
+    /// <summary>
+    /// The ids, by period, of the cancelled periods that hold <paramref name="period"/> back; null when none does. A cancelled period has no agreed meaning
+    /// for the next one, so a later period is not written while nothing at or after the cancelled one is settled. A cancelled row that the right's
+    /// reinstatements leave behind holds nothing back. THE one rule, for a write and for the daily check.
+    /// </summary>
+    /// <param name="period">The period that would be written, by its first term.</param>
+    /// <param name="rows">The right's TRUSTED rows.</param>
+    /// <param name="settledThrough">The last period that is recorded, paid at the parent or not payable; null when none is.</param>
+    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements; null when there is none.</param>
+    internal static List<Guid>? CancelledBefore(
+        int period, IEnumerable<(Guid Id, int Period, int? PeriodsCovered, RenewalPeriodOutcome? Outcome)> rows, long? settledThrough, int? skippedThroughPeriod) =>
+        rows.Where(r => r.Outcome == RenewalPeriodOutcome.Cancelled && r.Period < period && !(r.Period <= settledThrough)
+                        && !IsPeriodSkipped(r.Period, IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered), skippedThroughPeriod))
+            .OrderBy(r => r.Period).Select(r => r.Id).ToList() is { Count: > 0 } ids ? ids : null;
 
     private static bool HoldsStandingAbandon(IpRenewalDecisionRow row) => row is
     {

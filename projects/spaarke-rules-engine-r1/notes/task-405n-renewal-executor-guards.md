@@ -124,12 +124,15 @@ The same holds for `renewal_inputs_not_comparable`.
 | The period's row | Ordinary plan | Plan with the two alternatives |
 |---|---|---|
 | No row, no outcome, or on hold | Creates its Tasks | The open Tasks |
-| Paid, paid by another channel, not payable, cancelled, a person's abandonment, lapsed | Nothing, `period_settled` | Nothing, `period_settled` |
+| Paid, paid by another channel, not payable, a person's abandonment, lapsed | Nothing, `period_settled` | Nothing, `period_settled` |
+| Cancelled (also when IP answers that the period is settled) | Nothing, `period_outcome_unknown`; a review item | The same |
 | Standing abandonment, W3 confirms it with W5's record | Nothing, `period_standing_abandoned` | The closed record |
 | Standing abandonment, W3 answers Open (instruction withdrawn, Monitor only, no intact Decision Record) | Nothing, `period_standing_abandoned` | The open Tasks |
 | Not IP's own row of this right and period | Nothing, `period_row_untrusted` (or W3's refusal, when W3 was asked) | The same |
 | An outcome this version does not know | Nothing, `period_outcome_unknown` | The same |
 | Not readable | Nothing; retried, `renewal_inputs_unavailable`. With the switch off: creates its Tasks | The same. With the switch off: the open Tasks |
+
+**A cancelled earlier period.** A cancelled period has no agreed meaning for the next one. A later period is not written (no claim, no IP row, no Task; `neighbour_outcome_unknown` with the ids of the cancelled rows, and a `RenewalPeriodReview`) while nothing at or after the cancelled one is recorded, paid at the parent or not payable, in both positions of the renewal switch. A cancelled row the right's reinstatements leave behind holds nothing back. Correcting the row lets the next evaluation plan the period. One rule for a write and the daily check: `IpRenewalRowReader.CancelledBefore`. It is decided from the read at each write; nothing about it is recorded on a run.
 
 A Task a person deleted says nothing about the period: the next evaluation creates it again.
 

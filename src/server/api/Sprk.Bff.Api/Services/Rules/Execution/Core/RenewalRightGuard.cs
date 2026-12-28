@@ -224,11 +224,17 @@ internal sealed class RenewalRightGuard
         private async Task<(bool GoesOn, RenewalInputsNow Now)> CompareAsync(bool decides, string ruleKey, int period, CancellationToken ct, RunActionNow? action = null)
         {
             if (!decides)
-                return (true, await AskForReviewAsync(ruleKey, period, action, ct).ConfigureAwait(false));
+            {
+                // A period after a cancelled one that nothing settles is held back in both positions, as the cancelled period itself is.
+                var shown = await AskForReviewAsync(ruleKey, period, action, ct).ConfigureAwait(false);
+                return (shown.Inputs != RenewalInputsAnswer.CancelledBefore, shown);
+            }
+
             var now = await _guard._inputs.AskAsync(_request, ruleKey, period, _underRelease, ct, action).ConfigureAwait(false);
             if (now is { Inputs: RenewalInputsAnswer.NotComputable, Row: not IpRenewalPeriodRowState.UnknownOutcome })
                 throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable);
-            return (now is { Inputs: RenewalInputsAnswer.Equal, Row: not IpRenewalPeriodRowState.UnknownOutcome }, now);
+            // Equal inputs only say that the plan was made from the cancelled row; nothing is written for it.
+            return (now is { Inputs: RenewalInputsAnswer.Equal, Row: not (IpRenewalPeriodRowState.UnknownOutcome or IpRenewalPeriodRowState.Cancelled) }, now);
         }
 
         private RenewalGuardUnavailableException Faulted(int period, Exception ex)
@@ -250,7 +256,7 @@ internal sealed class RenewalRightGuard
             try
             {
                 var now = await _guard._inputs.AskAsync(_request, ruleKey, period, _underRelease, ct, action).ConfigureAwait(false);
-                return _request.RenewalInputs is null ? now with { Inputs = RenewalInputsAnswer.NotComputable } : now;
+                return _request.RenewalInputs is null && now.Inputs != RenewalInputsAnswer.CancelledBefore ? now with { Inputs = RenewalInputsAnswer.NotComputable } : now;
             }
             catch (Exception ex) when (!IpReinstatementUnreadException.IsCauseOf(ex) && !RenewalInputsReader.IsFamilyUnread(ex) && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
             {

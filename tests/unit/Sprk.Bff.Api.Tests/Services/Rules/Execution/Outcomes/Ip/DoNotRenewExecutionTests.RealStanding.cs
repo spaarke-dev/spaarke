@@ -1,5 +1,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -20,7 +22,7 @@ public sealed partial class DoNotRenewExecutionTests
     [InlineData("paid", true, ExecutorCodes.RenewalSuperseded)]
     [InlineData("paid", false, ExecutorCodes.PeriodSettled)]
     [InlineData("not payable", true, ExecutorCodes.RenewalSuperseded)]
-    [InlineData("cancelled", true, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("cancelled", true, ExecutorCodes.PeriodOutcomeUnknown)] // task row 135: the row answers, a person must look
     [InlineData("a person's Abandon", true, ExecutorCodes.RenewalSuperseded)]
     [InlineData("a person's Abandon", false, ExecutorCodes.PeriodSettled)]
     [InlineData("lapsed", true, ExecutorCodes.PeriodSettled)]
@@ -39,6 +41,49 @@ public sealed partial class DoNotRenewExecutionTests
         Members().Should().BeEmpty();
         _world.Transactions.Should().HaveCount(transactions, "a finished period is not written again");
         _world.Records.Should().HaveCount(records);
+    }
+
+    [Theory(DisplayName = "Row 135: a period cancelled while it is raised, which IP answers as settled, is shown for a person: neither an ordinary plan nor one with alternatives makes a Task; a paid one stays settled")]
+    [InlineData("cancelled", false, ExecutorCodes.PeriodOutcomeUnknown)]
+    [InlineData("cancelled", true, ExecutorCodes.PeriodOutcomeUnknown)]
+    [InlineData("paid", false, ExecutorCodes.PeriodSettled)]
+    [InlineData("paid", true, ExecutorCodes.PeriodSettled)]
+    public async Task APeriodCancelledWhileItIsRaised_IsShown(string finished, bool alternatives, string code)
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        plan = alternatives ? plan : Ordinary(plan);
+        var settled = new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled) { AfterRaise = () => Finish(finished) };
+
+        var result = await ExecuteAsync(plan, Run, settled);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![0].State.Should().Be(nameof(IntentState.Applied), "the test's premise: the period was raised");
+        result.Intents.Skip(1).Should().HaveCount(plan.Intents.Count - 1).And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == code);
+        Members().Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "Row 135: IP answers that the period is settled and its row cannot be read: no Task; the delivery is tried again, and on the last one the period is still owed")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ASettledPeriodWhoseRowCannotBeRead_IsOwed(bool alternatives, bool finalDelivery)
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        plan = alternatives ? plan : Ordinary(plan);
+        var settled = new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled)
+        {
+            AfterRaise = () => _world.Entities
+                .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("dataverse")),
+        };
+
+        var result = await ExecuteAsync(plan, Run, settled, finalDelivery: finalDelivery);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        result.Intents.Skip(2).Should().OnlyContain(i => i.State == nameof(IntentState.NotReached));
+        Members().Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405c with IP 064 must-fire: the right lapses between W3's write and W5's read of it: the period is finished, so neither side is created")]
@@ -126,9 +171,14 @@ public sealed partial class DoNotRenewExecutionTests
         var result = await ExecuteAsync(plan, Run, asked, plannedNow: true);
 
         result.State.Should().Be(PlanExecutionState.Executed);
-        asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.Settled, "the test's premise: IP reads the period as finished");
+        var cancelled = finished == "cancelled"; // task row 135: nothing is raised for it, so IP is not asked
+        if (cancelled)
+            asked.Last.Should().BeNull();
+        else
+            asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.Settled, "the test's premise: IP reads the period as finished");
+        var code = cancelled ? ExecutorCodes.PeriodOutcomeUnknown : ExecutorCodes.PeriodSettled;
         result.Intents!.Skip(1).Should().HaveCount(2)
-            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled);
+            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == code);
         Members().Should().BeEmpty();
     }
 
