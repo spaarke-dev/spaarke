@@ -20,7 +20,8 @@ internal sealed class OnboardingTables : IGenericEntityService
     private readonly Dictionary<(string Table, Guid Id), Entity> _rows = [];
 
     /// <summary>The batch columns a field security profile lets this identity read.</summary>
-    public HashSet<string> Granted { get; } = ["sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash"];
+    public HashSet<string> Granted { get; } =
+        ["sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash", "sprk_approvedfallbackteam"];
 
     /// <summary>Secured columns this identity may not read: they come back absent, as empty ones do.</summary>
     public HashSet<string> Hidden { get; } = [];
