@@ -2090,13 +2090,32 @@ The schema comes first, before the BFF build and before the job build. `sprk_imp
 `scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -Apply` creates and field-secures them; where it ran before, run it again; its
 `-Verify` must exit 0. Without the columns:
 
-- every approval answers 503 `ONBOARDING_APPROVAL_UNAVAILABLE`, and the owner-answers and person-answers routes answer 503;
+- every approval answers 503 `ONBOARDING_APPROVAL_UNAVAILABLE`, the fallback team route below answers 503
+  `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE`, and the owner-answers and person-answers routes answer 503;
 - the extract stage of the job fails, and no batch can move to Approved or Loading, or from Approved back to Staged;
 - other reads and moves of a batch keep working.
 
 The BFF's application user needs **Read** on the three columns, granted as for `sprk_loadedby` below: the approval takes an empty one for
-empty only with a proven Read, and answers the same 503 otherwise. A report validated before this change does not state the batch's
+empty only with a proven Read, and answers the same 503 otherwise. So do the fallback team route, with its own code, and the owner-answers
+route, for the chosen and the approved team; the person-answers route needs no proof of these columns. The BFF's application user also
+needs **Update** on `sprk_fallbackteam` and `sprk_fallbackteamby`. A report validated before this change does not state the batch's
 fallback team, so its approval is refused (409 `ONBOARDING_BATCH_CHANGED`): validate the batch again.
+
+**Choosing the fallback team.** `PUT /api/admin/onboarding/batches/{batchId}/fallback-team` with the body `{ "teamId": "<team id>" }` stores
+the team, and `{ "teamId": null }` clears it. The team owns the rows of the load that name no record and have no creator who may own them;
+without a team those rows are refused. The caller is a member of the batch approver team (as for the trigger policy request); a batch the
+caller may not operate and one that does not exist are the same 404. The batch is Staged. The caller is recorded as the person who chose
+or cleared the team, and with four-eyes on may not approve the batch.
+
+The team is a non-default Owner team in the customer's business units. Its business unit and every unit above it are enabled. It is not in
+or below a business unit Spaarke keeps for its own use (Secure Record, ontology writer, External Collaborators), and is not the Secure
+Record or the Direct message owner team. Another team is refused (409 `ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED`). The BFF checks the team when
+it is chosen and again for every owner-answers call, and reads with its application user: the three columns above, `team`,
+`businessunit` (name, parent, disabled), `teammembership`, and `systemuser` (disabled, application id). It uses the settings
+`ExternalAccess__CustomerBusinessUnitId`, `SecureRecord__*` and `DirectMessage__*`; it adds none. What cannot be read, or a setting that
+names nothing, is 503 `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE` on this route and `onboarding.owner_answers.unavailable` for the rows of an
+import; the BFF log has the team's id and the reason. The answer states how many enabled people are in the team, or null when that could
+not be read.
 
 **Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
 `POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers

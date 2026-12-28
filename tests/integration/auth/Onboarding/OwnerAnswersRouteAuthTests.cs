@@ -32,7 +32,7 @@ public sealed class OwnerAnswersRouteAuthTests
         await using var host = await _world.StartAsync();
 
         (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
-        _world.Reads.Should().Equal("caller", "batch");
+        _world.Reads.Should().Equal("caller", "batch", "proof");
     }
 
     [Fact]
@@ -117,7 +117,8 @@ public sealed class OwnerAnswersRouteAuthTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await OwnerAnswersHost.CodeAsync(response, "batchStatus")).Should().Be(said);
-        _world.Reads.Should().Equal(claimed ? ["caller", "batch"] : ["caller", "batch", "proof"]);
+        _world.Reads.Should().Equal(
+            claimed ? ["caller", "batch", "proof"] : ["caller", "batch", "proof", "proof"], "an empty loader is proven, then an empty team");
     }
 
     // ── An empty loader: the BFF's read of the secured column is proven first ─────────────────────────────────────
@@ -147,7 +148,7 @@ public sealed class OwnerAnswersRouteAuthTests
         await using var host = await _world.StartAsync();
 
         (await host.AskAsync()).StatusCode.Should().Be(answer);
-        _world.Reads.Should().Equal("caller", "batch", "proof");
+        _world.Reads.Should().Equal(answer == HttpStatusCode.OK ? ["caller", "batch", "proof", "proof"] : ["caller", "batch", "proof"]);
     }
 
     [Theory]
@@ -175,11 +176,60 @@ public sealed class OwnerAnswersRouteAuthTests
     public async Task TheProof_IsNotAsked_ForALoaderThatHasAValue_OrAnotherStatus(ImportBatchStatus status, bool claimed, HttpStatusCode answer)
     {
         _world.BatchRow = World.BatchIn(status, claimed ? new EntityReference("systemuser", World.Loader) : null);
+        _world.HoldTeam(World.FallbackTeam, World.FallbackTeam);
         _world.ReadGrants.Clear();
         await using var host = await _world.StartAsync();
 
         (await host.AskAsync()).StatusCode.Should().Be(answer);
         _world.Reads.Should().Equal("caller", "batch");
+    }
+
+    // ── The fallback team: an empty chosen or approved team is proven, and one that cannot be read is no answer ───────
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task AnEmptyTeamTheBffMayNotRead_Is503(ImportBatchStatus status, string column)
+    {
+        _world.BatchRow = World.BatchIn(status, new EntityReference("systemuser", World.Loader));
+        _world.ReadGrants.Remove((ImportBatchStore.EntityName, column));
+        await using var host = await _world.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+        _world.Reads.Should().Equal("caller", "batch", "proof");
+    }
+
+    [Fact]
+    public async Task AnEmptyTeam_WhoseProofFaults_Is503()
+    {
+        _world.ProofFault = new TimeoutException();
+        await using var host = await _world.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task ATeamThatIsNoTeam_OnAStagedBatch_Is503(string column)
+    {
+        _world.BatchRow = World.BatchIn(ImportBatchStatus.Staged, new EntityReference("systemuser", World.Loader));
+        _world.BatchRow[column] = new EntityReference("systemuser", World.Person);
+        await using var host = await _world.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+    }
+
+    /// <summary>The route needs no more than the chosen and the approved team; who chose it is the approval's and the operator route's.</summary>
+    [Fact]
+    public async Task WhoChoseTheTeam_IsNotAskedFor()
+    {
+        _world.ReadGrants.Remove((ImportBatchStore.EntityName, ImportBatchStore.FallbackTeamByColumn));
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

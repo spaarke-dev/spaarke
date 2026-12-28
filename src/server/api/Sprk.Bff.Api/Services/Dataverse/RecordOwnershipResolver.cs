@@ -2403,6 +2403,13 @@ public sealed record RecordOwnerResolution(
     public bool ParentsUnchanged { get; init; }
 
     /// <summary>
+    /// spaarke-data-onboarding-r1 task 035: true on ONE refusal only, the one that says the record names no parent and there is no
+    /// acting user. <see cref="RecordOwnerRefusal.NoOwnerSource"/> is the code of other refusals too, so the code does not tell. False on
+    /// every other answer. Read by the owner answers of an import (<c>OwnerAnswersService</c>); no writer reads it.
+    /// </summary>
+    internal bool NoParentAndNoActingUser { get; init; }
+
+    /// <summary>
     /// True when the team is the Secure Record business unit's NAMED owner team — the row is a child of a secure record
     /// (task 146 r2). Lets a writer that may not re-own a row itself (a run-as-user tool writing a table outside the
     /// ownership set) refuse rather than leave a secure record's child in an ordinary business unit, without computing a
@@ -3343,7 +3350,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             + "record must be refused rather than created app-owned (task 080).");
         return RecordOwnerResolution.Refused(
             RecordOwnerRefusal.NoOwnerSource,
-            "the record names no parent record and there is no acting user to own it");
+            "the record names no parent record and there is no acting user to own it")
+        with
+        { NoParentAndNoActingUser = true };
     }
 
     /// <inheritdoc />

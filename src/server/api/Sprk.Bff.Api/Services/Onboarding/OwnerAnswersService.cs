@@ -32,6 +32,11 @@ namespace Sprk.Bff.Api.Services.Onboarding;
 /// <para><b>One answer</b> for a record that does not exist and one that cannot be read: <see cref="RecordOwnerRefusal.ParentUnresolved"/>,
 /// with no parents listed. It is said of a record the question names, or its record type, only; any other read that fails is
 /// <see cref="OwnerAnswersContract.FaultCode"/>.</para>
+/// <para><b>The batch's fallback team</b> (task 035) owns a row only when the row names no record, its table takes such a team
+/// (<see cref="TakesFallbackTeam"/>), the resolver refused it for having neither a parent nor an acting user, the acting user was not given
+/// or may not act, the batch has a team, and the team passes <see cref="FallbackTeamCheck"/> in this call. A team that does not pass leaves
+/// the refusal as it is; a check that could not finish is <see cref="OwnerAnswersContract.FaultCode"/>. No team is checked while no question
+/// needs one.</para>
 /// <para><b>One instance per call.</b> The questions are answered one after another over one <see cref="RecordOwnerLookupCache"/>,
 /// which is not safe for concurrent use; the record types, acting users, business units and answers already told are kept for the call
 /// and no longer. A fault is not kept: it is read again.</para>
@@ -45,7 +50,7 @@ internal sealed partial class OwnerAnswersService
     internal const string KeepsCreatorCode = "onboarding.owner_answers.keeps_creator";
 
     /// <summary>The acting user is not an enabled person of the customer's business units.</summary>
-    internal const string ActingUserCode = "onboarding.owner_answers.acting_user_refused";
+    internal const string ActingUserCode = OwnerAnswersContract.ActingUserRefusedCode;
 
     /// <summary>The regarding pair names another record than the row's own lookup to that table.</summary>
     internal const string PairDisagreesCode = "onboarding.owner_answers.pair_disagrees";
@@ -58,6 +63,7 @@ internal sealed partial class OwnerAnswersService
     private readonly RecordCreationService _creation;
     private readonly IGenericEntityService _dataverse;
     private readonly CustomerUnits _customerUnits;
+    private readonly FallbackTeamCheck _fallbackTeams;
     private readonly ILogger<OwnerAnswersService> _logger;
 
     // For this call only (the service is scoped and answers one call).
@@ -68,16 +74,23 @@ internal sealed partial class OwnerAnswersService
     private bool _configurationFaultLogged;
 
     public OwnerAnswersService(
-        RecordCreationService creation, IGenericEntityService dataverse, IConfiguration configuration, ILogger<OwnerAnswersService> logger)
+        RecordCreationService creation, IGenericEntityService dataverse, IConfiguration configuration, DirectMessageOwnerTeam directMessageOwnerTeam,
+        ILogger<OwnerAnswersService> logger)
     {
         _creation = creation ?? throw new ArgumentNullException(nameof(creation));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _customerUnits = new CustomerUnits(dataverse, configuration ?? throw new ArgumentNullException(nameof(configuration)));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _fallbackTeams = new FallbackTeamCheck(
+            dataverse, configuration, directMessageOwnerTeam ?? throw new ArgumentNullException(nameof(directMessageOwnerTeam)), logger);
     }
 
     /// <summary>One answer per question, in the order asked. A fault refuses its own question only; cancellation propagates.</summary>
-    internal async Task<IReadOnlyList<OwnerAnswerItem>> AnswerAsync(IReadOnlyList<AskedOwnerQuestion> asked, CancellationToken ct)
+    /// <param name="asked">The questions.</param>
+    /// <param name="fallbackTeamId">The batch's fallback team; null when it has none. One team per call.</param>
+    /// <param name="ct">Cancellation.</param>
+    internal async Task<IReadOnlyList<OwnerAnswerItem>> AnswerAsync(
+        IReadOnlyList<AskedOwnerQuestion> asked, Guid? fallbackTeamId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(asked);
         var answers = new List<OwnerAnswerItem>(asked.Count);
@@ -85,16 +98,23 @@ internal sealed partial class OwnerAnswersService
         {
             if (!_decided.TryGetValue(question, out var decided))
             {
-                decided = await DecideOrRefuseAsync(id, question, ct).ConfigureAwait(false);
+                decided = await DecideOrRefuseAsync(id, question, fallbackTeamId, ct).ConfigureAwait(false);
                 if (decided.Code != OwnerAnswersContract.FaultCode)
                     _decided[question] = decided;
             }
 
-            answers.Add(new OwnerAnswerItem(id, decided.State, decided.TeamId, decided.Code, decided.Parents));
+            answers.Add(new OwnerAnswerItem(id, decided.State, decided.TeamId, decided.Code, decided.Parents, decided.Reason));
         }
 
         return answers;
     }
+
+    /// <summary>The batch's fallback team with its name and its people, for the person who approves the batch; null when it does not pass
+    /// <see cref="FallbackTeamCheck"/>, or the check could not finish.</summary>
+    internal async Task<OwnerAnswersFallbackTeam?> FallbackTeamAsync(Guid teamId, CancellationToken ct) =>
+        await _fallbackTeams.CheckAsync(teamId, ct).ConfigureAwait(false) is { Verdict: FallbackTeamVerdict.Allowed } team
+            ? new OwnerAnswersFallbackTeam(team.TeamId, team.Name, await _fallbackTeams.EnabledPeopleAsync(teamId, ct).ConfigureAwait(false))
+            : null;
 
     /// <summary>
     /// Per table asked about, the columns that give somebody access, as Repair reads them
@@ -117,16 +137,16 @@ internal sealed partial class OwnerAnswersService
         }
     }
 
-    private sealed record Decided(string State, Guid? TeamId, string? Code, IReadOnlyList<OwnerAnswerParent> Parents)
+    private sealed record Decided(string State, Guid? TeamId, string? Code, IReadOnlyList<OwnerAnswerParent> Parents, string? Reason = null)
     {
         internal static Decided Refused(string code) => new(OwnerAnswersContract.RefusedState, null, code, []);
     }
 
-    private async Task<Decided> DecideOrRefuseAsync(Guid id, OwnerQuestion question, CancellationToken ct)
+    private async Task<Decided> DecideOrRefuseAsync(Guid id, OwnerQuestion question, Guid? fallbackTeamId, CancellationToken ct)
     {
         try
         {
-            return await DecideAsync(question, ct).ConfigureAwait(false);
+            return await DecideAsync(question, fallbackTeamId, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -139,7 +159,7 @@ internal sealed partial class OwnerAnswersService
         }
     }
 
-    private async Task<Decided> DecideAsync(OwnerQuestion question, CancellationToken ct)
+    private async Task<Decided> DecideAsync(OwnerQuestion question, Guid? fallbackTeamId, CancellationToken ct)
     {
         var (actingUser, actingUserRefusal) = await ActingUserOfAsync(question, ct).ConfigureAwait(false);
 
@@ -161,9 +181,8 @@ internal sealed partial class OwnerAnswersService
         // The owner exception of a table keeps the CREATOR of a row filed under nothing. A load has no creator to keep: the person the
         // row is created for is asked about instead (design §2, owner decision B3). It stays removed when he may not act: with nobody to
         // ask about, a row filed under nothing has no owner source.
-        var rule = RecordTableRules.Find(question.Table)!;
-        if (question.ActingUserId is not null)
-            rule = rule with { OwnershipException = null };
+        var tableRule = RecordTableRules.Find(question.Table)!;
+        var rule = question.ActingUserId is null ? tableRule : tableRule with { OwnershipException = null };
 
         var item = ItemOf(question, lookups);
         var step = await _creation.OwnerStepAsync(
@@ -178,10 +197,37 @@ internal sealed partial class OwnerAnswersService
         if (step is { Refusal: null, Owner: { IsOwned: true, OwningTeamId: { } team } })
             return new Decided(OwnerAnswersContract.OwnedState, team, null, ParentsAtTheEnd(question, pairTable, item, step.StampPlan));
 
+        if (fallbackTeamId is { } fallbackTeam && FallbackReasonOf(question, tableRule, step.Refusal, actingUserRefusal) is { } reason)
+        {
+            var check = await _fallbackTeams.CheckAsync(fallbackTeam, ct).ConfigureAwait(false);
+            if (check.Verdict == FallbackTeamVerdict.Allowed)
+                return new Decided(OwnerAnswersContract.OwnedByFallbackState, fallbackTeam, null, [], reason);
+            if (check.Verdict != FallbackTeamVerdict.NotAllowed)
+                return Decided.Refused(OwnerAnswersContract.FaultCode);
+        }
+
         return Decided.Refused(
             actingUserRefusal is not null && step.Refusal is { Code: RecordOwnerRefusal.NoOwnerSource, OwnerWouldKeepCreator: false }
                 ? actingUserRefusal
                 : CodeOf(step.Refusal, question));
+    }
+
+    /// <summary>Whether the fallback team may own rows of the table: never a contact, whose owner is the customer's own team, and never a table
+    /// with a rule of its own for a row filed under nothing. <paramref name="rule"/> is the table's rule as it is registered. The load judges the
+    /// same (<c>OwnerJudgment.TakesFallbackTeam</c>).</summary>
+    internal static bool TakesFallbackTeam(string table, RecordTableRule rule) => table != "contact" && rule.OwnershipException is null;
+
+    /// <summary>Why the fallback team would own the row (<see cref="OwnerAnswerItem.Reason"/>), or null when it may not.</summary>
+    private static string? FallbackReasonOf(
+        OwnerQuestion question, RecordTableRule tableRule, RecordCreationRefusal? refusal, string? actingUserRefusal)
+    {
+        if (question.NamesARecord || !TakesFallbackTeam(question.Table, tableRule) || refusal?.OwnerDecision is not { NoParentAndNoActingUser: true })
+            return null;
+
+        if (question.ActingUserId is null)
+            return OwnerAnswersContract.NoOwnerSourceReason;
+
+        return actingUserRefusal == ActingUserCode ? OwnerAnswersContract.ActingUserRefusedReason : null;
     }
 
     /// <summary>The acting user the owner step is asked with, or none and the code that refuses a row only he would decide.</summary>

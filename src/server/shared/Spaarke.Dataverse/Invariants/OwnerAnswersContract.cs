@@ -59,8 +59,9 @@ public sealed record OwnerAnswersQuestionParent
 /// <param name="ConferringColumns">Per table asked about, the columns that give somebody access, by name: the canonical list
 /// (<see cref="RecordColumnSets.AccessConferringColumns"/>) and the one this environment is set up with, together. An empty list is an
 /// answer. Left out when it could not be read. Read it with <see cref="OwnerAnswersContract.ReadConferringColumns"/>.</param>
-/// <param name="FallbackTeam">The batch's fallback team. Left out when the batch has none or it could not be read. Read it with
-/// <see cref="OwnerAnswersContract.ReadFallbackTeam"/>.</param>
+/// <param name="FallbackTeam">The team chosen for the batch, while it is Staged and the team may own its rows. Left out while the batch is
+/// Loading, when none is chosen, when the team may not own rows, and when that could not be told; the answers say which rows a team owns either
+/// way. Read it with <see cref="OwnerAnswersContract.ReadFallbackTeam"/>.</param>
 public sealed record OwnerAnswersResponse(
     [property: JsonPropertyName("batchStatus")] string? BatchStatus,
     [property: JsonPropertyName("answers")] IReadOnlyList<OwnerAnswerItem>? Answers,

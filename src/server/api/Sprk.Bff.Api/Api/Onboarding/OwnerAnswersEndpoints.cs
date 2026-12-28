@@ -20,6 +20,8 @@ namespace Sprk.Bff.Api.Api.Onboarding;
 /// <para><b>An empty loader</b> of a Staged or Loading batch counts as empty only while the application's read of the secured column is
 /// proven (<see cref="SecuredColumnReadProof"/>); without the proof the route is unavailable. The proof is made for the call that needs
 /// it and not kept.</para>
+/// <para><b>The batch's fallback team</b> (task 035): the chosen one while Staged, the approved one while Loading. This route is unavailable
+/// too when a value of the two cannot be read, or one reads empty without that proof (<see cref="FallbackTeamColumns"/>).</para>
 /// <para><b>In an own file, not in <c>OnboardingAdminEndpoints</c>:</b> that group is for people, each route behind the batch approver
 /// team; this one is for an application and accepts no person's token.</para>
 /// </remarks>
@@ -30,6 +32,10 @@ public static class OwnerAnswersEndpoints
 
     /// <summary>The body is larger than <see cref="OwnerAnswersRequestReader.MaxBodyBytes"/> (413; nothing answered).</summary>
     public const string TooLargeCode = "ONBOARDING_OWNER_ANSWERS_TOO_LARGE";
+
+    /// <summary>The team columns this route's answers rest on; <see cref="ImportBatchStore.ReadWithLoaderAsync(Guid, IReadOnlyCollection{string}, CancellationToken)"/>
+    /// always reads them.</summary>
+    private static readonly string[] TeamColumns = [ImportBatchStore.FallbackTeamColumn, ImportBatchStore.ApprovedFallbackTeamColumn];
 
     /// <summary>Maps the route. The path is a literal because the route authorization guard reads paths from source.</summary>
     public static IEndpointRouteBuilder MapOwnerAnswersEndpoints(this IEndpointRouteBuilder app)
@@ -158,6 +164,13 @@ public static class OwnerAnswersEndpoints
             return refusal;
         }
 
+        var batch = opened.Read.Batch;
+        if (!await FallbackTeamColumns.AreKnownAsync(batch, TeamColumns, dataverse, logger, ct).ConfigureAwait(false))
+        {
+            logger.LogError("Owner answers for batch {BatchId}: its fallback team could not be read", batchId);
+            return OwnerAnswersAuthorizationFilter.Unavailable(http);
+        }
+
         if (await ReadBodyAsync(http.Request, OwnerAnswersRequestReader.MaxBodyBytes, ct).ConfigureAwait(false) is not { } body)
         {
             return Problem(http, StatusCodes.Status413PayloadTooLarge, "Payload Too Large", TooLargeCode, "The request is too large; ask fewer questions.");
@@ -170,12 +183,19 @@ public static class OwnerAnswersEndpoints
                 $"The request's {invalidField} is missing or not valid.");
         }
 
-        var answers = await service.AnswerAsync(questions, ct).ConfigureAwait(false);
+        // The approver's report is built while the batch is Staged, so only then is the team shown; the load itself needs its id alone.
+        var isStaged = batch.Status == ImportBatchStatus.Staged;
+        var team = isStaged ? batch.FallbackTeamId : batch.ApprovedFallbackTeamId;
+        var answers = await service.AnswerAsync(questions, team, ct).ConfigureAwait(false);
+        var shownTeam = isStaged && team is { } chosen ? await service.FallbackTeamAsync(chosen, ct).ConfigureAwait(false) : null;
         logger.LogInformation(
-            "Owner answers for batch {BatchId} ({Status}): {Owned} owned, {Secure} secure, {Refused} refused",
+            "Owner answers for batch {BatchId} ({Status}): {Owned} owned, {Secure} secure, {Refused} refused, by the fallback team "
+            + "{WithoutSource} without an owner source and {ActingUserRefused} with an acting user who may not own them",
             batchId, opened.Reason, answers.Count(a => a.State == OwnerAnswersContract.OwnedState),
-            answers.Count(a => a.State == OwnerAnswersContract.SecureState), answers.Count(a => a.State == OwnerAnswersContract.RefusedState));
-        return Results.Ok(new OwnerAnswersResponse(opened.AnswerStatus, answers, service.ConferringColumns(questions)));
+            answers.Count(a => a.State == OwnerAnswersContract.SecureState), answers.Count(a => a.State == OwnerAnswersContract.RefusedState),
+            answers.Count(a => a.Reason == OwnerAnswersContract.NoOwnerSourceReason),
+            answers.Count(a => a.Reason == OwnerAnswersContract.ActingUserRefusedReason));
+        return Results.Ok(new OwnerAnswersResponse(opened.AnswerStatus, answers, service.ConferringColumns(questions), shownTeam));
     }
 
     /// <summary>The body, or null when it is larger than <paramref name="bound"/> bytes; never more than the bound is held.</summary>

@@ -782,11 +782,26 @@ public sealed class OnboardingApprovalServiceTests
     private static readonly Guid OtherTeam = Guid.Parse("03500000-0000-4000-8000-0000000000b1");
     private static readonly Guid Chooser = Guid.Parse("03500000-0000-4000-8000-0000000000c1");
 
-    /// <summary>The team the approval's Decision Record states; the member must be there, also for no team.</summary>
-    private static string? TeamStatedByTheRecord(World world)
+    [Theory(DisplayName = "035: the record states who chose the team or cleared it; null when nobody is recorded")]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task WhoChoseTheTeam_IsStatedByTheRecord(bool team, bool recorded)
+    {
+        var world = new World();
+        world.ChooseTeam(team ? Team : null, recorded ? Chooser : null);
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+        TeamStatedByTheRecord(world, "fallbackTeamBy").Should().Be(recorded ? Chooser.ToString() : null);
+    }
+
+    /// <summary>The team, or who chose it, as the approval's Decision Record states it; the member must be there, also for none.</summary>
+    private static string? TeamStatedByTheRecord(World world, string fact = "fallbackTeam")
     {
         using var snapshot = JsonDocument.Parse(world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot"));
-        return snapshot.RootElement.GetProperty("facts").GetProperty("fallbackTeam").GetString();
+        return snapshot.RootElement.GetProperty("facts").GetProperty(fact).GetString();
     }
 
     [Fact(DisplayName = "035: a chosen team is approved: the record states its id and the batch gets it in the approval's own update")]

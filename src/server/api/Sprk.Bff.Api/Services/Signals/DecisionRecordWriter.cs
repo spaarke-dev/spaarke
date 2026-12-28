@@ -396,6 +396,8 @@ public static class ImportBatchDecisionKey
 /// (the policy hash, which the hash covers, already fixes what was approved).</param>
 /// <param name="FallbackTeamId">Task 035: the fallback team approved (<c>sprk_approvedfallbackteam</c> once Approved); null when the batch
 /// has none. Always stated in the facts. Outside the key and the hash: the report hash, which both cover, is of a report that states it.</param>
+/// <param name="FallbackTeamBy">Task 035: the batch's <c>sprk_fallbackteamby</c>, the person who chose the fallback team or cleared it; null when
+/// nobody is recorded. Additive like <paramref name="PolicyRequestedBy"/>: in the facts only, outside the key and the hash.</param>
 public sealed record ImportBatchDecisionRecordRequest(
     Guid BatchId,
     Guid ApproverSystemUserId,
@@ -410,7 +412,8 @@ public sealed record ImportBatchDecisionRecordRequest(
     DateTimeOffset? DecidedOn = null,
     Guid? CreatedBy = null,
     Guid? PolicyRequestedBy = null,
-    Guid? FallbackTeamId = null);
+    Guid? FallbackTeamId = null,
+    Guid? FallbackTeamBy = null);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
@@ -2752,7 +2755,7 @@ public sealed class DecisionRecordWriter
     /// A stable hash of what the batch approval IS, stored in <c>sprk_steps</c> beside the key (the billing hash's shape). Covered: the code,
     /// the batch, the approver, the report hash, the mapping version, the policy hash, the validation cycle, the stager, every stage run's
     /// person (ordered), the four-eyes state and the report file. Not covered: the decision time (an honest retry has another) and the
-    /// batch's creator, the policy request's author (task 048) and the fallback team (task 035) (additive: in the facts only, so records
+    /// batch's creator, the policy request's author (task 048), the fallback team and who chose it (task 035) (additive: in the facts only, so records
     /// written before them keep their hash).
     /// </summary>
     internal static string ImportBatchDecisionHash(ImportBatchDecisionRecordRequest r)
@@ -2800,6 +2803,7 @@ public sealed class DecisionRecordWriter
             ["reportFileId"] = r.ReportFileId,
             ["createdBy"] = r.CreatedBy,
             ["policyRequestedBy"] = r.PolicyRequestedBy,
+            ["fallbackTeamBy"] = r.FallbackTeamBy,
         };
 
     /// <summary>The review shape the shared builders read: no policy version, no core, no Signal, no assignee; filed under the batch.</summary>
@@ -2844,16 +2848,17 @@ public sealed class DecisionRecordWriter
         if (r.FallbackTeamId == Guid.Empty) throw Invalid("FallbackTeamId is a team's id, or null when the batch has no fallback team.");
         if (r.FourEyesRequired
             && (r.StagedBy is not { } stager || stager == Guid.Empty || r.StageRunPersons.Count == 0 || r.StageRunPersons.Any(p => p is null || p == Guid.Empty)
-                || r.CreatedBy is not { } creator || creator == Guid.Empty || r.PolicyRequestedBy is not { } requester || requester == Guid.Empty))
+                || r.CreatedBy is not { } creator || creator == Guid.Empty || r.PolicyRequestedBy is not { } requester || requester == Guid.Empty
+                || r.FallbackTeamBy == Guid.Empty || (r.FallbackTeamId is not null && r.FallbackTeamBy is null)))
         {
-            throw Invalid("With four-eyes on, the creator, the policy request's author, the stager and every stage run's person are known.");
+            throw Invalid("With four-eyes on, the creator, the policy request's author, the stager, every stage run's person and who chose the fallback team are known.");
         }
 
         if (r.FourEyesRequired
             && (r.StagedBy == r.ApproverSystemUserId || r.StageRunPersons.Contains(r.ApproverSystemUserId) || r.CreatedBy == r.ApproverSystemUserId
-                || r.PolicyRequestedBy == r.ApproverSystemUserId))
+                || r.PolicyRequestedBy == r.ApproverSystemUserId || r.FallbackTeamBy == r.ApproverSystemUserId))
         {
-            throw Invalid("With four-eyes on, the approver cannot be a person who created, staged or validated the batch or wrote its policy request.");
+            throw Invalid("With four-eyes on, the approver cannot be a person who created, staged or validated the batch, wrote its policy request, or chose or cleared its fallback team.");
         }
 
         var values = new Dictionary<string, object?>(StringComparer.Ordinal)

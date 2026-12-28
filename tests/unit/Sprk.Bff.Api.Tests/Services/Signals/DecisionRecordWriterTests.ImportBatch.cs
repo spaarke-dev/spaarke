@@ -72,7 +72,11 @@ public sealed partial class DecisionRecordWriterTests
     {
         var h = ImportBatchHarness();
 
-        await h.Writer.WriteImportBatchDecisionAsync(Approval() with { FallbackTeamId = team is null ? null : Guid.Parse(team) });
+        await h.Writer.WriteImportBatchDecisionAsync(Approval() with
+        {
+            FallbackTeamId = team is null ? null : Guid.Parse(team),
+            FallbackTeamBy = team is null ? null : IbRequester,
+        });
 
         using var snapshot = JsonDocument.Parse(h.Row.GetAttributeValue<string>("sprk_factsnapshot"));
         snapshot.RootElement.GetProperty("facts").GetProperty("fallbackTeam").GetString().Should().Be(stated);
@@ -83,7 +87,7 @@ public sealed partial class DecisionRecordWriterTests
     {
         var h = ImportBatchHarness();
 
-        await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(Approval() with { FallbackTeamId = Guid.Empty }))
+        await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(Approval() with { FallbackTeamId = Guid.Empty, FallbackTeamBy = IbRequester }))
             .Should().ThrowAsync<DecisionRecordRefusedException>();
 
         h.Created.Should().BeEmpty();
@@ -91,8 +95,34 @@ public sealed partial class DecisionRecordWriterTests
 
     [Fact(DisplayName = "035: the fallback team is an additive fact: the content hash does not change with it")]
     public void ImportBatch_TheFallbackTeam_IsOutsideTheHash() =>
-        DecisionRecordWriter.ImportBatchDecisionHash(Approval() with { FallbackTeamId = IbFile })
+        DecisionRecordWriter.ImportBatchDecisionHash(Approval() with { FallbackTeamId = IbFile, FallbackTeamBy = IbRequester })
             .Should().Be(DecisionRecordWriter.ImportBatchDecisionHash(Approval()));
+
+    [Theory(DisplayName = "035: the record states who chose the fallback team or cleared it, also with none chosen; null when nobody is recorded")]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ImportBatch_StatesWhoChoseTheFallbackTeam(bool team, bool recorded)
+    {
+        var h = ImportBatchHarness();
+
+        await h.Writer.WriteImportBatchDecisionAsync(
+            Approval() with { FallbackTeamId = team ? IbFile : null, FallbackTeamBy = recorded ? IbRequester : null });
+
+        using var snapshot = JsonDocument.Parse(h.Row.GetAttributeValue<string>("sprk_factsnapshot"));
+        snapshot.RootElement.GetProperty("facts").GetProperty("fallbackTeamBy").GetString().Should().Be(recorded ? IbRequester.ToString() : null);
+    }
+
+    [Fact(DisplayName = "035: with four-eyes off, a team whose chooser is not recorded, or is the approver, is written")]
+    public async Task ImportBatch_FourEyesOff_WhoChoseTheTeam_IsStatedOnly()
+    {
+        foreach (var by in new Guid?[] { null, IbApprover })
+        {
+            var h = ImportBatchHarness();
+            await h.Writer.WriteImportBatchDecisionAsync(Approval(fourEyes: false) with { FallbackTeamId = IbFile, FallbackTeamBy = by });
+            h.Created.Should().ContainSingle();
+        }
+    }
 
     [Fact(DisplayName = "036c: the approval's code is an onboarding code only: the Signals, billing and Procedure catalogs do not know it")]
     public void ImportBatch_TheCode_IsInTheOnboardingSetOnly()
@@ -198,6 +228,10 @@ public sealed partial class DecisionRecordWriterTests
     [InlineData("approver-wrote-the-request")]
     [InlineData("creator-unknown")]
     [InlineData("request-author-unknown")]
+    [InlineData("approver-chose-the-fallback-team")]
+    [InlineData("approver-cleared-the-fallback-team")]
+    [InlineData("fallback-team-chooser-unknown")]
+    [InlineData("fallback-team-chooser-empty")]
     public async Task ImportBatch_FourEyesOn_RefusesTheStagerAndUnknownPersons(string shape)
     {
         var h = ImportBatchHarness();
@@ -207,6 +241,10 @@ public sealed partial class DecisionRecordWriterTests
             "approver-wrote-the-request" => Approval() with { PolicyRequestedBy = IbApprover },
             "creator-unknown" => Approval() with { CreatedBy = null },
             "request-author-unknown" => Approval() with { PolicyRequestedBy = Guid.Empty },
+            "approver-chose-the-fallback-team" => Approval() with { FallbackTeamId = IbFile, FallbackTeamBy = IbApprover },
+            "approver-cleared-the-fallback-team" => Approval() with { FallbackTeamBy = IbApprover },
+            "fallback-team-chooser-unknown" => Approval() with { FallbackTeamId = IbFile },
+            "fallback-team-chooser-empty" => Approval() with { FallbackTeamBy = Guid.Empty },
             "approver-is-stager" => Approval(stagedBy: IbApprover),
             "approver-ran-a-stage" => Approval(runPersons: [IbStager, IbApprover]),
             "stager-unknown" => Approval() with { StagedBy = null },

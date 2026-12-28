@@ -26,6 +26,15 @@ public sealed record OnboardingBatchDto(Guid BatchId, string Status, bool Create
 /// <summary>The trigger policy request response (task 048): the batch, its status after the call, and whether anything was written.</summary>
 public sealed record OnboardingTriggerPolicyRequestDto(Guid BatchId, string Status, bool Changed);
 
+/// <summary>The fallback team response (task 035).</summary>
+/// <param name="BatchId">The batch.</param>
+/// <param name="Status">Its status.</param>
+/// <param name="Changed">Whether anything was written.</param>
+/// <param name="TeamId">The team the batch now holds; null when it holds none.</param>
+/// <param name="TeamName">Its name.</param>
+/// <param name="EnabledPeople">How many enabled people are in it; null when that is not known, which is not zero.</param>
+public sealed record OnboardingFallbackTeamDto(Guid BatchId, string Status, bool Changed, Guid? TeamId, string? TeamName, int? EnabledPeople);
+
 /// <summary>
 /// The onboarding admin routes (spaarke-data-onboarding-r1 task 036c, spec FR-03). The group requires an authenticated caller (401
 /// otherwise); each route adds <see cref="ImportBatchAuthorizationFilter"/> with its capability (ADR-008). Every non-2xx is ProblemDetails
@@ -82,6 +91,22 @@ public static class OnboardingAdminEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        // Task 035: the team that owns the rows of the load nothing else gives an owner. Component justification (CLAUDE.md §11):
+        // Existing - the trigger policy route, whose shape it copies. Extension - that one replaces another value, under another status rule.
+        // Cost of doing nothing - no person can choose the team, and such a row is refused.
+        group.MapPut("/batches/{batchId:guid}/fallback-team", SetFallbackTeamAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch, "batchId")
+            .WithName("AdminOnboardingBatchFallbackTeam")
+            .WithSummary("Choose or clear an import batch's fallback team")
+            .WithDescription("Body { teamId }: a team's id, or null to have none; the member is required. The team owns the rows of the load that name no record and have no creator who may own them. Only members of the batch's owner team; an unknown batch and one the caller may not operate are the same 404 ONBOARDING_BATCH_NOT_FOUND. Only while the batch is Staged (409 ONBOARDING_BATCH_WRONG_STATE). The team is a non-default Owner team in the customer's business units that may own such rows (409 ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED). The caller is recorded as the person who chose or cleared it, whom four-eyes bars from approving. The choice the batch already holds writes nothing. The answer states the team's name and how many enabled people are in it (null when not known). A batch or a team that cannot be read, as in an environment without the columns, is 503 ONBOARDING_FALLBACK_TEAM_UNAVAILABLE and nothing is written.")
+            .Produces<OnboardingFallbackTeamDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         return app;
     }
@@ -155,6 +180,51 @@ public static class OnboardingAdminEndpoints
                 "The trigger policy request can be changed only while the batch is Draft or Staged; re-stage a Validated batch first."),
         };
     }
+
+    private static async Task<IResult> SetFallbackTeamAsync(
+        Guid batchId, HttpContext http, OnboardingBatchCreateService batches, CancellationToken cancellationToken)
+    {
+        // The person recorded is the caller the filter resolved from their own token; nothing in the body names a person.
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: { } caller })
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        using var document = await ReadJsonAsync(http, cancellationToken).ConfigureAwait(false);
+        if (document is null)
+        {
+            return InvalidRequest(http, OnboardingBatchRequests.InvalidRequestCode, "body");
+        }
+
+        var (teamId, refusal) = OnboardingBatchRequests.ParseFallbackTeam(document.RootElement);
+        if (refusal is not null)
+        {
+            return InvalidRequest(http, refusal.Code, refusal.Field);
+        }
+
+        var result = await batches.SetFallbackTeamAsync(batchId, teamId, caller, cancellationToken).ConfigureAwait(false);
+        return result.Outcome switch
+        {
+            OnboardingFallbackTeamOutcome.Stored or OnboardingFallbackTeamOutcome.Unchanged => Results.Ok(new OnboardingFallbackTeamDto(
+                batchId, StatusName(result.Status), Changed: result.Outcome == OnboardingFallbackTeamOutcome.Stored,
+                result.TeamId, result.TeamName, result.EnabledPeople)),
+            OnboardingFallbackTeamOutcome.NotFound => ImportBatchAuthorizationFilter.BatchNotFound(http),
+            OnboardingFallbackTeamOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode,
+                "The batch changed while the fallback team was being stored; read it again and retry."),
+            OnboardingFallbackTeamOutcome.WrongState => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStateMachine.WrongStateCode,
+                "The fallback team can be changed only while the batch is Staged; re-stage a Validated batch first."),
+            OnboardingFallbackTeamOutcome.TeamNotAllowed => Problem(http, StatusCodes.Status409Conflict, "Conflict", FallbackTeamNotAllowedCode,
+                "The team cannot be a fallback team; choose another Owner team of the customer's business units."),
+            _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", FallbackTeamUnavailableCode,
+                "The batch or the team could not be read, so nothing was stored; try again later."),
+        };
+    }
+
+    /// <summary>The chosen team may not own the rows of a load (409; nothing written). The answer does not say which rule refused it.</summary>
+    public const string FallbackTeamNotAllowedCode = "ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED";
+
+    /// <summary>The batch or the team could not be read, or the check of the team could not finish (503; nothing written).</summary>
+    public const string FallbackTeamUnavailableCode = "ONBOARDING_FALLBACK_TEAM_UNAVAILABLE";
 
     /// <summary>A repeat of a create with other fields (409).</summary>
     public const string BatchExistsCode = "ONBOARDING_BATCH_EXISTS";

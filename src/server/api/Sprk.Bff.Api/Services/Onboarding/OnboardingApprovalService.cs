@@ -229,7 +229,7 @@ public class OnboardingApprovalService
         }
 
         // The fallback team: what is chosen, what is approved and who chose, each known or proven empty.
-        if (!await FallbackTeamIsKnownAsync(batch, ct).ConfigureAwait(false))
+        if (!await FallbackTeamColumns.AreKnownAsync(batch, ImportBatchSecuredColumns.FallbackTeam, _entities, _logger, ct).ConfigureAwait(false))
         {
             _logger.LogWarning("Import batch {BatchId}: its fallback team columns could not be read; not approved", batchId);
             return Unavailable("The batch's fallback team could not be read.");
@@ -332,7 +332,8 @@ public class OnboardingApprovalService
                 batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId, validatedOn,
                 CreatedBy: creator,
                 PolicyRequestedBy: PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn),
-                FallbackTeamId: batch.FallbackTeamId),
+                FallbackTeamId: batch.FallbackTeamId,
+                FallbackTeamBy: batch.FallbackTeamById),
                 ct).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex) when (ex.IsOtherContent)
@@ -474,24 +475,6 @@ public class OnboardingApprovalService
         }
 
         return rows.Select(r => r.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column)?.Id).ToList();
-    }
-
-    /// <summary>
-    /// Whether the batch's three fallback team columns are known: each names a record of its own table, or is empty while the application's
-    /// read of all three is proven. The proof is made for this call and not kept.
-    /// </summary>
-    private async Task<bool> FallbackTeamIsKnownAsync(ImportBatchSnapshot batch, CancellationToken ct)
-    {
-        Guid?[] held = [batch.FallbackTeamId, batch.ApprovedFallbackTeamId, batch.FallbackTeamById];
-        if (held.Contains(Guid.Empty))
-        {
-            return false;
-        }
-
-        return !held.Contains(null)
-            || await new SecuredColumnReadProof(
-                    new SdkColumnReadPermissionSource(_entities), ImportBatchStore.EntityName, ImportBatchSecuredColumns.FallbackTeam, _logger)
-                .IsProvenAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>A person lookup read into the snapshot's extras; null when absent or empty.</summary>

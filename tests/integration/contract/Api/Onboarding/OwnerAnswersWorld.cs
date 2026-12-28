@@ -18,6 +18,7 @@ using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Onboarding;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Onboarding;
@@ -54,6 +55,10 @@ internal sealed class OwnerAnswersWorld
     public static readonly Guid DisabledPerson = Guid.Parse("4e200000-0000-4000-8000-000000000013");
     public static readonly Guid Application = Guid.Parse("4e200000-0000-4000-8000-000000000014");
     public static readonly Guid Outsider = Guid.Parse("4e200000-0000-4000-8000-000000000015");
+
+    /// <summary>An Owner team of the customer's top unit, not its default team: one that may be a batch's fallback team.</summary>
+    public static readonly Guid FallbackTeam = Guid.Parse("4e200000-0000-4000-8000-000000000016");
+    public const string FallbackTeamName = "Quillfeather Intake";
 
     public static readonly Guid Matter = Guid.Parse("4e200000-0000-4000-8000-000000000021");
     public static readonly Guid MatterInSubUnit = Guid.Parse("4e200000-0000-4000-8000-000000000022");
@@ -96,6 +101,11 @@ internal sealed class OwnerAnswersWorld
             .WithUser(Application, Guid.NewGuid(), Directory.CustomerChildBu)
             .WithPrincipalKind(Application, Guid.NewGuid(), accessMode: 4)
             .WithUser(Outsider, Guid.NewGuid(), Directory.GeneralBu)
+            .WithTeam(FallbackTeam, Directory.ChildBu, isDefault: false, teamType: 0, FallbackTeamName)
+            .WithTeamMember(FallbackTeam, Person)
+            .WithTeamMember(FallbackTeam, Outsider)
+            .WithTeamMember(FallbackTeam, DisabledPerson)
+            .WithTeamMember(FallbackTeam, Application)
             .WithOrdinaryRoot("sprk_matter", Matter)
             .WithRecord("sprk_matter", MatterInSubUnit, Directory.CustomerChildBu, owningTeam: Directory.CustomerChildTeam)
             .WithSecureRoot("sprk_matter", SecureMatter)
@@ -143,7 +153,20 @@ internal sealed class OwnerAnswersWorld
     public bool LoadedByIsMasked { get; set; }
 
     /// <summary>The columns a field security profile of the BFF's user grants Read on.</summary>
-    public List<(string Table, string Column)> ReadGrants { get; } = [(ImportBatchStore.EntityName, ImportBatchStore.LoadedByColumn)];
+    public List<(string Table, string Column)> ReadGrants { get; } =
+    [
+        (ImportBatchStore.EntityName, ImportBatchStore.LoadedByColumn),
+        .. ImportBatchSecuredColumns.FallbackTeam.Select(column => (ImportBatchStore.EntityName, column)),
+    ];
+
+    /// <summary>The Direct message owner team's lookup; the environment names no such team unless a test does.</summary>
+    public DirectMessageOwnerTeam DirectTeam { get; set; } = DirectMessageOwnerTeamDouble.Unconfigured();
+
+    /// <summary>Settings beside those of <see cref="Configuration"/>.</summary>
+    public Dictionary<string, string?> Settings { get; } = [];
+
+    /// <summary>The fallback team the questions of <see cref="AskAsync"/> and <see cref="AnswerAsync"/> are asked with.</summary>
+    public Guid? AskedWithTeam { get; set; }
 
     /// <summary>Thrown by the first read of the secured-column proof, when set.</summary>
     public Exception? ProofFault { get; set; }
@@ -198,6 +221,18 @@ internal sealed class OwnerAnswersWorld
         return row;
     }
 
+    /// <summary>The batch holds this team as chosen, and as approved.</summary>
+    public void HoldTeam(Guid? chosen, Guid? approved)
+    {
+        foreach (var (column, team) in new[] { (ImportBatchStore.FallbackTeamColumn, chosen), (ImportBatchStore.ApprovedFallbackTeamColumn, approved) })
+        {
+            if (team is { } id)
+                BatchRow![column] = new EntityReference("team", id);
+            else
+                BatchRow!.Attributes.Remove(column);
+        }
+    }
+
     public static Entity LoadingBatch() => BatchIn(ImportBatchStatus.Loading, new EntityReference("systemuser", Loader));
 
     public IConfiguration Configuration => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -205,7 +240,7 @@ internal sealed class OwnerAnswersWorld
         ["AzureAd:TenantId"] = "test-tenant-id",
         ["AzureAd:ClientId"] = "test-app-id",
         ["ExternalAccess:CustomerBusinessUnitId"] = Directory.CustomerBusinessUnitSetting,
-    }).Build();
+    }.Concat(Settings)).Build();
 
     // ── The services ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -256,19 +291,19 @@ internal sealed class OwnerAnswersWorld
     }
 
     public OwnerAnswersService Answers() =>
-        new(Creation(), Entities(), Configuration, AnswersLog);
+        new(Creation(), Entities(), Configuration, DirectTeam, AnswersLog);
 
     /// <summary>The answer to one question, as the loader reads it from the route's response.</summary>
     public async Task<OwnerAnswer> AskAsync(OwnerQuestion question)
     {
         var id = Guid.NewGuid();
-        var answers = await Answers().AnswerAsync([new AskedOwnerQuestion(id, question)], CancellationToken.None);
+        var answers = await Answers().AnswerAsync([new AskedOwnerQuestion(id, question)], AskedWithTeam, CancellationToken.None);
         return OwnerAnswersContract.Read(new OwnerAnswersResponse(OwnerAnswersContract.LoadingStatus, answers), [id], OwnerAnswerUse.Write)[id];
     }
 
     /// <summary>The answer to one question as the route sends it, its code included.</summary>
     public async Task<OwnerAnswerItem> AnswerAsync(OwnerQuestion question) =>
-        (await Answers().AnswerAsync([new AskedOwnerQuestion(Guid.NewGuid(), question)], CancellationToken.None)).Single();
+        (await Answers().AnswerAsync([new AskedOwnerQuestion(Guid.NewGuid(), question)], AskedWithTeam, CancellationToken.None)).Single();
 
     public IGenericEntityService Entities()
     {
@@ -343,7 +378,7 @@ internal sealed class OwnerAnswersWorld
         if (BatchRow is not { } row || row.Id != id)
             return Task.FromException<Entity>(Fault(-2147220969));
 
-        var read = new Entity(row.LogicalName, row.Id);
+        var read = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
         foreach (var column in columns.Where(c => row.Contains(c) && !(LoadedByIsMasked && c == ImportBatchStore.LoadedByColumn)))
             read[column] = row[column];
         return Task.FromResult(read);
