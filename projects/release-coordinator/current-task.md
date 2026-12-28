@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Live on dev: build 106, the portal, the Console and four wizard pages. FormWizardHost 1.0.2 is being built in `C:/wtcon-4b9813e656` |
-| **Next action** | Import FormWizardHost 1.0.2 (5), check, notices; then build 107 when #4804 is merged (4); the other PCFs (6). The PC is slow but usable |
+| **Active** | Nothing running. Live on dev today: build 106, the portal, the Console with four wizard pages, FormWizardHost 1.0.2 |
+| **Next action** | Build 107 when #4804 is merged: name the commit, full tests, agreements (4); then the other PCFs (6) and removing the old checkouts, `C:/wtcon-4b9813e656` too |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
 | **Uncommitted** | None |
@@ -19,7 +19,7 @@
 2. **External portal D-25**: LIVE 10:37:05Z (deploy log). Open: spa-r4's signed-in read-back with the owner.
 3. **Console round**: LIVE at `4b9813e656` (Console 10:51:07Z, four pages 11:40:42Z; deploy log). Open: mcp-r3's full retest.
 4. **BFF build 107**: #4775 (`36cd7eb08e`), #4785, #4793, #4794, #4796, #4790 (`6899aa1dbb`), #4797 (the Copilot create form ships inside the BFF), #4802, #4806 (`4b9813e656`; word-add-in: new setting in `CommunicationOptions`, read it at the gate). Also #4804 (uac-r2, the own level of every record on the way counts; not merged at 10:05Z, it sends the merge SHA): no setting, schema or role step; after the deploy uac-r2 checks one writing run of the access reconcile job, so do not close the watch as final before it reports. Best the ACME cut commit. All gates and agreements again; read what #4775 changes for the docket candidate conditions.
-5. **FormWizardHost 1.0.2** (provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`), with the Console round, from master at or after `5b90320857` (#4800): its own solution `SpaarkeFormWizardHost` by `pcf-deploy`, never a SpaarkeMaster import, no form change. Read dev's version first and keep its live bundle. Check: from a Matter a create wizard opens inside the app, `data-sprk-control-version` is 1.0.2, no sign-in popup when the form opens. uac-r2 agreed to the sign-in part (head `264cde41af`, 08:30Z). Build it from a commit with #4801 if that is merged by then. Then tell provisioning and mcp-r3.
+5. **FormWizardHost 1.0.2**: LIVE 11:52:37Z, checked (deploy log).
 6. Remaining PCFs (`notes/conditions.md`, eight PCFs; checkout `C:\wtpcf-aee6f64718`), then the add-ins. Then remove `C:\wtpcf-aee6f64718`, `C:\wtbffe-2b99622153`, `C:\wtbffe-bd39b306fe` with the safe script (keep a checkout while it holds the current rollback snapshot).
 
 ## IP buttons on dev

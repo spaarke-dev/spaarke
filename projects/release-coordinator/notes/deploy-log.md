@@ -2,6 +2,13 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-28 — PCF FormWizardHost 1.0.2 at `4b9813e656` (#4800, #4797): LIVE
+
+- **Asked by** provisioning; uac-r2 agreed to the sign-in part. Before: 1.0.1. Built from `4b9813e656`; the bundle equals the one in the SpaarkeMaster source except for 9 line endings. Not in it: #4801 (console line), still open.
+- **Import** of its own solution `SpaarkeFormWizardHost` (one control, no form, no table): 11:51:47Z to 11:52:40Z, import job 100%, solution 1.0.2, live bundle sha `2f056aa6d492`, equal to the build.
+- **Seen ~11:57Z:** a Matter form carries `data-sprk-control-version` 1.0.2; New Matter opens the wizard inside the app, no sign-in window. Cancelled, nothing saved.
+- **Rollback:** the bundle of before in `restore-points\dev\pcf\FormWizardHost-1.0.1-live`, or solution 1.0.1 built from the commit before #4800.
+
 ## 2026-12-28 — Console and four wizard pages at `4b9813e656` (#4797 create dialogs, #4753 titles): LIVE
 
 - **Commit:** `4b9813e6560aacc104314a2a09da82d24a8a2e28`; asked by mcp-r3. The Console also carries #4745, IP's parts (#4702) and rules-engine's review screen (#4794, #4802), which nothing opens yet.
