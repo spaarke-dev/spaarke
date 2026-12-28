@@ -952,6 +952,62 @@ Describe 'Lock mode makes the Procedure forms read-only (196)' {
     }
 }
 
+Describe 'Section mode on the core-record forms of the SpaarkeMaster source' {
+    BeforeAll {
+        $scriptPath = Join-Path $PSScriptRoot '..' '..' 'scripts' 'ebilling' 'Deploy-EbillingFormsViews.ps1'
+        $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath).Path, [ref]$null, [ref]$null)
+        foreach ($fn in $scriptAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Invoke-Expression $fn.Extent.Text }
+        function Invoke-Dv {
+            param([string]$Path, [string]$Method = 'GET', $Body)
+            if ($Method -eq 'GET' -and $Path -like 'systemforms?*') { return [pscustomobject]@{ value = @($script:FakeForm) } }
+            if ($Path -like 'systemforms(*)' -and $Method -eq 'PATCH') { $script:FakePatches += , $Body.formxml; $script:FakeForm.formxml = $Body.formxml; return $null }
+            throw "fake Invoke-Dv: unexpected call $Method $Path"
+        }
+        function Get-CoreFormXml([string]$Folder, [string]$Id) {
+            $path = Join-Path $PSScriptRoot '..' '..' 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $Folder 'FormXml' 'main' "{$Id}.xml"
+            return ([xml][System.IO.File]::ReadAllText($path)).SelectSingleNode('/forms/systemform/form').OuterXml
+        }
+        function Invoke-CoreRun([string]$Table, [string]$FormXml) {
+            $attrs = @{}
+            foreach ($c in @(@('sprk_billingfirm', 'Billing Firm'), @('sprk_billingresponsible', 'Billing Responsible'))) {
+                $attrs[$c[0]] = [pscustomobject]@{ LogicalName = $c[0]; AttributeType = 'Lookup'; DisplayName = @{ LocalizedLabels = @(@{ Label = $c[1] }) } }
+            }
+            $script:FakeForm = [pscustomobject]@{ formid = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; name = $script:Spec[$Table].FormName; formxml = $FormXml }
+            $script:FakePatches = @()
+            $script:Metas = @{ $Table = [pscustomobject]@{ Table = $Table; Otc = 10001; Pk = "${Table}id"; Prim = 'sprk_name'; Attrs = $attrs } }
+            $script:LabelCache = @{}
+            $script:EditedIds = [System.Collections.Generic.HashSet[string]]::new(); $script:Touched = [System.Collections.Generic.HashSet[string]]::new()
+            $script:Changes = [System.Collections.Generic.List[string]]::new(); $script:Unchanged = [System.Collections.Generic.List[string]]::new()
+            $script:Evidence = [ordered]@{}
+            Sync-Form $Table $script:Spec[$Table] 6>$null
+        }
+    }
+
+    It 'changes nothing on <Table>: its billing section is recognised whatever its name' -ForEach @(
+        @{ Table = 'sprk_matter'; Folder = 'sprk_Matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665' }
+        @{ Table = 'sprk_project'; Folder = 'sprk_Project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988' }
+    ) {
+        Invoke-CoreRun $Table (Get-CoreFormXml $Folder $Id)
+        $script:FakePatches.Count | Should -Be 0
+    }
+
+    It 'still adds section_ebilling to a form that shows neither field' {
+        $doc = [xml](Get-CoreFormXml 'sprk_Matter' '4fa382f2-c273-f011-b4cb-6045bdd6a665')
+        $sec = $doc.SelectSingleNode("//section[@name='tab_billing_section_6']"); [void]$sec.ParentNode.RemoveChild($sec)
+        Invoke-CoreRun 'sprk_matter' $doc.OuterXml
+        $script:FakePatches.Count | Should -Be 1
+        @(([xml]$script:FakePatches[0]).SelectNodes("//tab[@name='tab_billing']//section[@name='section_ebilling']//control")).Count | Should -Be 2
+    }
+
+    It 'refuses when two sections hold both fields' {
+        $doc = [xml](Get-CoreFormXml 'sprk_Matter' '4fa382f2-c273-f011-b4cb-6045bdd6a665')
+        $sec = $doc.SelectSingleNode("//section[@name='tab_billing_section_6']")
+        $copy = $sec.CloneNode($true); $copy.SetAttribute('name', 'copy'); [void]$sec.ParentNode.AppendChild($copy)
+        { Invoke-CoreRun 'sprk_matter' $doc.OuterXml } | Should -Throw '*2 sections hold all of*'
+        $script:FakePatches.Count | Should -Be 0
+    }
+}
+
 Describe 'the SpaarkeMaster source holds the billing parts an administrator needs' {
     BeforeAll {
         $script:SourceEntities = Join-Path $PSScriptRoot '..' '..' 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities'
