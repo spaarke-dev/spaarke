@@ -6,6 +6,8 @@
 
 `Rules:IpRenewals:Enabled`, `ContractAgents__EngineOperations__Enabled`, `Rules:MissSweep:Enabled`, `Rules:ReminderSweep:Enabled`, `Rules:Interpreter:Enabled`, `Rules:Connectors:Odp:Enabled`, `Rules:Connectors:Tsdr:Enabled`, `Rules:DocketCandidates:Enabled`, `IntakePipeline:Doors:Email`, `IntakePipeline:Doors:JobBSuggest`, `Communication:FiledEmailContainerSince`. Scheduled job `rules-candidate-resume` and the poller jobs stay disabled. Leave unchanged: `Rules:Extraction:Enabled`, `Rules:OfficeNotice:Enabled`, `Rules:Facts:IpAdapterEnabled` (all absent), `Rules:Facts:SyntheticPortfolio:Enabled` (true). 245 settings on dev.
 
+Before `Rules:DocketCandidates:Enabled` is ever switched on in an environment: its Console must contain #4810 (rules-engine, 2026-12-28; not merged yet, not urgent).
+
 ## Rollback floor on dev
 
 Never 102 or older (sealing since 2026-12-27 01:58:50Z). From 106 on: 105; 104 only if 105 itself is the problem and `sprk_event` has 0 rows with `sprk_source` 5 and 0 with `sprk_eventtypecode` 'SYS.DOCKET_CANDIDATE'. After a rules release with the new renewal conditions: nothing below 105 (rules-engine tells me BEFORE it). Before a rollback let `office-upload-finalization` and the `CommunicationPostSend` jobs run empty; if urgent, do not wait, note the time and tell uac-r2 and messaging. Tell uac-r2, intake, rules-engine.
