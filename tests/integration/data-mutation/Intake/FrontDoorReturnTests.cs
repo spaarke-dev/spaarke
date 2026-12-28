@@ -39,6 +39,7 @@ public class FrontDoorReturnTests
     private static readonly Guid RunId = Guid.Parse("021b0000-0000-4000-8000-0000000000a1");
     private static readonly Guid RequestId = Guid.Parse("021b0000-0000-4000-8000-0000000000a2");
     private static readonly Guid SourceDocument = Guid.Parse("021b0000-0000-4000-8000-0000000000a3");
+    private static readonly Guid SecondSource = Guid.Parse("021b0000-0000-4000-8000-0000000000a6");
     private static readonly Guid Attorney = Guid.Parse("021b0000-0000-4000-8000-0000000000a4");
 
     private static readonly Guid External = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.ExternalRole);
@@ -694,6 +695,103 @@ public class FrontDoorReturnTests
         (await door.ReturnAsync(Context() with { ApprovedFiles = null }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
     }
 
+    // ── The outputs take over the Access Permission of the reviewed documents ───────────────────────────────────
+
+    private void NarrowSource(Guid source, int level)
+    {
+        _world.Set(Document, source, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, source, AccessInheritance.Column, AccessInheritance.OwnNarrowing(level).Serialize());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WithALimitedSubject_ReturnsTheOutputsAtLimited_AndTellsTheRequester(bool console)
+    {
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        foreach (var output in new[] { External, Clean })
+        {
+            StoredLevel(output).Should().Be(InheritedAccessPermission.Limited);
+            RecordOf(output).OwnPermission.Should().Be(InheritedAccessPermission.Limited);
+            RecordOf(output).OwnUntilReturn.Should().BeFalse();
+        }
+
+        StoredLevel(Redline).Should().Be(Restricted);
+        (console ? _bells.Count : _posts.Count).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WithARestrictedSubject_LowersNoOutput_AndEndsAsWithOutputsKeptByHand(bool console)
+    {
+        NarrowSource(SourceDocument, Restricted);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().BeEmpty();
+        foreach (var output in new[] { External, Clean, Redline })
+            StoredLevel(output).Should().Be(Restricted);
+        (await ExternalListingAsync()).Should().BeEmpty();
+        (console ? _bells.Count : _posts.Count).Should().Be(1);
+        _logs.AllText().Should().Contain("2 kept restricted with a subject document");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WhenASubjectsLevelCannotBeTold_HoldsTheRun_AndTheReDriveReturns(bool console)
+    {
+        _world.Set(Document, SourceDocument, AccessInheritance.Column, "{not json");
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        var outcome = await door.ReturnAsync(Context(), default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown);
+        NothingReleasedAndNothingPosted();
+        _bells.Should().BeEmpty();
+
+        _world.Set(Document, SourceDocument, AccessInheritance.Column, null);
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        StoredLevel(External).Should().Be(Standard);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_TwoSubjects_OneLimited_ReturnsEveryOutputAtLimited_InOneTransaction()
+    {
+        var door = TwoSubjectDoor();
+        NarrowSource(SecondSource, InheritedAccessPermission.Limited);
+
+        (await door.ReturnAsync(TwoSubjectContext(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().ContainSingle();
+        foreach (var output in new[] { External, Clean, External1, Clean1 })
+            StoredLevel(output).Should().Be(InheritedAccessPermission.Limited);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AReDriveAfterALimitedRelease_WritesNothingAgain_AndPostsTheMessage()
+    {
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Thread unavailable", statusCode: 503);
+        (await door.ReturnAsync(Context(), default)).HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        _transactions.Should().ContainSingle();
+        door.PostFault = null;
+
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().ContainSingle("the outputs were released by the first attempt");
+        _posts.Should().ContainSingle();
+        StoredLevel(External).Should().Be(InheritedAccessPermission.Limited);
+    }
+
     // ── The handler (criterion 5, the hold; criterion 6, the marker across deliveries) ───────────────────────────
 
     [Fact]
@@ -829,6 +927,7 @@ public class FrontDoorReturnTests
             [NdaIntakeHarness.CleanRole] = Clean,
         },
         ReturnDocumentRoles = NdaIntakeHarness.ReturnRoles,
+        SubjectDocumentIds = [SourceDocument],
         ApprovedVersions = new Dictionary<Guid, string> { [Redline] = ApprovedVersion, [External] = ApprovedVersion, [Clean] = ApprovedVersion },
         Markers = new Dictionary<string, string>(_markers, StringComparer.Ordinal),
         WriteMarkerAsync = (name, key, _) =>
@@ -853,6 +952,7 @@ public class FrontDoorReturnTests
     private TestDoor TwoSubjectDoor()
     {
         var door = Door();
+        _world.OrdinaryChild(Document, SecondSource);
         foreach (var output in new[] { External1, Clean1, Redline1 })
         {
             PlantOutput(output);
@@ -879,7 +979,7 @@ public class FrontDoorReturnTests
             [External1] = ApprovedVersion,
             [Clean1] = ApprovedVersion,
         };
-        return context with { DocumentIdsByRole = byRole, ApprovedVersions = approved, SubjectCount = 2 };
+        return context with { DocumentIdsByRole = byRole, ApprovedVersions = approved, SubjectCount = 2, SubjectDocumentIds = [SourceDocument, SecondSource] };
     }
 
     private void NothingReleasedForTwoSubjects(Guid? recordUnreadable = null)

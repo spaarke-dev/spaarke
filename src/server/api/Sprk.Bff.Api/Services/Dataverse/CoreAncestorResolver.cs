@@ -1123,11 +1123,15 @@ public sealed class CoreAncestorResolver
         /// <summary>An own narrowing without the marker, or the marked value changed by hand: a person's narrowing stays (round 87).
         /// Nothing written.</summary>
         KeptByHand,
+
+        /// <summary>The until-return hold is on the row, and a subject document of the run is Restricted itself: the output stays as it is,
+        /// hold included. Nothing written.</summary>
+        KeptWithSubject,
     }
 
     /// <summary>Task 021b: one document of a <see cref="ReturnReleasePlan"/>. <see cref="Target"/>, <see cref="Record"/> and
     /// <see cref="RowVersion"/> are set only for <see cref="ReturnReleaseKind.Release"/>; <see cref="Stored"/>, the level the row keeps
-    /// (null: Standard), only for the other two.</summary>
+    /// (null: Standard), only for the others.</summary>
     internal sealed record ReturnReleaseRow(
         Guid DocumentId, ReturnReleaseKind Kind, string? RowVersion = null, int Target = 0, AccessInheritance? Record = null, int? Stored = null)
     {
@@ -1158,6 +1162,13 @@ public sealed class CoreAncestorResolver
         public const string NoRowVersion = "release_no_row_version";
         public const string ParentsUndetermined = "release_parents_undetermined";
         public const string DecisionUndetermined = "release_decision_undetermined";
+
+        /// <summary>The own level of a subject document of the run cannot be told, or no subject document is named.</summary>
+        public const string SubjectLevelUnknown = "release_subject_level_unknown";
+
+        /// <summary>An output that no longer carries the hold is looser than a subject document of its run is now. A person decides which
+        /// of the two levels is right: the release never changes a row without the hold.</summary>
+        public const string LooserThanSubject = "release_output_looser_than_subject";
     }
 
     private const string VersionNumberColumn = "versionnumber";
@@ -1176,15 +1187,25 @@ public sealed class CoreAncestorResolver
     /// record's last floor: the parents' live floor (most restrictive across parents), never lower; a parentless row keeps the
     /// floor its record holds. The holds this plan lifts do not count as a level on the way: one output can be filed under another.
     /// It is exactly what the reconciler decides for the released row next, so nothing flips back.</item>
+    /// <item><b>Never looser than its source.</b> The result of a review takes over the Access Permission of its source: the strictest
+    /// OWN level of <paramref name="subjectDocumentIds"/> as they are now (<see cref="StrictestOwnLevelAsync"/>). Limited becomes the
+    /// output's own narrowing, a plain one without the marker, in the same update. With Restricted the hold is not lifted
+    /// (<see cref="ReturnReleaseKind.KeptWithSubject"/>). An output without the hold that is looser than that level holds the plan.</item>
     /// <item><b>Fail closed.</b> A missing column, an unreadable row or record, an unknown level, a missing row version, a parent walk
-    /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document holds the whole plan
+    /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document, or a subject whose own level cannot
+    /// be told, holds the whole plan
     /// (<see cref="ReturnReleasePlan.Held"/>): nothing is written for any of them.</item>
     /// </list>
     /// Never throws (cancellation aside): a fault is <see cref="ReturnReleaseHoldCodes.ReadFailed"/>.
     /// </summary>
-    internal async Task<ReturnReleasePlan> PlanReturnReleaseAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    /// <param name="documentIds">The outputs to release.</param>
+    /// <param name="subjectDocumentIds">Every document the run reviewed. None: the plan holds.</param>
+    /// <param name="ct">Cancellation token.</param>
+    internal async Task<ReturnReleasePlan> PlanReturnReleaseAsync(
+        IReadOnlyCollection<Guid> documentIds, IReadOnlyCollection<Guid> subjectDocumentIds, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(documentIds);
+        ArgumentNullException.ThrowIfNull(subjectDocumentIds);
         const string releaseTable = "sprk_document";
         try
         {
@@ -1192,6 +1213,9 @@ public sealed class CoreAncestorResolver
             var columns = await walk.ColumnsForAsync(releaseTable, ct).ConfigureAwait(false);
             if (!columns.Contains(InheritedAccessPermission.Column) || !columns.Contains(AccessInheritance.Column))
                 return HoldRelease(ReturnReleaseHoldCodes.NoColumns, null);
+
+            if (await StrictestOwnLevelAsync(walk, columns, subjectDocumentIds, ct).ConfigureAwait(false) is not { } subjectLevel)
+                return HoldRelease(ReturnReleaseHoldCodes.SubjectLevelUnknown, null);
 
             // First what each document is; then what the released ones hold, when every hold this plan lifts is known. One output can
             // be filed under another, and the order of the ids decides nothing.
@@ -1220,6 +1244,10 @@ public sealed class CoreAncestorResolver
                 if (unreadable)
                     return HoldRelease(ReturnReleaseHoldCodes.RecordUnreadable, documentId);
 
+                var holdStands = record is { OwnUntilReturn: true } && record.IsUntouched(stored);
+                if (!holdStands && storedRank < SecureRootInheritance.RankOf(subjectLevel))
+                    return HoldRelease(ReturnReleaseHoldCodes.LooserThanSubject, documentId);
+
                 if (record is not { OwnUntilReturn: true })
                 {
                     rows.Add(new ReturnReleaseRow(documentId,
@@ -1230,9 +1258,15 @@ public sealed class CoreAncestorResolver
                     continue;
                 }
 
-                if (!record.IsUntouched(stored))
+                if (!holdStands)
                 {
                     rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand, Stored: stored));
+                    continue;
+                }
+
+                if (subjectLevel == InheritedAccessPermission.Restricted)
+                {
+                    rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptWithSubject, Stored: stored));
                     continue;
                 }
 
@@ -1245,6 +1279,7 @@ public sealed class CoreAncestorResolver
             }
 
             var lifted = held.Keys.ToHashSet();
+            int? ownLevel = subjectLevel == InheritedAccessPermission.Standard ? null : subjectLevel;
             for (var i = 0; i < rows.Count; i++)
             {
                 var documentId = rows[i].DocumentId;
@@ -1263,9 +1298,11 @@ public sealed class CoreAncestorResolver
                     inherited = answer.Value;
                 }
 
-                var released = record.WithoutOwnNarrowing();
-                var decision = InheritedAccessPermission.DecideDocument(released.FloorPermission, released.Serialize(), parents, inherited);
-                if (decision.Undetermined is not null || decision.Own is not null)
+                // The hold gives way to the subjects' own level (Standard: none), and the row is decided as one that holds exactly that.
+                var released = record.WithoutOwnNarrowing() with { OwnPermission = ownLevel };
+                var decision = InheritedAccessPermission.DecideDocument(
+                    InheritedAccessPermission.MostRestrictive([released.FloorPermission, ownLevel]), released.Serialize(), parents, inherited);
+                if (decision.Undetermined is not null || decision.Own != ownLevel)
                     return HoldRelease(ReturnReleaseHoldCodes.DecisionUndetermined, documentId);
 
                 rows[i] = rows[i] with { Target = decision.Target, Record = decision.Record ?? released };
@@ -1279,6 +1316,51 @@ public sealed class CoreAncestorResolver
                 "[RETURN-RELEASE] The Return release could not be decided ({ExceptionType}); nothing is released.", ex.GetType().Name);
             return new ReturnReleasePlan { Held = ReturnReleaseHoldCodes.ReadFailed };
         }
+    }
+
+    /// <summary>
+    /// The strictest OWN level of the documents as they are stored now: Standard when none narrows itself. A level a document only takes from
+    /// its parents does not count (<see cref="InheritedAccessPermission.DecideDocument"/>, the one classification). <see langword="null"/>
+    /// when it cannot be told: no document, a missing or unreadable row, an unreadable record, an unknown level, or parents that cannot be
+    /// decided. Never throws (cancellation aside).
+    /// </summary>
+    private async Task<int?> StrictestOwnLevelAsync(
+        ParentLineageWalk walk, IReadOnlyList<string> columns, IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    {
+        const string table = "sprk_document";
+        var levels = new List<int?>();
+        foreach (var documentId in documentIds.Distinct())
+        {
+            string? unknown;
+            try
+            {
+                var row = await _entityService.RetrieveAsync(table, documentId, [.. columns], ct).ConfigureAwait(false);
+                var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+
+                // A Standard document narrows nothing, whatever its parents give, so they are asked only for a stricter one.
+                var parents = SecureRootInheritance.RankOf(stored) > 0 ? await walk.ParentsOfAsync(row, ct).ConfigureAwait(false) : [];
+                var inherited = parents.Count == 0
+                    ? InheritedAccessPermission.Answer.NoParent
+                    : await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (table, documentId)).ConfigureAwait(false);
+                var decision = InheritedAccessPermission.DecideDocument(
+                    stored, row.GetAttributeValue<string>(AccessInheritance.Column), parents, inherited.Value);
+                levels.Add(decision.Own);
+                unknown = decision.Undetermined; // parents that cannot be decided give no value, which decides nothing either
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                unknown = ex.GetType().Name;
+            }
+
+            if (unknown is not null)
+            {
+                _logger.LogWarning(
+                    "[RETURN-RELEASE] Subject document {DocumentId}: its own Access Permission cannot be told ({Reason}).", documentId, unknown);
+                return null;
+            }
+        }
+
+        return levels.Count == 0 ? null : InheritedAccessPermission.MostRestrictive(levels);
     }
 
     private ReturnReleasePlan HoldRelease(string code, Guid? documentId)

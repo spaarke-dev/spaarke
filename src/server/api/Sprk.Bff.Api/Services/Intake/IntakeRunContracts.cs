@@ -975,6 +975,10 @@ public sealed record IntakeReturnContext
     /// </summary>
     public int SubjectCount { get; init; } = 1;
 
+    /// <summary>The documents the run reviewed: its subjects, or all its content documents when its state names no subject. The returned
+    /// outputs are never looser than the strictest of them; with none here nothing is released.</summary>
+    public IReadOnlyList<Guid> SubjectDocumentIds { get; init; } = Array.Empty<Guid>();
+
     /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
     /// document id → version id). A document with no entry was not approved.</summary>
     public IReadOnlyDictionary<Guid, string> ApprovedVersions { get; init; } = new Dictionary<Guid, string>();

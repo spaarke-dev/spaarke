@@ -157,6 +157,7 @@ public class IntakeRequestSubmitService
     private const string RequestEntity = IntakeRunStore.RequestEntity;
     private const string RequestName = "sprk_name";
     private const string RequestDirection = "sprk_direction";
+    private const string CreatedOn = "createdon";
     private const int DirectionInbound = 100000000;
     private const string HasFileColumn = "sprk_hasfile";
     private const string RequestNumberColumn = "sprk_servicerequestnumber";
@@ -395,6 +396,8 @@ public class IntakeRequestSubmitService
     /// <para>The caller has asked that the email may be copied (<see cref="IntakeMailboxStep"/>), before any file was read, and is asked again
     /// before each file. The request points at its email (<see cref="RequestCommunication"/>), so its container is decided over the same filing:
     /// before the create, over the row as it will be written, and after it. Until the files are stored the request has a neutral name.</para>
+    /// <para>A copy takes over the Access Permission of its source (<see cref="LevelOfCopyAsync"/>). With a copy that is not Standard the
+    /// request is never named after a file.</para>
     /// <para>Both doors name the same request, so an email has at most one. An accepted request carries its channel from the create on; the
     /// other door's request is left as it is (<see cref="IntakeSubmitOutcome.KeyReused"/>, or a retry for the email door, which then files it).
     /// The owner is decided once, by the create: a person who continues another's request changes nothing of it.</para>
@@ -527,9 +530,8 @@ public class IntakeRequestSubmitService
             }
 
             var (key, file, source) = mailFile;
-            var level = InheritedAccessPermission.Standard;
-            if (source is { } sourceId
-                && (level = await LevelOfCopyAsync(mail.CommunicationId, sourceId, ct).ConfigureAwait(false)) == InheritedAccessPermission.Restricted)
+            var level = await LevelOfCopyAsync(mail.CommunicationId, source, ct).ConfigureAwait(false);
+            if (level == InheritedAccessPermission.Restricted)
             {
                 return Result(IntakeSubmitOutcome.Unavailable); // the caller has just said that neither is Restricted, so it could not be told
             }
@@ -550,12 +552,16 @@ public class IntakeRequestSubmitService
             return Result(IntakeSubmitOutcome.ContainerRefused);
         }
 
-        if (mail.ReplyToRequestId is null && documents.Count > 0
-            && (await _entities.RetrieveAsync(RequestEntity, requestId, [RequestName], ct).ConfigureAwait(false))
-                .GetAttributeValue<string>(RequestName) == NeutralMailRequestName)
+        if (mail.ReplyToRequestId is null && documents.Count > 0)
         {
-            await _entities.UpdateAsync(
-                RequestEntity, requestId, new Dictionary<string, object> { [RequestName] = RequestNameOf(documents[0].FileName) }, ct).ConfigureAwait(false);
+            var named = await _entities.RetrieveAsync(RequestEntity, requestId, [RequestName, CreatedOn], ct).ConfigureAwait(false);
+            if (named.GetAttributeValue<string>(RequestName) == NeutralMailRequestName)
+            {
+                var name = await AreAllStandardAsync(documents.Select(d => d.Id), ct).ConfigureAwait(false)
+                    ? RequestNameOf(documents[0].FileName)
+                    : NeutralNameOf(request.RequestType, named.GetAttributeValue<DateTime?>(CreatedOn));
+                await _entities.UpdateAsync(RequestEntity, requestId, new Dictionary<string, object> { [RequestName] = name }, ct).ConfigureAwait(false);
+            }
         }
 
         if (mail.ReplyToRequestId is null
@@ -612,6 +618,32 @@ public class IntakeRequestSubmitService
 
     /// <summary>The name of an email's request until its files are stored, and for good when it has none.</summary>
     internal const string NeutralMailRequestName = "Email request";
+
+    /// <summary>The name of an email's request with a copy that is not Standard: its request type, when that is known, and the day it was made.</summary>
+    internal static string NeutralNameOf(int? requestType, DateTime? createdOn)
+    {
+        var name = requestType is { } type && ExternalDataService.ServiceRequestTypes.TryGetValue(type, out var label)
+            ? $"{label} request"
+            : NeutralMailRequestName;
+        return createdOn is { } day ? $"{name} {day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}" : name;
+    }
+
+    /// <summary>
+    /// Whether every stored copy is Standard. Asked of the rows, because an earlier attempt can have made a copy at another level than its
+    /// source has now. A copy that cannot be read is not Standard.
+    /// </summary>
+    private async Task<bool> AreAllStandardAsync(IEnumerable<Guid> documentIds, CancellationToken ct)
+    {
+        foreach (var documentId in documentIds)
+        {
+            if (await SourceDocumentAccessPermission.ReadAsync(_entities, documentId, _logger, ct).ConfigureAwait(false) != InheritedAccessPermission.Standard)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>Whether the request the email would get is under no secure record, decided before it exists.</summary>
     private async Task<bool> IsPreparedRequestOrdinaryAsync(Guid requestId, Guid communicationId, CancellationToken ct)
@@ -883,15 +915,18 @@ public class IntakeRequestSubmitService
     }
 
     /// <summary>
-    /// The access level a copy of an attachment document starts with: the stricter of the document's own and its email's. A request has no
-    /// level itself, so the copies carry the email's. Restricted when either is, or is not known.
+    /// The access level a copy of an email's file starts with: the email's, or the stricter of that and the attachment document's when the file
+    /// is copied from one. A request has no level itself, so the copies carry the email's. Restricted when either is, or is not known; an
+    /// email that cannot be read throws, and nothing is copied.
     /// </summary>
-    private async Task<int> LevelOfCopyAsync(Guid communicationId, Guid sourceDocumentId, CancellationToken ct)
+    private async Task<int> LevelOfCopyAsync(Guid communicationId, Guid? sourceDocumentId, CancellationToken ct)
     {
         var email = await _entities.RetrieveAsync(CommunicationEntity, communicationId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
         return InheritedAccessPermission.MostRestrictive(
             [
-                await SourceDocumentAccessPermission.ReadAsync(_entities, sourceDocumentId, _logger, ct).ConfigureAwait(false),
+                sourceDocumentId is { } document
+                    ? await SourceDocumentAccessPermission.ReadAsync(_entities, document, _logger, ct).ConfigureAwait(false)
+                    : InheritedAccessPermission.Standard,
                 email.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value,
             ]) ?? InheritedAccessPermission.Restricted;
     }

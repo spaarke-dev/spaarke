@@ -76,6 +76,9 @@ public class EmailReturnTests
     private static readonly Guid Clean1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.CleanRole, 1);
     private static readonly Guid Redline1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.RedlineRole, 1);
 
+    /// <summary>The document the run reviewed.</summary>
+    private static readonly Guid Source = Guid.Parse("04300000-0000-4000-8000-0000000000d1");
+
     private readonly SecureChildShareWorld _world = SecureChildShareWorld.Standard();
     private readonly CapturingLoggerProvider _logs = new();
     private readonly Dictionary<string, string> _markers = new(StringComparer.Ordinal);
@@ -143,6 +146,8 @@ public class EmailReturnTests
         _world.OrdinaryRoot(Matter, RestrictedMatter);
         _world.Set(Matter, RestrictedMatter, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
         _world.OrdinaryRoot(Matter, UnreadableMatter).FailingRowReadsOf(Matter, UnreadableMatter).FailingIdListReadsOf(Matter, UnreadableMatter);
+        _world.OrdinaryChild(Document, Source);
+        _world.OrdinaryChild(Document, IntakeRunTestBed.DocumentId); // the document a run through the job reviewed
         foreach (var output in new[] { External, Clean, Redline })
             PlantOutput(output);
     }
@@ -944,7 +949,7 @@ public class EmailReturnTests
         }
 
         var door = Door();
-        var plan = await door.Release.PlanReturnReleaseAsync([Clean], default);
+        var plan = await door.Release.PlanReturnReleaseAsync([Clean], [Source], default);
         plan.Rows.Should().ContainSingle().Which.Kind.Should().Be(alreadyReleased
             ? CoreAncestorResolver.ReturnReleaseKind.AlreadyReleased
             : CoreAncestorResolver.ReturnReleaseKind.Release);
@@ -955,6 +960,63 @@ public class EmailReturnTests
         outcome.Detail.Should().Be(EmailReturn.Holds.OutputKeptRestricted);
         _events.Should().BeEmpty("no transaction, no marker and no send");
         StoredLevel(External).Should().Be(InheritedAccessPermission.Restricted);
+    }
+
+    // ── The outputs take over the Access Permission of the reviewed documents ───────────────────────────────────
+
+    private void NarrowSource(int level)
+    {
+        _world.Set(Document, Source, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, Source, AccessInheritance.Column,
+            level == InheritedAccessPermission.Standard ? null : AccessInheritance.OwnNarrowing(level).Serialize());
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Limited)]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    public async Task ANarrowedSubject_HoldsAsANarrowedOutput_AndTheReDriveSendsOnceItIsStandard(int level)
+    {
+        NarrowSource(level);
+        var door = Door();
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        outcome.Detail.Should().Be(EmailReturn.Holds.OutputKeptRestricted);
+        NothingReleasedOrSent();
+
+        NarrowSource(InheritedAccessPermission.Standard);
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        _sent.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ASubjectWhoseLevelCannotBeTold_Holds_AndReleasesAndSendsNothing()
+    {
+        _world.Set(Document, Source, InheritedAccessPermission.Column, new OptionSetValue(42));
+
+        var outcome = await DeliverAsync(Door());
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown);
+        NothingReleasedOrSent();
+    }
+
+    [Fact]
+    public async Task ASubjectNarrowedAfterTheRelease_KeepsTheReDriveFromSending()
+    {
+        var door = Door();
+        door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+        (await DeliverAsync(door)).Detail.Should().Be(EmailReturn.Holds.NotSent);
+        StoredLevel(External).Should().Be(InheritedAccessPermission.Standard);
+        door.SendFault = null;
+        NarrowSource(InheritedAccessPermission.Limited);
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject);
+        _sent.Should().BeEmpty();
     }
 
     // ── The requester's No Access entries ───────────────────────────────────────────────────────────────────────
@@ -1594,6 +1656,7 @@ public class EmailReturnTests
             [NdaIntakeHarness.CleanRole] = Clean,
         },
         ReturnDocumentRoles = NdaIntakeHarness.ReturnRoles,
+        SubjectDocumentIds = [Source],
         ApprovedVersions = new Dictionary<Guid, string> { [Redline] = Approved, [External] = Approved, [Clean] = Approved },
         ApprovedByContactId = AttorneyContact,
         ApprovedFiles = IntakeOutputFiles.Approved(Redline, External, Clean),

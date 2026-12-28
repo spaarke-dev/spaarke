@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// (<see cref="IntakeSubjectKeys.Scope"/>) and id (<see cref="NdaIntakeHarness.OutputDocumentIdFor"/> with the subject), in the one
 /// release below and under the one message; one subject that fails a check holds them all.</item>
 /// <item><b>The release</b> is uac-r2's shape (notes/021b-release-shape-uac-r2.md): the decision is
-/// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, to the parents' floor), and the
+/// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, never below the run's subject documents), and the
 /// write is <see cref="CoreAncestorResolver.ExecuteReturnReleaseAsync"/> (one transaction, If-Match on each row). A held plan or a
 /// failed write holds the run and releases nothing. A re-run counts rows already released as done. No grant, share or SPE
 /// permission is written: the requester sees an output only through their existing access to the request.</item>

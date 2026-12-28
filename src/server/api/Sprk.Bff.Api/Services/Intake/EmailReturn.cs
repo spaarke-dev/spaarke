@@ -76,7 +76,7 @@ public class EmailReturn : IntakeDoorReturnBase
         /// <summary>The request did not come in by email: it is never answered by email.</summary>
         public const string NotAnEmailRequest = "not_an_email_request";
 
-        /// <summary>An output does not have the ordinary level after the release: a person or a parent narrowed it.</summary>
+        /// <summary>An output does not have the ordinary level after the release: a person, a parent or a subject document narrowed it.</summary>
         public const string OutputKeptRestricted = "output_kept_restricted";
 
         /// <summary>An email of the run or the request is under a secure record, or restricted itself or through a record above it.</summary>

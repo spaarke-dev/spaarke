@@ -21,7 +21,8 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// not asked of a run that stored none). Anything else holds the run (<see cref="IntakeRunCodes.ReturnReleaseFailed"/>) and releases
 /// nothing. Task 021c-3: a run with several subject documents returns those roles for EVERY subject, in the one release.</para>
 /// <para><b>The release</b> is uac-r2's shape (notes/021b-release-shape-uac-r2.md): the decision is
-/// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, to the parents' floor), and the write is
+/// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, to the parents' floor or the strictest
+/// own level of the run's subject documents, whichever is stricter; with a Restricted subject it is not lifted), and the write is
 /// <see cref="CoreAncestorResolver.ExecuteReturnReleaseAsync"/> (one transaction, If-Match on each row). A held plan or a failed write holds
 /// the run and releases nothing. A re-run counts rows already released as done. No grant, share or SPE permission is written.</para>
 /// <para>Logs carry ids and codes only (ADR-015). <paramref name="label"/> is the door as a log line names it.</para>
@@ -73,7 +74,7 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="beforeRelease">Optional (task 043), a door's own last check before anything is written: it is given the selected
     /// outputs, each with the file that was compared with the approval, and how many of them do not have the ordinary level (Standard) after
-    /// the release, whether a person or a parent narrowed them. A held outcome from it stops the release.</param>
+    /// the release, whether a person, a parent or a subject document of the run narrowed them. A held outcome from it stops the release.</param>
     protected async Task<IntakeDoorReturnOutcome?> ReleaseOutputsAsync(
         IntakeReturnContext context, CancellationToken cancellationToken,
         Func<IReadOnlyList<ApprovedOutput>, int, Task<IntakeDoorReturnOutcome?>>? beforeRelease = null)
@@ -84,7 +85,8 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
             return HoldRelease(context, refusal);
         }
 
-        var plan = await _release.PlanReturnReleaseAsync([.. selected.Outputs.Select(o => o.DocumentId)], cancellationToken).ConfigureAwait(false);
+        var plan = await _release.PlanReturnReleaseAsync(
+            [.. selected.Outputs.Select(o => o.DocumentId)], context.SubjectDocumentIds, cancellationToken).ConfigureAwait(false);
         if (plan.Held is { } held)
         {
             return HoldRelease(context, held);
@@ -109,10 +111,12 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
         }
 
         _logger.LogInformation(
-            "{Door} return of run {RunId}: {Released} output(s) released, {Done} already released, {Kept} kept narrowed by hand",
+            "{Door} return of run {RunId}: {Released} output(s) released, {Done} already released, {Kept} kept narrowed by hand, "
+            + "{KeptWithSubject} kept restricted with a subject document",
             _label, context.RunId, released,
             plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.AlreadyReleased),
-            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand));
+            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand),
+            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptWithSubject));
         return null;
     }
 

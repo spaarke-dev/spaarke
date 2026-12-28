@@ -659,6 +659,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 DocumentIdsByRole = state.Outputs?.DocumentIdsByRole ?? new Dictionary<string, Guid>(),
                 ReturnDocumentRoles = state.Outputs?.ReturnDocumentRoles ?? Array.Empty<string>(),
                 SubjectCount = SubjectCount(state),
+                SubjectDocumentIds = state.SubjectDocumentIds is { Count: > 0 } reviewed ? reviewed : state.ContentDocumentIds,
                 CorrelationId = d.Job.CorrelationId,
                 // Task 021b: the approved versions and the markers, and the door's own marker write through this delivery's fenced write.
                 ApprovedVersions = state.ApprovedVersions ?? new Dictionary<Guid, string>(),

@@ -419,6 +419,9 @@ internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
     /// <summary>Task 021 review: the <see cref="IntakeReturnContext.SubjectCount"/> of each call, in order.</summary>
     public List<int> SubjectCounts { get; } = new();
 
+    /// <summary>The <see cref="IntakeReturnContext.SubjectDocumentIds"/> of each call, in order.</summary>
+    public List<IReadOnlyList<Guid>> Subjects { get; } = new();
+
     public int Channel { get; } = channel;
 
     /// <summary>Task 021b: when set, the door answers Held with this code (and records the key first).</summary>
@@ -430,6 +433,7 @@ internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
         {
             Keys.Add(context.IdempotencyKey);
             SubjectCounts.Add(context.SubjectCount);
+            Subjects.Add(context.SubjectDocumentIds);
         }
 
         return Task.FromResult(HoldWith is { } code ? IntakeDoorReturnOutcome.Held(code) : IntakeDoorReturnOutcome.Returned);
