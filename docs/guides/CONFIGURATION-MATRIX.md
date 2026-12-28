@@ -282,6 +282,16 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
 | `Communication:ApprovedSenders` | `[]` | appsettings | Yes (min 1) | Approved sender configurations |
 
+### Repair pass (`RecordRepair:Pass`)
+
+Read by `RecordRepairPassJob` (`Services/RecordCreation/RecordRepairPassJob.cs`). Steps: [deployment guide §6.5.6](SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#656-repair-pass-start-recordrepair__pass__golive--off-until-the-owner-decides).
+
+| Setting | Default | Location | Required | Description |
+|---------|---------|----------|----------|-------------|
+| `RecordRepair:Pass:GoLive` | -- (off) | Env Var | No; the owner's go | The moment the pass is switched on (ISO 8601 with 7 decimals and an offset). The pass completes records created outside Spaarke at or after it. Unset: it reads and writes nothing. Never set an earlier moment |
+| `RecordRepair:Pass:ProductPrincipalIds` | -- | Env Var | Only after a change of BFF identity | Comma-separated Dataverse `systemuser` ids of earlier BFF identities; the pass never writes the records they created |
+| `RecordRepair:Pass:MaxRowsPerTable` | `200` | Env Var | No | Records per table in one run |
+
 ### Retired agent settings (`AgentToken:*`)
 
 Nothing reads any `AgentToken:*` key. `AgentToken:CopilotAudience` was merged into the default scheme's valid audiences for the legacy M365 Copilot agent; that merge was removed on 2026-12-01 (spaarkeai-mcp-bff-api-r2, owner decision), so a token for that audience is refused even if the setting is still present. The other keys (`TenantId`, `ClientId`, `AgentAppId`, `GraphScopes`, `DataverseEnvironmentUrl`, `CacheTtlMinutes`) configured only the removed agent gateway. Remove them from App Service settings when convenient.
