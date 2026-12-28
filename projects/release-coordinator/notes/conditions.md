@@ -66,3 +66,9 @@ Arch Tests run in three parts since #4777 (`ad7b18224b`, limit 25 minutes): tell
 ## Rollback to 107 or older after data-onboarding's columns (its answer, 2026-12-28)
 
 From the moment the three new `sprk_importbatch` columns are on dev (its task 049 live step, on the owner's go), 107 (`c439983a87`) and older are NOT a safe step back for onboarding: a batch may hold a fallback team that 107 neither reads nor compares. Ask data-onboarding first. It says when the step is planned. Before the columns: 107 is safe.
+
+## Schema steps on dev by uac-r2 (reported 2026-12-28 ~17:28Z, on the owner's go in its session)
+
+- **`sprk_event`:** `sprk_candidatepayload` and `sprk_candidatefinished` are there and field-secured, `-Verify` passed. Imports and schema steps on `sprk_event` may run again. **The SpaarkeMaster hold (#4760) stays** until rre-408b says that the solution source and an export match; then tell provisioning.
+- **Job type 10 "IP facts changed"** is on dev's background job table: a build with IP's code (`4944b52dd7` or later) no longer waits for it ON DEV. In every other environment, ACME included, it comes first. `Ip:PctFilingDateCorrection` stays off: check it by name at every gate. IP's other stop condition (creating Action id) stands.
+- **ebilling #4482** (nine columns, a lock on Procedure, Procedure version and rate card): approved, NOT run. No build that writes those columns goes to dev before uac-r2 says the step is done and checked.
