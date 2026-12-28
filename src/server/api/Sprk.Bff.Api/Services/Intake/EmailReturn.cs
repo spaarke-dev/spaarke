@@ -73,6 +73,9 @@ public class EmailReturn : IntakeDoorReturnBase
         /// <summary>The request is closed, returned or inactive.</summary>
         public const string RequestEnded = "request_ended";
 
+        /// <summary>The request did not come in by email: it is never answered by email.</summary>
+        public const string NotAnEmailRequest = "not_an_email_request";
+
         /// <summary>An output does not have the ordinary level after the release: a person or a parent narrowed it.</summary>
         public const string OutputKeptRestricted = "output_kept_restricted";
 
@@ -248,6 +251,12 @@ public class EmailReturn : IntakeDoorReturnBase
             if (await _store.ReadRequestAsync(context.RequestId, ct).ConfigureAwait(false) is not { } request)
             {
                 return Holds.FilingUnknown;
+            }
+
+            // Only a request that came in by email is answered by email, whatever its run's correlation says.
+            if (request.Channel != IntakeChannels.Email)
+            {
+                return Holds.NotAnEmailRequest;
             }
 
             if (request.IsEnded)

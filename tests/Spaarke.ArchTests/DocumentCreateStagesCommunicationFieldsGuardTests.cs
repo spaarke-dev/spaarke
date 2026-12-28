@@ -148,6 +148,13 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
     private const string IntakeOutputMethod = "RestrictUntilReturn";
 
     /// <summary>
+    /// spaarke-intake-pipeline-r1 task 041: a copy of an email's attachment document, made for the request a person accepts, takes over the
+    /// Limited level of that document or of its email.
+    /// </summary>
+    private const string IntakeCopyFile = "src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRequestSubmitService.cs";
+    private const string IntakeCopyMethod = "TakeOverSourceLevel";
+
+    /// <summary>
     /// The closed set of members that may set <c>CreateDocumentRequest.AccessInheritanceRecord</c>, each with the minimum
     /// number of assignments its body must still show (the scan's own signal).
     /// </summary>
@@ -155,6 +162,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
     {
         (OutcomeFile, OutcomeMethod, 2),
         (IntakeOutputFile, IntakeOutputMethod, 1),
+        (IntakeCopyFile, IntakeCopyMethod, 1),
     };
 
     private static readonly Regex RecordAssignment = new(
@@ -201,8 +209,8 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         }
 
         Assert.True(problems.Count == 0,
-            "CreateDocumentRequest.AccessInheritanceRecord is set only by OfficeDocumentPersistence.ApplyEmailCommunicationOutcome "
-            + "and NdaIntakeHarness.RestrictUntilReturn (write-path registry I-19, #2177). Decide a new own narrowing in one of "
+            "CreateDocumentRequest.AccessInheritanceRecord is set only by OfficeDocumentPersistence.ApplyEmailCommunicationOutcome, "
+            + "NdaIntakeHarness.RestrictUntilReturn and IntakeRequestSubmitService.TakeOverSourceLevel (write-path registry I-19, #2177). Decide a new own narrowing in one of "
             + "them, or list the new setter here and in task 189's writer guard:\n" + string.Join("\n", problems));
     }
 
@@ -253,6 +261,27 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         Assert.Equal(1, RecordAssignmentsOutside(source, IntakeOutputMethod));
         Assert.Equal(2, RecordAssignmentsOutside(source, allowedMethod: null));
         Assert.Equal(2, RecordAssignmentsOutside(source, OutcomeMethod));
+    }
+
+    [Fact(DisplayName = "Task 041 guard control: the intake submit may set the record only inside TakeOverSourceLevel")]
+    public void Control_IntakeCopySetterOutsideTakeOverSourceLevel_IsCounted()
+    {
+        const string source = """
+            internal static void TakeOverSourceLevel(CreateDocumentRequest create, int level)
+            {
+                create.AccessPermission = level;
+                create.AccessInheritanceRecord = AccessInheritance.OwnNarrowing(level).Serialize();
+            }
+
+            private void EnsureDocument()
+            {
+                var create = new CreateDocumentRequest { AccessInheritanceRecord = "x" };
+                TakeOverSourceLevel(create, 1);
+            }
+            """;
+
+        Assert.Equal(1, RecordAssignmentsOutside(source, IntakeCopyMethod));
+        Assert.Equal(2, RecordAssignmentsOutside(source, IntakeOutputMethod));
     }
 
     [Fact(DisplayName = "Task 130 guard control: a CreateDocumentAsync body without the stager call fails the scan")]

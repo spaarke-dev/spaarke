@@ -3,7 +3,8 @@
  *
  * The person changes the event type code, the office date or a fact's value, and the corrected suggestion is recorded. Every field needs
  * a value, and a field that cannot be saved says why. What was typed stays on screen until the person closes the form, also when it was
- * not saved: it then reads only, when the card no longer shows what the person started from or can no longer be decided.
+ * not saved: it then reads only, when the card no longer shows what the person started from or can no longer be decided. While a decision
+ * is being saved the fields take no changes, because the answer may close the form.
  *
  * ADR-021: Fluent v9 and tokens only.
  */
@@ -23,6 +24,8 @@ export interface DocketReviewCardCorrectionProps {
   editable: boolean;
   /** True while a decision is being sent or the card is being read again. */
   busy: boolean;
+  /** True from the moment a decision is sent until it is done: the fields are then read-only and the form cannot be closed. */
+  saving: boolean;
   /** Another value moves keyboard focus back to the first field. */
   focusKey?: number;
   onChange: (draft: CorrectionDraft) => void;
@@ -54,6 +57,7 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
   draft,
   editable,
   busy,
+  saving,
   focusKey,
   onChange,
   onSubmit,
@@ -64,6 +68,8 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
   const problems = draftProblems(draft);
   const invalid = hasProblems(problems);
   const message = (problem: string | null) => (editable && problem ? problem : undefined);
+  // Read-only, not disabled: the field keeps keyboard focus.
+  const readOnly = !editable || saving;
   const labels = factLabels(draft.facts);
   const first = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => first.current?.focus(), [focusKey]);
@@ -82,7 +88,7 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
         <Input
           ref={first}
           value={draft.actionTypeCode}
-          readOnly={!editable}
+          readOnly={readOnly}
           onChange={(_, data) => onChange({ ...draft, actionTypeCode: data.value })}
         />
       </Field>
@@ -90,7 +96,7 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
         <Input
           type="date"
           value={draft.officeDate}
-          readOnly={!editable}
+          readOnly={readOnly}
           onChange={(_, data) => onChange({ ...draft, officeDate: data.value })}
         />
       </Field>
@@ -98,7 +104,7 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
         <Field key={`${fact.name}-${index}`} label={labels[index]} validationMessage={message(problems.facts[index])}>
           <Input
             value={fact.value}
-            readOnly={!editable}
+            readOnly={readOnly}
             onChange={(_, data) =>
               onChange({
                 ...draft,
@@ -114,7 +120,9 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
             Save correction and record
           </Button>
         ) : null}
-        <Button onClick={onClose}>Close correction</Button>
+        <Button disabledFocusable={saving} onClick={onClose}>
+          Close correction
+        </Button>
       </div>
       {editable && !changed && !invalid ? <Text className={styles.hint}>{CHANGE_A_VALUE_TEXT}</Text> : null}
     </form>

@@ -113,6 +113,7 @@ public class EmailReturnTests
         _world.Add("contact", AttorneyContact, ("emailaddress1", Attorney), ("fullname", AttorneyName));
         _world.Add(IntakeRunStore.RequestEntity, RequestId,
             (IntakeRunStore.RequestIntakeStage, new OptionSetValue(IntakeRequestStages.AwaitingApproval)),
+            (IntakeRunStore.RequestChannel, new OptionSetValue(IntakeChannels.Email)),
             ("sprk_servicerequestnumber", RequestNumber),
             ("sprk_requestedby", new EntityReference("contact", RequesterContact)),
             (IntakeRunStore.RequestClaimedBy, new EntityReference("contact", AttorneyContact)),
@@ -731,6 +732,24 @@ public class EmailReturnTests
 
         held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         held.Detail.Should().Be(EmailReturn.Holds.RequestEnded);
+        _events.Should().BeEmpty("no transaction, no marker and no send");
+        _sent.Should().BeEmpty();
+    }
+
+    /// <summary>Task 041: a person who accepted an email answers the sender themselves. The run's correlation is an email there too.</summary>
+    [Theory]
+    [InlineData(IntakeChannels.Console, false)]
+    [InlineData(IntakeChannels.Console, true)]
+    [InlineData(null, false)]
+    public async Task ARequestThatIsNotOfTheEmailChannel_IsNeverAnsweredByEmail(int? channel, bool isTheFirstEmail)
+    {
+        var (door, context) = isTheFirstEmail ? FirstEmailsRun() : (Door(), Context());
+        _world.Set(IntakeRunStore.RequestEntity, context.RequestId, IntakeRunStore.RequestChannel, channel is { } value ? new OptionSetValue(value) : null);
+
+        var held = await DeliverAsync(door, context);
+
+        held.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        held.Detail.Should().Be(EmailReturn.Holds.NotAnEmailRequest);
         _events.Should().BeEmpty("no transaction, no marker and no send");
         _sent.Should().BeEmpty();
     }
@@ -1521,6 +1540,7 @@ public class EmailReturnTests
         _world.Add(IntakeRunStore.RunEntity, runId,
             (IntakeRunStore.RunJobType, new OptionSetValue((int)ProcessingJobType.IntakeRun)), (IntakeRunStore.RunCorrelation, OriginEmail.ToString("D")));
         _world.Add(IntakeRunStore.RequestEntity, requestId,
+            (IntakeRunStore.RequestChannel, new OptionSetValue(IntakeChannels.Email)),
             ("sprk_requestedby", new EntityReference("contact", RequesterContact)),
             (IntakeRequestSubmitService.RequestCommunication, new EntityReference(Communication, OriginEmail)));
         var byRole = new[] { NdaIntakeHarness.RedlineRole, NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole }

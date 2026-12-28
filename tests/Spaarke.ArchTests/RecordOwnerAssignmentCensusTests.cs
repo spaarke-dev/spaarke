@@ -267,6 +267,8 @@ public partial class RecordOwnerAssignmentCensusTests
             + "(spaarke-intake-pipeline-r1 task 041): the same CreateReviewLogAsync, so the same owner and refusal."),
         new CensusEntry("CommunicationProposalApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Apply / dismiss / undo audit rows — owner resolved BEFORE the target write; a refusal is a 409."),
+        new CensusEntry("SubmitAsRequestAccept.cs", "sprk_emailreviewlog", 1, Disposition.Routed,
+            "The accepted \"Submit as request\" audit row (spaarke-intake-pipeline-r1 task 041) — owner resolved BEFORE the request is created; a refusal is a 409."),
         new CensusEntry("CommunicationCreateTaskApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Create-task / ad-hoc / undo audit rows — owner resolved BEFORE the task is created; a refusal is a 409."),
         new CensusEntry("ThreadResolver.cs", "sprk_communicationthread", 3, Disposition.Routed,
@@ -852,7 +854,8 @@ public partial class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
             + "acting user (ActingUserTeam; the caller is an internal user with no contact), and the email door's (task 040) by the team it returned for the mailbox's "
-            + "business unit; CreateRequestAsync refuses when the resolution is not owned."),
+            + "business unit; an email a person accepted (task 041) by the acting user's team, as the Console door's. CreateRequestAsync refuses when "
+            + "the resolution is not owned."),
         new OwnerWriteEntry("DocumentCheckoutService.cs", "CreateFileVersionAsync", 1, OwnerWriteKind.Routed,
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,
@@ -4798,6 +4801,7 @@ public partial class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("MessageAttachmentMaterializer.cs", "MaterializeAsync", "the message's sender, when the caller knows them"),
         new PersonBearingWriter("ThreadResolver.cs", "CreateRecordThreadAsync", "the caller creating a record thread"),
         new PersonBearingWriter("CommunicationProposalApplyService.cs", "ResolveAuditRowOwnerAsync", "the confirming user"),
+        new PersonBearingWriter("SubmitAsRequestAccept.cs", "ResolveAuditOwnerAsync", "the accepting user"),
         new PersonBearingWriter("CommunicationCreateTaskApplyService.cs", "ResolveAuditRowOwnerAsync", "the confirming user"),
         new PersonBearingWriter("CommunicationCreateTaskApplyService.cs", "ApplyAsync", "the confirming user, on the task it creates"),
         new PersonBearingWriter("TaskActionCore.cs", "CreateAsync", "the person who asked for the task (RequestedBySystemUserId)"),
