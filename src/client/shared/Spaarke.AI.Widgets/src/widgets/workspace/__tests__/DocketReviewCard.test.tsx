@@ -237,7 +237,7 @@ describe('the three parts of the card', () => {
     await loaded();
     const reasons = within(screen.getByRole('list', { name: 'Why it is red' })).getAllByRole('listitem');
     expect(reasons.map(r => r.textContent)).toEqual([
-      'Check the right and the event type.',
+      'Compare the right, the event type and the date with the source before you confirm.',
       'The sources do not agree.',
       'Check this suggestion.',
     ]);
