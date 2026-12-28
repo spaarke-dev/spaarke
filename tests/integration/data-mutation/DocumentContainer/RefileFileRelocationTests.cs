@@ -115,6 +115,49 @@ public class RefileFileRelocationTests
     // The relocator, purpose Refile — must fire
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
+    [Theory(DisplayName = "Task 172: an email narrowed while its file is copied is not re-pointed to the record's container")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refile_AnEmailNarrowedDuringTheCopy_WritesNothing(bool narrowed)
+    {
+        var email = Guid.Parse("17200000-0000-4000-8000-0000000000e2");
+        var world = Env();
+        world.FiledEmailContainerSince = "2026-12-01T00:00:00Z";
+        world.Rows[("sprk_communication", email)] = new Entity("sprk_communication", email)
+        {
+            ["sprk_communicationtype"] = new OptionSetValue((int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Email),
+            ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved),
+            ["createdon"] = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc),
+            ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA1),
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", T.PlainMatter),
+            ["sprk_regardingrecordid"] = T.PlainMatter.ToString(),
+        };
+        var document = Doc(T.DocumentId, T.PlainMatter, T.CustomerBContainer);
+        document["sprk_relatedcommunication"] = new EntityReference("sprk_communication", email);
+        document["sprk_sourcetype"] = new OptionSetValue(659490003);
+        world.Rows[("sprk_document", T.DocumentId)] = document;
+        var rig = new T.Rig(world);
+        rig.BeforeDownload = (_, _) =>
+        {
+            if (narrowed)
+            {
+                world.Rows[("sprk_matter", T.PlainMatter)]["sprk_accesspermission"] = new OptionSetValue(100000002);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var outcome = await RefileAsync(rig, T.DocumentId, isolated: false);
+
+        outcome.State.Should().Be(narrowed ? RelocationState.Failed : RelocationState.Relocated, outcome.Detail);
+        rig.DriveOf(T.DocumentId).Should().Be(narrowed ? T.CustomerBContainer : T.CustomerA1Container);
+        if (narrowed)
+        {
+            outcome.Detail.Should().Contain("derived container changed");
+            rig.Steps.Should().Contain($"delete {T.CustomerA1Container}/{T.Rig.CopyItem}", "the copy is removed");
+        }
+    }
+
     [Fact(DisplayName = "#2159 (b): an ordinary document re-filed to another business unit's record moves into that container")]
     public async Task Refile_OrdinaryToAnotherBusinessUnit_MovesTheFile()
     {

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-L171",
+  "description": "Draft - not counsel-verified. Response to formal objections after allowance: two months, one-month extensions up to six months. Synthetic facts; dates computed by hand on the USPTO calendar.",
+  "asOf": "2026-12-27",
+  "calendarKnownAt": "2026-12-27T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-RE"
+  },
+  "cases": [
+    {
+      "key": "response-and-extensions",
+      "title": "Two months, then the extensions at three, four, five and six months; six months is the final date",
+      "source": "records the draft, not the law: rule US-PAT-L171 (legacy rules 171 to 175), with the date of the first extension corrected to three months",
+      "action": {
+        "typeCode": "ACTION.FORMAL_OBJECTIONS_AFTER_ALLOWANCE_RECEIVED_EX_PARTE_QUAYLE",
+        "baseDate": "2027-03-10"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_RESPONSE_TO_FORMAL_OBJECTIONS_AFTER_ALLOWANCE",
+            "class": "Mandatory",
+            "computed": "2027-05-10",
+            "due": "2027-05-10",
+            "finalDue": "2027-09-10"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.FILE_RESPONSE_TO_FORMAL_OBJECTIONS_AFTER_ALLOWANCE",
+            "class": "Mandatory",
+            "computed": "2027-09-10",
+            "due": "2027-09-10"
+          },
+          {
+            "member": "t2",
+            "taskType": "TASK.FILE_RESPONSE_TO_FORMAL_OBJECTIONS_AFTER_ALLOWANCE_1_MO_EXT",
+            "class": "Recommended",
+            "computed": "2027-06-10",
+            "due": "2027-06-10",
+            "finalDue": "2027-09-10"
+          },
+          {
+            "member": "t3",
+            "taskType": "TASK.FILE_RESPONSE_TO_FORMAL_OBJECTIONS_AFTER_ALLOWANCE_2_MO_EXT",
+            "class": "Recommended",
+            "computed": "2027-07-10",
+            "due": "2027-07-12",
+            "finalDue": "2027-09-10"
+          },
+          {
+            "member": "t4",
+            "taskType": "TASK.FILE_RESPONSE_TO_FORMAL_OBJECTIONS_AFTER_ALLOWANCE_3_MO_EXT",
+            "class": "Recommended",
+            "computed": "2027-08-10",
+            "due": "2027-08-10",
+            "finalDue": "2027-09-10"
+          },
+          {
+            "member": "t5",
+            "taskType": "TASK.FILE_RESPONSE_TO_FORMAL_OBJECTIONS_AFTER_ALLOWANCE_4_MO_EXT_FINAL_DEADLINE",
+            "class": "Recommended",
+            "computed": "2027-09-10",
+            "due": "2027-09-10",
+            "finalDue": "2027-09-10"
+          }
+        ]
+      }
+    }
+  ]
+}

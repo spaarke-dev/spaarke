@@ -12,6 +12,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 
 /// <summary>
 /// The REAL <see cref="RecordContainerResolver"/> over a Dataverse world of exactly one root record — for tests of
@@ -224,6 +225,34 @@ internal static class TestRecordContainerResolver
         /// <summary>The configured <c>Communication:ArchiveContainerId</c>.</summary>
         public string? ArchiveContainerId { get; init; }
 
+        /// <summary><c>Communication:FiledEmailContainerSince</c> (word-add-in-r1 task 172); unset = off.</summary>
+        public string? FiledEmailContainerSince { get; set; }
+
+        /// <summary>The resolver is built with no column probe (a host that registers no <c>CoreAncestorResolver</c>).</summary>
+        public bool NoColumnProbe { get; set; }
+
+        /// <summary>Which columns a table has, for the Access Permission walk; unset: all it follows.</summary>
+        public Func<string, IReadOnlySet<string>>? ColumnsOf { get; set; }
+
+        /// <summary>Task 172: rows are answered with only the columns the read asks for, as Dataverse does.</summary>
+        public bool OnlyRequestedColumns { get; init; }
+
+        private Entity Answer(Entity row, IEnumerable<string> columns)
+        {
+            if (!OnlyRequestedColumns)
+            {
+                return row;
+            }
+
+            var answer = new Entity(row.LogicalName, row.Id);
+            foreach (var column in columns.Where(row.Contains))
+            {
+                answer[column] = row[column];
+            }
+
+            return answer;
+        }
+
         /// <summary>A fault every RetrieveMultiple throws (the container / hierarchy queries).</summary>
         public Exception? RetrieveMultipleFault { get; init; }
 
@@ -414,7 +443,7 @@ internal static class TestRecordContainerResolver
 
                     if (Rows.TryGetValue((entity, id), out var row) || people.TryGetValue((entity, id), out row))
                     {
-                        return CopiesOnRetrieve ? Copy(row) : row;
+                        return CopiesOnRetrieve ? Copy(row) : Answer(row, columns);
                     }
 
                     if (entity == "businessunit" && BusinessUnits.TryGetValue(id, out var unit))
@@ -480,6 +509,24 @@ internal static class TestRecordContainerResolver
                     }
 
                     var collection = new EntityCollection();
+
+                    // Rows by id (task 172: the Access Permission walk), whatever the table.
+                    if (query.Criteria.Conditions.FirstOrDefault(c =>
+                            c.AttributeName == query.EntityName + "id"
+                            && (c.Operator == ConditionOperator.In
+                                || (c.Operator == ConditionOperator.Equal && query.Criteria.Conditions.Count == 1
+                                    && query.EntityName is "sprk_workassignment" or "sprk_project" or "sprk_matter"))) is { } byIds)
+                    {
+                        foreach (var id in byIds.Values.OfType<Guid>())
+                        {
+                            if (Rows.TryGetValue((query.EntityName, id), out var row))
+                            {
+                                collection.Entities.Add(Answer(row, query.ColumnSet.Columns));
+                            }
+                        }
+
+                        return collection;
+                    }
 
                     // #2159 A2: the Secure Record business unit by name; a team's business unit by id.
                     if (query.EntityName == "businessunit" && query.Criteria.Conditions.Any(c => c.AttributeName == "name"))
@@ -608,7 +655,11 @@ internal static class TestRecordContainerResolver
                 });
 
             var options = Microsoft.Extensions.Options.Options.Create(
-                new Sprk.Bff.Api.Configuration.CommunicationOptions { ArchiveContainerId = ArchiveContainerId });
+                new Sprk.Bff.Api.Configuration.CommunicationOptions
+                {
+                    ArchiveContainerId = ArchiveContainerId,
+                    FiledEmailContainerSince = FiledEmailContainerSince,
+                });
             var configuration = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -624,9 +675,24 @@ internal static class TestRecordContainerResolver
             return new RecordContainerResolver(
                 registry.Object, EntityService, NullLogger<RecordContainerResolver>.Instance,
                 restampQueue: null, communicationOptions: options,
-                speFiles: NoItemReader ? null : ItemReaderSeam?.Invoke(speFiles.Object) ?? speFiles.Object, configuration: configuration);
+                speFiles: NoItemReader ? null : ItemReaderSeam?.Invoke(speFiles.Object) ?? speFiles.Object, configuration: configuration,
+                coreAncestors: NoColumnProbe ? null : new CoreAncestorResolver(
+                    EntityService,
+                    (table, _) => Task.FromResult(ColumnsOf?.Invoke(table) ?? AllFilingColumnsOf(table)),
+                    NullLogger<CoreAncestorResolver>.Instance));
         }
     }
+
+    private static IReadOnlySet<string> AllFilingColumnsOf(string table) =>
+        (ParentLineage.ChildFiling.TryGetValue(table, out var filing) ? filing.Keys : [])
+            .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.FollowedLinks.Select(l => l.LinkColumn) ?? [])
+            .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.PairColumns ?? [])
+            .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.PartyRegardingColumns ?? [])
+            // What the real tables also have: the service request an activity or a thread can name, and a thread's pair id (it has no type).
+            .Concat(table is "sprk_communicationthread" ? ["sprk_regardingservicerequest", "sprk_regardingrecordid"] : [])
+            .Concat(table is "sprk_event" or "sprk_todo" or "sprk_memo" or "sprk_communication" ? ["sprk_regardingservicerequest"] : [])
+            .Append("sprk_accesspermission")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>One AND-condition of a row query, against a modelled row (lookups compare by id, the key column by row id).</summary>
     private static bool ConditionHolds(Entity row, Guid rowId, string idColumn, ConditionExpression condition)
