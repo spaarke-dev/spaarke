@@ -51,16 +51,15 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718` (2026-12-27 19:15Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-28 12:26Z)
+## Open for the owner (survey of the sessions, 2026-12-28 14:10Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: the RQST-0025 look and the NDA test: the owner said "will do it later" (17:37Z) and lets intake go on without them. Do not ask again. Still holds up the engine image swap and ai-consolidation 063c.
-2. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: a sign-in for the external portal read-back, only after the portal deploy. (mcp-r3 and ebilling: done, all passed.)
-3. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: where the Docketing screen opens: a button at the top of the Workspace pane (recommend) or inside the three-dot menu. rre-408b works again.
+2. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: portal checks: partner account PASSED; the workforce sign-in is still the owner's (or "skip workforce").
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
-6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: the dev step of the two candidate columns (recommend yes; first thing in the way of the ACME release); later the three batch columns of data-onboarding. Both role steps were approved 00:23Z and are done.
-7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: #4786 merged. Open: one docs PR that removes the retired production app from the guides and two skills (NEW, recommend yes); the second half of the window test, on its temporary setup (recommend yes).
+6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`, one question, two dev changes (recommend yes to both): the event table's columns (first thing in the way of the ACME release) and NEW the job type "IP facts changed" on the background job table (no server build with IP's PCT work before it exists). Later: data-onboarding's three batch columns.
+7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: the guides: yes (13:48Z), working. Open: the second half of the window test (recommend yes).
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
@@ -73,7 +72,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 17. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: program starts are slow again (11 to 27 s at 12:08Z). NEW question: prepare the PC restart now, or when the sessions finish (recommend: after build 107's watch, with a pause message first). Until answered the 03:31Z answer holds: no restart.
 
-12:26Z: no nudge needed. New: mcp-r3, bring back the "AI" marks after Back then Next, #4812 (recommend yes, not a condition for the ACME cut). #4688: conflict solved, same question, still NOT YET.
+14:10Z: no nudge needed. The owner answered 13:48Z to 13:53Z: ai-consolidation ("Open both"), mcp-r3 (fix the AI marks), rre-601 (button at the top), ci-self-hosting (guides), spa-r4 (signs in), system alerts #4688 ("Yes, merge": it merges when GitHub's full run is green, so it will be in an ACME cut made after that; provisioning told). Open: mcp-r3, add the ticked proposals to #4624 (recommend yes).
 
 11:16Z: one nudge, ci-self-hosting (#4786 green on `5221e65b32`, its own merge). New for the owner: admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`, mark #4688 ready and merge when the full run is green (recommend NOT YET: it was agreed to stay out of the ACME release, which packs master; merge right after the cut commit is named); messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`, one marked test post from the external site to test users (recommend yes, needs a sign-in); spa-r4, the signed-in portal checks (recommend: the owner signs in, it checks; one sign-in serves both); mcp-r3, attached-file changes arrive ticked in Copilot: add to #4624 (recommend yes). ai-consolidation's question now covers all five pull requests (recommend all). uac-r2: #4196 on dev checked, good; no longer holds up ACME. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 

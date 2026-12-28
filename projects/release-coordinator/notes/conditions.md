@@ -10,6 +10,8 @@ Before `Rules:DocketCandidates:Enabled` is ever switched on in an environment: i
 
 From the first build with #4809 (`32ccf61ab0`, data-onboarding, 2026-12-28; not in 107): no schema step needed. Without the three new `sprk_importbatch` columns its approve, fallback-team, owner-answer and person-answer routes answer 503: expected. Keep `deployOnboardingJob` false; the columns need the owner's go.
 
+No server build with IP's PCT work (the job "IP facts changed") goes to dev before that job type exists on dev's background job table (uac-r2 adds it on the owner's yes; asked 2026-12-28).
+
 ## Rollback floor on dev
 
 Never 102 or older (sealing since 2026-12-27 01:58:50Z). From 106 on: 105; 104 only if 105 itself is the problem and `sprk_event` has 0 rows with `sprk_source` 5 and 0 with `sprk_eventtypecode` 'SYS.DOCKET_CANDIDATE'. After a rules release with the new renewal conditions: nothing below 105 (rules-engine tells me BEFORE it). Before a rollback let `office-upload-finalization` and the `CommunicationPostSend` jobs run empty; if urgent, do not wait, note the time and tell uac-r2 and messaging. Tell uac-r2, intake, rules-engine.
