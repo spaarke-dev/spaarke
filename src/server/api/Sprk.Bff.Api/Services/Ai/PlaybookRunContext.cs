@@ -128,7 +128,7 @@ public class PlaybookRunContext
     /// <see cref="PlaybookOrchestrationService.ExecuteAsync"/>; <c>null</c> for an app-only (scheduler) run.
     /// </summary>
     /// <remarks>
-    /// unified-access-control-r2 task 164 (sweep #78): the agent status route compares it with the caller. It is a
+    /// The run routes compare it with the caller (<c>PlaybookRunRecordStore.IsSameOid</c>; null matches nobody). It is a
     /// SEPARATE property on purpose: <see cref="UserId"/> holds a Dataverse systemuserid that feeds the FetchXML
     /// <c>eq-userid</c> substitution, and an Entra oid there would run queries for no one (or the wrong one).
     /// </remarks>
