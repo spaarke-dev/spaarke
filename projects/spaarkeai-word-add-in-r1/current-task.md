@@ -7,12 +7,15 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design: `notes/172-filed-email-container-design.md`; section 8 = slice 1 as built, agreed with uac-r2. Private rulings: notes folder `filed-email-container-rulings-2026-12-26.md` |
-| **Step** | Part 1 (#4780) and the small fix (#4790, 6899aa1dbb) merged. NOW: part 2 (slice 1) is in review as spaarke-dev/spaarke#4806. Then part 3 (slice 2, filed later) |
-| **Status** | #4806 at 41ad823a46 (`C:\wt172b`): both review passes, the three fixes and a scoped re-check done; BFF suites 87,832 passed, 0 failed; size 45.797 vs 45.787 MB. Complete local ArchTests waiting for their turn (task `brpoulx2p`, log scratchpad `b/full-arch.log`). uac-r2 asked to agree at the full SHA |
-| **Next Action** | ArchTests result to uac-r2; read every test-job log of #4806; merge by the standing rule once green and uac-r2 agrees at the SHA. If uac-r2's #4804 merges first: take master in, re-run, new SHA. Then tell uac-r2 and the Release coordinator the merge SHA; start slice 2 |
+| **Step** | Parts 1 (#4780) and 2 (#4806, merge 4b9813e656) and the small fix (#4790) are merged. NOW: part 3 (slice 2, emails filed later) |
+| **Status** | Slice 2 not started: new worktree `C:\wt172d` from master, branch `work/word-add-in-172-filed-later`. #4806 is not live yet; `Communication:FiledEmailContainerSince` unset everywhere |
+| **Next Action** | Read the re-file pass (`SecureChildReconciliationJob`) against conditions A to E in design section 7, write the slice 2 build plan, send it to uac-r2, then build |
+
+### uac-r2's conditions before the setting is set anywhere (2026-12-28)
+(1) Slice 2 live there, above all the child document without own links and the re-file pass. (2) MoveAlong asks for the primary, or email files are shown never to share an item. (3) The owner's go for that environment.
 
 ### Known, outside slice 1
-`MoveAlongCoreAsync` only asks whether its target is allowed (two rows on one drive item; not shown for email files; listed in the PR). `NdaIntakeHarness` 321/376 reads only the code `container_ancestor_unverifiable`, so a failed read counts as the verdict (pre-existing; uac-r2 told).
+`MoveAlongCoreAsync` only asks whether its target is allowed (two rows on one drive item; not shown for email files; listed in the PR). `NdaIntakeHarness` 321/376 reads only the code `container_ancestor_unverifiable`, so a failed read counts as the verdict (pre-existing; filed as #4808, ISS-057).
 
 ## Open owner questions
 1. Go for a signed-in, READ-ONLY count on dev of attachment copies that are more open than their source document (uac-r2 asked for it). Asked 2026-12-28, no answer. Repairing them is a separate question.

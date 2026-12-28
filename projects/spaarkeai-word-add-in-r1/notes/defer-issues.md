@@ -1541,3 +1541,15 @@ The regarding-pair move (cache and parallel opt-in) and three Secure-unit reads 
 | **GitHub Issue** | [#4626](https://github.com/spaarke-dev/spaarke/issues/4626) |
 
 The rebuilt email has no attachment text, so approval answers 422 `CITATION_NOT_FOUND`. Deadline tasks from the attachment step use a row prefix the approval path refuses.
+
+## ISS-057 — Intake: a failed read while resolving the request's container is taken as a decision
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | later |
+| **Filed** | 2026-12-28 |
+| **Source** | Task 172 second review; read from code, not reproduced |
+| **GitHub Issue** | [#4808](https://github.com/spaarke-dev/spaarke/issues/4808) |
+
+`NdaIntakeHarness` reads only the code `container_ancestor_unverifiable`. When a read timed out, the run goes on with the draft's container instead of stopping or trying again.
