@@ -135,21 +135,22 @@ public class BulkRecordWriterTests
     [Theory]
     [InlineData("contact")]
     [InlineData("account")]
-    public async Task WriteAsync_CreateRowOwnedByANonPrincipal_RejectedOwnerUnboundAndNeverSentOrEvaluated(string ownerTable)
+    [InlineData("systemuser")]
+    public async Task WriteAsync_CreateRowOwnedByAnythingButATeam_RejectedOwnerUnboundAndNeverSentOrEvaluated(string ownerTable)
     {
-        // uac-r2 review round 1 item 4: a real id on a table that cannot own a record (only a team or a user can).
+        // uac-r2 review round 1 item 4: a real id of another table. A load writes no row a person owns.
         var fake = new FakeDataverse();
         var registry = new FakeRegistry(fake);
-        var notAPrincipal = new EntityReference(ownerTable, Guid.Parse("0c000000-0000-0000-0000-000000000001"));
-        var rows = Rows(1).Append(new BulkWriteRow("SRC-NOTPRINCIPAL", Values("x")) { Owner = notAPrincipal }).ToList();
+        var notATeam = new EntityReference(ownerTable, Guid.Parse("0c000000-0000-0000-0000-000000000001"));
+        var rows = Rows(1).Append(new BulkWriteRow("SRC-NOTATEAM", Values("x")) { Owner = notATeam }).ToList();
 
         var result = await NewWriter(fake, registry).WriteAsync(Request(rows));
 
         result.Rows[1].Status.Should().Be(BulkWriteRowStatus.Rejected);
         result.Rows[1].Code.Should().Be(BulkWriteCodes.OwnerUnbound);
         result.Rows[1].Column.Should().Be("ownerid");
-        fake.Calls.SelectMany(c => c.Keys).Should().NotContain("SRC-NOTPRINCIPAL");
-        registry.Rows.Select(r => (string)r.Row[LandingColumns.SourceId]).Should().NotContain("SRC-NOTPRINCIPAL");
+        fake.Calls.SelectMany(c => c.Keys).Should().NotContain("SRC-NOTATEAM");
+        registry.Rows.Select(r => (string)r.Row[LandingColumns.SourceId]).Should().NotContain("SRC-NOTATEAM");
         result.CreatedCount.Should().Be(1);
     }
 

@@ -59,25 +59,48 @@ public sealed record OwnerAnswersQuestionParent
 /// <param name="ConferringColumns">Per table asked about, the columns that give somebody access, by name: the canonical list
 /// (<see cref="RecordColumnSets.AccessConferringColumns"/>) and the one this environment is set up with, together. An empty list is an
 /// answer. Left out when it could not be read. Read it with <see cref="OwnerAnswersContract.ReadConferringColumns"/>.</param>
+/// <param name="FallbackTeam">The batch's fallback team. Left out when the batch has none or it could not be read. Read it with
+/// <see cref="OwnerAnswersContract.ReadFallbackTeam"/>.</param>
 public sealed record OwnerAnswersResponse(
     [property: JsonPropertyName("batchStatus")] string? BatchStatus,
     [property: JsonPropertyName("answers")] IReadOnlyList<OwnerAnswerItem>? Answers,
     [property: JsonPropertyName("conferringColumns"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyDictionary<string, IReadOnlyList<string>>? ConferringColumns = null);
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? ConferringColumns = null,
+    [property: JsonPropertyName("fallbackTeam"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    OwnerAnswersFallbackTeam? FallbackTeam = null);
+
+/// <summary>The team that owns the rows of a batch which nothing else gives an owner, for the person who approves the batch.</summary>
+/// <param name="Id">The team.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="EnabledPeople">How many enabled people are in it. Left out: not known, which is not zero.</param>
+/// <remarks><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="OwnerAnswerItem"/>, which holds a team's id. Extension: it
+/// is about one row, and the team is the batch's. Cost of doing nothing: an approver could not see who gets the rows, or that nobody
+/// would.</remarks>
+public sealed record OwnerAnswersFallbackTeam(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("enabledPeople"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? EnabledPeople)
+{
+    /// <summary>The id only: no log names a team.</summary>
+    public override string ToString() => $"{nameof(OwnerAnswersFallbackTeam)} {{ {nameof(Id)} = {Id} }}";
+}
 
 /// <summary>One answer.</summary>
 /// <param name="Id">The question's id.</param>
-/// <param name="State"><see cref="OwnerAnswersContract.OwnedState"/>, <see cref="OwnerAnswersContract.SecureState"/> or
-/// <see cref="OwnerAnswersContract.RefusedState"/>.</param>
-/// <param name="TeamId">The team, on an owned answer only.</param>
+/// <param name="State"><see cref="OwnerAnswersContract.OwnedState"/>, <see cref="OwnerAnswersContract.OwnedByFallbackState"/>,
+/// <see cref="OwnerAnswersContract.SecureState"/> or <see cref="OwnerAnswersContract.RefusedState"/>.</param>
+/// <param name="TeamId">The team, on an owned answer and one given by the fallback team only.</param>
 /// <param name="Code">Why, on a refused answer only.</param>
-/// <param name="Parents">The ownership parents the row ends with; empty on a refusal.</param>
+/// <param name="Parents">The ownership parents the row ends with; empty on a refusal and on an answer given by the fallback team.</param>
+/// <param name="Reason">Why the fallback team owns the row, on such an answer only:
+/// <see cref="OwnerAnswersContract.NoOwnerSourceReason"/> or <see cref="OwnerAnswersContract.ActingUserRefusedReason"/>.</param>
 public sealed record OwnerAnswerItem(
     [property: JsonPropertyName("id")] Guid Id,
     [property: JsonPropertyName("state")] string? State,
     [property: JsonPropertyName("teamId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? TeamId,
     [property: JsonPropertyName("code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code,
-    [property: JsonPropertyName("parents")] IReadOnlyList<OwnerAnswerParent>? Parents);
+    [property: JsonPropertyName("parents")] IReadOnlyList<OwnerAnswerParent>? Parents,
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
 
 /// <summary>One ownership parent the row ends with.</summary>
 /// <param name="Table">Its table.</param>
@@ -104,6 +127,9 @@ public enum OwnerAnswerUse
 /// answer that was not given while the batch loads is never written from: read for <see cref="OwnerAnswerUse.Write"/>, it is
 /// <see cref="OwnerAnswer.Undecided"/>. So is anything the response does not say plainly, and a refusal with
 /// <see cref="FaultCode"/>: the row is asked about again, not corrected.</para>
+/// <para><b>The fallback team's answer has a state of its own</b> (<see cref="OwnedByFallbackState"/>). A reader that does not know a state
+/// reads it as undecided, so a job that knows nothing of the fallback team writes nothing from it. That is why it is no member
+/// beside <see cref="OwnedState"/>.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="OwnerAnswer"/>. Extension: it is a fact and has no wire
 /// form. Cost of doing nothing: the job would read the response by rules of its own and could write from a preview.</para>
 /// </remarks>
@@ -121,6 +147,15 @@ public static class OwnerAnswersContract
     /// <summary><see cref="OwnerAnswerState.Owned"/>.</summary>
     public const string OwnedState = "owned";
 
+    /// <summary><see cref="OwnerAnswerState.Owned"/>, by the batch's fallback team (<see cref="OwnerAnswer.FallbackReason"/>).</summary>
+    public const string OwnedByFallbackState = "owned_by_fallback";
+
+    /// <summary><see cref="OwnerFallbackReason.NoOwnerSource"/>.</summary>
+    public const string NoOwnerSourceReason = "no_owner_source";
+
+    /// <summary><see cref="OwnerFallbackReason.ActingUserRefused"/>.</summary>
+    public const string ActingUserRefusedReason = "acting_user_refused";
+
     /// <summary><see cref="OwnerAnswerState.Secure"/>.</summary>
     public const string SecureState = "secure";
 
@@ -130,11 +165,15 @@ public static class OwnerAnswersContract
     /// <summary>The code of a refusal that says nothing about the row: something its question reads could not be read. Ask it again.</summary>
     public const string FaultCode = "onboarding.owner_answers.unavailable";
 
+    /// <summary>The code of a refusal because the acting user, who alone would decide the owner, may not act.</summary>
+    public const string ActingUserRefusedCode = "onboarding.owner_answers.acting_user_refused";
+
     /// <summary>
     /// The answer to every id of <paramref name="asked"/>, for <paramref name="use"/>. Undecided: no response, a batch status that does
     /// not allow the use, no answer or more than one for the id, a state this contract does not name, an owned answer without a team or
-    /// with a code, a refusal without a code or with <see cref="FaultCode"/>, a Secure answer that names a team, and parents that are
-    /// not all named.
+    /// with a code, a refusal without a code or with <see cref="FaultCode"/>, a Secure answer that names a team, parents that are
+    /// not all named, an answer by the fallback team with a parent or without a reason this contract names, and a reason on any other
+    /// answer.
     /// </summary>
     public static IReadOnlyDictionary<Guid, OwnerAnswer> Read(
         OwnerAnswersResponse? response, IEnumerable<Guid> asked, OwnerAnswerUse use)
@@ -160,6 +199,19 @@ public static class OwnerAnswersContract
             : null;
     }
 
+    /// <summary>
+    /// The batch's fallback team, for <paramref name="use"/>. Null: no response, a batch status that does not allow the use, no team, or
+    /// one without an id or a name, or with a count below zero. A team whose <see cref="OwnerAnswersFallbackTeam.EnabledPeople"/> is null
+    /// is an answer: how many people are in it is not known.
+    /// </summary>
+    public static OwnerAnswersFallbackTeam? ReadFallbackTeam(OwnerAnswersResponse? response, OwnerAnswerUse use) =>
+        IsUsable(response?.BatchStatus, use)
+        && response!.FallbackTeam is { EnabledPeople: null or >= 0 } team
+        && team.Id != Guid.Empty
+        && !string.IsNullOrWhiteSpace(team.Name)
+            ? team
+            : null;
+
     /// <summary>Whether answers given under <paramref name="batchStatus"/> count for <paramref name="use"/>. <see cref="PersonAnswersContract"/>
     /// asks it too.</summary>
     internal static bool IsUsable(string? batchStatus, OwnerAnswerUse use) =>
@@ -175,11 +227,20 @@ public static class OwnerAnswersContract
         var parents = answer.Parents.Select(p => (p.Table!, p.Id));
         return answer switch
         {
-            { State: OwnedState, TeamId: { } team, Code: null } when team != Guid.Empty => OwnerAnswer.Owned(team, parents),
-            { State: SecureState, TeamId: null, Code: null } => OwnerAnswer.Secure(parents),
+            { State: OwnedState, TeamId: { } team, Code: null, Reason: null } when team != Guid.Empty => OwnerAnswer.Owned(team, parents),
+            { State: OwnedByFallbackState, TeamId: { } team, Code: null, Parents.Count: 0 }
+                when team != Guid.Empty && FallbackReasonOf(answer.Reason) is { } reason => OwnerAnswer.OwnedByFallback(team, reason),
+            { State: SecureState, TeamId: null, Code: null, Reason: null } => OwnerAnswer.Secure(parents),
             { State: RefusedState, Code: FaultCode } => OwnerAnswer.Undecided,
-            { State: RefusedState, TeamId: null, Code: { } code } when !string.IsNullOrWhiteSpace(code) => OwnerAnswer.Refused(code, parents),
+            { State: RefusedState, TeamId: null, Code: { } code, Reason: null } when !string.IsNullOrWhiteSpace(code) => OwnerAnswer.Refused(code, parents),
             _ => OwnerAnswer.Undecided,
         };
     }
+
+    private static OwnerFallbackReason? FallbackReasonOf(string? reason) => reason switch
+    {
+        NoOwnerSourceReason => OwnerFallbackReason.NoOwnerSource,
+        ActingUserRefusedReason => OwnerFallbackReason.ActingUserRefused,
+        _ => null,
+    };
 }

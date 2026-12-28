@@ -39,7 +39,7 @@ The BFF does, with `ResolveOwnerAsync` unchanged (contract row 5, class B). The 
 **A row filed under nothing** (most matters and projects; some events, documents and communications):
 - The mapped legacy creator is the acting user, so the row goes to that person's business-unit team. This is what the product does when that person creates it. It extends staging plan §D2 from communications to every table.
 - The route refuses a creator who is disabled, an application user, or outside the customer's unit.
-- With no mapped creator the row is refused `invariant.I-6.no_owner_source`. The batch fallback team (A2, owner-approved) is task 035's: it is read from the batch record, never from the request, and the row is flagged.
+- With no mapped creator the row is refused `invariant.I-6.no_owner_source`. The batch fallback team (A2, owner-approved) is task 035's: it is read from the batch record, never from the request, and the row is flagged. (Since task 035 part 2 the BFF is asked about such a row too, and its refusal is `invariant.I-6.owner_refused`: `035-users-owners.md` sections 9 and 10.)
 
 **Contact:** the customer unit's default team, as the resolver answers today.
 
