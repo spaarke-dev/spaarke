@@ -120,7 +120,8 @@ internal static class DocketingItemFinder
     /// <summary>A US publication number, or the kind code of a publication after a number: cited, and it marks nothing.</summary>
     private static readonly Regex Publication = new(@"^(?:19|20)\d{2}[ \t]?/[ \t]?\d{7}$", RegexOptions.Compiled | RegexOptions.CultureInvariant, Timeout);
 
-    private static readonly Regex PublicationCodeAfter = new(@"\G[ \t]?A\d?(?![A-Za-z0-9])", RegexOptions.Compiled | RegexOptions.CultureInvariant, Timeout);
+    /// <summary>A bare letter after a space is a word ("A copy"), not a code.</summary>
+    private static readonly Regex PublicationCodeAfter = new(@"\G(?:A\d?|[ \t]A\d)(?![A-Za-z0-9])", RegexOptions.Compiled | RegexOptions.CultureInvariant, Timeout);
 
     /// <summary>"Our earlier letter": the word is not about the number that follows.</summary>
     private static readonly Regex EarlierLetter = new(
@@ -203,7 +204,7 @@ internal static class DocketingItemFinder
         var forms = numbers.Select(n => n.Form).ToHashSet(StringComparer.Ordinal);
         var labelled = LabelledNumber.Matches(text)
             .Select(m => (Value: m.Groups["value"], Label: m.Groups["label"].Value))
-            .Where(m => IsNumber(m.Value.Value, digits: 6))
+            .Where(m => IsNumber(m.Value.Value, digits: 6) && !PublicationCodeAfter.IsMatch(text, m.Value.Index + m.Value.Length))
             .Select(m => (Printed: m.Value.Value, At: m.Value.Index, Kind: KindOf(m.Label)))
             .Where(m => !forms.Contains(FormOf(m.Printed)))
             .GroupBy(m => FormOf(m.Printed), StringComparer.Ordinal)

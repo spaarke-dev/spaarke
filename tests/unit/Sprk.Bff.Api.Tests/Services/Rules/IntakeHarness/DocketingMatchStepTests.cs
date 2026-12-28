@@ -424,6 +424,8 @@ public sealed class DocketingMatchStepTests
     [InlineData("See US 2019/0123456 A1 to Smith")]
     [InlineData("The patent publication 2019/0123456 to Smith")]
     [InlineData("See EP 3 456 789 A1 to Smith")]
+    [InlineData("See EP Patent No. 3456789 A1 to Smith")]
+    [InlineData("See European Patent No. 3456789A1 to Smith")]
     [InlineData("Patent matter, our file 1234567")]
     [InlineData("Patent matter ABC1234567")]
     [InlineData("US patent application (1234-00012US1)")]
@@ -540,6 +542,15 @@ public sealed class DocketingMatchStepTests
     }
 
     // ---------- the run ----------
+
+    [Fact]
+    public async Task AWordAfterALabelledNumber_IsNoPublicationCode()
+    {
+        var world = new DocketingWorld(Head + "Application No. 99/000,001 A response is due.");
+        var right = world.Add(app: Norm(1));
+
+        (await world.MatchAsync()).Should().ContainSingle().Which.RightId.Should().Be(right.Id);
+    }
 
     [Fact]
     public async Task WithoutTheStagingStore_TheRunIsHeld_AndNothingIsRead()
