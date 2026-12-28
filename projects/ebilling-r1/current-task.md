@@ -1,20 +1,20 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-28 (context-handoff)
+> **Last Updated:** 2026-12-28 (after PR #4798 merged)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
-## ACTIVE NOW (2026-12-28): package source for the ACME update
+## ACTIVE NOW (2026-12-28): nothing in flight
 
-- The owner answered "One update" (relayed by provisioning-r1): a source-only PR puts the billing parts that existed only on dev into SpaarkeMaster. No version bump, no deploy, nothing at ACME.
-- Worktree `C:\wtpkg`, branch `feat/ebilling-package-financials-menu`, commit 1907e03187 + master merge: RecordSection 1.0.5, the billing, Financials and Accruals sections on the Matter and Project forms, `sprk_adminattention` and the view "Submissions needing attention", the Procedures menu entry. Left out on purpose: FormWizardHost (provisioning-r1 adds it after our PR), `sprk_firmnoticetext`.
-- Local tests pass (Pester 135 + 47, control 136); ArchTests wait their turn (`arch-pkg.ps1`); one independent review runs.
-- **NEXT:** fix what the review finds, open and bind the PR, merge when every check is green, tell provisioning-r1 (it waits for that to touch the Matter and Project forms), remove `C:\wtpkg` with the safe script.
+- The package source for the ACME update is on master: PR #4798, merge commit 8819e50e066cdfc8d46d02c6628909ce509d9ccc. provisioning-r1 was told; it now edits the Matter and Project forms and cuts the release. An import of the package has not been tested by us.
+- CI runs our form and package tests in the job "Rules engine script tests (Pester)". The form script finds a billing section by its fields, whatever its name.
+- Filed: #4799 (the Matter form names a column that does not exist; older than our work).
+- **NEXT:** the owner's answers to the two open questions below; the ribbon recheck (task 196) on the coordinator's message.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Task** | Package PR above; task 196 (Procedures page) stays open for the ribbon only |
+| **Task** | Task 196 (Procedures page), open for the ribbon only |
 | **Status** | PR #4642 merged and LIVE on dev (build 101, 2026-12-25). Browser check passed 2026-12-27: Procedures page, Invoice Review, Financials and Accruals sections on a matter (light mode) |
 | **Task 196** | #4570: both forms now show "Manage in Procedures page"; New, Deactivate and Delete are still offered on them. The coordinator knows. The owner said "later" about Regenerate ribbon metadata: do not ask again. Recheck forms, grid and subgrid with cleared site data on the coordinator's message; send uac-r2 the result; then close 196 (POML, TASK-INDEX, checklist, portfolio sync) |
 | **Next Action** | The NEXT line above |
