@@ -27,7 +27,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// 409, an answer that cannot be told is 503.</para>
 /// <para><b>One request per email.</b> It has the id the email door would give it. A request that exists wins over the state of the
 /// suggestion. With a run: "already submitted", except for the person whose attempt made the run, who gets the same answer again. Without one:
-/// any person who passes every question may finish it; its owner stays.</para>
+/// any person who passes every question may finish it; its owner stays. A run that was made and never sent is sent by its person's next
+/// attempt; when that attempt is refused, the run is held, so that an administrator can re-drive it. Once the request has ended without any
+/// work on it, the suggestion can be dismissed.</para>
 /// <para><b>The record.</b> One Applied row with a fixed id, written after the run exists, by the person the run names. Its owner is decided
 /// before anything is created. When the write fails the suggestion stays open, and the same person's next attempt writes it.</para>
 /// <para><b>ADR-015.</b> Logs and rows hold ids and codes. A refusal names no file, record or reason.</para>
@@ -140,22 +142,27 @@ public class SubmitAsRequestAccept
         var state = await AnswerAsync(communicationId, "the request", () => ReadStateAsync(communicationId, ct), ct).ConfigureAwait(false);
         if (state.Request is { } existing)
         {
-            if (existing.Channel != IntakeChannels.Console || (state.HasRun && state.InitiatedBy != systemUserId))
+            if (existing.Channel != IntakeChannels.Console)
             {
                 throw AlreadySubmitted(communicationId);
             }
 
-            if (state.HasRun && (state.IsUnderWay || existing.IsEnded))
+            if (state.HasEndedUnworked)
+            {
+                throw Refuse(communicationId, RequestEndedCode, "Request Ended",
+                    "The request of this email has ended. Dismiss the suggestion.", StatusCodes.Status409Conflict);
+            }
+
+            if (state.Run is { } run && run.InitiatedBy != systemUserId)
+            {
+                throw AlreadySubmitted(communicationId);
+            }
+
+            if (state.Run is not null && (state.Run.IsUnderWay || existing.IsEnded))
             {
                 // This person's own run: only the record of it can be missing.
                 var ownRowOwner = await ResolveAuditOwnerAsync(communicationId, systemUserId, ct).ConfigureAwait(false);
                 return (existing.RequestId, await WriteAppliedRowAsync(communicationId, existing.RequestId, systemUserId, ownRowOwner).ConfigureAwait(false));
-            }
-
-            if (existing.IsEnded)
-            {
-                throw Refuse(communicationId, RequestEndedCode, "Request Ended",
-                    "The request of this email has ended. Dismiss the suggestion.", StatusCodes.Status409Conflict);
             }
         }
         else
@@ -163,6 +170,27 @@ public class SubmitAsRequestAccept
             await EnsureOpenAsync(communicationId, ensureStillOpenAsync, ct).ConfigureAwait(false);
         }
 
+        try
+        {
+            return await SubmitAsync(communicationId, systemUserId, state, ensureStillOpenAsync, ct).ConfigureAwait(false);
+        }
+        catch (SdapProblemException refusal) when (state.Run is not null && refusal.StatusCode < StatusCodes.Status500InternalServerError)
+        {
+            // This person's run was made and never sent, and now it may not be. Left as it is, nobody could re-drive it.
+            var requestId = IntakeRequestSubmitService.MailRequestIdFor(communicationId);
+            if (!await _submit.HoldRefusedRunAsync(requestId, IntakeMailboxStep.PassFor(communicationId)).ConfigureAwait(false))
+            {
+                throw Unavailable(communicationId, "the hold of the run", null);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Every question, then the submit and its record.</summary>
+    private async Task<(Guid RequestId, Guid AuditRowId)> SubmitAsync(
+        Guid communicationId, Guid systemUserId, State state, Func<CancellationToken, Task> ensureStillOpenAsync, CancellationToken ct)
+    {
         var (http, person, token) = Caller(communicationId);
         await EnsureMayCreateAsync(communicationId, token, ct).ConfigureAwait(false);
         var documents = await ReadDocumentsAsync(communicationId, ct).ConfigureAwait(false);
@@ -174,7 +202,7 @@ public class SubmitAsRequestAccept
         }
 
         var rowOwner = await ResolveAuditOwnerAsync(communicationId, systemUserId, ct).ConfigureAwait(false);
-        var files = state.HasRun ? [] : await ReadFilesAsync(communicationId, documents, ct).ConfigureAwait(false);
+        var files = state.Run is not null ? [] : await ReadFilesAsync(communicationId, documents, ct).ConfigureAwait(false);
         if (state.Request is null)
         {
             await EnsureOpenAsync(communicationId, ensureStillOpenAsync, ct).ConfigureAwait(false);
@@ -193,37 +221,35 @@ public class SubmitAsRequestAccept
     }
 
     /// <summary>
-    /// Refuses the dismissal of a suggestion whose email has a request: 409 "already submitted". A request that ended before it had a run no
-    /// longer stands in the way.
+    /// Refuses the dismissal of a suggestion whose email has a request: 409 "already submitted". A request that ended before its run did
+    /// anything no longer stands in the way.
     /// </summary>
     public virtual async Task EnsureMayDismissAsync(Guid communicationId, CancellationToken ct)
     {
         var state = await AnswerAsync(communicationId, "the request", () => ReadStateAsync(communicationId, ct), ct).ConfigureAwait(false);
-        if (state.Request is { } request && (state.HasRun || !request.IsEnded))
+        if (state.Request is not null && !state.HasEndedUnworked)
         {
             throw AlreadySubmitted(communicationId);
         }
     }
 
     /// <summary>The email's request and run as they are now.</summary>
-    private sealed record State(IntakeRequestSnapshot? Request, bool HasRun, bool IsUnderWay, Guid? InitiatedBy);
+    private sealed record State(IntakeRequestSnapshot? Request, IntakeAcceptedRun? Run)
+    {
+        /// <summary>The request has ended, and no run of the email was ever sent.</summary>
+        public bool HasEndedUnworked => Request is { IsEnded: true } && Run is null or { WasNeverSent: true };
+    }
 
     private async Task<State> ReadStateAsync(Guid communicationId, CancellationToken ct)
     {
         var requestId = IntakeRequestSubmitService.MailRequestIdFor(communicationId);
         if (await _submit.FindRequestAsync(requestId, ct).ConfigureAwait(false) is not { } request)
         {
-            return new State(null, false, false, null);
+            return new State(null, null);
         }
 
-        var pass = IntakeMailboxStep.PassFor(communicationId);
-        var (exists, isUnderWay) = await _submit.FindRunAsync(requestId, pass, ct).ConfigureAwait(false);
-        return new State(request, exists, isUnderWay, exists ? await InitiatorOfAsync(IntakeRunStore.RunIdFor(requestId, pass.PassKey), ct).ConfigureAwait(false) : null);
+        return new State(request, await _submit.FindAcceptedRunAsync(requestId, IntakeMailboxStep.PassFor(communicationId), ct).ConfigureAwait(false));
     }
-
-    private async Task<Guid?> InitiatorOfAsync(Guid runId, CancellationToken ct) =>
-        (await _entities.RetrieveAsync(IntakeRunStore.RunEntity, runId, [IntakeRunStore.RunInitiatedBy], ct).ConfigureAwait(false))
-            .GetAttributeValue<EntityReference>(IntakeRunStore.RunInitiatedBy)?.Id;
 
     private (HttpContext Http, IntakeSubmitCaller Person, string Token) Caller(Guid communicationId)
     {
@@ -356,6 +382,13 @@ public class SubmitAsRequestAccept
     /// <summary>The submit's answer as this person's: the run exists and names them.</summary>
     private async Task EnsureOwnRunAsync(Guid communicationId, Guid systemUserId, IntakeSubmitResult result, CancellationToken ct)
     {
+        if (result.Outcome != IntakeSubmitOutcome.Accepted)
+        {
+            // The request can exist, with a part of the files on it: whoever looks into it needs its id.
+            _logger.LogWarning("Accept: {CommunicationId} not submitted for request {RequestId} ({Outcome}, {ReasonCode})",
+                communicationId, result.RequestId, result.Outcome, result.RefusalCode);
+        }
+
         switch (result.Outcome)
         {
             case IntakeSubmitOutcome.Accepted:
@@ -363,6 +396,9 @@ public class SubmitAsRequestAccept
                 break;
             case IntakeSubmitOutcome.KeyReused:
                 throw AlreadySubmitted(communicationId);
+            case IntakeSubmitOutcome.ContainerRefused when result.RefusalCode == IntakeRequestSubmitService.NoStorageCode:
+                throw Refuse(communicationId, IntakeSubmitEndpoints.ContainerRefusedCode, "Unprocessable Entity",
+                    "You cannot submit this email: no storage is set up for your business unit. Contact your administrator.", StatusCodes.Status422UnprocessableEntity);
             case IntakeSubmitOutcome.ContainerRefused:
                 throw EmailRefused(communicationId);
             case IntakeSubmitOutcome.OwnerUnresolved when result.RefusalCode == RecordOwnerRefusal.ActingUserUnresolved:
@@ -376,12 +412,12 @@ public class SubmitAsRequestAccept
 
         // Two people at once make one run. It names the one whose attempt created it.
         var state = await AnswerAsync(communicationId, "the run", () => ReadStateAsync(communicationId, ct), ct).ConfigureAwait(false);
-        if (state.HasRun && state.InitiatedBy != systemUserId)
+        if (state.Run is { } run && run.InitiatedBy != systemUserId)
         {
             throw AlreadySubmitted(communicationId);
         }
 
-        if (!state.HasRun || result.Outcome != IntakeSubmitOutcome.Accepted)
+        if (state.Run is null || result.Outcome != IntakeSubmitOutcome.Accepted)
         {
             throw Unavailable(communicationId, "the submit", null);
         }

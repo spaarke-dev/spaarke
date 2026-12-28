@@ -111,6 +111,10 @@ public enum IntakeSubmitOutcome
     NotReviewable,
 }
 
+/// <summary>The run of an accepted email (task 041): whether it is under way (<see cref="IntakeRequestSubmitService.FindRunAsync"/>), whether no
+/// job of it was ever sent (<see cref="IntakeRunStarter.WasNeverSent"/>), and the person it records.</summary>
+public sealed record IntakeAcceptedRun(bool IsUnderWay, bool WasNeverSent, Guid? InitiatedBy);
+
 /// <summary>The outcome and the ids the repeat of the same key returns.</summary>
 public sealed record IntakeSubmitResult(
     IntakeSubmitOutcome Outcome, Guid RequestId, Guid DocumentId, Guid RunId, bool Created, string? RefusalCode = null)
@@ -361,6 +365,17 @@ public class IntakeRequestSubmitService
             ? (true, !_starter.AwaitsItsFirstSend(pass, run, requestId))
             : (false, false);
 
+    /// <summary>The pass's run of the request as an accept or a dismissal needs it, or null when it does not exist.</summary>
+    public virtual async Task<IntakeAcceptedRun?> FindAcceptedRunAsync(Guid requestId, IntakeRunPass pass, CancellationToken ct)
+    {
+        var runId = IntakeRunStore.RunIdFor(requestId, pass.PassKey);
+        return await _store.ReadRunAsync(runId, ct).ConfigureAwait(false) is { } run
+            ? new IntakeAcceptedRun(
+                !_starter.AwaitsItsFirstSend(pass, run, requestId), _starter.WasNeverSent(pass, run, requestId),
+                await _store.ReadRunInitiatorAsync(runId, ct).ConfigureAwait(false))
+            : null;
+    }
+
     /// <summary>Holds the pass's never-sent run after the door refused its email (<see cref="IntakeRunCodes.EmailNotTaken"/>): left as it is,
     /// nobody could re-drive it, nor a later run of the request. False when the hold was not written.</summary>
     public virtual Task<bool> HoldRefusedRunAsync(Guid requestId, IntakeRunPass pass) =>
@@ -427,6 +442,10 @@ public class IntakeRequestSubmitService
             }
 
             var owner = await _ownership.ResolveOwnerAsync(ownerQuestion, ct).ConfigureAwait(false);
+            if (acceptedBy is not null && owner.IsOwned && !await HasStorageAsync(requestId, acceptedBy.Person, ct).ConfigureAwait(false))
+            {
+                return Result(IntakeSubmitOutcome.ContainerRefused, NoStorageCode);
+            }
 
             if (!await IsPreparedRequestOrdinaryAsync(requestId, mail.CommunicationId, ct).ConfigureAwait(false))
             {
@@ -456,7 +475,9 @@ public class IntakeRequestSubmitService
 
         // Read ahead of the work; the starter decides again on the conditional write, because another reply can arrive in between.
         // For a new email too: a reply can become the current run while the email's own run, stopped after its create, still waits for its retry.
-        const string holdCode = IntakeRunCodes.ReplyWaitsForOpenReview;
+        // Not for an accepted one: no reply starts a run on it, and no job retries it. Its run is sent, or held for an administrator, by the
+        // starter's rule for the signed-in doors.
+        var holdCode = acceptedBy is null ? IntakeRunCodes.ReplyWaitsForOpenReview : null;
         var openReview = mail.ReplyToRequestId is not null && request.CurrentRunId is { } current && current != runId
             && await _store.ReadRunAsync(current, ct).ConfigureAwait(false) is { } currentRun && !IntakeRunStore.IsTerminalStatus(currentRun.Status);
 
@@ -555,6 +576,30 @@ public class IntakeRequestSubmitService
         IntakeRunStartOutcome.OwnerUnresolved => IntakeSubmitOutcome.OwnerUnresolved,
         _ => IntakeSubmitOutcome.Unavailable,
     };
+
+    /// <summary>With <see cref="IntakeSubmitOutcome.ContainerRefused"/>: the accepting person's business unit has no storage. Nothing was created.</summary>
+    internal const string NoStorageCode = "no_storage";
+
+    /// <summary>Whether the request will have a container: its owner is the person's business-unit team, so it is that unit's.</summary>
+    private async Task<bool> HasStorageAsync(Guid requestId, IntakeSubmitCaller person, CancellationToken ct)
+    {
+        try
+        {
+            var decision = await _containers.ResolveForActingUserAsync(person.ObjectId, ct).ConfigureAwait(false);
+            if (decision.Outcome == ContainerDecisionOutcome.ResolvedFallback && !string.IsNullOrWhiteSpace(decision.ContainerId))
+            {
+                return true;
+            }
+
+            _logger.LogWarning("Email submit: request {RequestId} would have no container ({Outcome}); not created", requestId, decision.Outcome);
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        {
+            _logger.LogWarning("Email submit: request {RequestId}: the person's container was refused ({Code}); not created", requestId, problem.Code);
+        }
+
+        return false;
+    }
 
     /// <summary>The name of an email's request until its files are stored, and for good when it has none.</summary>
     internal const string NeutralMailRequestName = "Email request";

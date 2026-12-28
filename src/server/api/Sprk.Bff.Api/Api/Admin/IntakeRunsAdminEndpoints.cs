@@ -46,7 +46,7 @@ public sealed record IntakeAttentionDto(string? Code, string? Message);
 /// <summary>
 /// The 200 body of the run list. <see cref="RequestsWithoutRun"/>, whatever the filters and the page are: the requests a person started from an
 /// email whose submit stopped before its run (task 041), oldest first, at most 50; null when they could not be read. Accept the email's
-/// suggestion again, or deactivate the request: the suggestion can then be dismissed.
+/// suggestion again, or deactivate the request: the suggestion can then be dismissed. Files that were already copied stay on the request.
 /// </summary>
 public sealed record IntakeRunListDto(
     IReadOnlyList<IntakeRunSummaryDto> Runs, int Page, int Top, bool HasMore, IReadOnlyList<IntakeRequestWithoutRun>? RequestsWithoutRun = null);

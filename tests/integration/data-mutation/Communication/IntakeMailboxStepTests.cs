@@ -330,6 +330,26 @@ public sealed class IntakeMailboxStepTests
         IntakeMailboxStep.AnsweredWait.Should().BeLessThan(JobContract.RetryWindow, "the last delivery must no longer wait");
     }
 
+    /// <summary>Task 041: no job finishes the request a person started from the answered email, so the reply does not wait for it.</summary>
+    [Fact]
+    public async Task AReplyToAnEmailWhoseAcceptedRequestIsHalfMade_IsFiledOnly()
+    {
+        var world = new DoorWorld();
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime);
+        var answered = world.Mail.All("sprk_communication").Single().Id;
+        world.Intake.Bed.Dataverse.Seed(new Entity(IntakeRunStore.RequestEntity, IntakeRequestSubmitService.MailRequestIdFor(answered))
+        {
+            [IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.Console),
+            [IntakeRequestSubmitService.RequestCommunication] = new EntityReference("sprk_communication", answered),
+        });
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true, answers: "<earlier@firm.example>");
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AnOldReply_DoesNotWait_AndStartsNothing()
     {

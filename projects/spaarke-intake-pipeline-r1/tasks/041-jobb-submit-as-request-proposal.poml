@@ -123,7 +123,11 @@
   </acceptance-criteria>
 
   <notes>Spec FR-18. Dependency on 040 added beyond the brief's 029 because the gate reads 040's intake flag. Run `/conflict-check` (Services/Communication is shared with the email-communication projects).
-Owner decision 2026-12-27, replacing "channel Email" and the key `intake-jobb:{reviewLogId}` above: the accepting person replies to the sender themselves, so the request is on channel Console, no email is sent, and its id is the one the email door gives that email.</notes>
+Owner decision 2026-12-27, replacing "channel Email" and the key `intake-jobb:{reviewLogId}` above: the accepting person replies to the sender themselves, so the request is on channel Console, no email is sent, and its id is the one the email door gives that email.
+Choice, Accept (server part): an email of which only a part of the attachments is stored CAN be accepted. The number of attachments an email came with also counts images and other files that are left out on purpose, so it cannot tell a lost file. The card lists the files that will be copied; the alternative, refusing whenever the numbers differ, would refuse most emails with a logo in the signature.
+Known limits: when an accept stops between the creation of its run and the sending (a stopped process), only its own person can finish it; everybody else can dismiss the suggestion once an administrator has ended the request.
+Review of the server part: six findings, five fixed, one filed (it was there before this task).
+rework: fix-round-1 task 041</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

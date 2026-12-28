@@ -292,6 +292,10 @@ public class IntakeRunStore
         return row is null ? null : ToRunSnapshot(row);
     }
 
+    /// <summary>Task 041: the person the run records as its initiator, or null.</summary>
+    public virtual async Task<Guid?> ReadRunInitiatorAsync(Guid runId, CancellationToken ct) =>
+        (await _entities.RetrieveAsync(RunEntity, runId, [RunInitiatedBy], ct).ConfigureAwait(false)).GetAttributeValue<EntityReference>(RunInitiatedBy)?.Id;
+
     // ── Admin (task 023, FR-15) ──────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>

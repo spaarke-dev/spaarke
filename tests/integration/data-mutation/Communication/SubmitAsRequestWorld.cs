@@ -96,6 +96,15 @@ internal sealed class SubmitAsRequestWorld
             .Returns((string _, string item, CancellationToken _) => ReadFileAsync(item));
         Dataverse.Mock.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == ReviewLog && DecisionFault != null), It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromException<Guid>(DecisionFault!));
+        foreach (var person in new[] { Alex, Robin })
+            Dataverse.Seed(new Entity("systemuser", person.SystemUserId)
+            {
+                ["azureactivedirectoryobjectid"] = Guid.Parse(person.Oid),
+                ["businessunitid"] = new EntityReference("businessunit", IntakeSubmitTestWorld.BusinessUnitId),
+                ["domainname"] = "person@firm.example",
+                ["isdisabled"] = false,
+                ["accessmode"] = new OptionSetValue(0),
+            });
         SeedTheEmail();
     }
 
@@ -279,6 +288,16 @@ internal sealed class SubmitAsRequestWorld
         Intake.UploadFault = null;
         Requests.Should().ContainSingle();
         Runs.Should().BeEmpty();
+    }
+
+    /// <summary>Alex's attempt stops right after the run's create: the run exists, it is not the current one, and no job was sent.</summary>
+    public async Task LeaveARunThatWasNotSentAsync()
+    {
+        await LeaveARequestWithoutARunAsync();
+        (await Intake.Bed.Store.OpenRequestAsync(RequestId, IntakeChannels.Console, CancellationToken.None)).Should().Be(IntakeRequestOpenOutcome.Open);
+        await Intake.Bed.Store.CreateRunAsync(
+            RequestId, IntakeMailboxStep.PassFor(Email).PassKey, [], Email.ToString("D"), Alex.SystemUserId, CancellationToken.None);
+        Intake.RunJobsSent.Should().Be(0);
     }
 
     /// <summary>What deactivating the request on its form writes.</summary>

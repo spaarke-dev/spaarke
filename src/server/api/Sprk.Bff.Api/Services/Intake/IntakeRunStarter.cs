@@ -357,10 +357,19 @@ public class IntakeRunStarter
         ShowsNoSend(pass, run, requestId) && HasLiveClaim(run);
 
     private static bool ShowsNoSend(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
+        ShowsNoWork(pass, run, requestId) && run.State.Held is null;
+
+    /// <summary>
+    /// Task 041: no job of the run is known to have been sent or worked on, whether it is held for that or not. With its request ended, such a
+    /// run never did anything.
+    /// </summary>
+    public bool WasNeverSent(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
+        ShowsNoWork(pass, run, requestId) && !HasLiveClaim(run);
+
+    private static bool ShowsNoWork(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
         IsThisRequestsRun(run, requestId)
         && run.Status == (int)ProcessingJobStatus.Pending
         && run.State.Completed.Count == 0
-        && run.State.Held is null
         && !run.State.Markers.ContainsKey(pass.EnqueuedMarker);
 
     private bool HasLiveClaim(IntakeRunSnapshot run) =>

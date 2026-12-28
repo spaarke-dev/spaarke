@@ -6,6 +6,7 @@
 
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
@@ -97,7 +98,7 @@ public sealed class SubmitAsRequestProposalTests
         ADocumentOfASecureEmail, ADocumentOfARestrictedRequest, ACopyOfASecureDocument, ADocumentOfAnActivity, ADocumentWhoseRegardingIsNotTold,
         AlreadyDismissed, DismissedWhileTheFilesAreRead, TooManyFiles, AnAttachmentWithoutADocument, AttachmentsNotStored, AnInactiveDocument,
         AFileInAnotherPlace, AFilesPlaceNotTold, AFileThatIsGone, AFileNotRead, TheAttachmentsNotTold,
-        NoOwnerForTheRequest, NoOwnerForTheDecision, TheRequestNotTold,
+        NoStorage, TheStorageNotTold, APersonWhoMayNotStore, NoOwnerForTheRequest, NoOwnerForTheDecision, TheRequestNotTold,
     }
 
     [Theory]
@@ -136,6 +137,9 @@ public sealed class SubmitAsRequestProposalTests
     [InlineData(Refusal.AFileThatIsGone, 409, SubmitAsRequestAccept.FilesRefusedCode)]
     [InlineData(Refusal.AFileNotRead, 503, IntakeSubmitEndpoints.UnavailableCode)]
     [InlineData(Refusal.TheAttachmentsNotTold, 503, IntakeSubmitEndpoints.UnavailableCode)]
+    [InlineData(Refusal.NoStorage, 422, IntakeSubmitEndpoints.ContainerRefusedCode)]
+    [InlineData(Refusal.TheStorageNotTold, 503, IntakeSubmitEndpoints.UnavailableCode)]
+    [InlineData(Refusal.APersonWhoMayNotStore, 422, IntakeSubmitEndpoints.ContainerRefusedCode)]
     [InlineData(Refusal.NoOwnerForTheRequest, 403, IntakeSubmitEndpoints.ForbiddenCode)]
     [InlineData(Refusal.NoOwnerForTheDecision, 409, RecordOwnerRefusal.ParentUndetermined)]
     [InlineData(Refusal.TheRequestNotTold, 503, IntakeSubmitEndpoints.UnavailableCode)]
@@ -278,6 +282,15 @@ public sealed class SubmitAsRequestProposalTests
                 break;
             case Refusal.TheAttachmentsNotTold:
                 world.Unlisted(World.Attachment);
+                break;
+            case Refusal.NoStorage:
+                world.Set("businessunit", IntakeSubmitTestWorld.BusinessUnitId, "sprk_containerid", null);
+                break;
+            case Refusal.TheStorageNotTold:
+                world.Unreadable("businessunit", IntakeSubmitTestWorld.BusinessUnitId);
+                break;
+            case Refusal.APersonWhoMayNotStore:
+                world.Set("systemuser", World.Alex.SystemUserId, "sprk_isexternal", true);
                 break;
             case Refusal.NoOwnerForTheRequest:
                 world.RequestOwner = new RecordOwnerResolution(RecordOwnerOutcome.Refused, null, RecordOwnerRefusal.ActingUserUnresolved, "test");
@@ -492,6 +505,102 @@ public sealed class SubmitAsRequestProposalTests
         world.Requests.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(World.Alex.TeamId, "the owner stays as created");
         world.Runs.Should().ContainSingle().Which.GetAttributeValue<EntityReference>(IntakeRunStore.RunInitiatedBy).Id.Should().Be(World.Robin.SystemUserId);
         world.Decisions.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_actor").Should().Be(World.Robin.SystemUserId.ToString());
+    }
+
+    [Fact]
+    public async Task ARunThatWasNotSent_IsSentByItsPersonsNextAttempt()
+    {
+        var world = new World();
+        await world.LeaveARunThatWasNotSentAsync();
+        await ShouldChangeNothingAsync(world, () => world.AcceptAsync(World.Robin));
+
+        await world.AcceptAsync(World.Alex);
+
+        world.Intake.RunJobsSent.Should().Be(1);
+        world.Runs.Should().ContainSingle();
+        world.Decisions.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_actor").Should().Be(World.Alex.SystemUserId.ToString());
+    }
+
+    [Fact]
+    public async Task ARunThatWasNotSent_AndMayNotBeAnyMore_IsHeldForAnAdministrator()
+    {
+        var world = new World();
+        await world.LeaveARunThatWasNotSentAsync();
+        world.FileUnder(IntakeRunStore.DocumentEntity, World.SecondDocument, World.SecureMatter);
+
+        (await RefusalOf(() => world.AcceptAsync())).Code.Should().Be(SubmitAsRequestAccept.EmailRefusedCode);
+
+        world.Intake.Bed.Run(World.RunId).State.Held.Should().NotBeNull().And.BeOfType<IntakeRunHold>().Which.Code.Should().Be(IntakeRunCodes.EmailNotTaken);
+        world.Intake.RunJobsSent.Should().Be(0);
+        world.Decisions.Should().BeEmpty();
+    }
+
+    /// <summary>Held or not, a run that never did anything keeps nobody from dismissing the suggestion once its request has ended.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARunThatWasNotSent_OfARequestThatHasEnded_IsNoSuccess_AndTheSuggestionCanBeDismissed(bool isHeld)
+    {
+        var world = new World();
+        await world.LeaveARunThatWasNotSentAsync();
+        if (isHeld)
+            (await world.Intake.Service().HoldRefusedRunAsync(World.RequestId, IntakeMailboxStep.PassFor(World.Email))).Should().BeTrue();
+        await ShouldChangeNothingAsync(world, () => world.DismissAsync(World.Robin));
+
+        world.EndTheRequest();
+
+        foreach (var person in new[] { World.Alex, World.Robin })
+            (await RefusalOf(() => world.AcceptAsync(person))).Code.Should().Be(SubmitAsRequestAccept.RequestEndedCode);
+        world.Decisions.Should().BeEmpty();
+        await world.DismissAsync(World.Robin);
+        World.ActionOf(world.Decisions.Should().ContainSingle().Subject).Should().Be(Dismissed);
+        world.Intake.RunJobsSent.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ASentRun_OfARequestThatHasEnded_StillCountsAsSubmitted()
+    {
+        var world = new World { DecisionFault = new TimeoutException("down") };
+        await RefusalOf(() => world.AcceptAsync());
+        world.DecisionFault = null;
+        world.EndTheRequest();
+
+        await ShouldChangeNothingAsync(world, () => world.DismissAsync(World.Robin));
+        await world.AcceptAsync(World.Alex);
+
+        World.ActionOf(world.Decisions.Should().ContainSingle().Subject).Should().Be(Applied);
+    }
+
+    /// <summary>No job comes back for an accepted email: a fault after the run's create must not leave the run unsent.</summary>
+    [Fact]
+    public async Task AFaultWhileTheRunBecomesTheCurrentOne_DoesNotLeaveItUnsent()
+    {
+        var world = new World();
+        world.Dataverse.Mock.Setup(d => d.UpdateIfRowVersionMatchesAsync(
+                IntakeRunStore.RequestEntity, World.RequestId, It.IsAny<string>(),
+                It.Is<Dictionary<string, object>>(f => f.ContainsKey(IntakeRunStore.RequestCurrentRun)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        await world.AcceptAsync();
+
+        world.Intake.RunJobsSent.Should().Be(1);
+        world.Decisions.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AnAcceptThatStopsWithAPartOfTheFiles_NamesItsRequestInTheLog()
+    {
+        var world = new World();
+        world.Intake.UploadFault = _ =>
+        {
+            foreach (var document in new[] { World.FirstDocument, World.SecondDocument })
+                world.FileUnder(IntakeRunStore.DocumentEntity, document, World.SecureMatter);
+            return null;
+        };
+
+        await RefusalOf(() => world.AcceptAsync());
+
+        world.Intake.Bed.Logs.AllText().Should().Contain($"not submitted for request {World.RequestId}");
     }
 
     [Theory]

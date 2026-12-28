@@ -956,8 +956,13 @@ public class IntakeMailboxStep
                 return open;
             }
 
-            if (started.Any(r => r.Id == IntakeRequestSubmitService.MailRequestIdFor(answered.Id)))
+            if (started.FirstOrDefault(r => r.Id == IntakeRequestSubmitService.MailRequestIdFor(answered.Id)) is { } halfMade)
             {
+                if (halfMade.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value == IntakeChannels.Console)
+                {
+                    return halfMade; // a person's (task 041): no job finishes it, so nothing waits for it
+                }
+
                 // The answered email's request is half made. This email waits for it; it must not become a second request.
                 throw new IntakeMailUnfinishedException(mail.CommunicationId, null);
             }
