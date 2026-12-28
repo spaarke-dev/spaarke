@@ -8,7 +8,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Source:** Console bundle built by GitHub for this commit (run 52341766326), checked again; wizard pages built in `C:\wtcon-4b9813e656`. Published with `Deploy-SpaarkeAi.ps1` and `Deploy-WizardCodePages.ps1 -Name`, 20:47:20Z to 20:47:46Z, after uac-r2's schema step was done.
 - **Read-back, live hash = build:** Console `264c764a19ba`, matter `91ceebef0310`, project `25385e143a9e`, work assignment `48a3a089ece9`, summarize files `912c8e752343`.
 - **Rollback:** the five pages of before, saved 20:47Z in the restore points (`*-20261228T105107Z`, `*-20261228T11404*Z`).
-- **Open:** a look at the Docketing tab in the real Console (needs a signed-in browser pane); mcp-r3's retest of the marks.
+- **Passed:** mcp-r3's retest of the AI marks: Console Create Matter, matter page, project page, the Create Project step in summarize files; no record created. The work assignment page shows no AI marks, so it was not tested.
+- **Open:** a look at the Docketing tab in the real Console (needs a signed-in browser pane).
 
 ## 2026-12-28 — Dev BFF build 108 `7d5e4db55aa7352cfb450258750aa1e026e70858`: LIVE, watch PASSED, FINAL
 
