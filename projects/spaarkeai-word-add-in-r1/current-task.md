@@ -1,6 +1,6 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-28 05:00 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-28 09:00 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design: `notes/172-filed-email-container-design.md`; section 8 = slice 1 as built, agreed with uac-r2. Private rulings: notes folder `filed-email-container-rulings-2026-12-26.md` |
 | **Step** | Parts 1 (#4780) and 2 (#4806, merge 4b9813e656) and the small fix (#4790) are merged. NOW: part 3 (slice 2, emails filed later) |
-| **Status** | Slice 2 not started: new worktree `C:\wt172d` from master, branch `work/word-add-in-172-filed-later`. #4806 is not live yet; `Communication:FiledEmailContainerSince` unset everywhere |
-| **Next Action** | Read the re-file pass (`SecureChildReconciliationJob`) against conditions A to E in design section 7, write the slice 2 build plan, send it to uac-r2, then build |
+| **Status** | Slice 2 built and committed, NOT pushed: `C:\wt172d`, branch `work/word-add-in-172-filed-later`, HEAD 6e8afb1917 (9762201c92 + master with #4804). Plan and conditions: design note section 9 (uac-r2 agreed). Containers, levels and re-file tests 5,159 passed, 0 failed; every rule has a test that fails without it. Running: full suites, size and ArchTests (`run172d.sh`, logs scratchpad `d/`), and two Opus reviews |
+| **Next Action** | Triage both reviews, fix, scoped re-check; read the full-run results; push, open the PR (known limits, justification, size), send uac-r2 the full SHA; merge by the standing rule. Then tell the Release coordinator; `Communication:FiledEmailContainerSince` stays unset until the owner's go |
 
 ### uac-r2's conditions before the setting is set anywhere (2026-12-28)
 (1) Slice 2 live there, above all the child document without own links and the re-file pass. (2) MoveAlong asks for the primary, or email files are shown never to share an item. (3) The owner's go for that environment.

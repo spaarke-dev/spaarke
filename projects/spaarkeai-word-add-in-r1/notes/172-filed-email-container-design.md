@@ -87,3 +87,39 @@ Where this differs from sections 4 to 7, this section wins.
 - The extra reads for the derivations also happen while the setting is unset.
 - The unlinked document of an unconfirmed email waits for the re-file pass (slice 2).
 - A child document without own links takes its parent's primary (slice 2).
+
+## 9. Slice 2 build plan (sent to uac-r2, 2026-12-28)
+**One new value on `DocumentContainerDerivation`: `MovesTo`.** Set only for a filed email's own file (source type Email Archive or Email Attachment, no link to a record the email is not filed to) with more than one allowed container, and only while `Communication:FiledEmailContainerSince` is set:
+- narrowed: the archive, whatever the email's date;
+- else, email new enough and its record has a container: that container;
+- else none, so the file stays where it is.
+
+**Who uses it.** Only the re-file pass and `RelocateIfMisplacedAsync` with purpose Refile and no requested target. A file in an allowed container other than `MovesTo` is not in place. Every existing hold, limit, lock and second check stays; the second check already asks for the primary.
+
+**Level not known.** While the setting is set the pass treats such a document as undecidable: carried and asked again, at most `MaxUndecidableRuns` times. Today it would count as in place and be forgotten.
+
+**A child document without own links** takes its parent's answer. Its own level counts too, and `MovesTo` is given only when the child itself is an email file.
+
+**A, the way back.** Narrowed goes to the archive while the setting is set. Difference from condition A: not when the setting is unset. Reason: Outlook saves are uploaded by the BFF identity into the record's container, so with "also when unset" a deploy alone would start to move their narrowed emails in environments where nobody switched this on. To stop storing new emails with their record and keep the way back, set the date in the future instead of unsetting it.
+
+**MoveAlong.** A re-file moves another row along only into a secure container, so it cannot take a narrowed email along. The operator-run migration could. Fix in `SettleSourceAsync`: a row whose `MovesTo` is another container keeps the source.
+
+**E, reach** (from the code; each gets a test)
+- Filing of the email changed or confirmed: the mirror writes the documents' links, so they are in the window.
+- Level of the email or a record above it changed: `ChildAccessPermissionReconciler` writes the documents' level, so they are in the window. Records that walk does not follow yet do not reach the documents (uac-r2's separate change).
+- Governing matter, project or work assignment changed: the pass already lists the documents linked to it directly.
+- Limits: a new container on a business unit, or on another kind of record, reaches a document only when the document next changes. Switching the setting on moves nothing by itself; a document is looked at when it changes.
+
+**uac-r2 agreed (2026-12-28), "also when unset" withdrawn.** Added: an unknown level also keeps the source in MoveAlong; the setting's description and the configuration guide say how to stop.
+
+**The slice 1 primary while the setting is unset** moves nothing by itself:
+- Re-file pass, Make Secure and the operator's migration: a file in an allowed container is in place. The primary only names the target of a file that is in no allowed container and moves anyway; for a narrowed email that is the archive.
+- Release record and its retry: only for a secure container, which a narrowed email's primary never is.
+- Release check: a release for a secure container is dropped when the document no longer derives to it, with either primary. Nothing moves.
+- Sent email's attachment copies: read the primary only when the answer is secure.
+
+**Before the setting is set anywhere**
+1. Slice 2 is live there.
+2. The owner's go for that environment, with a dry-run count.
+3. The owner knows the reach limits: a new container on a business unit, or on a record kind other than matter, project or work assignment, reaches a document only when it next changes.
+4. To stop later: a date in the future, not unset.
