@@ -1352,8 +1352,8 @@ public sealed record PromoteComposeDocumentRequest
     /// Task 041 B-MED-3 (operator resolution 2026-08-07, option C): the SOURCE <c>sprk_document</c>
     /// whose record-link lookups (ADR-024 document link set) the created row INHERITS — a PDF-sourced
     /// create-on-save files the new Word document ALONGSIDE the source PDF (same matter/project/…).
-    /// Best-effort (a failed source read logs and proceeds — never fails the save); ignored on the
-    /// idempotent existing-row path. Null = no inheritance (every pre-existing flow).
+    /// The new row also takes over the source's Access Permission. A source that cannot be read refuses the create: the file is
+    /// stored, no row is recorded, and the next save tries again. Ignored on the idempotent existing-row path. Null = no inheritance.
     /// </summary>
     public Guid? SourceDocumentRecordId { get; init; }
 }
