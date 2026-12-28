@@ -7,7 +7,7 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 108 is READY to deploy: full tests green on the exact commit, both schema verifies PASS, settings as on 107, built (BUILD OK 17:13:00Z, `C:/wtbffe-7d5e4db55a/deploy/api-publish`), snapshot of 107 `C:/wtbffe-7d5e4db55a/deploy/rollback/wwwroot-20261228T171327Z`. The owner's NDA test runs since ~17:16Z on 107 (then an approval by Test User 1): hold 108, pages AND the engine image until intake says it has ended; do not message intake meanwhile |
+| **Active** | Build 108 is READY to deploy: full tests green on the exact commit, both schema verifies PASS, settings as on 107, built (BUILD OK 17:13:00Z, `C:/wtbffe-7d5e4db55a/deploy/api-publish`), snapshot of 107 `C:/wtbffe-7d5e4db55a/deploy/rollback/wwwroot-20261228T171327Z`. The owner's NDA test runs since ~17:16Z on 107 (then an approval by Test User 1): hold 108, pages AND the engine image until intake says it has ended; asked intake 19:50Z whether 108 may go in before the approval of RQST-0031; no deploy without its YES |
 | **Next action** | On intake's word: settings names once more, BEFORE to uac-r2, intake, rules-engine, ai-consolidation, data-onboarding, messaging; `Deploy-BffApi.ps1 -Environment dev -SkipBuild` from that checkout; read-back; 30-minute watch; LIVE notices; log. Then the Console publish (3). The look at the PCFs on forms waits for the owner's sign-in in the browser pane |
 | **Not to do** | Nothing at ACME. No export of `sprk_event` from dev (hold on the cut itself lifted, `notes/conditions.md`). No ACME cut commit before #4482's fix is merged and checked on dev; no build with it before uac-r2's column step. No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
@@ -57,7 +57,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-28 17:48Z)
+## Open for the owner (survey of the sessions, 2026-12-28 19:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
