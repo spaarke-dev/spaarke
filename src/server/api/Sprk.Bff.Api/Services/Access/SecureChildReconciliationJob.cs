@@ -2226,7 +2226,18 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                     continue;
                 }
 
-                if (derivation.Allows(candidates[documentId]))
+                // word-add-in-r1 task 172: a filed email's file whose Access Permission could not be told is asked for again.
+                if (derivation.IsPlaceUnknown)
+                {
+                    _logger.LogWarning(
+                        "[SECURE-CHILD-RECONCILE] refile run={RunId}: where the file of document {DocumentId} belongs is not known: {Reason}. "
+                        + "Nothing was moved.", runId, documentId, derivation.Reason);
+                    Undecidable(documentId);
+                    Handled(documentId, inWindow);
+                    continue;
+                }
+
+                if (derivation.Allows(candidates[documentId]) && !derivation.MovesFrom(candidates[documentId]))
                 {
                     inPlace++;
                     Handled(documentId, inWindow);

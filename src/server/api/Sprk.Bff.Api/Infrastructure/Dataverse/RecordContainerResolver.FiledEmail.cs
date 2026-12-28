@@ -130,11 +130,21 @@ public sealed partial class RecordContainerResolver
     /// the setting set or not; with the setting on and the email new enough, its record's container (the archive when the record's
     /// filing cannot be verified); else <paramref name="otherwise"/>, the answer before task 172.
     /// </summary>
-    /// <returns><see langword="null"/>: the level could not be told, so nothing is moved.</returns>
-    private async Task<string?> PrimaryOfFiledEmailAsync(
-        FiledEmailPlace place, string archive, string otherwise, Guid? documentId, CancellationToken ct)
+    /// <param name="place">The email's place beside the archive.</param>
+    /// <param name="archive">The archive.</param>
+    /// <param name="otherwise">The answer before task 172.</param>
+    /// <param name="documents">The file's document, and the child document that takes its answer: the level of each counts.</param>
+    /// <param name="ct">Cancellation token.</param>
+    private async Task<FiledEmailPrimary> PrimaryOfFiledEmailAsync(
+        FiledEmailPlace place, string archive, string otherwise, IReadOnlyList<Guid> documents, CancellationToken ct)
     {
-        var level = documentId is { } id ? await LevelOfDocumentAsync(id, ct).ConfigureAwait(false) : EmailLevel.Standard;
+        var level = EmailLevel.Standard;
+        foreach (var id in documents)
+        {
+            var ofDocument = await LevelOfDocumentAsync(id, ct).ConfigureAwait(false);
+            level = ofDocument > level ? ofDocument : level;
+        }
+
         if (level != EmailLevel.Narrowed)
         {
             var ofEmail = await LevelOfEmailAsync(place.Email.Communication, ct).ConfigureAwait(false);
@@ -143,12 +153,20 @@ public sealed partial class RecordContainerResolver
 
         return level switch
         {
-            EmailLevel.Narrowed => archive,
-            EmailLevel.Unknown => null,
-            _ when !place.Email.IsNewEnough => otherwise,
-            _ => place.IsUnverifiable ? archive : place.Container ?? otherwise,
+            EmailLevel.Narrowed => new FiledEmailPrimary(archive, IsSettled: true),
+            EmailLevel.Unknown => new FiledEmailPrimary(null, IsSettled: false),
+            _ when !place.Email.IsNewEnough => new FiledEmailPrimary(otherwise, IsSettled: false),
+            _ when place.IsUnverifiable => new FiledEmailPrimary(archive, IsSettled: true),
+            _ => new FiledEmailPrimary(place.Container ?? otherwise, IsSettled: place.Container is not null),
         };
     }
+
+    /// <summary>
+    /// <see cref="PrimaryOfFiledEmailAsync"/>'s answer. <paramref name="Container"/> is <see langword="null"/> when the level could not
+    /// be told, so nothing is moved. <paramref name="IsSettled"/>: the filed-email rule itself chose it, so a file in another allowed
+    /// container may be moved there (<see cref="DocumentContainerDerivation.MovesTo"/>).
+    /// </summary>
+    private readonly record struct FiledEmailPrimary(string? Container, bool IsSettled);
 
     private const string LevelNotKnown = "; its Access Permission could not be told, so which one it belongs in is not known";
 

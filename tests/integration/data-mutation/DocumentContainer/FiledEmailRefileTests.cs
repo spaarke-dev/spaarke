@@ -1,0 +1,296 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/DocumentContainer/**`
+//   - Justification: word-add-in-r1 task 172, slice 2: which files of a filed email the re-file pass moves between the archive and
+//     the record's container, and which it never moves. The same doubles as RefileFileRelocationTests: the real resolver, relocator
+//     and job over in-memory worlds.
+
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Documents;
+using Xunit;
+using R = Sprk.Bff.Api.Tests.DataMutation.DocumentContainer.RefileFileRelocationTests;
+using T = Sprk.Bff.Api.Tests.DataMutation.DocumentContainer.DocumentContainerRelocatorTests;
+using World = TestRecordContainerResolver.DocumentPointerWorld;
+
+namespace Sprk.Bff.Api.Tests.DataMutation.DocumentContainer;
+
+public class FiledEmailRefileTests
+{
+    private const string Since = "2026-12-01T00:00:00Z";
+    private const string Later = "2027-06-01T00:00:00Z";
+    private const string Archive = T.ArchiveContainer;
+    private const string RecordContainer = T.CustomerA1Container;
+    private const int EmlSource = 659490003;
+    private const int AttachmentSource = 659490004;
+    private const int Limited = 100000001;
+    private const int Restricted = 100000002;
+
+    private static readonly Guid Email = Guid.Parse("17200000-0000-4000-8000-0000000000e2");
+    private static readonly Guid Eml = Guid.Parse("17200000-0000-4000-8000-0000000000d1");
+
+    // ── Which files move ───────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "Task 172 slice 2: a filed email's file moves to where it belongs, and only while the setting is set")]
+    [InlineData(Since, true, null, Archive, RecordContainer)] // filed after it was stored
+    [InlineData(Since, true, null, RecordContainer, RecordContainer)]
+    [InlineData(Since, false, null, Archive, Archive)] // an email older than the start date stays
+    [InlineData(null, true, null, Archive, Archive)]
+    [InlineData(Since, true, Limited, RecordContainer, Archive)] // the way back
+    [InlineData(Since, true, Restricted, RecordContainer, Archive)]
+    [InlineData(Since, false, Restricted, RecordContainer, Archive)]
+    [InlineData(Later, true, Restricted, RecordContainer, Archive)] // a future date keeps the way back
+    [InlineData(Later, true, null, Archive, Archive)]
+    [InlineData(Since, true, Restricted, Archive, Archive)]
+    [InlineData(null, true, Restricted, RecordContainer, RecordContainer)] // never switched on: nothing moves
+    public async Task TheJob_MovesAFiledEmailsFile_OnlyWhereItBelongs(string? since, bool isNew, int? level, string from, string to)
+    {
+        foreach (var source in new[] { EmlSource, AttachmentSource })
+        {
+            var world = Environment(since, isNew);
+            AddFile(world, T.DocumentId, source, from);
+            if (level is { } narrowed)
+            {
+                Level(world.Rows[("sprk_matter", T.PlainMatter)], narrowed);
+            }
+
+            var rig = new T.Rig(world);
+            var (result, refile, _) = await new R.JobHarness(R.JobWorld((T.DocumentId, from, false)), rig).RunAsync();
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            rig.DriveOf(T.DocumentId).Should().Be(to);
+            refile.GetProperty("moved").GetInt32().Should().Be(from == to ? 0 : 1);
+            refile.GetProperty("inPlace").GetInt32().Should().Be(from == to ? 1 : 0);
+
+            var again = await rig.Relocator.RelocateIfMisplacedAsync(T.DocumentId, apply: true, RelocationPurpose.Refile);
+            again.State.Should().Be(RelocationState.InPlace, "a moved file is not moved again");
+        }
+    }
+
+    [Fact(DisplayName = "Task 172 slice 2: a file whose own level is narrowed goes back alone")]
+    public async Task ANarrowedFile_GoesBack_WhileTheEmailIsStandard()
+    {
+        var world = Environment();
+        Level(AddFile(world, T.DocumentId, EmlSource, RecordContainer), Restricted);
+        var rig = new T.Rig(world);
+
+        (await RefileAsync(rig)).State.Should().Be(RelocationState.Relocated);
+        rig.DriveOf(T.DocumentId).Should().Be(Archive);
+    }
+
+    // ── Which files never move ─────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Task 172 slice 2, condition D: a document linked to the email by hand stays")]
+    public async Task ADocumentLinkedByHand_Stays()
+    {
+        var world = Environment();
+        AddFile(world, T.DocumentId, source: null, Archive);
+        var rig = new T.Rig(world);
+
+        (await RefileAsync(rig)).State.Should().Be(RelocationState.InPlace);
+        rig.Steps.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Task 172 slice 2, condition D: an email file also filed to a record the email is not filed to stays")]
+    public async Task AnEmailFileAlsoFiledElsewhere_Stays()
+    {
+        var other = Guid.Parse("17200000-0000-4000-8000-0000000000f2");
+        var world = Environment();
+        world.Rows[("sprk_matter", other)] = new Entity("sprk_matter", other)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA),
+        };
+        AddFile(world, T.DocumentId, AttachmentSource, Archive)["sprk_relatedmatter"] = new EntityReference("sprk_matter", other);
+        var rig = new T.Rig(world);
+
+        (await RefileAsync(rig)).State.Should().Be(RelocationState.InPlace);
+        rig.Steps.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "Task 172 slice 2: only a re-file moves between two allowed containers")]
+    [InlineData(RelocationPurpose.MakeSecure)]
+    [InlineData(RelocationPurpose.LegacyMigration)]
+    public async Task AnotherPurpose_LeavesTheFile(RelocationPurpose purpose)
+    {
+        var world = Environment();
+        AddFile(world, T.DocumentId, EmlSource, Archive);
+        R.Own(world, T.DocumentId, isolated: false);
+        var rig = new T.Rig(world);
+
+        (await rig.Relocator.RelocateIfMisplacedAsync(T.DocumentId, apply: true, purpose)).State.Should().Be(RelocationState.InPlace);
+        rig.Steps.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "Task 172 slice 2, condition C: every hold still stops the move")]
+    [InlineData("isolated", RelocationState.HeldIsolated)]
+    [InlineData("checked out", RelocationState.CheckedOut)]
+    [InlineData("another person's upload", RelocationState.SourceUnverified)]
+    [InlineData("too large", RelocationState.Failed)]
+    public async Task AHold_StopsTheMove(string hold, RelocationState state)
+    {
+        var world = Environment();
+        var row = AddFile(world, T.DocumentId, EmlSource, Archive);
+        switch (hold)
+        {
+            case "checked out":
+                row["sprk_checkedoutdate"] = DateTime.UtcNow;
+                break;
+            case "another person's upload":
+                world.Items[(Archive, R.Item)] = new SpeItemCreator("m.eml", T.OtherPersonObjectId.ToString("D"), null, 10, "h");
+                break;
+            case "too large":
+                world.Items[(Archive, R.Item)] = new SpeItemCreator("m.eml", null, T.BffApplication, long.MaxValue, "h");
+                break;
+        }
+
+        var rig = new T.Rig(world);
+
+        (await RefileAsync(rig, isolated: hold == "isolated")).State.Should().Be(state);
+        rig.DriveOf(T.DocumentId).Should().Be(Archive);
+        rig.Steps.Should().BeEmpty();
+    }
+
+    // ── The level cannot be told ───────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Task 172 slice 2: a file whose level could not be read is carried, and moved once it can be read")]
+    public async Task TheJob_ALevelThatCannotBeRead_IsAskedAgain()
+    {
+        var world = Environment();
+        AddFile(world, T.DocumentId, EmlSource, Archive);
+        world.FaultQueriesOf = "sprk_matter";
+        var rig = new T.Rig(world);
+        var jobWorld = R.JobWorld((T.DocumentId, Archive, false));
+        var harness = new R.JobHarness(jobWorld, rig);
+
+        var (_, first, _) = await harness.RunAsync();
+        first.GetProperty("undecidable").GetInt32().Should().Be(1);
+        first.GetProperty("inPlace").GetInt32().Should().Be(0);
+        first.GetProperty("carried").GetInt32().Should().Be(1);
+        rig.Steps.Should().BeEmpty();
+        (await RefileAsync(rig)).State.Should().Be(RelocationState.Undecidable);
+
+        world.FaultQueriesOf = null;
+        jobWorld.Modified("sprk_document", T.DocumentId, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var (_, second, _) = await harness.RunAsync();
+        second.GetProperty("moved").GetInt32().Should().Be(1);
+        rig.DriveOf(T.DocumentId).Should().Be(RecordContainer);
+    }
+
+    [Fact(DisplayName = "Task 172 slice 2: with the setting off a level that cannot be read holds up no run")]
+    public async Task TheJob_WithTheSettingOff_AnUnreadableLevelIsInPlace()
+    {
+        var world = Environment(since: null);
+        AddFile(world, T.DocumentId, EmlSource, Archive);
+        world.FaultQueriesOf = "sprk_matter";
+        var rig = new T.Rig(world);
+
+        var (result, refile, _) = await new R.JobHarness(R.JobWorld((T.DocumentId, Archive, false)), rig).RunAsync();
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        refile.GetProperty("inPlace").GetInt32().Should().Be(1);
+    }
+
+    // ── A child document without own links ─────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "Task 172 slice 2: a child of the .eml without own links follows it, by its own level and source type")]
+    [InlineData(AttachmentSource, false, Archive, RecordContainer)]
+    [InlineData(AttachmentSource, true, RecordContainer, Archive)]
+    [InlineData(AttachmentSource, true, Archive, Archive)]
+    [InlineData(null, false, Archive, Archive)] // put under the .eml by hand
+    [InlineData(null, true, RecordContainer, RecordContainer)]
+    public async Task AChildWithoutOwnLinks(int? source, bool narrowed, string from, string to)
+    {
+        var world = Environment();
+        AddFile(world, Eml, EmlSource, RecordContainer)["sprk_graphitemid"] = "01THEEML";
+        var child = AddFile(world, T.DocumentId, source, from);
+        child.Attributes.Remove("sprk_matter");
+        child.Attributes.Remove("sprk_relatedcommunication");
+        child["sprk_parentdocument"] = new EntityReference("sprk_document", Eml);
+        if (narrowed)
+        {
+            Level(child, Restricted);
+        }
+
+        var rig = new T.Rig(world);
+
+        var outcome = await RefileAsync(rig);
+
+        outcome.State.Should().Be(from == to ? RelocationState.InPlace : RelocationState.Relocated, outcome.Detail);
+        rig.DriveOf(T.DocumentId).Should().Be(to);
+    }
+
+    // ── Another row on the same file ───────────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "Task 172 slice 2: an email's file is not taken along into the record's container when it is narrowed or its level is unknown")]
+    [InlineData("narrowed", true)]
+    [InlineData("unknown", true)]
+    [InlineData("standard", false)]
+    public async Task TheMigration_TakesAnEmailAlong_OnlyWhereItBelongs(string level, bool stays)
+    {
+        var world = Environment();
+        world.Rows[("sprk_document", T.DocumentId)] = R.Doc(T.DocumentId, T.PlainMatter, T.CustomerBContainer);
+        var email = AddFile(world, T.OtherDocumentId, EmlSource, T.CustomerBContainer);
+        if (level == "narrowed")
+        {
+            Level(email, Restricted);
+        }
+        else if (level == "unknown")
+        {
+            world.FaultQueriesOf = "sprk_matter";
+        }
+
+        R.Own(world, T.DocumentId, isolated: false);
+        R.Own(world, T.OtherDocumentId, isolated: false);
+        var rig = new T.Rig(world);
+
+        var outcome = await rig.Relocator.RelocateIfMisplacedAsync(T.DocumentId, apply: true, RelocationPurpose.LegacyMigration);
+
+        rig.DriveOf(T.DocumentId).Should().Be(RecordContainer, outcome.Detail);
+        rig.DriveOf(T.OtherDocumentId).Should().Be(stays ? T.CustomerBContainer : RecordContainer);
+        outcome.State.Should().Be(stays ? RelocationState.RelocatedSourceKeptForOtherRecords : RelocationState.Relocated);
+    }
+
+    // ── The world ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>An email filed to the plain matter, created a day after or before the start date <see cref="Since"/>.</summary>
+    private static World Environment(string? since = Since, bool isNew = true)
+    {
+        var world = R.Env();
+        world.FiledEmailContainerSince = since;
+        world.Rows[("sprk_communication", Email)] = new Entity("sprk_communication", Email)
+        {
+            ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+            ["createdon"] = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(isNew ? 1 : -1),
+            ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA1),
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", T.PlainMatter),
+            ["sprk_regardingrecordid"] = T.PlainMatter.ToString(),
+        };
+        return world;
+    }
+
+    private static Entity AddFile(World world, Guid id, int? source, string drive)
+    {
+        var row = R.Doc(id, T.PlainMatter, drive);
+        row["sprk_relatedcommunication"] = new EntityReference("sprk_communication", Email);
+        if (source is { } type)
+        {
+            row["sprk_sourcetype"] = new OptionSetValue(type);
+        }
+
+        return world.Rows[("sprk_document", id)] = row;
+    }
+
+    private static void Level(Entity row, int level) => row["sprk_accesspermission"] = new OptionSetValue(level);
+
+    private static Task<DocumentRelocationOutcome> RefileAsync(T.Rig rig, bool isolated = false)
+    {
+        R.Own(rig.World, T.DocumentId, isolated);
+        return rig.Relocator.RelocateIfMisplacedAsync(T.DocumentId, apply: true, RelocationPurpose.Refile);
+    }
+}

@@ -908,7 +908,15 @@ public sealed class DocumentContainerRelocator
                 "the item is not in the drive the row names").With(prior);
         }
 
-        if (derivation.Allows(sourceDrive))
+        // word-add-in-r1 task 172: a re-file that chooses its own target also moves a filed email's file between two allowed containers.
+        var refilesEmail = purpose == RelocationPurpose.Refile && string.IsNullOrWhiteSpace(expectedTargetContainer);
+        if (refilesEmail && derivation.IsPlaceUnknown)
+        {
+            return DocumentRelocationOutcome.Of(
+                documentId, RelocationState.Undecidable, sourceDrive, sourceItem, null, null, derivation.Reason).With(prior);
+        }
+
+        if (derivation.Allows(sourceDrive) && !(refilesEmail && derivation.MovesFrom(sourceDrive)))
         {
             // Placed. A ledger entry still owed makes this a pending relocation (the row WAS re-pointed); otherwise the
             // file is simply in place (any kept-for-other-records sources are reported, and are settled).
@@ -2966,7 +2974,8 @@ public sealed class DocumentContainerRelocator
                 continue;
             }
 
-            if (!derivation.Allows(currentDrive))
+            // Task 172: a filed email's file that belongs in another allowed container, or whose place is not known, keeps the source.
+            if (!derivation.Allows(currentDrive) || derivation.MovesFrom(currentDrive) || derivation.IsPlaceUnknown)
             {
                 keptFor.Add($"sprk_document:{other}");
                 continue;
