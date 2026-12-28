@@ -10,7 +10,7 @@ public sealed class StageRefusedException(string code) : Exception("The stage wa
     public string Code { get; } = code;
 }
 
-/// <summary>The stable reasons of the extract and profile stages. Safe to log. The batch's and the run's own codes stand on
+/// <summary>The stable reasons of the extract, profile and map stages. Safe to log. The batch's and the run's own codes stand on
 /// <c>ImportBatchStore</c>, <c>ImportBatchStateMachine</c> and <c>ImportBatchStageRuns</c>.</summary>
 public static class StageCodes
 {
@@ -41,8 +41,17 @@ public static class StageCodes
     /// <summary>A source column has the name staging keeps for the row number.</summary>
     public const string SourceColumnReserved = "ONBOARDING_SOURCE_COLUMN_RESERVED";
 
-    /// <summary>The batch has no extract summary.</summary>
+    /// <summary>The batch has no extract summary, or none of its last extract run.</summary>
     public const string ExtractSummaryMissing = "ONBOARDING_EXTRACT_SUMMARY_MISSING";
+
+    /// <summary>The batch has no extract run, or its last one is not Completed.</summary>
+    public const string ExtractNotFinished = "ONBOARDING_EXTRACT_NOT_FINISHED";
+
+    /// <summary>The newest mapping version reads a source set or a column that the last extract did not take: extract again.</summary>
+    public const string ExtractOutdated = "ONBOARDING_EXTRACT_OUTDATED";
+
+    /// <summary>A code list names a target that Dataverse does not have; the mapping summary names them.</summary>
+    public const string CodeListsInvalid = "ONBOARDING_CODE_LISTS_INVALID";
 
     /// <summary>Staging holds another number of rows than the stage that wrote them states.</summary>
     public const string StagedRowsDiffer = "ONBOARDING_STAGED_ROWS_DIFFER";

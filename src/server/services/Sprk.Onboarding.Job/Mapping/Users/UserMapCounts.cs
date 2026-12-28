@@ -63,6 +63,21 @@ public sealed class UserMapCounts
             [CodeColumn] = entry.Cause,
         })], ct);
 
+    /// <summary>The causes that stand under the run <paramref name="runId"/>, each with the number of its entries. No name is given.</summary>
+    internal static async Task<IReadOnlyDictionary<string, long>> CausesAsync(IStagingStore staging, Guid batchId, Guid runId, CancellationToken ct)
+    {
+        var causes = new SortedDictionary<string, long>(StringComparer.Ordinal);
+        await foreach (var row in staging.ReadRowsAsync(batchId, StagingArea.Mapped, StagingPaths.MappedTable(runId, StagedTable), ct: ct).ConfigureAwait(false))
+        {
+            if (row.GetValueOrDefault(CodeColumn) is string cause)
+            {
+                causes[cause] = causes.GetValueOrDefault(cause) + 1;
+            }
+        }
+
+        return causes;
+    }
+
     private static async Task WriteAsync(
         IStagingStore staging, Guid batchId, Guid runId, List<Dictionary<string, object?>> rows, CancellationToken ct)
     {

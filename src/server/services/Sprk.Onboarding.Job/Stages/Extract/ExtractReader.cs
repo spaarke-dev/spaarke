@@ -52,7 +52,7 @@ public sealed class ExtractReader(IStagingStore staging)
     internal const string ErrorCodeColumn = "code";
     internal const string ErrorReasonColumn = "reason";
 
-    private static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,

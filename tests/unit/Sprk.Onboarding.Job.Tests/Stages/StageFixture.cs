@@ -69,9 +69,8 @@ internal sealed class StageFixture : IDisposable
         return fixture;
     }
 
-    public async Task SaveMappingAsync(string format)
-    {
-        var definition = $"""
+    public Task SaveMappingAsync(string format) =>
+        SaveDefinitionAsync($"""
             mapping:
               name: Sample practice
               source: {"{"} system: legacy-ipms, format: {format} {"}"}
@@ -81,7 +80,11 @@ internal sealed class StageFixture : IDisposable
                   source: CLIENTS
                   fields:
                     sprk_sourceid: {"{"} fn: source_key, args: [CLIENT_ID] {"}"}
-            """;
+            """);
+
+    /// <summary>Saves the next version of the customer's mapping.</summary>
+    public async Task SaveDefinitionAsync(string definition)
+    {
         var store = new MappingVersionStore(Staging.Inner, _mappings.Loader, NullLogger<MappingVersionStore>.Instance);
         var saved = await store.SaveAsync(Customer, new MappingFiles(definition, new Dictionary<string, string>()));
         if (saved.Version is null)
@@ -90,16 +93,23 @@ internal sealed class StageFixture : IDisposable
         }
     }
 
-    /// <summary>A queued run, as the BFF creates one.</summary>
+    /// <summary>A queued run, as the BFF creates one: the next attempt of the batch and stage.</summary>
     public Guid Queue(string stage, Guid? batch = null)
     {
-        var id = Guid.NewGuid();
+        var attempt = 1;
+        while (Tables.Holds(OnboardingTables.Runs, ImportBatchStageRuns.RunIdFor(batch ?? BatchId, stage, attempt)))
+        {
+            attempt++;
+        }
+
+        var id = ImportBatchStageRuns.RunIdFor(batch ?? BatchId, stage, attempt);
         var run = new Entity(OnboardingTables.Runs, id)
         {
             ["sprk_jobtype"] = new OptionSetValue(8),
             ["sprk_status"] = new OptionSetValue(0),
             ["sprk_importbatch"] = new EntityReference(OnboardingTables.Batches, batch ?? BatchId),
             ["sprk_currentstage"] = stage,
+            ["sprk_idempotencykey"] = ImportBatchStageRuns.IdempotencyKeyFor(batch ?? BatchId, stage, attempt),
             ["sprk_createdbyperson"] = new EntityReference("systemuser", Person),
             ["sprk_initiatedby"] = new EntityReference("systemuser", OtherId),
         };
