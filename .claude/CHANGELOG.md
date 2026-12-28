@@ -7,6 +7,10 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-27 - The machine cleanup removes a temporary folder only when its owner is known and finished
+
+- **`Clean-DevMachine.ps1`** (owner, 2026-12-27: "keep folders for open projects/sessions"; the runs of 12-26 and 12-27 had removed 26 merged `C:\wt\ip*` worktrees of the open IP module): a temporary worktree or scratch folder goes only when an archived session owned it, every session that started that one is archived, and no open project is involved. The owner comes from the note `session-worktrees.py` leaves and from the desktop app's session records. No known owner: kept, with the reason in the log. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
+
 ###### 2026-12-25 - The machine cleanup never removes an open project's worktree
 
 - **`Clean-DevMachine.ps1`** (owner, 2026-12-25: open projects can be quiet for weeks): a project worktree is removable only when `projects/<name>/.archived` on master marks it finished and names that folder and branch, and `projects/INDEX.md` no longer lists it. INDEX-listed folders and branches count as project worktrees whatever their name. Unreadable register: every worktree is kept.
