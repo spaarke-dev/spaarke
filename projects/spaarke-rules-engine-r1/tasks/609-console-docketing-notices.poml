@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="609" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Console Docketing screen: rules notices and suggested Actions, opened from the Workspace header (issue #4477)</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>/conflict-check (SpaarkeAi hot path)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>User-facing component on a Console hot path (src/solutions/SpaarkeAi and the shared widget registry); production code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Two screens share one set of notices; the rule that keeps them apart must lose none and show none twice.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-safe>false</parallel-safe>
+    <deps>407a, 411d, 412, 600</deps>
+    <tags>frontend, react, fluent-ui, spaarke-ai</tags>
+  </metadata>
+
+  <prompt>Show the rules engine's notices in the Console. Add one Workspace tab, Docketing, with two views: Notices and Suggested Actions (the review queue of task 600). A Docketing button in the Workspace pane header opens it and shows how many notices are waiting.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke Console workspace widget framework.</role>
+  <goal>A person who has a rules notice sees it in the Console, in words that fit its outcome kind, with the name of the record it names when that person can read it, opens the record from there, and dismisses the notice.</goal>
+
+  <context>
+    <background>Owner, 2026-12-28: one Docketing entry with both screens, opened by a button at the top of the Workspace pane. Client only: the notice reads (GET /api/notifications/pending, POST /api/notifications/{id}/dismiss) exist. A live push carries only a row id and a kind, so the screen reads the pending list.</background>
+    <hot-path-declaration>src/solutions/SpaarkeAi: components/workspace/WorkspacePane.tsx (one element in the header slot), components/workspace/DocketingButton.tsx (new), services/notificationsBootstrap.ts (one handler). Spaarke.AI.Widgets register-workspace-widgets.ts: one entry. No BFF file. /conflict-check 2026-12-28: no open PR touches these files.</hot-path-declaration>
+    <outcome-kinds>
+      Every kind the server writes (RulesNoticeEnvelope.cs):
+      Notify: names a Matter, Project, Work Assignment or, when the source Action names none of them, the source Action (sprk_event). ruleKey: the rule's key.
+      task-missed: names a Task (sprk_event). ruleKey: the Task's stamp. Words start with "Date passed".
+      task-unverified: names a Task. ruleKey is empty. Words are TaskUnverifiedText, word for word.
+      reminder: names a Task. ruleKey may be empty. The due dates are read from the Task.
+      candidate-stopped, candidate-deleted, candidate-event-joined, candidate-action-changed: name an IP right. ruleKey is empty. Shown by the Suggested Actions view only.
+      Any other kind: a neutral sentence. It is never left out.
+      ruleKey is an identifier. It is never shown and nothing depends on it.
+    </outcome-kinds>
+    <keep-apart>One function decides, `candidateNotices` of task 600. The Suggested Actions view shows what it takes; the Notices view shows every other rules-notice row. So no row is in both, and no row is in neither.</keep-apart>
+    <restored-tab>Widget type `docketing` takes no mount data: no members to keep (told to spaarke-ai-platform-consolidation-r1 for #4636). `docket-review-queue` has none either.</restored-tab>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketingWidget.tsx, DocketingNotices.tsx, DocketingNoticesModel.ts, pendingNotices.tsx, noticesChanged.ts</file>
+      <file role="new">src/solutions/SpaarkeAi/src/components/workspace/DocketingButton.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketReviewQueueWidgetNotices.tsx (uses the shared hook and list)</file>
+      <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/register-workspace-widgets.ts (one entry), src/index.ts (exports for the host)</file>
+      <file role="modify">src/client/shared/Spaarke.Notifications/src/types.ts (comments on outcomeKind and ruleKey)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketReviewQueueWidgetNotices.tsx</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">No new endpoint and no server change. The server decides what a person may see. A name is read as the signed-in user; when it cannot be read, a plain sentence stands without the name and without a way to open it.</constraint>
+    <constraint source="project">Never the word "Missed" in text a person reads; use "Date passed".</constraint>
+    <constraint source="project">A notice ends only when the person dismisses it. Opening or dismissing one changes nothing on the Task.</constraint>
+    <constraint source="project">A notice list that could not be read is said, and never looks like an empty list or a zero.</constraint>
+    <constraint source="ADR-047">One notifications client per host; the handler is registered on it. The screen reads the pending list itself.</constraint>
+    <constraint source="ADR-021">Fluent UI v9 with design tokens only; light and dark.</constraint>
+    <constraint source="ADR-051">No pager: a long list shows more as its end comes into view.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>docs/guides/BUILD-A-NEW-WORKSPACE-WIDGET.md</file>
+      <file>docs/standards/ASSISTANT-UI-ELEMENT-CRITERIA.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>docs/data-model/sprk_event-date-columns.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Move the reading, dismissing and focus handling of task 600's notices into a shared hook and list; its tests stay unchanged and pass.</step>
+    <step order="2">Write the words per outcome kind and the record read.</step>
+    <step order="3">Build the Docketing tab with its two views and register it.</step>
+    <step order="4">Add the header button with its count, and the `rules-notice` handler that asks the open views and the button to read again.</step>
+    <step order="5">Tests for every criterion below; light and dark pictures for the owner.</step>
+    <step order="6">Run client-tests.yml on the branch with package_filter=Spaarke.AI.Widgets and dry_run_alerts=true before the merge: a PR's own checks do not run that package's tests.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a server change or a new endpoint turns out to be needed, STOP and ask the project coordinator.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The notices list above the review queue (task 600), the review queue widget, the pending and dismiss routes, the Workspace pane header.</existing>
+    <extension>The hook, the list and the queue are reused; a second widget type is needed because the queue is for reviewers and a notice can reach anyone.</extension>
+    <cost-of-doing-nothing>Notices about Tasks (date passed, unverified, reminder) and rule notices are written and nobody sees them, and nothing in the Console opens the review queue.</cost-of-doing-nothing>
+  </justification>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each of Notify, task-missed, task-unverified and reminder shows its own words, the record's name and an Open button that opens that record.</criterion>
+    <criterion testable="true">The task-unverified words equal the server's constant.</criterion>
+    <criterion testable="true">An unknown kind, a missing kind and an envelope of another shape each show the neutral sentence.</criterion>
+    <criterion testable="true">An empty ruleKey changes nothing on the screen, and no ruleKey is ever shown.</criterion>
+    <criterion testable="true">For any mix of kinds every rules-notice row appears in exactly one of the two views.</criterion>
+    <criterion testable="true">Negative: a record that cannot be read is not named and has no Open button; the notice can still be dismissed.</criterion>
+    <criterion testable="true">The same row delivered twice shows one notice.</criterion>
+    <criterion testable="true">A dismissed notice goes away in the list and in the count, and a late read does not bring it back. A failed dismissal keeps it and says so.</criterion>
+    <criterion testable="true">Negative: when the notices cannot be read, the view says so, and the button shows no number.</criterion>
+    <criterion testable="true">The button opens the Docketing tab, is absent in Compose launch mode, and its accessible name says how many notices wait.</criterion>
+    <criterion testable="true">A correction typed on a review card is still there after switching to Notices and back.</criterion>
+    <criterion testable="true">No text a person reads holds the word "Missed".</criterion>
+  </acceptance-criteria>
+
+  <notes>Issue: https://github.com/spaarke-dev/spaarke/issues/4477. TASK-INDEX.md and current-task.md are edited by the project coordinator.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
