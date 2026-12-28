@@ -130,6 +130,7 @@ public sealed partial class IpFactsChangedJobTests
         ["sprk_parentrightid"] = parent is { } p ? new EntityReference("sprk_ipright", p) : null,
         ["sprk_filingtypeid"] = type is { } t ? new EntityReference("sprk_ipfilingtype_ref", t) : null,
         ["sprk_filingdate"] = date?.ToDateTime(TimeOnly.MinValue),
+        ["modifiedon"] = Start.UtcDateTime.AddDays(-1),
         ["versionnumber"] = 70L,
     };
 
@@ -765,8 +766,11 @@ public sealed partial class IpFactsChangedJobTests
         Told(SecondChangeId).Should().Equal(Pct, N(1), N(2), N(3), N(4));
 
         await RunLate();
-        StatusOf().Should().Be(ProcessingJobStatus.Completed);
         StatusOf(SecondChangeId).Should().Be(ProcessingJobStatus.Completed);
+        StatusOf().Should().Be(ProcessingJobStatus.Pending, "it takes another pass after the younger one is closed");
+
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
     // ── What may be copied ───────────────────────────────────────────────────────────────────────────────────────

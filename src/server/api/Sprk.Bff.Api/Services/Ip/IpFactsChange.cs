@@ -33,8 +33,8 @@ public sealed record IpRefusedRight(Guid RightId, string Code);
 /// <summary>Where the follow-up of a change is: the pass it is in and how far that pass has come.</summary>
 /// <param name="StartedOn">When the pass started, before it read anything: UTC, rounded down to the whole second (<see cref="StartingAt"/>).</param>
 /// <param name="After">The last right the pass came to; null before the first one.</param>
-/// <param name="NotAllCopied">True when the pass left a right without the corrected date, or a right that others take the date from got it too short a time
-/// before (<see cref="IpFactsChangedJob.SettlesAfter"/>); null otherwise.</param>
+/// <param name="NotAllCopied">True when the pass left a right without the corrected date, when a right that others take the date from got it too short a time
+/// before (<see cref="IpFactsChangedJob.SettlesAfter"/>), or when a younger correction of the same right was or may have been open; null otherwise.</param>
 /// <param name="NotAllAnswered">True when the pass went past a right the engine did not answer for; null otherwise.</param>
 public sealed record IpFactsPlace(
     [property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null, bool? NotAllAnswered = null)

@@ -310,20 +310,170 @@ public sealed partial class IpFactsChangedJobTests
         _writes.Should().HaveCount(IpFactsChangedJob.MaxCopiesPerRun + 1);
     }
 
-    /// <summary>Rights below each other in a circle are gone through once.</summary>
-    [Fact]
-    public async Task ACircleOfRights_EndsTheCopy()
+    // ── Several corrections of one right ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Runs every five minutes until every row is closed, and says how long that took.</summary>
+    private async Task<TimeSpan> UntilClosed(TimeSpan atMost)
+    {
+        var from = _time.GetUtcNow();
+        while (true)
+        {
+            await Run();
+            if (_rows.Stored.Keys.All(id => StatusOf(id) == ProcessingJobStatus.Completed))
+                return _time.GetUtcNow() - from;
+            _time.Advance(TimeSpan.FromMinutes(5));
+            (_time.GetUtcNow() - from).Should().BeLessThanOrEqualTo(atMost, "every row closes");
+        }
+    }
+
+    /// <summary>The PCT application was corrected several times. The European patent followed some of the corrections in their requests and its validation fewer,
+    /// each named by the number of corrections it has. The oldest row has its turn first.</summary>
+    [Theory]
+    [InlineData(2, 1, 0)]
+    [InlineData(2, 0, 0)]
+    [InlineData(2, 1, 1)]
+    [InlineData(3, 0, 0)]
+    [InlineData(3, 1, 0)]
+    [InlineData(3, 2, 0)]
+    [InlineData(3, 2, 1)]
+    [InlineData(3, 3, 0)]
+    public async Task SeveralCorrectionsOverTwoLevels_EveryRightEndsWithTheLastDate_AndEveryRowCloses(int corrections, int european, int validation)
     {
         WithActions();
-        Between(N(1), Pct, EuroPctType, New, TimeSpan.FromDays(1));
-        Right(N(2), N(1), UnitaryType, Old);
-        _rights[Pct]["sprk_parentrightid"] = new EntityReference("sprk_ipright", N(1));
+        var dates = new[] { Old, New, Newer, new DateOnly(2026, 4, 3) };
+        Right(Pct, null, PctType, dates[corrections]);
+        Right(N(1), Pct, EuroPctType, dates[european]);
+        Right(N(2), N(1), ValidationType, dates[validation]);
+        Right(N(3), N(1), UnitaryType, dates[validation]);
+        var action = ActionOf(N(2), dates[validation]);
+        var rows = new[] { ChangeId, SecondChangeId, Guid.Parse("0b440000-0000-4000-8000-0000000000e3") }.Take(corrections).ToList();
+        foreach (var (row, n) in rows.Select((r, n) => (r, n)))
+        {
+            Changed(row, replaced: dates[n]);
+            _time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        await UntilClosed(TimeSpan.FromMinutes(45));
+
+        new[] { N(1), N(2), N(3) }.Select(DateOf).Should().OnlyContain(d => d == dates[corrections]);
+        BaseDateOf(action).Should().Be(dates[corrections]);
+        rows.Should().OnlyContain(r => Content(r).ReplacedDate == null);
+        _rows.Updates.Where(u => ((OptionSetValue)u.Fields["sprk_status"]).Value == (int)ProcessingJobStatus.Completed).Select(u => u.Id)
+            .Should().Equal(Enumerable.Reverse(rows), "the older row closes after the younger one");
+    }
+
+    /// <summary>What holds a row back: a younger open row of the same right with a filing date, and nothing else.</summary>
+    [Theory]
+    [InlineData("same right", true)]
+    [InlineData("another right", false)]
+    [InlineData("another fact", false)]
+    [InlineData("older", false)]
+    [InlineData("written by someone else", false)]
+    [InlineData("other content", false)]
+    public async Task OnlyAYoungerCorrectionOfTheSameRight_HoldsARowBack(string other, bool holds)
+    {
+        var second = Guid.Parse("0b440000-0000-4000-8000-0000000000d2");
+        Right(second, null, PctType, New);
+        if (other == "older")
+            _rows.Now = () => _time.GetUtcNow().UtcDateTime.AddMinutes(-1);
+        var row = other switch
+        {
+            "another right" => Changed(SecondChangeId, second),
+            "another fact" => Changed(SecondChangeId, kinds: [IpFactsChangeKind.FilingType, IpFactsChangeKind.Parent]),
+            _ => Changed(SecondChangeId),
+        };
+        _rows.Now = () => _time.GetUtcNow().UtcDateTime;
+        if (other != "older")
+            row["createdon"] = _time.GetUtcNow().UtcDateTime.AddMinutes(1);
+        if (other == "written by someone else")
+            row["modifiedby"] = new EntityReference("systemuser", OtherPerson);
+        if (other == "other content")
+            row["sprk_payload"] = "{}";
         Changed();
         _time.Advance(IpFactsChangedJob.LateAfter);
 
         await Run();
 
-        DateOf(N(2)).Should().Be(New);
+        StatusOf().Should().Be(holds ? ProcessingJobStatus.Pending : ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>An old row that waited for a younger one closes right after it, not a day later, and doesn't tell the engine while it waits.</summary>
+    [Fact]
+    public async Task AnOldRowThatWaitedForAYoungerOne_ClosesRightAfterIt()
+    {
+        WithActions();
+        Changed();
+        _time.Advance(IpFactsChangedJob.RareAfter);
+        Right(Pct, null, PctType, Newer)["modifiedon"] = _time.GetUtcNow().UtcDateTime;
+        Right(N(1), Pct, EuroPctType, New);
+        Right(N(2), N(1), ValidationType, Old);
+        Changed(SecondChangeId, replaced: New);
+
+        await Run();
+        Told().Should().BeEmpty();
+        await Run();
+        DateOf(N(2)).Should().Be(Newer, "the copy does not wait");
+
+        await UntilClosed(IpFactsChangedJob.LateAfter + TimeSpan.FromMinutes(10));
+        Told().Should().Equal(Pct, N(1), N(2));
+    }
+
+    /// <summary>A pass that started while the row was young and waited, and that ends when the row is old: the next one starts at once.</summary>
+    [Fact]
+    public async Task APassThatWaited_AndEndsWhenTheRowIsOld_IsFollowedByTheNextOneAtOnce()
+    {
+        foreach (var n in Enumerable.Range(1, 3))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.RareAfter - TimeSpan.FromMinutes(20));
+        Changed(SecondChangeId, replaced: New);
+        _time.Advance(TimeSpan.FromMinutes(15));
+        NoAnswerFor(N(1), N(2), N(3));
+        await Run();
+        Content().Place!.NotAllCopied.Should().BeTrue();
+
+        _rows.Stored.Remove(SecondChangeId);
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+
+        await Run();
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>A correction that is saved while a run is on its way has a row that the run did not list. The row the run is on waits for it all the same, and an
+    /// old one is not put off by a day.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACorrectionThatIsSavedDuringTheRun_IsWaitedForToo(bool old)
+    {
+        WithActions();
+        Right(N(1), Pct, EuroPctType, New);
+        Right(N(2), N(1), ValidationType, Old);
+        Changed();
+        _time.Advance(old ? IpFactsChangedJob.RareAfter : IpFactsChangedJob.LateAfter);
+        var reads = 0;
+        _app.Setup(a => a.RetrieveAsync("sprk_ipright", Pct, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string[] columns, CancellationToken _) =>
+            {
+                if (reads++ == 0)
+                {
+                    Changed(SecondChangeId, replaced: New);
+                    Right(Pct, null, PctType, Newer)["modifiedon"] = _time.GetUtcNow().UtcDateTime;
+                }
+
+                return Task.FromResult(Only(_rights[id], columns));
+            });
+
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await UntilClosed(TimeSpan.FromMinutes(45));
+        new[] { N(1), N(2) }.Select(DateOf).Should().OnlyContain(d => d == Newer);
     }
 }

@@ -20,6 +20,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 public partial class IpKeyFieldChangeTests
 {
     private const string FromPctText = "The filing date comes from the PCT application, which you can't open.";
+    private const string FromParentHasActionText =
+        "The right has an Action that runs from the filing date, so a change that brings another filing date can't be saved here. Nothing was changed.";
+
     private static readonly Guid PhaseType = Guid.Parse("a0260000-0000-4000-8000-0000000000c1");
     private static readonly Guid PctType = Guid.Parse("a0260000-0000-4000-8000-0000000000c2");
     private static readonly Guid PctOne = Guid.Parse("a0260000-0000-4000-8000-0000000000d1");
@@ -452,11 +455,27 @@ public partial class IpKeyFieldChangeTests
     {
         PartWorld(isPart: true, PctOne, "2023-06-01", active: true);
         ActionsHeld((IpCreatingTrigger.Created, FilingActionCode));
-        Refused(await Change(Body(Parent(PctTwo))), "ip_filing_date_has_action");
+        Refused(await Change(Body(Parent(PctTwo))), "ip_filing_date_has_action").ProblemDetails.Detail.Should().Be(FromParentHasActionText);
 
         _caller.Rows[RightRow(PctTwo)]["sprk_filingdate"] = "2023-06-01";
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept", "the two European patents have the same date");
+    }
+
+    /// <summary>Which text a filing type change gets is decided by where the date comes from before the change, not after it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Part_WithAnActionThatRunsFromTheFilingDate_AFilingTypeThatEntersOrLeaves_GetsTheTextOfTheTypeBefore(bool leaves)
+    {
+        PartWorld(isPart: leaves, PctOne, leaves ? "2023-06-01" : "2024-02-01", active: true);
+        ActionsHeld((IpCreatingTrigger.Created, FilingActionCode));
+
+        var result = await Change(leaves ? Body(Type(FilingType), Filed("2024-02-01")) : Body(Type(PhaseType)));
+
+        Refused(result, "ip_filing_date_has_action").ProblemDetails.Detail.Should().Be(leaves
+            ? FromParentHasActionText
+            : "The right has an Action that runs from the filing date. Change the filing date on its own, in a separate change. Nothing was changed.");
     }
 
     // ── The write's time limit ──────────────────────────────────────────────────────────────────────────────────────────────

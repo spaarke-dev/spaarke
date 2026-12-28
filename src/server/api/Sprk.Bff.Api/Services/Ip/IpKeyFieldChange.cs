@@ -63,8 +63,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// with the two sentences of a corrected date, and the rights below it follow with the follow-up (<see cref="IpFactsChangedJob"/>).</para>
 /// <para><b>The creating Action's date.</b> An Action that runs from the filing date is written by the application, not in the caller's write, so a
 /// change that would give the right another filing date beside one is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, unless the change leaves
-/// that Action behind (the right's creating code after it is another one). The filing date is changed first on its own route, which writes both in
-/// one transaction.</para>
+/// that Action behind (the right's creating code after it is another one). A date that is the right's own is changed first on its own route, which writes both
+/// in one transaction; for a right that takes it from its parent before the change, the refusal has a text of its own
+/// (<see cref="IpInternationalFilingDateRule.HasActionFromParentDetail"/>).</para>
 /// <para><b>A filing type with another creating code</b> (<c>NONE</c> included). The right's creating Action is read as the application before the
 /// write (<see cref="IpCreatingActionWriter.ReadActionsOfAsync"/>; a fault is 500 and nothing is changed). With an Action of the earlier type there,
 /// the change is saved and the answer says that it stays and isn't recalculated, or, with <see cref="RefusesTypeChangeBesideAction"/> on, it is 409
@@ -986,8 +987,9 @@ internal static class IpKeyFieldChange
     /// <summary>A parent or filing type change as the filing date rule needs it: the right before it, and the filing date it names.</summary>
     private sealed record PhaseChange(IpFilingDateOrigin OriginBefore, DateOnly? StoredFilingDate, DateOnly? EntryDate, bool NamesFilingDate, DateOnly? NamedDate);
 
-    /// <summary>What the write does to the filing date: keeps it, or gives it another value (<c>null</c> clears it).</summary>
-    private sealed record FilingDateWrite(bool Changes, DateOnly? Date)
+    /// <summary>What the write does to the filing date: keeps it, or gives it another value (<c>null</c> clears it), and then whether the right
+    /// took the earlier one from its parent.</summary>
+    private sealed record FilingDateWrite(bool Changes, DateOnly? Date, bool CameFromParent = false)
     {
         internal static FilingDateWrite Kept { get; } = new(false, null);
     }
@@ -1178,7 +1180,7 @@ internal static class IpKeyFieldChange
         }
 
         var next = decision.Kind == IpFilingDateDecisionKind.Set ? decision.Date : date;
-        return (next == change.StoredFilingDate ? FilingDateWrite.Kept : new FilingDateWrite(true, next), null);
+        return (next == change.StoredFilingDate ? FilingDateWrite.Kept : new FilingDateWrite(true, next, change.OriginBefore != IpFilingDateOrigin.Own), null);
     }
 
     /// <summary>What a change means for the right's creating Action, once it is saved: whether one is raised, what the answer says, the code an Action
@@ -1238,7 +1240,8 @@ internal static class IpKeyFieldChange
                 && (column is null || string.Equals(own, after, StringComparison.Ordinal))))
         {
             return (ActionAfterChange.Nothing,
-                FilingDateRefused(id, IpErrorCodes.FilingDateHasAction, IpInternationalFilingDateRule.HasActionDetail, logger, traceId));
+                FilingDateRefused(id, IpErrorCodes.FilingDateHasAction,
+                    filingDate.CameFromParent ? IpInternationalFilingDateRule.HasActionFromParentDetail : IpInternationalFilingDateRule.HasActionDetail, logger, traceId));
         }
 
         if (!typeChanged)
