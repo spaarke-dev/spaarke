@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Compose;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -101,6 +102,134 @@ public sealed class SecureChildOwnershipComposeTests
         row.GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", Directory.GeneralTeam),
             "the copy is owned by the primary's team, as the reconciler would own it");
     }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    [InlineData(InheritedAccessPermission.Limited)]
+    public async Task Promote_ACopy_TakesOverTheAccessPermissionOfItsSource_AsItsOwn(int level)
+    {
+        Source(new Entity("sprk_document", SourcePdf) { [InheritedAccessPermission.Column] = new OptionSetValue(level) });
+
+        await Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), CancellationToken.None);
+
+        ShouldHoldItsOwn(_upserts.Should().ContainSingle().Subject, level);
+    }
+
+    [Theory(DisplayName = "A copy of a Standard document, and a draft with no source, get no Access Permission written")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Promote_WithNothingStricterToTakeOver_WritesNoAccessPermission(bool hasSource)
+    {
+        Source(new Entity("sprk_document", SourcePdf)
+        { [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Standard) });
+
+        await Promoter().PromoteIfEphemeralAsync(Request(hasSource ? SourcePdf : null), SavingUser(), CancellationToken.None);
+
+        var row = _upserts.Should().ContainSingle().Subject;
+        row.Attributes.Should().NotContainKey(InheritedAccessPermission.Column);
+        row.Attributes.Should().NotContainKey(AccessInheritance.Column);
+    }
+
+    [Fact]
+    public async Task Promote_WhenTheLevelOfTheSourceCannotBeRead_IsRestricted_AndKeepsTheFiling()
+    {
+        SourceFiledUnder("sprk_matter", "sprk_matter", SecureMatter);
+        _dataverse
+            .Setup(d => d.RetrieveAsync("sprk_document", SourcePdf,
+                It.Is<string[]>(c => c.Contains(InheritedAccessPermission.Column)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("planted"));
+
+        await Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), CancellationToken.None);
+
+        var row = _upserts.Should().ContainSingle().Subject;
+        ShouldHoldItsOwn(row, InheritedAccessPermission.Restricted);
+        row.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(SecureMatter);
+    }
+
+    [Theory(DisplayName = "A source whose record links cannot be read refuses the create after two reads: nothing is recorded")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Promote_WhenTheRecordsOfTheSourceCannotBeRead_IsRefusedBeforeTheUpsert(bool faults)
+    {
+        if (faults)
+            SourceCannotBeRead();
+        else
+            Source(null!);
+
+        var act = () => Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>())
+            .Which.RefusalCode.Should().Be(ComposeCreateOnSavePromoter.SourceNotReadCode);
+        _upserts.Should().BeEmpty("where the copy belongs is not known, so no row is written");
+        SourceReads().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Promote_WhenTheSourceIsNamedByAnEmptyId_IsRefused_AndNothingIsRead()
+    {
+        var act = () => Promoter().PromoteIfEphemeralAsync(Request(Guid.Empty), SavingUser(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>())
+            .Which.RefusalCode.Should().Be(ComposeCreateOnSavePromoter.SourceNotReadCode);
+        _upserts.Should().BeEmpty();
+        _dataverse.Verify(d => d.RetrieveAsync("sprk_document", Guid.Empty, It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Promote_WhenTheFirstReadOfTheSourceFails_AndTheSecondAnswers_IsFiledAsTheSource()
+    {
+        var source = new Entity("sprk_document", SourcePdf)
+        {
+            ["sprk_matter"] = new EntityReference("sprk_matter", SecureMatter),
+            [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Limited),
+        };
+        _dataverse
+            .SetupSequence(d => d.RetrieveAsync("sprk_document", SourcePdf, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("planted"))
+            .ReturnsAsync(source)
+            .ReturnsAsync(source);
+
+        await Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), CancellationToken.None);
+
+        var row = _upserts.Should().ContainSingle().Subject;
+        row.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(SecureMatter);
+        ShouldHoldItsOwn(row, InheritedAccessPermission.Limited);
+    }
+
+    [Fact]
+    public async Task Promote_WhenTheSaveIsCancelledWhileTheSourceIsRead_IsCancelled_NotRefused()
+    {
+        using var cancelled = new CancellationTokenSource();
+        _dataverse
+            .Setup(d => d.RetrieveAsync("sprk_document", SourcePdf, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Callback(cancelled.Cancel)
+            .ThrowsAsync(new OperationCanceledException());
+
+        var act = () => Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), cancelled.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        SourceReads().Should().Be(1);
+        _upserts.Should().BeEmpty();
+    }
+
+    private int SourceReads() =>
+        _dataverse.Invocations.Count(i => i.Method.Name == "RetrieveAsync" && i.Arguments[1] is Guid id && id == SourcePdf);
+
+    private static void ShouldHoldItsOwn(Entity row, int level)
+    {
+        row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column).Value.Should().Be(level);
+        row.GetAttributeValue<string>(AccessInheritance.Column).Should().Be(AccessInheritance.OwnNarrowing(level).Serialize());
+    }
+
+    private void Source(Entity document) =>
+        _dataverse
+            .Setup(d => d.RetrieveAsync("sprk_document", SourcePdf, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(document);
+
+    private void SourceCannotBeRead() =>
+        _dataverse
+            .Setup(d => d.RetrieveAsync("sprk_document", SourcePdf, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("planted"));
 
     private ComposeCreateOnSavePromoter Promoter()
     {
