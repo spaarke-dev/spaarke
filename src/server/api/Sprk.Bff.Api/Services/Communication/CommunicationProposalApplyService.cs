@@ -143,6 +143,7 @@ public sealed class CommunicationProposalApplyService : ICommunicationProposalAp
     private readonly IActionSeam _actionSeam;
     private readonly ICommunicationEnvelopeReader _envelopeReader;
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
+    private readonly Sprk.Bff.Api.Services.Intake.SubmitAsRequestAccept _submitAsRequest;
     private readonly ILogger<CommunicationProposalApplyService> _logger;
 
     public CommunicationProposalApplyService(
@@ -151,8 +152,10 @@ public sealed class CommunicationProposalApplyService : ICommunicationProposalAp
         IActionSeam actionSeam,
         ICommunicationEnvelopeReader envelopeReader,
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
+        Sprk.Bff.Api.Services.Intake.SubmitAsRequestAccept submitAsRequest,
         ILogger<CommunicationProposalApplyService> logger)
     {
+        _submitAsRequest = submitAsRequest ?? throw new ArgumentNullException(nameof(submitAsRequest));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _callerResolver = callerResolver ?? throw new ArgumentNullException(nameof(callerResolver));
         _genericEntityService = genericEntityService ?? throw new ArgumentNullException(nameof(genericEntityService));
@@ -199,6 +202,20 @@ public sealed class CommunicationProposalApplyService : ICommunicationProposalAp
         var targetRecordIdRaw = row.GetAttributeValue<string>("sprk_targetrecordid")?.Trim();
         var action = row.GetAttributeValue<OptionSetValue>("sprk_action")?.Value;
 
+        // "Submit as request" (spaarke-intake-pipeline-r1 task 041) names no record: accepting it creates one, and writes no field.
+        if (communicationRef is not null && Sprk.Bff.Api.Services.Intake.SubmitAsRequestAccept.IsSubmitAsRequest(targetEntity, targetField))
+        {
+            if (action != ReviewActionProposed)
+            {
+                throw NotPending();
+            }
+
+            var (requestId, appliedRowId) = await _submitAsRequest.AcceptAsync(
+                communicationRef.Id, hasOverride: !string.IsNullOrWhiteSpace(request?.OverrideValue), callerSystemUserId,
+                token => EnsureStillOpenAsync(reviewLogId, communicationRef.Id, targetEntity!, targetField!, token), ct).ConfigureAwait(false);
+            return new ApplyProposalResult(reviewLogId, appliedRowId, targetEntity!, requestId, targetField!, []);
+        }
+
         if (communicationRef is null
             || string.IsNullOrWhiteSpace(targetEntity)
             || string.IsNullOrWhiteSpace(targetField)
@@ -213,11 +230,7 @@ public sealed class CommunicationProposalApplyService : ICommunicationProposalAp
 
         if (action != ReviewActionProposed)
         {
-            throw new SdapProblemException(
-                code: "PROPOSAL_NOT_PENDING",
-                title: "Proposal Not Pending",
-                detail: "The referenced review-log row is not a pending Proposed row.",
-                statusCode: 409);
+            throw NotPending();
         }
 
         // (3) Confirm the proposal is still OPEN (no later terminal row for the same (communication, entity, field)).
@@ -399,11 +412,14 @@ public sealed class CommunicationProposalApplyService : ICommunicationProposalAp
 
         if (action != ReviewActionProposed)
         {
-            throw new SdapProblemException(
-                code: "PROPOSAL_NOT_PENDING",
-                title: "Proposal Not Pending",
-                detail: "The referenced review-log row is not a pending Proposed row.",
-                statusCode: 409);
+            throw NotPending();
+        }
+
+        // A "Submit as request" suggestion whose email has a request cannot be dismissed any more (task 041): the request is asked first.
+        var isSubmitAsRequest = Sprk.Bff.Api.Services.Intake.SubmitAsRequestAccept.IsSubmitAsRequest(targetEntity, targetField);
+        if (isSubmitAsRequest)
+        {
+            await _submitAsRequest.EnsureMayDismissAsync(communicationRef.Id, ct).ConfigureAwait(false);
         }
 
         // (3) Confirm the proposal is still OPEN — the SAME idempotency guard the apply path uses; a proposal already
@@ -425,6 +441,12 @@ public sealed class CommunicationProposalApplyService : ICommunicationProposalAp
         _logger.LogInformation(
             "Job B dismiss: proposal {ReviewLogId} for {Entity}.{Field} rejected by caller {Caller}; Dismissed audit row {AuditLogId} written (no record change).",
             reviewLogId, targetEntity, targetField, callerSystemUserId, auditLogId);
+
+        if (isSubmitAsRequest)
+        {
+            // Somebody can have accepted it meanwhile: the request stands, and this person is told so.
+            await _submitAsRequest.EnsureMayDismissAsync(communicationRef.Id, ct).ConfigureAwait(false);
+        }
 
         return new DismissProposalResult(reviewLogId, auditLogId, targetEntity, targetField);
     }
@@ -570,6 +592,12 @@ public sealed class CommunicationProposalApplyService : ICommunicationProposalAp
         return new UndoProposalResult(
             reviewLogId, auditLogId, targetEntity, targetRecordId, targetField, updateResult.FieldsUpdated);
     }
+
+    private static SdapProblemException NotPending() => new(
+        code: "PROPOSAL_NOT_PENDING",
+        title: "Proposal Not Pending",
+        detail: "The referenced review-log row is not a pending Proposed row.",
+        statusCode: 409);
 
     /// <summary>
     /// Task 146: the owner of an audit row written under <paramref name="communicationId"/> — the communication's team

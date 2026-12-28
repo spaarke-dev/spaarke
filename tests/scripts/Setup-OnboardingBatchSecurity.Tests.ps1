@@ -3,7 +3,7 @@
 # spaarke-data-onboarding-r1 task 049: scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 against a fake, stateful Dataverse
 # (tests/scripts/fixtures/Invoke-OnboardingBatchSecurityAgainstFake.ps1, a child process, no network, no authentication). They prove:
 #   - a dry run and -Verify send no write; -Apply writes nothing while anything conflicts;
-#   - the migration identity never gets a write on an approval column or sprk_loadedby, is refused in the BFF writer profile on every
+#   - the migration identity never gets a write on an approval column, sprk_loadedby or a fallback team column, is refused in the BFF writer profile on every
 #     path, and in the reader profile but for the one accepted route (uac-r2, 2026-12-25);
 #   - a column never stays secured without its grants, and when even the revert fails the script says so and names the column;
 #   - -Verify fails on each single gap, a share of one column on one record included; -Rollback unsecures and removes nothing;
@@ -17,7 +17,15 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:ScriptPath = Join-Path $repoRoot 'scripts/dataverse/Setup-OnboardingBatchSecurity.ps1'
 $script:Approval = @('sprk_approval', 'sprk_approvedmappingversion', 'sprk_approvedreporthash', 'sprk_triggerpolicyhash', 'sprk_triggerpolicyrequest')
 $script:Shared = @('sprk_batchstatus', 'sprk_reporthash', 'sprk_mappingversion', 'sprk_triggerpolicy', 'sprk_statuschangedon')
-$script:Order = $script:Approval + @('sprk_loadedby') + $script:Shared
+$script:Fallback = @('sprk_fallbackteam', 'sprk_fallbackteamby', 'sprk_approvedfallbackteam')
+$script:Order = $script:Approval + @('sprk_loadedby') + $script:Fallback + $script:Shared
+# The lookups the script creates, each with the write that creates it.
+$script:Created = @(
+    @{ Column = 'sprk_loadedby'; Write = 'sprk_LoadedBy sprk_importbatch->systemuser sprk_systemuser_sprk_importbatch_loadedby' }
+    @{ Column = 'sprk_fallbackteam'; Write = 'sprk_FallbackTeam sprk_importbatch->team sprk_team_sprk_importbatch_fallbackteam' }
+    @{ Column = 'sprk_fallbackteamby'; Write = 'sprk_FallbackTeamBy sprk_importbatch->systemuser sprk_systemuser_sprk_importbatch_fallbackteamby' }
+    @{ Column = 'sprk_approvedfallbackteam'; Write = 'sprk_ApprovedFallbackTeam sprk_importbatch->team sprk_team_sprk_importbatch_approvedfallbackteam' }
+)
 # Person columns, secured by other scripts in every world of the fake; run_createdbyperson is its name for sprk_processingjob.sprk_createdbyperson.
 $script:JobReads = @('sprk_stagedby', 'sprk_rolledbackby', 'run_createdbyperson')
 $script:NoAccess = @('sprk_createdbyperson', 'sprk_triggerpolicyrequestedby', 'sprk_releasedby')
@@ -59,6 +67,7 @@ Describe 'the script text' {
         $text | Should Match "(?m)^\`$ApprovalColumns = @\('sprk_approval','sprk_approvedmappingversion','sprk_approvedreporthash','sprk_triggerpolicyhash','sprk_triggerpolicyrequest'\)\r?$"
         $text | Should Match "(?m)^\`$SharedColumns = @\('sprk_batchstatus','sprk_reporthash','sprk_mappingversion','sprk_triggerpolicy','sprk_statuschangedon'\)\r?$"
         $text | Should Match "(?m)^\`$LoadedByColumn = 'sprk_loadedby'\r?$"
+        $text | Should Match "(?m)^\`$FallbackTeamColumns = @\('sprk_fallbackteam','sprk_fallbackteamby','sprk_approvedfallbackteam'\)\r?$"
     }
 }
 
@@ -83,7 +92,7 @@ Describe 'parameters and environment' {
     It '-Apply needs the confirmation that the BFF and the job are live, before any call, and names the order' {
         $r = Invoke-AgainstFake 'Members' '-Apply' '' @('-NoConfirm', '-FailRead', '.')
         Assert-Refused $r 'needs -ConfirmBffAndJobLive'
-        $r.Text | Should Match '(?s)REFUSED.*1\. the BFF .*\(task 042\).*2\. the onboarding job .*\(task 031\).*3\. this script'
+        $r.Text | Should Match '(?s)REFUSED.*1\. the BFF .*\(task 042\).*2\. the onboarding job .*\(task 031\).*3\. this script.*4\. the BFF build and the onboarding job build that read the three fallback team columns \(task 035\)'
     }
     It 'prints the order in mode "<Mode>"' -TestCases @(@{ Mode = '' }, @{ Mode = '-Apply' }) {
         param($Mode)
@@ -97,8 +106,10 @@ Describe 'dry run' {
         $r = Invoke-AgainstFake 'Members' ''
         $r.Exit | Should Be '0'; $r.Counts[0] | Should Be 0
         (@([regex]::Matches($r.Text, 'WOULD SECURE sprk_importbatch\.(\w+)') | ForEach-Object { $_.Groups[1].Value }) -join ',') | Should Be ($script:Order -join ',')
-        $r.Text | Should Match 'WOULD CREATE sprk_importbatch\.sprk_loadedby'
-        $r.Text | Should Match 'WOULD SET auditing on sprk_importbatch\.sprk_loadedby'
+        @([regex]::Matches($r.Text, 'WOULD CREATE sprk_.*') | ForEach-Object { $_.Value.Trim() }) -join '|' | Should Be (@(
+                'sprk_loadedby (Lookup -> systemuser', 'sprk_fallbackteam (Lookup -> team', 'sprk_fallbackteamby (Lookup -> systemuser', 'sprk_approvedfallbackteam (Lookup -> team' |
+                    ForEach-Object { "WOULD CREATE sprk_importbatch.$_, Restrict on delete)" }) -join '|')
+        @([regex]::Matches($r.Text, 'WOULD SET auditing on sprk_importbatch\.(\w+)') | ForEach-Object { $_.Groups[1].Value }) -join ',' | Should Be ($script:Created.Column -join ',')
         @([regex]::Matches($r.Text, 'WOULD \w+ .*(sprk_stagedby|sprk_createdbyperson|sprk_triggerpolicyrequestedby|sprk_releasedby|sprk_rolledbackby).*') | ForEach-Object { $_.Value.Trim() }) -join '|' |
             Should Be (@('sprk_importbatch.sprk_stagedby', 'sprk_importbatch.sprk_rolledbackby', 'sprk_processingjob.sprk_createdbyperson' | ForEach-Object { "WOULD GRANT 'Spaarke Onboarding Migration Field Readers' on $_ (read=4 create=0 update=0)" }) -join '|')
     }
@@ -116,7 +127,7 @@ Describe 'dry run' {
 
 Describe '-Apply: the plan' {
     $r = Invoke-AgainstFake 'Members' '-Apply' '' @('-Runs', '2')
-    It 'secures the eleven columns in order, sprk_approval first, each granted before the next one is touched' {
+    It 'secures the fourteen columns in order, sprk_approval first, each granted before the next one is touched' {
         $r.Exits[0] | Should Be '0'
         (@($r.Writes | Where-Object { $_ -match '^PUT (\w+) secured=True$' } | ForEach-Object { ($_ -split ' ')[1] }) -join ',') | Should Be ($script:Order -join ',')
         $r.Writes[0] | Should Be 'PUT sprk_approval secured=True'
@@ -124,7 +135,7 @@ Describe '-Apply: the plan' {
     }
     It 'gives each column exactly its planned permissions' {
         $want = @('prof-reader sprk_other 4/0/0')
-        foreach ($c in $script:Approval + @('sprk_loadedby')) { $want += "prof-writer $c 4/4/4", "prof-reader $c 4/0/0", "prof-mig $c 4/0/0" }
+        foreach ($c in $script:Approval + @('sprk_loadedby') + $script:Fallback) { $want += "prof-writer $c 4/4/4", "prof-reader $c 4/0/0", "prof-mig $c 4/0/0" }
         foreach ($c in $script:Shared) { $want += "prof-shared $c 4/4/4", "prof-reader $c 4/0/0" }
         foreach ($c in $script:Persons) { $want += "prof-writer $c 4/4/4", "prof-reader $c 4/0/0" }
         foreach ($c in $script:JobReads) { $want += "prof-mig $c 4/0/0" }
@@ -135,8 +146,8 @@ Describe '-Apply: the plan' {
             Should Be 'POST fieldpermissions prof-mig sprk_stagedby 4/0/0|POST fieldpermissions prof-mig sprk_rolledbackby 4/0/0|POST fieldpermissions prof-mig run_createdbyperson 4/0/0'
         $r.PersonsSecured | Should Be 6
     }
-    It 'creates sprk_loadedby to systemuser with Restrict, and publishes the table only' {
-        @($r.Writes | Where-Object { $_ -eq 'POST RelationshipDefinitions sprk_LoadedBy sprk_importbatch->systemuser sprk_systemuser_sprk_importbatch_loadedby delete=Restrict' }).Count | Should Be 1
+    It 'creates the four lookups with Restrict, each to its own table, and publishes the table only' {
+        @($r.Writes | Where-Object { $_ -like 'POST RelationshipDefinitions *' }) -join '|' | Should Be (@($script:Created | ForEach-Object { "POST RelationshipDefinitions $($_.Write) delete=Restrict" }) -join '|')
         @($r.Writes | Where-Object { $_ -like 'POST PublishXml *' } | Select-Object -Unique) -join '|' | Should Be 'POST PublishXml <importexportxml><entities><entity>sprk_importbatch</entity></entities></importexportxml>'
     }
     It 'a second -Apply changes no column, permission or profile: it only publishes' {
@@ -144,17 +155,29 @@ Describe '-Apply: the plan' {
         $r.Writes[-1] | Should Match '^POST PublishXml'
         $r.Text | Should Match '(?s)RUNNER-RUN-BEGIN: 2.*Summary: 0 change\(s\)'
     }
-    It 'switches column auditing on for sprk_loadedby, before it is secured' {
-        $i = [array]::IndexOf($r.Writes, 'PUT sprk_loadedby secured=False audit on')
+    It 'switches column auditing on for <Column>, before it is secured' -TestCases $script:Created {
+        param($Column, $Write)
+        $i = [array]::IndexOf($r.Writes, "PUT $Column secured=False audit on")
         $i | Should BeGreaterThan 0
-        $r.Writes[$i - 1] | Should Match '^POST RelationshipDefinitions'
-        $r.Writes[$i + 1] | Should Be 'PUT sprk_loadedby secured=True'
-        $r.Text | Should Match 'RUNNER-ATTR: sprk_loadedby secured delete=Restrict audit=on'
+        $r.Writes[$i - 1] | Should Be "POST RelationshipDefinitions $Write delete=Restrict"
+        $r.Writes[$i + 1] | Should Be "PUT $Column secured=True"
+        $r.Text | Should Match "RUNNER-ATTR: $Column secured delete=Restrict audit=on"
     }
-    It 'switches auditing on for a finished column that has none, and touches nothing else' {
-        $x = Invoke-AgainstFake 'Done' '-Apply' 'LoadedByAuditOff'
+    It 'where only the fallback team columns are missing, creates, audits, secures and grants these and touches nothing else' {
+        $x = Invoke-AgainstFake 'Done' '-Apply' 'NoFallbackTeam'
+        $x.Exit | Should Be '0'; $x.Secured.Count | Should Be 14
+        $want = foreach ($c in $script:Created | Where-Object { $_.Column -ne 'sprk_loadedby' }) {
+            "POST RelationshipDefinitions $($c.Write) delete=Restrict", "PUT $($c.Column) secured=False audit on", "PUT $($c.Column) secured=True"
+            "POST fieldpermissions prof-writer $($c.Column) 4/4/4", "POST fieldpermissions prof-reader $($c.Column) 4/0/0", "POST fieldpermissions prof-mig $($c.Column) 4/0/0"
+        }
+        ($x.Writes[0..17] -join '|') | Should Be ($want -join '|')
+        $x.Counts[0] | Should Be 19; $x.Writes[-1] | Should Match '^POST PublishXml'
+    }
+    It 'switches auditing on for a finished <Column> that has none, and touches nothing else' -TestCases $script:Created {
+        param($Column)
+        $x = Invoke-AgainstFake 'Done' '-Apply' "AuditOff:$Column"
         $x.Exit | Should Be '0'; $x.Counts[0] | Should Be 2
-        $x.Writes[0] | Should Be 'PUT sprk_loadedby secured=True audit on'
+        $x.Writes[0] | Should Be "PUT $Column secured=True audit on"
         $x.Writes[1] | Should Match '^POST PublishXml'
         $x.Text | Should Match 'Summary: 1 change\(s\)'
     }
@@ -164,11 +187,22 @@ Describe '-Apply: the plan' {
         ($x.Secured -contains 'sprk_loadedby') | Should Be $false
     }
 
-    It 'falls back to RemoveLink with a clear message when Dataverse refuses Restrict' {
-        $x = Invoke-AgainstFake 'Members' '-Apply' '' @('-FailWrite', 'delete=Restrict')
+    It 'falls back to RemoveLink with a clear message when Dataverse refuses Restrict on a lookup to a user' {
+        $x = Invoke-AgainstFake 'Members' '-Apply' '' @('-FailWrite', 'systemuser \w+ delete=Restrict')
         $x.Exit | Should Be '0'
-        $x.Text | Should Match 'Dataverse refused Restrict on delete for sprk_loadedby'
-        $x.Text | Should Match 'RUNNER-ATTR: sprk_loadedby secured delete=RemoveLink'
+        foreach ($c in 'sprk_loadedby', 'sprk_fallbackteamby') {
+            $x.Text | Should Match "Dataverse refused Restrict on delete for $c "
+            $x.Text | Should Match "RUNNER-ATTR: $c secured delete=RemoveLink"
+        }
+        $x.Text | Should Match 'RUNNER-ATTR: sprk_fallbackteam secured delete=Restrict'
+    }
+    It 'has no second way when Dataverse refuses Restrict on <Column>: it stops and does not create it' -TestCases @($script:Created | Where-Object { $_.Write -match '->team ' }) {
+        param($Column, $Write)
+        $x = Invoke-AgainstFake 'Members' '-Apply' '' @('-FailWrite', "$Write delete=Restrict")
+        $x.Exit | Should Be '1'; $x.Text | Should Match 'ERROR: .*FAKE: refused POST RelationshipDefinitions'
+        @($x.Writes | Where-Object { $_ -like "POST RelationshipDefinitions $Write *" }).Count | Should Be 1
+        $x.Text | Should Not Match "RUNNER-ATTR: $Column "
+        ($x.Secured -contains $Column) | Should Be $false
     }
     It 'creates the two profiles empty, adds no member, names the missing ones and secures nothing' {
         $x = Invoke-AgainstFake 'Fresh' '-Apply'
@@ -222,9 +256,17 @@ Describe '-Apply: conflicts are refused before any write' {
     }
 
     It 'an existing sprk_loadedby that cascades or points elsewhere' {
-        Assert-Refused (Invoke-AgainstFake 'Done' '-Apply' 'LoadedByDelete:Cascade') "delete behaviour is 'Cascade'"
-        Assert-Refused (Invoke-AgainstFake 'Done' '-Apply' 'LoadedByTarget:contact') "a lookup to 'contact'"
+        Assert-Refused (Invoke-AgainstFake 'Done' '-Apply' 'Delete:sprk_loadedby:Cascade') "delete behaviour is 'Cascade'"
+        Assert-Refused (Invoke-AgainstFake 'Done' '-Apply' 'Target:sprk_loadedby:contact') "a lookup to 'contact'"
     }
+    It 'an existing fallback team column that points elsewhere, or a team lookup that does not restrict: <With>' -TestCases @(
+        @{ With = 'Target:sprk_fallbackteam:systemuser'; Why = "sprk_fallbackteam is a lookup to 'systemuser', expected team only" }
+        @{ With = 'Target:sprk_approvedfallbackteam:systemuser'; Why = "sprk_approvedfallbackteam is a lookup to 'systemuser', expected team only" }
+        @{ With = 'Target:sprk_fallbackteamby:team'; Why = "sprk_fallbackteamby is a lookup to 'team', expected systemuser only" }
+        @{ With = 'Delete:sprk_fallbackteam:RemoveLink'; Why = "sprk_fallbackteam delete behaviour is 'RemoveLink', expected Restrict" }
+        @{ With = 'Delete:sprk_approvedfallbackteam:RemoveLink'; Why = "sprk_approvedfallbackteam delete behaviour is 'RemoveLink', expected Restrict" }
+        @{ With = 'Delete:sprk_fallbackteamby:Cascade'; Why = "sprk_fallbackteamby delete behaviour is 'Cascade', expected Restrict \(or RemoveLink" }
+    ) { param($With, $Why) Assert-Refused (Invoke-AgainstFake 'Done' '-Apply' $With) $Why }
 }
 
 Describe 'the migration identity in the BFF profiles' {
@@ -293,7 +335,7 @@ Describe '-Apply: no change while a batch loads or a stage run is active' {
         $r.Writes[-1] | Should Match '^POST PublishXml'
     }
     It 'asks again before it switches auditing on' {
-        $r = Invoke-AgainstFake 'Done' '-Apply' 'LoadedByAuditOff,NoPerm:prof-mig:sprk_approval' @('-LoadingAfterWrites', '1')
+        $r = Invoke-AgainstFake 'Done' '-Apply' 'AuditOff:sprk_loadedby,NoPerm:prof-mig:sprk_approval' @('-LoadingAfterWrites', '1')
         $r.Exit | Should Be '2'; @($r.Writes | Where-Object { $_ -match 'audit' }).Count | Should Be 0
     }
 }
@@ -423,23 +465,23 @@ Describe '-Apply: a column is never left secured without its grants' {
     It 'a second -Apply completes that half-done state' {
         $r = Invoke-AgainstFake 'Members' '-Apply' '' @('-FailWrite', 'fieldpermissions prof-reader sprk_approval ;;PUT sprk_approval secured=False', '-Runs', '2')
         ($r.Exits -join ',') | Should Be '1,0'
-        $r.Secured.Count | Should Be 11
+        $r.Secured.Count | Should Be 14
         @($r.Writes | Where-Object { $_ -eq 'POST fieldpermissions prof-writer sprk_approval 4/4/4' }).Count | Should Be 1
         (@($r.Perms | Where-Object { $_ -match '^prof-\w+ sprk_approval ' }) -join '|') | Should Be 'prof-writer sprk_approval 4/4/4|prof-reader sprk_approval 4/0/0|prof-mig sprk_approval 4/0/0'
     }
-    It 'a second -Apply completes a run that stopped between columns, or right after sprk_loadedby was created' {
-        foreach ($f in 'PUT sprk_triggerpolicyhash', 'PUT sprk_loadedby secured=False audit on', 'PUT sprk_loadedby secured=True') {
+    It 'a second -Apply completes a run that stopped between columns, or right after a lookup was created' {
+        foreach ($f in 'PUT sprk_triggerpolicyhash', 'PUT sprk_loadedby secured=False audit on', 'PUT sprk_loadedby secured=True', 'sprk_FallbackTeamBy ', 'PUT sprk_approvedfallbackteam secured=False audit on', 'PUT sprk_approvedfallbackteam secured=True') {
             $r = Invoke-AgainstFake 'Members' '-Apply' '' @('-FailWrite', $f, '-Runs', '2')
             ($r.Exits -join ',') | Should Be '1,0'
-            $r.Secured.Count | Should Be 11
+            $r.Secured.Count | Should Be 14
             $r.Text | Should Match 'delete=Restrict audit=on'
-            @($r.Perms | Where-Object { $_ -like 'prof-*' -and $_ -notlike '*sprk_other*' }).Count | Should Be 43
+            @($r.Perms | Where-Object { $_ -like 'prof-*' -and $_ -notlike '*sprk_other*' }).Count | Should Be 52
         }
     }
     It 'a column found secured without a grant, whose grant fails, stays as found and is named loudly' {
         $r = Invoke-AgainstFake 'Done' '-Apply' 'NoPerm:prof-mig:sprk_approval' @('-FailWrite', 'fieldpermissions prof-mig')
         $r.Exit | Should Be '1'; $r.Text | Should Match 'RECOVERY REQUIRED NOW - sprk_importbatch\.sprk_approval'
-        $r.Secured.Count | Should Be 11
+        $r.Secured.Count | Should Be 14
         ($r.Writes -join '|') | Should Be 'POST fieldpermissions prof-mig sprk_approval 4/0/0'
     }
     It 'on a column found secured, a failed grant keeps the planned grants that read back right' {
@@ -457,7 +499,7 @@ Describe '-Apply: a column is never left secured without its grants' {
     It 'a refused grant on <Column> leaves the column as the other script secured it, publishes and exits 1; the next run completes it' -TestCases @($script:JobReads | ForEach-Object { @{ Column = $_ } }) {
         param($Column)
         $r = Invoke-AgainstFake 'Members' '-Apply' '' @('-FailWrite', "fieldpermissions prof-mig $Column", '-Runs', '2')
-        ($r.Exits -join ',') | Should Be '1,0'; $r.PersonsSecured | Should Be 6; $r.Secured.Count | Should Be 11
+        ($r.Exits -join ',') | Should Be '1,0'; $r.PersonsSecured | Should Be 6; $r.Secured.Count | Should Be 14
         $r.Text | Should Match "$(Get-Tag $Column) stays secured, as $(Get-Owner $Column) requires"; $r.Text | Should Not Match 'RECOVERY REQUIRED'
         @($r.Writes | Where-Object { $_ -like 'POST PublishXml*' }).Count | Should Be 2
         ($r.Perms -contains "prof-mig $Column 4/0/0") | Should Be $true
@@ -485,7 +527,7 @@ Describe '-Verify' {
         param($Column)
         Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' "Unsecured:$Column") "sprk_importbatch\.$Column is not field-secured"
     }
-    It 'fails when only <Column> does not exist' -TestCases @(@{ Column = 'sprk_loadedby' }, @{ Column = 'sprk_triggerpolicy' }) {
+    It 'fails when only <Column> does not exist' -TestCases @(@($script:Created.Column) + 'sprk_triggerpolicy' | ForEach-Object { @{ Column = $_ } }) {
         param($Column)
         Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' "NoColumn:$Column") "1 gap\(s\):\s+- sprk_importbatch\.$Column does not exist"
     }
@@ -500,8 +542,15 @@ Describe '-Verify' {
         @{ With = 'NotMember:prof-writer:u-bff2'; Why = "missing member: add 'BFF two'" }
         @{ With = 'NotMember:prof-shared:u-bff1'; Why = "missing member: add 'BFF one'" }
         @{ With = 'NoProfile:prof-mig'; Why = "the profile 'Spaarke Onboarding Migration Field Readers' does not exist" }
-        @{ With = 'LoadedByDelete:Cascade'; Why = "delete behaviour is 'Cascade'" }
-        @{ With = 'LoadedByAuditOff'; Why = '1 gap\(s\):\s+- sprk_importbatch\.sprk_loadedby auditing is off' }
+        @{ With = 'NoPerm:prof-mig:sprk_approvedfallbackteam'; Why = "Migration Field Readers' has no permission on sprk_importbatch\.sprk_approvedfallbackteam" }
+        @{ With = 'Perm:prof-mig:sprk_fallbackteam:404'; Why = 'Migration Field Readers. on sprk_importbatch\.sprk_fallbackteam is read=4 create=0 update=4' }
+        @{ With = 'OtherProfile,Perm:prof-else:sprk_fallbackteamby:440,TeamOn:prof-else:team-main'; Why = 'create=yes update=no for the ordinary user on sprk_importbatch\.sprk_fallbackteamby' }
+        @{ With = 'Delete:sprk_loadedby:Cascade'; Why = "delete behaviour is 'Cascade'" }
+        @{ With = 'Delete:sprk_fallbackteam:RemoveLink'; Why = "1 gap\(s\):\s+- sprk_importbatch\.sprk_fallbackteam delete behaviour is 'RemoveLink', expected Restrict" }
+        @{ With = 'AuditOff:sprk_loadedby'; Why = '1 gap\(s\):\s+- sprk_importbatch\.sprk_loadedby auditing is off' }
+        @{ With = 'AuditOff:sprk_fallbackteam'; Why = '1 gap\(s\):\s+- sprk_importbatch\.sprk_fallbackteam auditing is off' }
+        @{ With = 'AuditOff:sprk_fallbackteamby'; Why = '1 gap\(s\):\s+- sprk_importbatch\.sprk_fallbackteamby auditing is off' }
+        @{ With = 'AuditOff:sprk_approvedfallbackteam'; Why = '1 gap\(s\):\s+- sprk_importbatch\.sprk_approvedfallbackteam auditing is off' }
         @{ With = 'NoAnswer'; Why = 'the platform answers read=unknown create=unknown update=unknown for the ordinary user' }
         @{ With = 'OtherProfile,Perm:prof-else:sprk_approval:440,TeamOn:prof-else:team-main'; Why = 'create=yes update=no for the ordinary user on sprk_importbatch\.sprk_approval' }
         @{ With = 'NoUser:0dd00000-0000-4000-8000-000000000001'; Why = 'no such user' }
@@ -549,7 +598,7 @@ Describe '-Verify' {
             @{ Column = $_; Case = 'left out of the platform''s answer though the identity holds the reader profile'; With = "NoAnswerFor:$_"; Why = "the platform answers create=unknown update=unknown for the migration identity on sprk_importbatch\.$_" }
             @{ Column = $_; Case = 'without values in the platform''s answer'; With = "NotInTeam:team-main:u-mig,UnknownAnswerFor:$_"; Why = "the platform answers create=unknown update=unknown for the migration identity on sprk_importbatch\.$_" }
         }) { param($Column, $Case, $With, $Why) Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' $With) $Why }
-    It 'fails when the definition or the permissions of <Column> cannot be read' -TestCases @($script:Persons + @('sprk_approval', 'sprk_loadedby') | ForEach-Object { @{ Column = $_ } }) {
+    It 'fails when the definition or the permissions of <Column> cannot be read' -TestCases @($script:Persons + @('sprk_approval', 'sprk_loadedby', 'sprk_fallbackteam') | ForEach-Object { @{ Column = $_ } }) {
         param($Column)
         $table, $name = (Get-Tag $Column) -split '\\\.'
         Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' '' @('-FailRead', "LogicalName='$table'\)/Attributes\(LogicalName='$name'\)")) "1 gap\(s\):\s+- $(Get-Tag $Column) could not be read"
@@ -566,7 +615,7 @@ Describe '-Verify' {
     }
     It 'fails when the shares of a column, or its metadata id, cannot be read' {
         $r = Invoke-AgainstFake 'Done' '-Verify' '' @('-FailRead', '^principalobjectattributeaccessset')
-        Assert-Gap $r '17 gap\(s\):'
+        Assert-Gap $r '20 gap\(s\):'
         foreach ($c in $script:Order + $script:Persons) { $r.Text | Should Match "the shares of $(Get-Tag $c) on records could not be read" }
         Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' 'NoShareList') 'the shares of sprk_importbatch\.sprk_approval on records could not be read .*is incomplete: it holds no list'
         Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' 'NoMetadataId:sprk_releasedby') 'the metadata id of sprk_importbatch\.sprk_releasedby could not be read'
@@ -576,7 +625,8 @@ Describe '-Verify' {
         Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' '' @('-FailRead', 'u-admin\)/systemuserroles')) "the roles of 'Administrator', a member of the platform's System Administrator field security profile, could not be read"
     }
     It 'fails when the platform cannot be asked' { Assert-Gap (Invoke-AgainstFake 'Done' '-Verify' '' @('-FailRead', 'RetrievePrincipalAttributePrivileges')) 'could not be asked what the ordinary user may do' }
-    It 'accepts sprk_loadedby with RemoveLink, and says so' { $r = Invoke-AgainstFake 'Done' '-Verify' 'LoadedByDelete:RemoveLink'; $r.Exit | Should Be '0'; $r.Text | Should Match 'deletes as RemoveLink' }
+    It 'accepts sprk_loadedby with RemoveLink, and says so' { $r = Invoke-AgainstFake 'Done' '-Verify' 'Delete:sprk_loadedby:RemoveLink'; $r.Exit | Should Be '0'; $r.Text | Should Match 'sprk_loadedby deletes as RemoveLink' }
+    It 'accepts sprk_fallbackteamby with RemoveLink, and says so' { $r = Invoke-AgainstFake 'Done' '-Verify' 'Delete:sprk_fallbackteamby:RemoveLink'; $r.Exit | Should Be '0'; $r.Text | Should Match 'sprk_fallbackteamby deletes as RemoveLink' }
 }
 
 # The fake gives one row per page. In each world here the first page is as it should be and the offending row comes later.
@@ -593,17 +643,17 @@ Describe 'paging: a row on a later page is seen' {
 
 Describe '-Rollback' {
     $r = Invoke-AgainstFake 'Done' '-Rollback' '' @('-NoIds', '-Runs', '2')
-    It 'unsecures the eleven columns, the approval group last and sprk_approval last of all, and does nothing else' {
+    It 'unsecures the fourteen columns, the approval group last and sprk_approval last of all, and does nothing else' {
         $r.Exits[0] | Should Be '0'; $r.Secured.Count | Should Be 0
         $order = @($r.Writes | Where-Object { $_ -match '^PUT \w+ secured=False$' } | ForEach-Object { ($_ -split ' ')[1] })
-        ($order -join ',') | Should Be ($script:Order[10..0] -join ',')
+        ($order -join ',') | Should Be ($script:Order[13..0] -join ',')
         $order[-1] | Should Be 'sprk_approval'
-        $r.Counts[0] | Should Be 12
+        $r.Counts[0] | Should Be 15
         $r.Writes[-1] | Should Match '^POST PublishXml'
     }
-    It 'keeps sprk_loadedby, the permissions, the profiles and their members' {
-        $r.Text | Should Match 'RUNNER-ATTR: sprk_loadedby delete=Restrict'
-        @($r.Perms | Where-Object { $_ -like 'prof-*' -and $_ -notlike '*sprk_other*' }).Count | Should Be 43
+    It 'keeps the four lookups, the permissions, the profiles and their members' {
+        foreach ($c in $script:Created.Column) { $r.Text | Should Match "RUNNER-ATTR: $c delete=Restrict" }
+        @($r.Perms | Where-Object { $_ -like 'prof-*' -and $_ -notlike '*sprk_other*' }).Count | Should Be 52
         $r.Text | Should Match 'RUNNER-MEMBER: prof-mig u-mig'
     }
     It 'leaves the person columns secured' { $r.PersonsSecured | Should Be 6; @($r.Writes | Where-Object { $_ -match 'stagedby|createdbyperson|requestedby|releasedby|rolledbackby' }).Count | Should Be 0 }
@@ -611,7 +661,7 @@ Describe '-Rollback' {
     It 'refuses before any write: <With>' -TestCases @(
         @{ With = 'BatchStatus:100000004'; Why = 'batch batch-x is Loading' }, @{ With = 'RunStatus:0'; Why = 'stage run run-x is active' }
         @{ With = 'BatchStatus:'; Why = 'status of batch batch-x cannot be read' }, @{ With = 'RunStatus:'; Why = 'status of stage run run-x cannot be read' }
-    ) { param($With, $Why) $x = Invoke-AgainstFake 'Done' '-Rollback' $With @('-NoIds'); Assert-Refused $x $Why; $x.Secured.Count | Should Be 11 }
+    ) { param($With, $Why) $x = Invoke-AgainstFake 'Done' '-Rollback' $With @('-NoIds'); Assert-Refused $x $Why; $x.Secured.Count | Should Be 14 }
     It 'refuses a finished rollback, too, while a stage run is active' { Assert-Refused (Invoke-AgainstFake 'Fresh' '-Rollback' 'RunStatus:1') 'stage run run-x is active' }
     It 'refuses when <Read> cannot be read' -TestCases @(@{ Read = 'sprk_importbatches' }, @{ Read = 'sprk_processingjobs' }) {
         param($Read)
@@ -620,13 +670,13 @@ Describe '-Rollback' {
     It 'asks again before each column: a load that starts mid-run stops it, and what was done is published' {
         $x = Invoke-AgainstFake 'Done' '-Rollback' '' @('-LoadingAfterWrites', '2')
         $x.Exit | Should Be '2'; $x.Text | Should Match 'batch batch-1 is Loading'
-        ($x.Secured -join ',') | Should Be 'sprk_approval,sprk_approvedmappingversion,sprk_approvedreporthash,sprk_triggerpolicyhash,sprk_triggerpolicyrequest,sprk_batchstatus,sprk_reporthash,sprk_mappingversion,sprk_loadedby'
+        ($x.Secured -join ',') | Should Be 'sprk_approval,sprk_approvedmappingversion,sprk_approvedreporthash,sprk_triggerpolicyhash,sprk_triggerpolicyrequest,sprk_batchstatus,sprk_reporthash,sprk_mappingversion,sprk_loadedby,sprk_fallbackteam,sprk_fallbackteamby,sprk_approvedfallbackteam'
         $x.Counts[0] | Should Be 3; $x.Writes[-1] | Should Match '^POST PublishXml'
     }
     It 'after a column that fails, still tries the others outside the approval group, never starts that group, and exits 1 naming every column left secured' {
         $x = Invoke-AgainstFake 'Done' '-Rollback' '' @('-FailWrite', 'PUT sprk_reporthash')
         $x.Exit | Should Be '1'; $x.Text | Should Match 'not rolled back:\s+- sprk_importbatch\.sprk_reporthash'
-        @($x.Writes | Where-Object { $_ -like 'PUT *' } | ForEach-Object { ($_ -split ' ')[1] } | Select-Object -Unique) -join ',' | Should Be 'sprk_statuschangedon,sprk_triggerpolicy,sprk_mappingversion,sprk_reporthash,sprk_batchstatus,sprk_loadedby'
+        @($x.Writes | Where-Object { $_ -like 'PUT *' } | ForEach-Object { ($_ -split ' ')[1] } | Select-Object -Unique) -join ',' | Should Be 'sprk_statuschangedon,sprk_triggerpolicy,sprk_mappingversion,sprk_reporthash,sprk_batchstatus,sprk_approvedfallbackteam,sprk_fallbackteamby,sprk_fallbackteam,sprk_loadedby'
         ($x.Secured -join ',') | Should Be (($script:Approval + 'sprk_reporthash') -join ',')
         $x.Text | Should Match "Left field-secured: $(($script:Approval + 'sprk_reporthash' | ForEach-Object { "sprk_importbatch\.$_" }) -join ', ')\."
         $x.Writes[-1] | Should Match '^POST PublishXml'
@@ -634,7 +684,7 @@ Describe '-Rollback' {
     It 'stops inside the approval group, too: sprk_approval stays secured while another approval column is' {
         $x = Invoke-AgainstFake 'Done' '-Rollback' '' @('-FailWrite', 'PUT sprk_triggerpolicyhash')
         $x.Exit | Should Be '1'; ($x.Secured -join ',') | Should Be 'sprk_approval,sprk_approvedmappingversion,sprk_approvedreporthash,sprk_triggerpolicyhash'
-        @($x.Writes | Where-Object { $_ -match '^PUT sprk_(approval|approved)' }).Count | Should Be 0
+        @($x.Writes | Where-Object { $_ -match '^PUT sprk_(approval|approvedmappingversion|approvedreporthash) ' }).Count | Should Be 0
     }
     It 'names a column whose state cannot be read as such, and starts no approval column' {
         $x = Invoke-AgainstFake 'Done' '-Rollback' '' @('-FailRead', "Attributes\(LogicalName='sprk_reporthash'\)")

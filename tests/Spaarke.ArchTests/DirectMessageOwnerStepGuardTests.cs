@@ -129,6 +129,19 @@ public class DirectMessageOwnerStepGuardTests
                 ["ReownFiledRootAsync"] = "re-owns a filed work assignment or project to its family's team.",
             },
             DirectTeamWriters: DirectTeamUnfileMembers),
+        ["src/server/api/Sprk.Bff.Api/Services/Onboarding/FallbackTeamCheck.cs"] = new(
+            "data-onboarding task 035: compares a team with the Direct team, which cannot be the fallback team of an import batch.", NoWrites),
+        ["src/server/api/Sprk.Bff.Api/Services/Onboarding/OwnerAnswersService.cs"] = new(
+            "data-onboarding task 035: passes the lookup to FallbackTeamCheck; it answers who owns a row and writes nothing.", NoWrites),
+        ["src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingBatchCreateService.cs"] = new(
+            "data-onboarding task 035: passes the lookup to FallbackTeamCheck when a person chooses a batch's fallback team.",
+            new Dictionary<string, string>
+            {
+                ["CreateAsync"] = "creates an import batch owned by the team the record ownership resolver answered.",
+            },
+            ("it builds import batches only, never a communication",
+                static (_, code) => code.Where(l => l.Contains("new Entity(", StringComparison.Ordinal))
+                    .All(l => l.Contains("new Entity(BatchEntity,", StringComparison.Ordinal)))),
     };
 
     [Fact(DisplayName = "fm 054 piece 3a: only DirectMessageOwnerStep.WriteDirectTeamOwnerAsync reads the Direct team and writes an owner")]

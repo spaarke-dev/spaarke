@@ -7,6 +7,7 @@ using Azure.Messaging.ServiceBus;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Sprk.Bff.Api.Api.Admin;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models;
@@ -128,6 +129,65 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         first.Body!["hasMore"]!.GetValue<bool>().Should().BeTrue();
         RunIds(second.Body).Should().Equal(oldest);
         second.Body!["hasMore"]!.GetValue<bool>().Should().BeFalse();
+    }
+
+    /// <summary>Task 041: a request a person started from an email, left without its run, is shown beside the runs.</summary>
+    [Fact]
+    public async Task ListRuns_ShowsTheAcceptedRequestsThatHaveNoRun_AndNoOthers()
+    {
+        var bed = _fixture.Arrange();
+        var email = Guid.Parse("04100000-0000-4000-8000-0000000000e9");
+        void SeedRequest(int number, int channel, int stage = IntakeRequestStages.Submitted, int state = 0, bool ofAnEmail = true, bool hasRun = false)
+        {
+            var row = new Entity(IntakeRunStore.RequestEntity, Guid.Parse($"04100000-0000-4000-8000-{number:D12}"))
+            {
+                [IntakeRunStore.RequestChannel] = new OptionSetValue(channel),
+                [IntakeRunStore.RequestIntakeStage] = new OptionSetValue(stage),
+                ["statecode"] = new OptionSetValue(state),
+                ["sprk_name"] = SecretOne,
+                ["createdon"] = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc).AddMinutes(-number),
+            };
+            if (ofAnEmail)
+                row["sprk_regardingcommunication"] = new EntityReference("sprk_communication", email);
+            if (hasRun)
+                row[IntakeRunStore.RequestCurrentRun] = new EntityReference(IntakeRunStore.RunEntity, Guid.NewGuid());
+            bed.Dataverse.Seed(row);
+        }
+
+        SeedRequest(1, IntakeChannels.Console);
+        SeedRequest(2, IntakeChannels.Console, hasRun: true);
+        SeedRequest(3, IntakeChannels.Email);
+        SeedRequest(4, IntakeChannels.Console, stage: IntakeRequestStages.Closed);
+        SeedRequest(5, IntakeChannels.Console, state: 1);
+        SeedRequest(6, IntakeChannels.Console, ofAnEmail: false);
+        SeedRequest(7, IntakeChannels.Console);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, text) = await GetAsync(client, $"{Base}/runs?stage=analyse");
+
+        status.Should().Be(HttpStatusCode.OK);
+        var waiting = body!["requestsWithoutRun"]!.AsArray();
+        waiting.Select(r => r!["requestId"]!.GetValue<Guid>().ToString("D")[^2..]).Should().Equal("07", "01");
+        waiting[0]!["communicationId"]!.GetValue<Guid>().Should().Be(email);
+        waiting[0]!["createdOn"].Should().NotBeNull();
+        text.Should().NotContain(SecretOne);
+    }
+
+    [Fact]
+    public async Task ListRuns_WhenTheRequestsCannotBeRead_StillListsTheRuns_AndSaysSoWithNull()
+    {
+        var bed = _fixture.Arrange();
+        var run = SeedRun(bed, 1, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow);
+        bed.Dataverse.Mock.Setup(d => d.RetrieveMultipleAsync(
+                It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == IntakeRunStore.RequestEntity), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await GetAsync(client, $"{Base}/runs");
+
+        status.Should().Be(HttpStatusCode.OK);
+        RunIds(body).Should().Equal(run);
+        body!["requestsWithoutRun"].Should().BeNull();
     }
 
     [Theory]

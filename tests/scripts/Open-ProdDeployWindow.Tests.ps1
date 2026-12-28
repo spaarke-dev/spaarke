@@ -219,7 +219,7 @@ Describe 'Open-ProdDeployWindow' {
         $script:OtherWindowAt = $null
         $script:HeadSha = $script:Sha
         $script:HeadChangesAt = $null
-        $script:RunPath = '.github/workflows/deploy-bff-api.yml'
+        $script:RunPath = '.github/workflows/deploy-example.yml'
         $script:Title = "Promote to production: artifact $script:Sha"
         $script:Compared = [System.Collections.Generic.List[string]]::new()
         $script:Subjects = @('repo:spaarke-dev/spaarke:environment:production')

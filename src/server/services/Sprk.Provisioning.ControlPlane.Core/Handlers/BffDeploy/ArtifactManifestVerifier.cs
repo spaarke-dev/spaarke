@@ -77,7 +77,7 @@ public sealed class ArtifactManifestVerifier : IArtifactManifestVerifier
             return new ArtifactManifestVerificationResult.Rejected(
                 $"Artifact manifest '{_options.ArtifactManifestBlobName}' not found in the " +
                 "provisioning-artifacts blob container. H9 refuses to deploy without CI-verified gate " +
-                "results — verify task 116's deploy-bff-api.yml workflow has published at least one build " +
+                "results — verify the publish-bff-artifact.yml workflow (publish: true) has published at least one build " +
                 "(or that the platform storage account has been provisioned per the live-ceremony backlog).");
         }
 

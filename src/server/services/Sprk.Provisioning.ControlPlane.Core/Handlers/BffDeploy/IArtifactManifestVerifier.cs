@@ -5,7 +5,7 @@
 // Wave G-3, DS-4 §5 re-scope). Replaces IR3GateVerifier's dotnet/pwsh
 // shell-outs: the r3-era gates (analyzers-as-errors / god-class ratchet /
 // tenant-isolation ArchTests / naming-conformance / Graph app-role parity)
-// now run in CI (task 116's deploy-bff-api.yml Build job) against the
+// now run in CI (publish-bff-artifact.yml, task 116) against the
 // platform-BFF artifact BEFORE it is published; this collaborator's job is a
 // PURE C# metadata check that reads their recorded results from the
 // `latest.json` manifest task 116 publishes to the `provisioning-artifacts`
@@ -86,7 +86,7 @@ public abstract record ArtifactManifestVerificationResult
 
 /// <summary>
 /// Deserialized <c>latest.json</c> shape — field names + gate-key vocabulary
-/// match task 116's <c>deploy-bff-api.yml</c> "Generate + push latest.json
+/// match <c>publish-bff-artifact.yml</c>'s "Generate + push latest.json
 /// manifest" step EXACTLY (buildId/sha/sizeBytes/publishedAt/artifactBlobName +
 /// gates.{r3AnalyzersAsErrors,godClassRatchet,archTests,namingConformance,
 /// graphAppRoleParity} each one of "Passed"/"Failed"/"Skipped").
