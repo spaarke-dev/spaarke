@@ -10,9 +10,12 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Two things in flight. (a) The create-dialog fixes (#4272, #4588; owner, 2026-12-27: "Fix both first", before the ACME update): merged as 1f2051ea53 (PR #4797), NOT live on DEV yet. (b) 080 docs: PR #4676, branch `task/mcp-r3-docs`. |
-| **Step** | (a) Waiting for the release coordinator: pages in the Console round after the external portal; the Copilot create form with BFF build 107. (b) Master merged in, CAPABILITY-INDEX rows renumbered 74-79, user guide checked against the retest. |
-| **Next Action** | (1) Merge PR #4676 when every check is green. (2) When the coordinator says the pages are live, retest the five dialogs with own marked test records: a typed name survives Back then Next (Console, Create Matter, Create Project, Summarize Files' Create Project step); record and file survive Back in Create Work Assignment; after build 107 the Copilot create form too. Then tell the owner and provisioning-r1 (information only, no go for ACME). (3) The checks left below, 049, 090. 080 is not `[done]` before 049. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH. |
+| **Task** | None active. The DEV retest of PR #4797 (#4272) PASSED on 2026-12-28: Console Create Matter and the four wizard pages. Saved MAT-000130 and PRJ-000054 (marked test records). |
+| **Step** | Result sent to the release coordinator and provisioning-r1 (information only; the ACME go is the owner's). #4588's link-failure warning has automated tests only. |
+| **Next Action** | (1) After BFF build 107 is live on DEV, retest the Copilot create form for Back then Next. (2) Fix #4812 (AI marks lost after Back then Next; seed them from `IAiPrefillSession`). (3) The checks left below, then 049, 080 `[done]`, 090. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH. |
+
+Branch: `task/mcp-r3-retest-notes` (from fresh master; notes only so far).
+Open owner question: add "an update with a file pre-ticks AI-proposed changes" to #4624, or leave it documented only?
 
 ## Facts for 080, read from code 2026-12-25
 - Model-visible: `spaarke_show_record` (read-only, visibility model+app, card URI), `spaarke_create_record` (create URI) and `spaarke_update_record` (card URI) (write, not destructive, idempotent, no explicit visibility = model+app). App-only: `get_record_card`, `get_record_draft`, `search_record_lookup` (read-only); `commit_record_create`, `save_record_changes` (write, idempotent). All closed-world.
