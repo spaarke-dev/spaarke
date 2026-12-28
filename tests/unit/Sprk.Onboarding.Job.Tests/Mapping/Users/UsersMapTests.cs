@@ -6,7 +6,9 @@ using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
+using Sprk.Onboarding.Job.Stages.Map;
 using Sprk.Onboarding.Job.Staging;
+using Sprk.Onboarding.Job.Tests.Stages.Validate;
 using Xunit;
 
 namespace Sprk.Onboarding.Job.Tests.Mapping.Users;
@@ -504,10 +506,52 @@ public sealed class UsersMapTests : IDisposable
         (await check.Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be(StageCodes.StagedRowsDiffer);
     }
 
+    [Fact]
+    public async Task Check_Guests_AreListedByEntry_AndBlockNothing()
+    {
+        const string Guest = "zoe_partner.test#EXT#@example.test";
+        const string Placeholder = "left_partner.test#ext#@example.test";
+        _route.Resolved(Guest, Guid.NewGuid(), Guid.NewGuid());
+        _route.Resolved(Placeholder, Guid.NewGuid(), Guid.NewGuid());
+        _route.Refused("off_partner.test#EXT#@example.test", "user-disabled");
+        var definition = Definition(
+            [User("ZOE", Guest), User("Amy", Guest), User("OFF", "off_partner.test#EXT#@example.test"), User("ABLE"), "GONE: { kind: departed }"],
+            $"{{ kind: placeholder, upn: '{Placeholder}' }}");
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
+
+        var result = await CheckAsync(MapRun, definition);
+
+        (result.Blocks, result.Content.ToJsonString()).Should().Be((false, """{"guests":["Amy","ZOE","departedPolicy"]}"""));
+        Asked.Select(entry => entry.Upn).Should().BeEquivalentTo([Guest, "off_partner.test#EXT#@example.test", Placeholder], "nobody else is asked about again");
+    }
+
+    [Fact]
+    public async Task Check_AGuestWhoIsNotTold_BlocksWithTheCause()
+    {
+        _route.Undecided("zoe_partner.test#EXT#@example.test", "read-failed");
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
+
+        var result = await CheckAsync(MapRun, Definition([User("ZOE", "zoe_partner.test#EXT#@example.test")]));
+
+        (result.Blocks, result.Content.ToJsonString()).Should().Be((true, """{"read-failed":[{"user":"ZOE"}]}"""));
+    }
+
+    [Fact]
+    public async Task Check_WithoutAGuest_OrAfterAStop_AsksNobody()
+    {
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
+
+        await CheckAsync(MapRun, Definition([User("ABLE")]));
+        await CheckAsync(
+            MapRun, Definition([User("ZOE", "zoe_partner.test#EXT#@example.test")]), new MappingStop(UserCodes.Undecided, [], new Dictionary<string, long>(), []));
+
+        _route.Calls.Should().BeEmpty();
+    }
+
     private Task<ValidationCheckResult> CheckAsync() => CheckAsync(MapRun);
 
-    private Task<ValidationCheckResult> CheckAsync(Guid mapRun) => _fixture.Get<ValidationCheckRegistry>().Find("unresolvedUsers")!
-        .CheckAsync(
-            new ValidationContext(Batch, mapRun, Guid.NewGuid(), ["sprk_matter"]),
+    private Task<ValidationCheckResult> CheckAsync(Guid mapRun, MappingDefinition? definition = null, MappingStop? stop = null) =>
+        new UnresolvedUsersCheck(_fixture.Staging, _route.Client(_fixture.Logs)).CheckAsync(
+            ValidationContexts.Of(Batch, mapRun, definition, stop),
             _ => throw new InvalidOperationException("The failed field is the map stage's finding."), CancellationToken.None);
 }

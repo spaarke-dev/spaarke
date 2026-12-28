@@ -79,3 +79,6 @@ tests/fixtures/rules-plans/*.json
 
 # Canonical import format (spaarke-data-onboarding-r1 task 031): bytes owned by the generator in the onboarding job; its drift test compares them
 src/server/services/Sprk.Onboarding.Job/Sources/Canonical/canonical-manifest.schema.json
+
+# Golden validation report (spaarke-data-onboarding-r1 task 034): the canonical bytes the job writes, compared byte for byte. Never reformat.
+tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/Fixtures/validation-report.json

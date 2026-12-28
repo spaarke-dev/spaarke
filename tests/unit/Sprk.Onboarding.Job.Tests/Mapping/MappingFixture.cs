@@ -9,6 +9,7 @@ using Sprk.Onboarding.Job.Mapping.SourceTemplates;
 using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Mapping.Versioning;
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Registry.QualityRules;
 using Sprk.Onboarding.Job.Staging;
 using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Tests.Sources;
@@ -17,8 +18,8 @@ using Sprk.Onboarding.Job.Tests.Staging;
 namespace Sprk.Onboarding.Job.Tests.Mapping;
 
 /// <summary>
-/// The mapping services as the job registers them, over the in-memory staging store. The job has no quality rule yet (task 034), so one
-/// stands in: it takes one column of the table.
+/// The mapping services as the job registers them, over the in-memory staging store. The job's quality rules are registered with the
+/// validation stage and not with the mapping, so they are added here, and with them one of the tests' own: it takes one column of the table.
 /// </summary>
 internal sealed class MappingFixture : IDisposable
 {
@@ -33,6 +34,7 @@ internal sealed class MappingFixture : IDisposable
             .AddOnboardingUsers(new ConfigurationBuilder().Build())
             .AddSingleton<IGenericEntityService>(Dataverse)
             .AddSingleton<TokenCredential>(new FakeCredential())
+            .AddSingleton<IQualityRule, RequiredRule>()
             .AddSingleton<IQualityRule, SampleRequiredRule>()
             .AddSingleton<IStagingStore>(Staging)
             .AddLogging(logging => logging.AddProvider(Logs))

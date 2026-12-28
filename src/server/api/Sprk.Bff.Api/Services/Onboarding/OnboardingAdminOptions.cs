@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Services.Onboarding;
 /// every approval is then refused (403, fail closed). A malformed value, or a name or business unit without the id, fails at start.</para>
 /// <para><b>Staging.</b> <see cref="StagingBlobEndpoint"/> is the onboarding staging account (managed identity, never a key or SAS);
 /// unset means "not configured" (the approval answers 503). The BFF reads ONE blob per batch from it, the validation report, by a path it
-/// builds from the batch id (<see cref="OnboardingStagedReportReader.PathOf"/>); it never lists the container or reads staged rows.</para>
+/// builds from the batch id and the batch's report hash (<see cref="OnboardingStagedReportReader.PathOf"/>); it never lists the container or reads staged rows.</para>
 /// <para><b>Four-eyes</b> (D-ON-18, uac-r2 2026-12-08): <see cref="RequireFourEyes"/> defaults to TRUE. Turning it off is an owner decision
 /// recorded in the deployment guide; while off, the stager may approve and the Decision Record says four-eyes was off.</para>
 /// </remarks>
