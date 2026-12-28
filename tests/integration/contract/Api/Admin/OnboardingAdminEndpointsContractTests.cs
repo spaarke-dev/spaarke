@@ -370,6 +370,7 @@ public sealed class OnboardingAdminEndpointsContractTests : IClassFixture<Onboar
         { OnboardingApprovalOutcome.Changed, ImportBatchStore.ChangedCode, 409 },
         { OnboardingApprovalOutcome.StagerUnknown, OnboardingApprovalService.StagerUnknownCode, 409 },
         { OnboardingApprovalOutcome.FourEyesRequired, OnboardingApprovalService.FourEyesRequiredCode, 403 },
+        { OnboardingApprovalOutcome.FallbackTeamWithoutPeople, "ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE", 409 },
         { OnboardingApprovalOutcome.Unavailable, OnboardingApprovalService.UnavailableCode, 503 },
     };
 

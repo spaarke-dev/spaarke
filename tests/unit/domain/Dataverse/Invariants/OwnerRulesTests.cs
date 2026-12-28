@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
@@ -631,24 +632,152 @@ public class OwnerRulesTests
 
     [Theory]
     [MemberData(nameof(AllTables))]
-    public async Task ARowFiledUnderNothing_NeedsItsCreator_AndAContactDoesNot(string table)
+    public async Task ARowThatNamesNothing_IsAskedAboutWithoutACreator_AndARefusalSaysWhatToDo(string table)
     {
         foreach (var creator in new Guid?[] { null, Guid.Empty })
         {
             var world = new World();
             var decision = await world.Decide(table, New(table) with { MappedCreatorId = creator });
 
+            world.Answers.Asked.Should().Equal(new OwnerQuestion(table, []));
             if (table == Contact)
             {
                 decision.Code.Should().BeNull("a contact belongs to the customer's own team");
-                world.Answers.Asked.Should().Equal(new OwnerQuestion(Contact, []));
                 continue;
             }
 
-            decision.Code.Should().Be("invariant.I-6.no_owner_source");
-            decision.Reason.Should().Contain("Map its legacy creator");
-            world.Answers.Asked.Should().BeEmpty();
+            (decision.Code, decision.Column, decision.IsLasting).Should().Be(("invariant.I-6.owner_refused", Owner, false));
+            decision.Reason.Should().Contain("record_owner_no_source").And.Contain("names no creator").And.Contain("Map its legacy creator")
+                .And.Contain("name the record it is filed under");
         }
+    }
+
+    /// <summary>Which refusal of a row that names nothing is about its owner's source is told by the question, and by the code only when a
+    /// creator is mapped.</summary>
+    [Theory]
+    [MemberData(nameof(AllTables))]
+    public async Task WhatToDoAboutARefusal_IsSaidForARowThatNamesNothing(string table)
+    {
+        async Task<string> ReasonOf(string code, Guid? creator, params (string, object?)[] columns)
+        {
+            var decision = await new World { Answer = _ => OwnerAnswer.Refused(code, []) }.Decide(table, New(table, columns) with { MappedCreatorId = creator });
+            decision.Code.Should().Be(OwnerCheck.RefusedCode);
+            return decision.Reason!;
+        }
+
+        const string mayNotAct = "onboarding.owner_answers.acting_user_refused", noSource = "record_owner_no_source", generic = "Correct what that code names";
+        var takesFallback = table != Contact && RecordTableRules.Find(table)!.OwnershipException is null;
+        new OwnerJudgment(table).TakesFallbackTeam.Should().Be(takesFallback, "a table that keeps its creator takes no fallback team");
+
+        foreach (var (code, creator, says) in new (string, Guid?, string)[]
+                 {
+                     (noSource, null, "names no creator"), ("another", null, "names no creator"), (mayNotAct, OwnerFixture.Creator, "its creator may not own it"),
+                 })
+        {
+            var reason = await ReasonOf(code, creator);
+            reason.Contains("choose a fallback team for the batch before it is approved").Should().Be(takesFallback, reason);
+            reason.Contains("check that the chosen one may still own rows").Should().Be(takesFallback, "the team that was chosen may be the reason");
+            reason.Should().Contain(code).And.Contain(table == Contact ? generic : says).And.EndWith("and load the row again.");
+        }
+
+        (await ReasonOf(noSource, OwnerFixture.Creator)).Should().Contain(generic, "it is the code of other refusals too");
+        if (table is Event or Communication or Document)
+            (await ReasonOf(mayNotAct, null, (Matter(table), Ref(MatterTable, MatterId)))).Should().Contain(generic, "it names a record");
+    }
+
+    [Theory]
+    [MemberData(nameof(AllTables))]
+    public async Task AFallbackTeamsAnswer_OwnsANewRowThatNamesNothing_AndNoContactOrCommunication(string table)
+    {
+        foreach (var (creator, reason) in new (Guid?, OwnerFallbackReason)[]
+                 {
+                     (null, OwnerFallbackReason.NoOwnerSource), (OwnerFixture.Creator, OwnerFallbackReason.ActingUserRefused),
+                 })
+        {
+            var world = new World { Answer = _ => OwnerAnswer.OwnedByFallback(OwnerFixture.OwnerTeam, reason) };
+            var row = New(table) with { MappedCreatorId = creator };
+            var expected = table is Contact or Communication ? "invariant.I-6.owner_undecided" : null;
+
+            (await world.Decide(table, row)).Code.Should().Be(expected);
+            foreach (var check in new IRowCheck[] { new SecureSinglePathCheck(table), new OwnerCheck(table) })
+                DirectWith(world, check, row).Code.Should().Be(expected);
+
+            var another = New(table) with { MappedCreatorId = creator };
+            another.Row[Owner] = OwnerFixture.Team(OtherTeam);
+            (await world.Decide(table, another)).Code.Should().Be(expected ?? OwnerCheck.MismatchCode, "the bound team is the answered one");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FiledTables))]
+    public async Task AFallbackTeamsAnswer_IsNotUsed_ForARowThatNamesARecord(string table)
+    {
+        World Fallback() => new() { Answer = _ => OwnerAnswer.OwnedByFallback(OwnerFixture.OwnerTeam, OwnerFallbackReason.NoOwnerSource) };
+        (string, object?) matter = (Matter(table), Ref(MatterTable, MatterId));
+        foreach (var row in new[] { New(table, matter), Update(table, [matter]), Update(table, [("sprk_description", "d")], [matter]) })
+            (await Fallback().Decide(table, row)).Code.Should().Be(OwnerCheck.UndecidedCode);
+    }
+
+    /// <summary>A project's pair is in no lookup, so its record is never compared with the answer's parents.</summary>
+    [Fact]
+    public async Task AFallbackTeamsAnswer_IsNotUsed_ForAProjectWithAPair()
+    {
+        foreach (var row in ProjectsWithAPair())
+        {
+            var world = new World { Answer = _ => OwnerAnswer.OwnedByFallback(OwnerFixture.OwnerTeam, OwnerFallbackReason.NoOwnerSource) };
+            (await world.Decide(ProjectTable, row)).Code.Should().Be("invariant.I-6.owner_undecided", "not the re-file pass's");
+        }
+    }
+
+    /// <summary>The row as the derivations left it counts, and so do the question and the operation.</summary>
+    [Fact]
+    public void AFallbackTeamsAnswer_IsNotUsed_WhenADerivationFiledTheRow_OrForAnUpdate()
+    {
+        string? CodeOf(string table, InvariantRow row, OwnerQuestion? about = null)
+        {
+            var question = about ?? new OwnerQuestion(table, []);
+            var refs = new ReferenceSnapshot.Builder().AddLoaded(OwnerAnswer.Fact, [question], new Dictionary<OwnerQuestion, OwnerAnswer>
+            {
+                [question] = OwnerAnswer.OwnedByFallback(OwnerFixture.OwnerTeam, OwnerFallbackReason.NoOwnerSource),
+            }).Build();
+            return new OwnerJudgment(table).Use(row, question, refs, out _).Code;
+        }
+
+        CodeOf(Event, New(Event)).Should().BeNull();
+        CodeOf(ProjectTable, New(ProjectTable)).Should().BeNull();
+        CodeOf(Event, New(Event, ("sprk_regardingmatter", Ref(MatterTable, MatterId)))).Should().Be(OwnerCheck.UndecidedCode);
+        CodeOf(Event, New(Event, Pair(MatterTable, MatterId))).Should().Be(OwnerCheck.UndecidedCode);
+        CodeOf(ProjectTable, New(ProjectTable, Pair(MatterTable, MatterId))).Should().Be(OwnerCheck.UndecidedCode);
+        CodeOf(Event, Update(Event, [("sprk_description", "d")])).Should().Be(OwnerCheck.UndecidedCode);
+        CodeOf(Event, New(Event), new OwnerQuestion(Event, [new("sprk_regardingmatter", MatterTable, MatterId)])).Should().Be(OwnerCheck.UndecidedCode);
+        CodeOf(Event, New(Event), new OwnerQuestion(Event, [], OtherId, MatterId)).Should().Be(OwnerCheck.UndecidedCode);
+    }
+
+    /// <summary>What both rules report for a row that names nothing, whoever its creator is: the first of them answers.</summary>
+    [Theory]
+    [InlineData(MatterTable)]
+    [InlineData(ProjectTable)]
+    [InlineData(Event)]
+    [InlineData(Document)]
+    public async Task ARowThatNamesNothing_KeepsTheAnswerItWasGiven(string table)
+    {
+        foreach (var (answer, code) in new (OwnerAnswer, string?)[]
+                 {
+                     (OwnerAnswer.Refused("record_owner_no_source", []), "invariant.I-6.owner_refused"),
+                     (OwnerAnswer.Undecided, "invariant.I-6.owner_undecided"),
+                     (OwnerAnswer.Secure([]), "invariant.I-2.secure_single_path"),
+                     (OwnerAnswer.Owned(OwnerFixture.OwnerTeam, []), null),
+                     (OwnerAnswer.OwnedByFallback(OwnerFixture.OwnerTeam, OwnerFallbackReason.NoOwnerSource), null),
+                 })
+        {
+            var world = new World { Answer = _ => answer };
+            var row = New(table) with { MappedCreatorId = null };
+            (await world.Decide(table, row)).Code.Should().Be(code);
+            foreach (var check in new IRowCheck[] { new SecureSinglePathCheck(table), new OwnerCheck(table) })
+                DirectWith(world, check, row).Code.Should().Be(code, check.Name);
+        }
+
+        new ProjectPairCheck().Check(New(ProjectTable), OwnerFixture.Context, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
     }
 
     [Theory]
@@ -903,6 +1032,11 @@ public class OwnerRulesTests
             other.Should().NotBe(one);
         }
 
+        var nothing = new OwnerQuestion(Document, []);
+        nothing.Should().Be(new OwnerQuestion("SPRK_Document", [])).And.NotBe(new OwnerQuestion(Event, []));
+        nothing.GetHashCode().Should().Be(new OwnerQuestion(Document, []).GetHashCode());
+        (nothing.NamesARecord, new OwnerQuestion(Document, [], actingUserId: OtherId).NamesARecord).Should().Be((false, false));
+        (one.NamesARecord, new OwnerQuestion(Event, [], OtherId, MatterId).NamesARecord).Should().Be((true, true));
         new OwnerQuestion(Document, [], actingUserId: OtherId).Should().NotBe(new OwnerQuestion(Document, [], actingUserId: MatterId));
         var canonical = new OwnerQuestionParent("SPRK_CanonicalDocument", Document, ProjectId);
         new OwnerQuestion(Document, [canonical], actingUserId: OtherId).Should().NotBe(new OwnerQuestion(Document, [canonical]));
@@ -941,6 +1075,18 @@ public class OwnerRulesTests
         (one != OwnerAnswer.Owned(OtherTeam, [matter])).Should().BeTrue();
         one.Should().NotBe(OwnerAnswer.Owned(OtherId, [matter, project])).And.NotBe(OwnerAnswer.Secure([matter, project]));
         one.ToString().Should().Be("Owned");
+        one.FallbackReason.Should().BeNull();
+
+        var fallback = OwnerAnswer.OwnedByFallback(OtherTeam, OwnerFallbackReason.NoOwnerSource);
+        (fallback.State, fallback.TeamId, fallback.FallbackReason).Should().Be((OwnerAnswerState.Owned, OtherTeam, OwnerFallbackReason.NoOwnerSource));
+        fallback.Parents.Should().BeEmpty();
+        var again = OwnerAnswer.OwnedByFallback(OtherTeam, OwnerFallbackReason.NoOwnerSource);
+        (fallback == again, fallback.GetHashCode() == again.GetHashCode()).Should().Be((true, true));
+        fallback.Should().NotBe(OwnerAnswer.Owned(OtherTeam, [])).And.NotBe(OwnerAnswer.OwnedByFallback(OtherId, OwnerFallbackReason.NoOwnerSource))
+            .And.NotBe(OwnerAnswer.OwnedByFallback(OtherTeam, OwnerFallbackReason.ActingUserRefused));
+        fallback.ToString().Should().Be("Owned by the fallback team NoOwnerSource");
+        FluentActions.Invoking(() => OwnerAnswer.OwnedByFallback(Guid.Empty, OwnerFallbackReason.NoOwnerSource)).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => OwnerAnswer.OwnedByFallback(OtherTeam, (OwnerFallbackReason)99)).Should().Throw<ArgumentException>();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────────────

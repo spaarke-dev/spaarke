@@ -256,7 +256,7 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     /// <summary>
     /// The <c>systemuser</c> the row's legacy creator was mapped to: the person the row is created for, whose business unit's team
     /// owns it when no lookup of the row decides its owner (<see cref="OwnerCheck"/>). Given on an Update too. It is never a column of
-    /// the row. Null when there is none.
+    /// the row. Null when there is none; the BFF then says who owns a row that names nothing.
     /// </summary>
     public Guid? MappedCreatorId { get; init; }
 

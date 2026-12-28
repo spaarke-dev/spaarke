@@ -55,6 +55,21 @@ public sealed class OwnerAnswersClientTests
     }
 
     [Fact]
+    public async Task AskAsync_RowThatNamesNothing_IsAskedOnceAndItsFallbackAnswerIsRead()
+    {
+        _route.AnswerWithoutActingUser = question => new OwnerAnswerItem(
+            question.Id, OwnerAnswersContract.OwnedByFallbackState, Team, null, [], OwnerAnswersContract.NoOwnerSourceReason);
+        var tables = OwnershipLookups.ByTable.Keys.ToList();
+
+        var answers = await AskAsync([.. tables.Concat(tables).Select(table => new OwnerQuestion(table, []))]);
+
+        answers.Keys.Select(question => question.Table).Should().BeEquivalentTo(tables);
+        answers.Values.Should().OnlyContain(answer => answer == OwnerAnswer.OwnedByFallback(Team, OwnerFallbackReason.NoOwnerSource));
+        _route.Calls.Should().ContainSingle().Which.Request.Questions.Should().HaveCount(tables.Count).And.OnlyContain(question =>
+            question.Parents.Count == 0 && question.PairTypeId == null && question.PairRecordId == null && question.ActingUserId == null);
+    }
+
+    [Fact]
     public async Task AskAsync_MoreThanOneCallHolds_AsksInParts()
     {
         var questions = Enumerable.Range(0, 450).Select(_ => Question()).ToList();
@@ -254,6 +269,9 @@ public sealed class OwnerAnswersClientTests
 
         public string BatchStatus { get; set; } = OwnerAnswersContract.LoadingStatus;
 
+        /// <summary>When set, the answer to a question that holds no acting user.</summary>
+        public Func<OwnerAnswersQuestion, OwnerAnswerItem>? AnswerWithoutActingUser { get; set; }
+
         public Action? OnSend { get; set; }
 
         /// <summary>When set, the first call is never answered, and its client gives up after this long.</summary>
@@ -298,8 +316,9 @@ public sealed class OwnerAnswersClientTests
             }
 
             var answer = new OwnerAnswersResponse(BatchStatus,
-                [.. request.Questions.Reverse().Select(question => new OwnerAnswerItem(
-                    question.Id, OwnerAnswersContract.OwnedState, question.ActingUserId ?? Team, null, []))]);
+                [.. request.Questions.Reverse().Select(question => question.ActingUserId is null && AnswerWithoutActingUser is { } given
+                    ? given(question)
+                    : new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, question.ActingUserId ?? Team, null, []))]);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(answer, JsonSerializerOptions.Web)),

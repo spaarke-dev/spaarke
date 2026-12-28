@@ -607,6 +607,68 @@ describe('correct', () => {
   });
 });
 
+describe('the correction fields while a decision is being saved', () => {
+  const fields = () => [typeCode(), date(), asset()];
+  const typeThree = async () => {
+    await click('Correct');
+    type(typeCode(), 'US.PAT.OA.FINAL.MAILED');
+    type(date(), '2026-12-03');
+    type(asset(), '7654322');
+  };
+  const held = () => {
+    let letGo = () => {};
+    const wait = new Promise<void>(resolve => (letGo = resolve));
+    return { wait, release: () => act(async () => letGo()) };
+  };
+
+  it('are read-only, keep the focus and take no typing until the answer is there', async () => {
+    const user = userEvent.setup();
+    const { wait, release } = held();
+    const { bff } = setup({ [CORRECT]: { body: disposition({ status: 'corrected' }), wait } });
+    await loaded();
+    await typeThree();
+    for (const field of fields()) expect(field).not.toHaveAttribute('readonly');
+    asset().focus();
+    await user.keyboard('{Enter}');
+
+    expect(bff.calls('POST', `${ONE}/correct`)).toHaveLength(1);
+    for (const field of fields()) {
+      expect(field).toHaveAttribute('readonly');
+      expect(field).not.toBeDisabled();
+    }
+    expect(asset()).toHaveFocus();
+    await user.type(asset(), '9');
+    expect(asset()).toHaveValue('7654322');
+
+    await release();
+    expect(screen.queryByRole('form', { name: 'Correction' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['the card is read again', { body: card() }],
+    ['the card cannot be read again', problem(503, 'rules.candidate.unavailable')],
+  ])('are editable again, with what was typed, after a save that failed and %s', async (_, secondRead) => {
+    const { wait, release } = held();
+    setup({
+      [`GET ${ONE}`]: [{ body: card() }, secondRead],
+      [CORRECT]: { ...problem(422, 'rules.candidate.record_refused'), wait },
+    });
+    await loaded();
+    await typeThree();
+    await click('Save correction and record');
+    for (const field of fields()) expect(field).toHaveAttribute('readonly');
+    // Closing would drop what a refused save still needs.
+    await click('Close correction');
+    expect(asked()).not.toBeInTheDocument();
+
+    await release();
+    for (const field of fields()) expect(field).not.toHaveAttribute('readonly');
+    expect(typeCode()).toHaveValue('US.PAT.OA.FINAL.MAILED');
+    expect(date()).toHaveValue('2026-12-03');
+    expect(asset()).toHaveValue('7654322');
+  });
+});
+
 describe('a decision that is not taken', () => {
   const later = (candidate: Record<string, unknown> = {}) => card({ version: 'v2' }, candidate);
 

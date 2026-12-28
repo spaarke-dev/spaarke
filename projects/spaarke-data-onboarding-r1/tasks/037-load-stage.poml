@@ -45,6 +45,7 @@
   </context>
 
   <constraints>
+    <constraint source="uac-r2 2026-12-28 (PR 4804, InheritedPermission.cs)">Scope: the inherited Access Permission of a loaded row. Take it from `InheritedAccessPermission.ResolveAsync`, or follow that file's contract text where the load computes it: the most restrictive of the levels at the top of the filing and the own level of every communication and document on the way.</constraint>
     <constraint source="uac-r2 2026-12-26 (notes/035-users-owners.md, section 8)">Scope: people at load. Ask person-answers again while Loading and write only from those answers; one that differs from the approved report stops the load. Ask once more after the contact step and before any table that names people, for every map entry with a `sourceKey`, contacts this batch created included; a hit stops the load there with its reason.</constraint>
     <constraint source="task 035 review, 2026-12-26">Scope: people at load. Compute each staged person again from the staged source user and the new outcomes; a row whose person differs from the approved one is refused, never changed silently.</constraint>
     <constraint source="uac-r2 2026-12-26 (notes/035-users-owners.md, section 7)">Scope: the users map at load. Run `UsersMapResolver.PrepareAsync` again when the load starts; the outcomes of the staging run are not written from.</constraint>
