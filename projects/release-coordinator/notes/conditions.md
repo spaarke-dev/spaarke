@@ -76,3 +76,5 @@ From the moment the three new `sprk_importbatch` columns are on dev (its task 04
 ## Docket interpreter thresholds (rre-414, 2026-12-28; #4774 condition 8)
 
 At every BFF gate, any environment: if `Rules:Interpreter:HighThresholds` has a value there, the build goes only when the workflow "Interpreter eval CI" is green on that exact commit (start it by hand if it did not run); otherwise the threshold is taken out first. That is a setting change: the owner's go. No threshold exists today (dev has no `Rules:Interpreter` setting, names read 16:58Z); rre-414 tells me before the first one is proposed. Until then every `Rules:Interpreter:*` name stays absent, `CalibratedModel` and `CalibratedActionVersion` too.
+
+- **Known in every dev watch (uac-r2, 2026-12-28):** HTTP 400 on a read of `sprk_externalrecordaccesses`, 14 to 32 a day: a lookup column is not on dev yet (issue #4183; its script needs the owner's go, uac-r2 asks). Handled by the code; not a fault of a build.
