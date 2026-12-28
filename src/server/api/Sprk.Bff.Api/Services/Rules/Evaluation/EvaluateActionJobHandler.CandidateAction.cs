@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
@@ -14,7 +15,7 @@ public sealed partial class EvaluateActionJobHandler
     /// <summary>The Action's right, type or date is not the confirmed one, or its candidate is not a person's confirmation of it. Failed, never retried.</summary>
     internal const string CandidateMismatchCode = "rules.evaluate.candidate_mismatch";
 
-    /// <summary>The candidate could not be read for the comparison. Retried.</summary>
+    /// <summary>The candidate could not be read for the comparison, or the difference could not be recorded in its register entry. Retried.</summary>
     internal const string CandidateUnavailableCode = "rules.evaluate.candidate_unavailable";
 
     /// <summary>The candidate codes, for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
@@ -38,7 +39,7 @@ public sealed partial class EvaluateActionJobHandler
     internal static string CandidateMismatchText(string? reason) => reason == CandidateMovedReason ? CandidateMovedText : CandidateNotAsConfirmedText;
 
     private async Task<JobOutcome> CandidateActionRefusedAsync(
-        JobContract job, RunRecorder recorder, RulesRunState state, IpBaseDateResult check, Stopwatch stopwatch, CancellationToken ct)
+        JobContract job, RunRecorder recorder, RulesRunState state, Entity action, IpBaseDateResult check, Stopwatch stopwatch, CancellationToken ct)
     {
         if (check.Check == IpBaseDateCheck.Unavailable)
         {
@@ -49,10 +50,35 @@ public sealed partial class EvaluateActionJobHandler
         }
 
         var reason = check.Candidate == CandidateActionVerdict.Moved ? CandidateMovedReason : CandidateNotAsConfirmedReason;
+        if (!await RecordChangedActionAsync(recorder, state, action, reason, ct).ConfigureAwait(false))
+            return await FailAsync(job, recorder, state, CandidateUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
+
         state.Diagnostics = [RunDiagnostics.CandidateActionChanged(state.ActionEventId, reason)];
         _logger.LogWarning(RulesEvaluationEvents.BaseDateRefused,
             "[RULES-EVAL] run {RunId}: Action {ActionEventId}: it is not what its docket candidate was confirmed as ({Code}, {Reason}); nothing evaluated; not retried.",
             state.RunId, state.ActionEventId, CandidateMismatchCode, reason);
         return await FailAsync(job, recorder, state, CandidateMismatchCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Keeps the difference on the candidate's register entry, so that a docketing administrator sees it at once and <see cref="CandidateRegisterCheck"/> tells the
+    /// people. False when the write faulted. An entry that is not there or not trusted is logged: this review item is then all there is.
+    /// </summary>
+    private async Task<bool> RecordChangedActionAsync(RunRecorder recorder, RulesRunState state, Entity action, string reason, CancellationToken ct)
+    {
+        if (CandidateActionRecorder.CandidateOfClaim(action.GetAttributeValue<string>(Execution.EngineEventColumns.IntentKey)) is not { } candidateId)
+            return true; // not reached: the claim is part of the proof that gave the difference
+
+        try
+        {
+            if (!await recorder.ChangeCandidateAsync(candidateId, entry => entry with { ActionMismatch = reason }, ct).ConfigureAwait(false))
+                _logger.LogError("[RULES-EVAL] run {RunId}: candidate {CandidateId} has no register entry that can be used; the change of its Action is not on the list.", state.RunId, candidateId);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-EVAL] run {RunId}: the change of candidate {CandidateId}'s Action was not recorded ({ExceptionType}); retried.", state.RunId, candidateId, ex.GetType().Name);
+            return false;
+        }
     }
 }
