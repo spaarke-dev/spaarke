@@ -43,7 +43,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// ABSENT, exactly as if the row did not exist (uac-r2 §3c, ruling 2a): the chain ends before it, a child or link is not listed, and every
 /// derived value (<c>dates.earliestPriority</c>, <c>parentChain</c>, <c>renewalInstruction.source</c>) is computed from what is left. Nothing
 /// in the document, a flag, count, note or list, appears only because something was hidden.</para>
-/// <para><b>Parents read only for a filing date (contract 1.11.0).</b> A filing date on a PCT route is judged by the right's parent, which the document may not show
+/// <para><b>Parents read only for a filing date (contract 1.12.0).</b> A filing date that comes from the parent is judged by the parent, which the document may not show
 /// (<see cref="FilingDateParentsAsync"/>). A person is asked about each first, and one they cannot read is not read: their answer is the one for a right without
 /// a parent. These parents, and the filing types only they name, are in no list, link or release of the document. A fault of the read fails the whole read.</para>
 /// <para><b>An unanswered access question</b> (no answer, as against "no") on the subject, its family or any related right refuses the
@@ -513,7 +513,7 @@ internal sealed class IpFactSource : IIpFactSource
     // ── Dataverse reads (as the application) ────────────────────────────────────────────────────
 
     /// <summary>
-    /// The parents the document does not show and a filing date on a PCT route is judged by (<see cref="IpFilingDateFact"/>), in one read. Access is asked
+    /// The parents the document does not show and the filing date of a right that takes it from its parent is judged by (<see cref="IpFilingDateFact"/>), in one read. Access is asked
     /// BEFORE the read: the row of a parent the person may not read is never asked for, so nothing about it can fail or change their document.
     /// </summary>
     private async Task<IpFactFilingDateParents> FilingDateParentsAsync(
@@ -522,7 +522,7 @@ internal sealed class IpFactSource : IIpFactSource
         var ids = new List<Guid>();
         foreach (var id in rights.Values
                      .Where(r => r.FilingDate is not null && r.FilingTypeId is { } typeId
-                                 && IpInternationalFilingDate.IsPhaseRoute(filingTypes.GetValueOrDefault(typeId)?.Route))
+                                 && IpInternationalFilingDate.OriginOf(filingTypes.GetValueOrDefault(typeId)?.Route) != IpFilingDateOrigin.Own)
                      .Select(r => r.ParentId).OfType<Guid>().Where(id => !rights.ContainsKey(id)).Distinct().ToList())
         {
             if (await mayShow(id).ConfigureAwait(false))

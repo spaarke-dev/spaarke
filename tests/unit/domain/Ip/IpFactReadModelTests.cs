@@ -37,7 +37,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20", filings: [("pat-us-ns", "2025-01-10")]);
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.11.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.12.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -229,7 +229,7 @@ public class IpFactReadModelTests
             "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.11.0");
+        read.ContractVersion.Should().Be("1.12.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -327,7 +327,7 @@ public class IpFactReadModelTests
     }
 
     // =====================================================================================
-    // Contract 1.11.0: every filing date of the document is judged, each right by its own parent (IpFilingDateFactTests has the rule)
+    // Contract 1.11.0 and 1.12.0: every filing date of the document is judged, each right by its own parent (IpFilingDateFactTests has the rule)
     // =====================================================================================
 
     /// <summary>The fixtures follow the rule themselves: a right in a PCT phase has the PCT application's filing date and its own entry date, and the unitary effect
@@ -355,9 +355,10 @@ public class IpFactReadModelTests
         }
     }
 
-    /// <summary>The Euro-PCT right disagrees with the PCT application: its date is null wherever a validation's document shows it, and only there.</summary>
+    /// <summary>The Euro-PCT right disagrees with the PCT application and with its validation: its date is null wherever the validation's document shows it, and so
+    /// is the validation's own.</summary>
     [Fact]
-    public void FilingDate_OfAEuroPctParentThatDisagrees_IsNullInTheValidationsParentAndChain_AndTheValidationKeepsItsOwn()
+    public void FilingDate_OfAEuroPctParentThatDisagrees_IsNullInTheValidationsParentAndChain_AndTheValidationHasNone()
     {
         var disagrees = Fixtures.Build("patent-family.json", "pat-gb-val", filings: [("pat-ep-epct", "2026-07-10")]);
         var agrees = Fixtures.Build("patent-family.json", "pat-gb-val");
@@ -368,11 +369,15 @@ public class IpFactReadModelTests
         ChainDates(disagrees).Should().Equal(null, "2025-01-10");
         At(agrees, "parent.dates.filing").Should().Be("2025-01-10");
         ChainDates(agrees).Should().Equal("2025-01-10", "2025-01-10");
-        foreach (var doc in new[] { disagrees, agrees })
-        {
-            At(doc, "dates.filing").Should().Be("2025-01-10", "a validation keeps its own filing date");
-            doc.ToJsonString().Should().NotContain("filingBasis", "it is given for the right itself, on the two PCT routes only");
-        }
+        At(agrees, "dates.filing").Should().Be("2025-01-10");
+        At(agrees, "dates.filingBasis").Should().Be("PARENT_RECORDED");
+        agrees["parent"]!.ToJsonString().Should().NotContain("filingBasis", "it is given for the right itself only");
+        At(disagrees, "dates.filing").Should().BeNull("the validation and the European patent disagree");
+        disagrees.ToJsonString().Should().NotContain("filingBasis");
+
+        // The two records are compared as they are stored; whether the European patent's own date holds is judged in its own entry.
+        var together = Fixtures.Build("patent-family.json", "pat-gb-val", filings: [("pat-ep-epct", "2026-07-10"), ("pat-gb-val", "2026-07-10")]);
+        (At(together, "dates.filing"), At(together, "dates.filingBasis"), At(together, "parent.dates.filing")).Should().Be(("2026-07-10", "PARENT_RECORDED", null));
 
         // The engine's reader makes no date from part of the chain.
         EarliestAncestor(disagrees).Should().Be(FactKind.Null);
@@ -381,6 +386,37 @@ public class IpFactReadModelTests
         static IEnumerable<string?> ChainDates(JsonObject doc) => doc["parentChain"]!.AsArray().Select(c => c!["filingDate"]?.GetValue<string>());
         static FactKind? EarliestAncestor(JsonObject doc) =>
             IpFactDocument.Read(JsonSerializer.SerializeToElement(doc)).Facts.TryGet(IpFactDocument.EarliestAncestorFilingDateFact, out var fact) ? fact.Kind : null;
+    }
+
+    [Theory]
+    [InlineData("pat-ep-up")]
+    [InlineData("pat-gb-val")]
+    public void FilingDate_OfAPartOfAEuropeanPatent_IsThePatents_OrNone_AndEnteredWhenThePatentHasNone(string key)
+    {
+        JsonObject Of(string? patent, bool asApplication = true) =>
+            Fixtures.Build("patent-family.json", key, filings: [("pat-ep-epct", patent)], asApplication: asApplication);
+
+        foreach (var asApplication in new[] { true, false })
+        {
+            At(Of("2025-01-10", asApplication), "dates.filingBasis").Should().Be("PARENT_RECORDED");
+            At(Of("2025-01-09", asApplication), "dates.filing").Should().BeNull();
+            At(Of(null, asApplication), "dates.filing").Should().Be("2025-01-10");
+        }
+
+        At(Of(null), "dates.filingBasis").Should().Be("ENTERED");
+        Of(null, asApplication: false)["dates"]!.AsObject().ContainsKey("filingBasis").Should().BeFalse();
+    }
+
+    /// <summary>The filing date of a validation that disagrees with its European patent is null in the document of a right that claims priority from it.</summary>
+    [Fact]
+    public void FilingDate_OfAValidationThatDisagrees_IsNoLinkDate_AndNoEarliestPriority()
+    {
+        (string From, string To)[] claims = [("pat-ep-up", "pat-gb-val")];
+        var disagrees = Fixtures.Build("patent-family.json", "pat-ep-up", claims: claims, filings: [("pat-gb-val", "2024-07-15")]);
+        var agrees = Fixtures.Build("patent-family.json", "pat-ep-up", claims: claims);
+
+        (disagrees["links"]!.AsArray().Single()!["date"]?.GetValue<string>(), At(disagrees, "dates.earliestPriority")).Should().Be((null, null));
+        (agrees["links"]!.AsArray().Single()!["date"]?.GetValue<string>(), At(agrees, "dates.earliestPriority")).Should().Be(("2025-01-10", "2025-01-10"));
     }
 
     [Fact]
@@ -776,7 +812,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.11.0");
+        read.ContractVersion.Should().Be("1.12.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");

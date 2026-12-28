@@ -17,7 +17,7 @@ using static Sprk.Bff.Api.Tests.Shared.Ip.IpFactHarness;
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1, contract 1.11.0: how <see cref="IpFactSource"/> reads what a filing date on a PCT route is judged by. The subject's parent comes with the
+/// spaarke-ip-module-r1, contract 1.11.0 and 1.12.0: how <see cref="IpFactSource"/> reads what a filing date that comes from the parent is judged by. The subject's parent comes with the
 /// chain; the parent of a link's other end, or of the last loaded ancestor, is read for the judgement only: asked first for a person, in one read, never in the
 /// document. The rule itself is in <c>IpFilingDateFactTests</c>.
 /// </summary>
@@ -58,6 +58,54 @@ public class IpFactSourceFilingDateTests
     {
         Dates(await PersonAsync(ParentOfOpen(OpenFiled), Reads)).Should().Be((OpenFiled, "PCT_RECORDED"));
         Dates(await PersonAsync(ParentOfOpen("2025-01-10"), Reads)).Should().Be((null, null));
+    }
+
+    // ── A validation and its European patent ──────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The European patent (the row of <see cref="Pct"/>, with a European filing type) above <paramref name="right"/>, which becomes a validation.</summary>
+    private static Action<IpFactsScenario> PatentOf(Guid right, string? filed) => s =>
+    {
+        var validation = Guid.Parse("a0610000-0000-4000-8000-000000000135");
+        AddPct(s, filed);
+        var patent = s.World.Row("sprk_ipfilingtype_ref", PctType);
+        patent["sprk_code"] = "EP-PAT-APP";
+        patent["sprk_route"] = InMemoryEntityWorld.Opt(659490003);
+        s.World.Add("sprk_ipfilingtype_ref", validation, ("sprk_code", "XX-PAT-VAL"), ("sprk_route", InMemoryEntityWorld.Opt(659490006)),
+            ("sprk_filingkind", InMemoryEntityWorld.Opt(659490000)), ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)), ("sprk_contentversion", "ip-ref-test.1"));
+        s.World.Row("sprk_ipright", right)["sprk_filingtypeid"] = InMemoryEntityWorld.Ref("sprk_ipfilingtype_ref", validation);
+        s.World.Row("sprk_ipright", right)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Pct);
+    };
+
+    [Fact]
+    public async Task AValidation_IsJudgedByItsEuropeanPatent_WithWhatThisReaderCanRead()
+    {
+        var open = IpFactsScenario.Open;
+        Dates(await ApplicationAsync(PatentOf(open, OpenFiled))).Should().Be((OpenFiled, "PARENT_RECORDED"));
+        Dates(await ApplicationAsync(PatentOf(open, "2025-01-10"))).Should().Be((null, null), "the two disagree");
+        Dates(await ApplicationAsync(PatentOf(open, null))).Should().Be((OpenFiled, "ENTERED"), "the European patent has no filing date");
+
+        Dates(await PersonAsync(PatentOf(open, OpenFiled), Reads)).Should().Be((OpenFiled, "PARENT_RECORDED"));
+        Dates(await PersonAsync(PatentOf(open, "2025-01-10"), Reads)).Should().Be((null, null));
+        foreach (var filed in new[] { OpenFiled, "2025-01-10", null })
+        {
+            var hidden = await PersonAsync(PatentOf(open, filed), MayNotRead);
+            Dates(hidden).Should().Be((OpenFiled, null), "one answer, whatever that record holds");
+            hidden.GetRawText().Should().NotContain(Pct.ToString("D"));
+        }
+    }
+
+    [Fact]
+    public async Task TheEuropeanPatentOfALinksOtherEnd_JudgesTheLinkDate_AndIsNowhereInTheDocument()
+    {
+        var target = IpFactsScenario.ReadableTarget;
+        var agrees = await ApplicationAsync(PatentOf(target, TargetFiled));
+        var disagrees = await ApplicationAsync(PatentOf(target, "2023-02-01"));
+
+        (LinkDate(agrees), EarliestPriority(agrees)).Should().Be((TargetFiled, TargetFiled));
+        (LinkDate(disagrees), EarliestPriority(disagrees)).Should().Be((null, "2024-06-01"), "the other claim is what is left");
+        LinkDate(await PersonAsync(PatentOf(target, "2023-02-01"), Reads)).Should().BeNull();
+        LinkDate(await PersonAsync(PatentOf(target, "2023-02-01"), MayNotRead)).Should().Be(TargetFiled, "from that right's own row");
+        disagrees.GetRawText().Should().NotContain(Pct.ToString("D"));
     }
 
     /// <summary>A person who can't read the PCT application gets the document of a right without a parent, whole, whatever the two dates are.</summary>
@@ -102,7 +150,7 @@ public class IpFactSourceFilingDateTests
             document.GetProperty("referenceRelease").GetString().Should().Be("ip-ref-test.1", "its filing type is no reference row of the document");
         }
 
-        IpFactDocument.Read(agrees).ContractVersion.Should().Be("1.11.0");
+        IpFactDocument.Read(agrees).ContractVersion.Should().Be("1.12.0");
     }
 
     [Fact]

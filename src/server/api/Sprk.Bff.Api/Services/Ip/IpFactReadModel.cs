@@ -8,7 +8,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.11.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.12.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
 /// </summary>
@@ -26,7 +26,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpPartyRules.CurrentOwners"/>: a right's own rows of a
 /// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>), by <see cref="IpFactCodes.InstructionChain"/> (1.6.0, task 064c-1: the resolver W5 also uses; <c>belowFromPeriod</c> is what resolves before the from-period). <c>renewalScope</c>
 /// (1.5.0, task 064h) resolves right, then family, then <c>ENGINE_MANAGED</c> (<c>DEFAULT</c>), by the helper W3 and W5 use; an unknown value is <c>OFF</c>.</para>
-/// <para><b>Filing dates (1.11.0).</b> Every filing date of the document (<c>dates.filing</c>, <c>parent.dates.filing</c>, <c>parentChain[].filingDate</c>, a
+/// <para><b>Filing dates (1.11.0, 1.12.0).</b> Every filing date of the document (<c>dates.filing</c>, <c>parent.dates.filing</c>, <c>parentChain[].filingDate</c>, a
 /// link's <c>date</c> and the earliest priority made from it) is the one <see cref="IpFilingDateFact.Judge"/> gives, never the stored column.
 /// <c>dates.filingBasis</c> is given for the right itself only, and left out when there is none.</para>
 /// <para><b>Links pending (task 037b run row).</b> A right created by a family-wizard run whose links are not yet written
@@ -48,7 +48,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.11.0";
+    internal const string ContractVersion = "1.12.0";
 
     /// <summary>What <c>unavailableFacts</c> holds when the right's latest reinstatement record is not one to be used.</summary>
     internal const string ReinstatementPath = "renewal.reinstatement";
@@ -372,7 +372,7 @@ internal static class IpFactReadModel
             .Select(r => (JsonNode)r.Node).ToArray());
     }
 
-    /// <summary>The filing date of a right the document shows, as <see cref="IpFilingDateFact"/> judges it (contract 1.11.0).</summary>
+    /// <summary>The filing date of a right the document shows, as <see cref="IpFilingDateFact"/> judges it (contract 1.12.0).</summary>
     private static IpFilingDate FilingDateOf(IpFactWorld world, IpFactRight right)
     {
         var parent = right.ParentId is { } id ? world.Rights.GetValueOrDefault(id) ?? world.FilingDateParents.Rights.GetValueOrDefault(id) : null;
