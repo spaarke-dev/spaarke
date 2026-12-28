@@ -111,10 +111,24 @@ public class SessionPersistenceService : ISessionPersistenceService
     }
 
     /// <inheritdoc/>
-    public async Task<StoredSession?> LoadSessionAsync(
+    public Task<StoredSession?> LoadSessionAsync(
         string tenantId,
         string sessionId,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        ReadStoredSessionAsync(tenantId, sessionId, reportReadFaults: false, ct);
+
+    /// <inheritdoc/>
+    public Task<StoredSession?> LoadSessionReportingFaultsAsync(
+        string tenantId,
+        string sessionId,
+        CancellationToken ct = default) =>
+        ReadStoredSessionAsync(tenantId, sessionId, reportReadFaults: true, ct);
+
+    private async Task<StoredSession?> ReadStoredSessionAsync(
+        string tenantId,
+        string sessionId,
+        bool reportReadFaults,
+        CancellationToken ct)
     {
         // Hot path: Redis
         var cached = await LoadFromRedisAsync(tenantId, sessionId, ct);
@@ -131,7 +145,7 @@ public class SessionPersistenceService : ISessionPersistenceService
             "SessionPersistenceService: Redis MISS for session {SessionId} — loading from Cosmos DB (tenant={TenantId})",
             sessionId, tenantId);
 
-        var fromCosmos = await LoadFromCosmosAsync(tenantId, sessionId, ct);
+        var fromCosmos = await LoadFromCosmosAsync(tenantId, sessionId, ct, reportReadFaults);
         if (fromCosmos is null)
         {
             return null;
@@ -785,7 +799,8 @@ public class SessionPersistenceService : ISessionPersistenceService
     private async Task<StoredSession?> LoadFromCosmosAsync(
         string tenantId,
         string sessionId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool reportReadFaults = false)
     {
         try
         {
@@ -801,7 +816,7 @@ public class SessionPersistenceService : ISessionPersistenceService
         {
             return null;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!reportReadFaults)
         {
             _logger.LogWarning(ex,
                 "SessionPersistenceService: Cosmos DB read failed for session {SessionId} (tenant={TenantId}) — returning null",
