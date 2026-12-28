@@ -10,12 +10,13 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None active. The DEV retest of PR #4797 (#4272) PASSED on 2026-12-28: Console Create Matter and the four wizard pages. Saved MAT-000130 and PRJ-000054 (marked test records). |
-| **Step** | Result sent to the release coordinator and provisioning-r1 (information only; the ACME go is the owner's). #4588's link-failure warning has automated tests only. |
-| **Next Action** | (1) After BFF build 107 is live on DEV, retest the Copilot create form for Back then Next. (2) Fix #4812 (AI marks lost after Back then Next; seed them from `IAiPrefillSession`). (3) The checks left below, then 049, 080 `[done]`, 090. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH. |
+| **Task** | None active. The DEV retest of PR #4797 (#4272) PASSED everywhere on 2026-12-28: Console, four wizard pages, and the Copilot create form on BFF build 107. |
+| **Step** | Results sent to the release coordinator and provisioning-r1 (information only; the ACME go is the owner's). Marked test records: MAT-000130, PRJ-000054, PRJ-000055. #4588's link-failure warning has automated tests only. |
+| **Next Action** | (1) Fix #4812 (AI marks lost after Back then Next; seed them from `IAiPrefillSession`) if the owner agrees. (2) The checks left below, then 049, 080 `[done]`, 090. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH. |
 
-Branch: `task/mcp-r3-retest-notes` (from fresh master; notes only so far).
-Open owner question: add "an update with a file pre-ticks AI-proposed changes" to #4624, or leave it documented only?
+Branch: `task/mcp-r3-retest-notes` (from fresh master; notes only so far, no PR).
+Open owner question: fix #4812 now or later? The pre-ticked change question is closed: #4624 already lists it.
+Cowork file upload in the browser: use the input with id `upload-file-button`; the other one blocks Send.
 
 ## Facts for 080, read from code 2026-12-25
 - Model-visible: `spaarke_show_record` (read-only, visibility model+app, card URI), `spaarke_create_record` (create URI) and `spaarke_update_record` (card URI) (write, not destructive, idempotent, no explicit visibility = model+app). App-only: `get_record_card`, `get_record_draft`, `search_record_lookup` (read-only); `commit_record_create`, `save_record_changes` (write, idempotent). All closed-world.
