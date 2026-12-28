@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 108 is READY to deploy: full tests green on the exact commit, both schema verifies PASS, settings as on 107, built (BUILD OK 17:13:00Z, `C:/wtbffe-7d5e4db55a/deploy/api-publish`), snapshot of 107 `C:/wtbffe-7d5e4db55a/deploy/rollback/wwwroot-20261228T171327Z`. The owner's NDA test runs since ~17:16Z on 107 (then an approval by Test User 1): hold 108, pages AND the engine image until intake says it has ended; asked intake 19:50Z whether 108 may go in before the approval of RQST-0031; no deploy without its YES |
-| **Next action** | On intake's word: settings names once more, BEFORE to uac-r2, intake, rules-engine, ai-consolidation, data-onboarding, messaging; `Deploy-BffApi.ps1 -Environment dev -SkipBuild` from that checkout; read-back; 30-minute watch; LIVE notices; log. Then the Console publish (3). The look at the PCFs on forms waits for the owner's sign-in in the browser pane |
+| **Active** | Build 108 `7d5e4db55a` is LIVE on dev since 19:50Z (deploy log); 30-minute watch until 20:21Z (`notes/gate-bff-dev.ps1`, output `gate108.txt` in scratch) |
+| **Next action** | After the watch: result into the log and to ontology, uac-r2, intake, rules-engine, ai-consolidation; then the Console and wizard pages (3; ask intake first whether the approval of RQST-0031 is done or may wait); then the engine image when intake says the test has ended. The look at the PCFs waits for the owner's sign-in in the browser pane |
 | **Not to do** | Nothing at ACME. No export of `sprk_event` from dev (hold on the cut itself lifted, `notes/conditions.md`). No ACME cut commit before #4482's fix is merged and checked on dev; no build with it before uac-r2's column step. No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -43,7 +43,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 107 `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`, since 2026-12-28 12:51:58Z, 245 settings, FINAL | Build 106, `C:/wtbffe-c439983a87/deploy/rollback/wwwroot-20261228T121854Z`: only for a real fault, `CommunicationPostSend` empty first, not longer than needed; if the candidates switch was ever on, ask rules-engine first |
+| BFF | Build 108 `7d5e4db55aa7352cfb450258750aa1e026e70858`, since 2026-12-28 19:50Z, 245 settings | Build 107, `C:/wtbffe-7d5e4db55a/deploy/rollback/wwwroot-20261228T171327Z`; conditions in the deploy log |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-bd39b306fe`, 2026-12-28 10:37:05Z | Tag `external-spa-dev-rollback-604e525e59` |
 | Console `sprk_spaarkeai` | `4b9813e656`, 2026-12-28 10:51:07Z, sha `b501ae33…` | `sprk_spaarkeai-20261226T033643Z.html` |

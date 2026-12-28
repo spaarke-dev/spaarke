@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-28 — Dev BFF build 108 `7d5e4db55aa7352cfb450258750aa1e026e70858`: LIVE, watch running
+
+- **Content since 107:** #4805 (intake Accept, not reachable while `JobBSuggest` is unset), #4809 (onboarding fallback team), #4813 (Compose copies keep the access level), #4688 (system alerts, off), #4815 (chat playbook Actions write a run record), #4816, #4819 (AI marks, Copilot form). No setting, package or schema step.
+- **Checks:** full tests on this commit, run 52336053650, every shard passed; Router green; both schema verifies pass; 245 settings, same names as 107, must-be-off names absent; IP's stop condition not triggered; no import batch on dev.
+- **Agreed at this commit:** uac-r2, intake, rules-engine, ai-consolidation, data-onboarding, ontology. Intake agreed to deploy during the owner's NDA test, before the approval of RQST-0031 (nothing in flight; its state unchanged after the deploy).
+- **Deploy:** `-SkipBuild` from `C:\wtbffe-7d5e4db55a`, 19:48:50Z to 19:50:31Z. Read-back 19:50:37Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401; 245 settings.
+- **Rollback:** 107, snapshot `C:\wtbffe-7d5e4db55a\deploy\rollback\wwwroot-20261228T171327Z`; only for a real fault, `CommunicationPostSend` empty first. Not once data-onboarding's three batch columns are on dev, and not while `JobBSuggest` is on.
+- **Open:** the watch to 20:21Z; uac-r2 (one access reconcile run), ai-consolidation (one chat run), mcp-r3 (Copilot form), intake (read-only look); after the first night: scheduled jobs still record their runs (ontology).
+
 ## 2026-12-28 — Eight PCF controls at `3967cbe1cf` (dev was behind since #4723): LIVE, look at the forms still open
 
 - **Imported** one by one with `Import-SolutionScoped.ps1`, 16:43:46Z to 16:51:24Z. For each: solution version as built, import job 100% without a failure, live `bundle.js` equal to the build.
