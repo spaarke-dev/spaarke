@@ -48,6 +48,9 @@ public sealed class FiledEmailContainerTests
     private static readonly Guid Invoice = Guid.Parse("17200000-0000-4000-8000-0000000000a5");
     private static readonly Guid WorkAssignment = Guid.Parse("17200000-0000-4000-8000-0000000000a6");
     private static readonly Guid Contact = Guid.Parse("17200000-0000-4000-8000-0000000000a7");
+    private static readonly Guid Event = Guid.Parse("17200000-0000-4000-8000-0000000000a8");
+    private static readonly Guid Thread = Guid.Parse("17200000-0000-4000-8000-0000000000a9");
+    private static readonly Guid MatterType = Guid.Parse("17200000-0000-4000-8000-0000000000f1");
     private static readonly Guid Email = Guid.Parse("17200000-0000-4000-8000-0000000000e1");
     private static readonly Guid Document = Guid.Parse("17200000-0000-4000-8000-0000000000d1");
 
@@ -62,7 +65,8 @@ public sealed class FiledEmailContainerTests
         "created before", "no created date", "filed to nothing", "filed to a contact only", "no container on the unit",
         "own Limited", "own Restricted", "matter Limited", "matter Restricted", "second record Limited", "unknown level",
         "invoice's matter Limited", "work assignment's matter Limited", "a pair no lookup repeats", "no column probe", "probe faults",
-        "level read faults", "a file narrowed itself");
+        "level read faults", "a file narrowed itself", "thread's matter Restricted", "event's matter Limited, named in its pair only",
+        "the thread does not exist");
 
     [Theory]
     [MemberData(nameof(StaysInTheArchive))]
@@ -110,6 +114,18 @@ public sealed class FiledEmailContainerTests
             case "probe faults": world.ColumnsOf = _ => throw new TimeoutException("metadata"); break;
             case "level read faults": world.FaultQueriesOf = "sprk_communication"; break;
             case "a file narrowed itself": break;
+            case "thread's matter Restricted":
+                AddThread(world, MatterTwo);
+                Level(world.Rows[("sprk_matter", MatterTwo)], InheritedAccessPermission.Restricted);
+                break;
+            case "the thread does not exist":
+                AddThread(world, MatterTwo);
+                world.Rows.Remove(("sprk_communicationthread", Thread));
+                break;
+            case "event's matter Limited, named in its pair only":
+                FileToEvent(world, withLookup: false);
+                Level(matter, InheritedAccessPermission.Limited);
+                break;
             default: throw new ArgumentOutOfRangeException(nameof(missing), missing, null);
         }
 
@@ -130,6 +146,30 @@ public sealed class FiledEmailContainerTests
     {
         var world = Environment();
         FileTo(world, table, table == "sprk_invoice" ? Invoice : WorkAssignment);
+
+        (await WriteAsync(world)).Should().Be(UnitOne);
+    }
+
+    [Theory]
+    [InlineData("a thread of another matter")]
+    [InlineData("an event whose pair repeats its lookup")]
+    [InlineData("an event whose pair names its contact")]
+    [InlineData("created at the start time itself")]
+    public async Task Control_WithNothingNarrowed_GoesToTheRecordsContainer(string shape)
+    {
+        var world = Environment();
+        switch (shape)
+        {
+            case "a thread of another matter": AddThread(world, MatterTwo); break;
+            case "an event whose pair repeats its lookup": FileToEvent(world, withLookup: true); break;
+            case "an event whose pair names its contact":
+                FileToEvent(world, withLookup: true);
+                var row = world.Rows[("sprk_event", Event)];
+                row[CoreAncestorResolver.PartyRegardingColumns["sprk_event"].First(p => p.Target == "contact").Column] = new EntityReference("contact", Contact);
+                row["sprk_regardingrecordid"] = Contact.ToString();
+                break;
+            default: world.Rows[("sprk_communication", Email)]["createdon"] = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc); break;
+        }
 
         (await WriteAsync(world)).Should().Be(UnitOne);
     }
@@ -191,7 +231,11 @@ public sealed class FiledEmailContainerTests
         derived.IsSecure.Should().BeFalse();
         derived.AllowedContainers.Should().BeEquivalentTo(Archive, UnitOne);
         derived.PrimaryContainer.Should().Be(primary);
-        (await world.Build().DeriveCommunicationContainersAsync(Email, archiveOnly: true)).AllowedContainers.Should().Equal(Archive);
+
+        // An Office add of attachments beside its .eml: in the archive always, in the record's container only while files go there.
+        (await world.Build().IsWhereSpaarkeStoresTheEmailAsync(Email, Archive)).Should().BeTrue();
+        (await world.Build().IsWhereSpaarkeStoresTheEmailAsync(Email, UnitOne)).Should().Be(primary == UnitOne);
+        (await world.Build().IsWhereSpaarkeStoresTheEmailAsync(Email, UnitTwo)).Should().BeFalse();
     }
 
     [Theory]
@@ -285,6 +329,8 @@ public sealed class FiledEmailContainerTests
 
         (await world.Build().DeriveDocumentContainersAsync(Document)).AllowedContainers.Should().Equal(SecureContainer);
         (await world.Build().DeriveCommunicationContainersAsync(Email)).AllowedContainers.Should().Equal(SecureContainer);
+        (await world.Build().IsWhereSpaarkeStoresTheEmailAsync(Email, SecureContainer)).Should().BeFalse("the secure path decides that");
+        (await world.Build().IsWhereSpaarkeStoresTheEmailAsync(Email, Archive)).Should().BeFalse();
     }
 
     // ── Wiring ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -313,7 +359,7 @@ public sealed class FiledEmailContainerTests
     private static World Environment()
     {
         var root = TestRecordContainerResolver.PointerWorldRootBusinessUnit;
-        var world = new World { ArchiveContainerId = Archive, FiledEmailContainerSince = Since };
+        var world = new World { ArchiveContainerId = Archive, FiledEmailContainerSince = Since, OnlyRequestedColumns = true };
         world.BusinessUnits[One] = (root, UnitOne);
         world.BusinessUnits[Two] = (root, UnitTwo);
         world.BusinessUnits[Bare] = (root, null);
@@ -361,6 +407,37 @@ public sealed class FiledEmailContainerTests
                 email["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter); // the stamp of the invoice's matter
             }
         }
+    }
+
+    /// <summary>Files the email to an event of the matter, which names it in its pair, and in its lookup when asked.</summary>
+    private static void FileToEvent(World world, bool withLookup)
+    {
+        var row = new Entity("sprk_event", Event)
+        {
+            ["owningbusinessunit"] = new EntityReference("businessunit", One),
+            ["sprk_regardingrecordid"] = Matter.ToString(),
+            ["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", MatterType),
+        };
+        if (withLookup)
+        {
+            row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+        }
+
+        world.Rows[("sprk_event", Event)] = row;
+        world.Rows[("sprk_recordtype_ref", MatterType)] = new Entity("sprk_recordtype_ref", MatterType) { ["sprk_recordlogicalname"] = "sprk_matter" };
+        FileTo(world, "sprk_event", Event);
+        if (withLookup)
+        {
+            world.Rows[("sprk_communication", Email)]["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter); // the stamp
+        }
+    }
+
+    /// <summary>Puts the email in a thread filed to <paramref name="matter"/>.</summary>
+    private static void AddThread(World world, Guid matter)
+    {
+        world.Rows[("sprk_communicationthread", Thread)] =
+            new Entity("sprk_communicationthread", Thread) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter) };
+        world.Rows[("sprk_communication", Email)]["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", Thread);
     }
 
     private static void Level(Entity row, int level) => row["sprk_accesspermission"] = new OptionSetValue(level);

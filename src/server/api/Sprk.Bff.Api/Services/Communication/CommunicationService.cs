@@ -4773,7 +4773,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex,
-                    "An embedded attachment's source document Access Permission could not be read; the archived .eml is " +
+                    "A sent attachment's source document Access Permission could not be read; the stored file that carries it is " +
                     "created Restricted (fail closed) | CommunicationId: {CommunicationId}", communicationId);
                 values.Add(restricted);
             }
@@ -4805,7 +4805,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// The container a communication's archived CONTENT is written to — its <c>.eml</c> and (task 097) the copies of its
-    /// outbound attachments. One decision for both, so an email and its attachments always land together: the
+    /// outbound attachments. One decision for both, asked per file only for what that file carries itself: the
     /// communication's secure regarding's own container when it has one, else (task 172, when switched on) the container of the
     /// record a filed email is filed to, unless the file is narrowed itself, else <c>Communication:ArchiveContainerId</c>
     /// (INV-7's tier-3 default). This is the same <see cref="Engine.CommunicationContainerResolver"/> call the inbound
@@ -5156,6 +5156,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new InvalidOperationException("ArchiveContainerId not configured for SPE archival");
         }
 
+        // Task 172: where the copy of a narrowed source goes, as an .eml that embeds one does. Asked once, when the first one comes.
+        string? narrowedDriveId = null;
+
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Task 146: how many of the send's attachments carry each own name (case-insensitive, as the stored names are kept
@@ -5232,7 +5235,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
                 };
 
+                // Task 172: the copy carries its source's own Access Permission, as the .eml that embeds the same bytes does.
+                var ownNarrowing = await EmbeddedSourcesAccessPermissionAsync([sources[i]], communicationId, ct);
+                StageEmbeddedAttachmentNarrowing(attachmentDoc, ownNarrowing);
+
                 var driveId = communicationDriveId;
+                if (ownNarrowing is not null && placement.SecureContainerId is null)
+                {
+                    narrowedDriveId ??= await ResolveCommunicationContentContainerAsync(speScope, communicationId, ct, contentIsNarrowed: true);
+                    driveId = !string.IsNullOrWhiteSpace(narrowedDriveId)
+                        ? narrowedDriveId
+                        : throw new InvalidOperationException("ArchiveContainerId not configured for SPE archival");
+                }
+
                 var copyOwner = docOwner;
                 if (placement.SecureContainerId is { } secureContainerId)
                 {

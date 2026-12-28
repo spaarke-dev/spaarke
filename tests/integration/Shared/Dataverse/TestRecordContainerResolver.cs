@@ -234,6 +234,25 @@ internal static class TestRecordContainerResolver
         /// <summary>Which columns a table has, for the Access Permission walk; unset: all it follows.</summary>
         public Func<string, IReadOnlySet<string>>? ColumnsOf { get; set; }
 
+        /// <summary>Task 172: rows are answered with only the columns the read asks for, as Dataverse does.</summary>
+        public bool OnlyRequestedColumns { get; init; }
+
+        private Entity Answer(Entity row, IEnumerable<string> columns)
+        {
+            if (!OnlyRequestedColumns)
+            {
+                return row;
+            }
+
+            var answer = new Entity(row.LogicalName, row.Id);
+            foreach (var column in columns.Where(row.Contains))
+            {
+                answer[column] = row[column];
+            }
+
+            return answer;
+        }
+
         /// <summary>A fault every RetrieveMultiple throws (the container / hierarchy queries).</summary>
         public Exception? RetrieveMultipleFault { get; init; }
 
@@ -424,7 +443,7 @@ internal static class TestRecordContainerResolver
 
                     if (Rows.TryGetValue((entity, id), out var row) || people.TryGetValue((entity, id), out row))
                     {
-                        return CopiesOnRetrieve ? Copy(row) : row;
+                        return CopiesOnRetrieve ? Copy(row) : Answer(row, columns);
                     }
 
                     if (entity == "businessunit" && BusinessUnits.TryGetValue(id, out var unit))
@@ -502,7 +521,7 @@ internal static class TestRecordContainerResolver
                         {
                             if (Rows.TryGetValue((query.EntityName, id), out var row))
                             {
-                                collection.Entities.Add(row);
+                                collection.Entities.Add(Answer(row, query.ColumnSet.Columns));
                             }
                         }
 
@@ -667,6 +686,8 @@ internal static class TestRecordContainerResolver
     private static IReadOnlySet<string> AllFilingColumnsOf(string table) =>
         (ParentLineage.ChildFiling.TryGetValue(table, out var filing) ? filing.Keys : [])
             .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.FollowedLinks.Select(l => l.LinkColumn) ?? [])
+            .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.PairColumns ?? [])
+            .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.PartyRegardingColumns ?? [])
             .Append("sprk_accesspermission")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 

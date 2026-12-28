@@ -39,7 +39,8 @@ public sealed partial class RecordContainerResolver
             return null;
         }
 
-        var filed = await ReadFiledEmailAsync(communicationId, ct).ConfigureAwait(false);
+        var filed = FiledEmailOf(
+            await _entityService.RetrieveAsync(CommunicationEntity, communicationId, FiledEmailColumns, ct).ConfigureAwait(false));
         if (filed is null || !filed.IsNewEnough)
         {
             return null;
@@ -54,18 +55,32 @@ public sealed partial class RecordContainerResolver
     }
 
     /// <summary>
+    /// Whether <paramref name="driveId"/> is where Spaarke itself stores this email's files now: the archive, or the container of the
+    /// record it is filed to when that is its primary one. An Office add of attachments may then join its <c>.eml</c> there, whatever
+    /// record was picked. A narrowed email's primary is the archive, so nothing more of it goes to the record's container.
+    /// <see langword="false"/> when a record above it is secure, or anything is undecided.
+    /// </summary>
+    internal async Task<bool> IsWhereSpaarkeStoresTheEmailAsync(Guid communicationId, string driveId, CancellationToken ct = default)
+    {
+        var derived = await DeriveCommunicationContainersAsync(communicationId, ct).ConfigureAwait(false);
+        return derived is { Decided: true, IsSecure: false }
+            && derived.Allows(driveId)
+            && (IsSameContainerId(derived.PrimaryContainer, driveId) || IsSameContainerId(_archiveContainerId, driveId));
+    }
+
+    /// <summary>
     /// The containers a filed email's files may be in besides the archive, for the derivations. <see cref="FiledEmailPlace.Container"/>
     /// does not depend on the setting, the date or the level, so switching the setting off strands no file. Only the primary
     /// (<see cref="FiledEmailPlace.IsPreferred"/>) does, and it is told only when <paramref name="withPrimary"/> asks.
     /// </summary>
-    /// <param name="communicationId">The communication, which the secure walk answered ordinary.</param>
+    /// <param name="communication">The communication's row (<see cref="FiledEmailColumns"/>), which the secure walk answered ordinary.</param>
     /// <param name="withPrimary">Whether the caller uses the primary container (a move does; a pointer check does not).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><see langword="null"/>: no such email. The record's own refusal (409) gives none either: the archive the secure walk
     /// allowed stays the only answer. Any other fault propagates.</returns>
-    private async Task<FiledEmailPlace?> PlaceOfFiledEmailAsync(Guid communicationId, bool withPrimary, CancellationToken ct)
+    private async Task<FiledEmailPlace?> PlaceOfFiledEmailAsync(Entity? communication, bool withPrimary, CancellationToken ct)
     {
-        if (await ReadFiledEmailAsync(communicationId, ct).ConfigureAwait(false) is not { } filed)
+        if (FiledEmailOf(communication) is not { } filed)
         {
             return null;
         }
@@ -100,15 +115,15 @@ public sealed partial class RecordContainerResolver
     /// <summary>A communication that is an Email with a Resolved filing to a record that owns content.</summary>
     private sealed record FiledEmail(Entity Communication, EntityReference Governing, bool IsNewEnough, IReadOnlySet<Guid> Records);
 
-    private async Task<FiledEmail?> ReadFiledEmailAsync(Guid communicationId, CancellationToken ct)
-    {
-        string[] columns =
-        [
-            EmailDocumentClassifier.CommunicationTypeColumn, EmailDocumentFilingMirror.AssociationStatusColumn, CreatedOnColumn,
-            RegardingRecordIdColumn, .. RegardingFieldMap.FilingRegardingFields,
-        ];
-        var communication = await _entityService.RetrieveAsync(CommunicationEntity, communicationId, columns, ct).ConfigureAwait(false);
+    /// <summary>What <see cref="FiledEmailOf"/> and <see cref="IsNarrowedAsync"/> need of a communication's row.</summary>
+    private static readonly string[] FiledEmailColumns =
+    [
+        EmailDocumentClassifier.CommunicationTypeColumn, EmailDocumentFilingMirror.AssociationStatusColumn, CreatedOnColumn,
+        RegardingRecordIdColumn, .. RegardingFieldMap.FilingRegardingFields,
+    ];
 
+    private FiledEmail? FiledEmailOf(Entity? communication)
+    {
         // An Email only: EmailDocumentFilingMirror.IsEmail is true for a Message too, and a Message's files stay in the archive.
         if (communication?.GetAttributeValue<OptionSetValue>(EmailDocumentClassifier.CommunicationTypeColumn)?.Value != (int)CommunicationType.Email
             || !EmailDocumentFilingMirror.IsConfirmed(communication)
@@ -157,8 +172,20 @@ public sealed partial class RecordContainerResolver
     private ParentLineageWalk LevelWalk() => new(
         _entityService,
         (_coreAncestors ?? throw new InvalidOperationException("No column probe is registered.")).ProbeColumnsAsync,
-        [InheritedAccessPermission.Column],
+        [InheritedAccessPermission.Column, .. PairAndPartyColumns],
         LevelFiling);
+
+    /// <summary>
+    /// Whether a row above the email names, in its regarding pair, a record that none of its lookups names. The secure walk follows
+    /// such a pair; the level walk follows lookups only, so that record's level is not known. A project's and a work assignment's
+    /// pair is read by <see cref="EffectiveRootFlags.ReadAncestryAsync"/> instead.
+    /// </summary>
+    private static bool NamesARecordOnlyInItsPair(Entity row, IReadOnlyList<(string Table, Guid Id)> parents) =>
+        LevelFiling.ContainsKey(row.LogicalName)
+        && row.GetAttributeValue<string>(RegardingRecordIdColumn) is { } pair && !string.IsNullOrWhiteSpace(pair)
+        && !(Guid.TryParse(pair, out var named)
+             && (parents.Any(parent => parent.Id == named)
+                 || PairAndPartyColumns.Any(column => row.Contains(column) && row[column] is EntityReference party && party.Id == named)));
 
     /// <summary>
     /// Whether an Access Permission other than Standard applies to a filed email: its own, that of ANY record it is filed to, or that
@@ -212,7 +239,13 @@ public sealed partial class RecordContainerResolver
                             return true;
                         }
 
-                        next.AddRange((await walk.ParentsOfAsync(row, ct).ConfigureAwait(false)).Where(seen.Add));
+                        var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
+                        if (row.Id != communication.Id && NamesARecordOnlyInItsPair(row, parents))
+                        {
+                            throw new InvalidOperationException($"The regarding pair of a {table.Key} it is filed under names a record that none of its lookups names.");
+                        }
+
+                        next.AddRange(parents.Where(seen.Add));
                     }
 
                     // A project or work assignment can itself be filed under a record: the one walk that reads that filing.
@@ -247,6 +280,13 @@ public sealed partial class RecordContainerResolver
             ["sprk_servicerequest"] = ChildAncestorLinks.For("sprk_servicerequest")!.FollowedLinks
                 .ToDictionary(link => link.LinkColumn, link => link.Target, StringComparer.OrdinalIgnoreCase),
         };
+
+    /// <summary>The regarding pair's id and the lookups to a party it may repeat, of the tables <see cref="LevelFiling"/> covers.</summary>
+    private static readonly IReadOnlyList<string> PairAndPartyColumns =
+    [
+        RegardingRecordIdColumn,
+        .. LevelFiling.Keys.SelectMany(table => ChildAncestorLinks.For(table)?.PartyRegardingColumns ?? []).Distinct(StringComparer.Ordinal),
+    ];
 
     private static string? ContainerOf(ContainerDecision decision) =>
         decision.Outcome is ContainerDecisionOutcome.ResolvedSecure or ContainerDecisionOutcome.ResolvedFallback

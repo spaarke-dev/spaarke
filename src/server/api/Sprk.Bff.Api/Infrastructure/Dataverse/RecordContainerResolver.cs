@@ -248,9 +248,21 @@ public sealed partial class RecordContainerResolver
         string entityLogicalName,
         Guid recordId,
         string? nonSecureFallbackContainerId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        RowRead? alsoRead = null)
         => ResolveCoreAsync(
-            entityLogicalName, recordId, nonSecureFallbackContainerId, deriveBusinessUnitFallback: false, ct);
+            entityLogicalName, recordId, nonSecureFallbackContainerId, deriveBusinessUnitFallback: false, ct, alsoRead: alsoRead);
+
+    /// <summary>
+    /// word-add-in-r1 task 172: columns a caller also needs from the record's own row, read in the walk's one read of it.
+    /// <see cref="Row"/> is that row; it stays <see langword="null"/> when the record was decided without reading one.
+    /// </summary>
+    internal sealed class RowRead(IReadOnlyCollection<string> columns)
+    {
+        public IReadOnlyCollection<string> Columns { get; } = columns;
+
+        public Entity? Row { get; set; }
+    }
 
     /// <summary>
     /// <see cref="ResolveForRecordWithFixedFallbackAsync"/> for a row that is NOT SAVED YET: <paramref name="preparedRow"/> is the
@@ -286,7 +298,8 @@ public sealed partial class RecordContainerResolver
         string? nonSecureFallbackContainerId,
         bool deriveBusinessUnitFallback,
         CancellationToken ct,
-        Entity? preparedRow = null)
+        Entity? preparedRow = null,
+        RowRead? alsoRead = null)
     {
         if (string.IsNullOrWhiteSpace(entityLogicalName))
         {
@@ -423,6 +436,11 @@ public sealed partial class RecordContainerResolver
             columns.AddRange(ancestorLinks.AllColumns);
         }
 
+        if (alsoRead is not null)
+        {
+            columns.AddRange(alsoRead.Columns.Except(columns, StringComparer.Ordinal).ToList());
+        }
+
         Entity record;
         if (preparedRow is not null)
         {
@@ -437,6 +455,10 @@ public sealed partial class RecordContainerResolver
         try
         {
             record = await ReadRecordAsync(normalizedEntity, recordId, [.. columns], ct).ConfigureAwait(false);
+            if (alsoRead is not null)
+            {
+                alsoRead.Row = record;
+            }
         }
         catch (Exception ex) when (
             (isChild || (ancestorLinks is not null && !isSecurable)) && ex is not SdapProblemException && !IsCallerCancellation(ex, ct))

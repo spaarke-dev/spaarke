@@ -740,10 +740,10 @@ public sealed partial class RecordContainerResolver
     /// regarding — inside the moved file's container (re-keyed to the copy), outside it (the source stays for it), or
     /// undecidable (pending). Fail closed: an unreadable communication or an ambiguous / refused resolution is NOT decided.
     /// <para>word-add-in-r1 task 172: a filed email's content may also be in its record's container, which is then allowed beside the
-    /// archive; <paramref name="archiveOnly"/> leaves it out, for the one caller that asks about the archive itself.</para>
+    /// archive.</para>
     /// </remarks>
     internal async Task<DocumentContainerDerivation> DeriveCommunicationContainersAsync(
-        Guid communicationId, CancellationToken ct = default, bool archiveOnly = false)
+        Guid communicationId, CancellationToken ct = default)
     {
         if (communicationId == Guid.Empty)
         {
@@ -752,10 +752,11 @@ public sealed partial class RecordContainerResolver
 
         try
         {
-            var decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, communicationId, _archiveContainerId, ct)
+            var read = new RowRead(FiledEmailColumns);
+            var decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, communicationId, _archiveContainerId, ct, read)
                 .ConfigureAwait(false);
-            if (!archiveOnly && decision.Outcome == ContainerDecisionOutcome.ResolvedFallback && ContainerOf(decision) is { } archive
-                && await PlaceOfFiledEmailAsync(communicationId, withPrimary: true, ct).ConfigureAwait(false)
+            if (decision.Outcome == ContainerDecisionOutcome.ResolvedFallback && ContainerOf(decision) is { } archive
+                && await PlaceOfFiledEmailAsync(read.Row, withPrimary: true, ct).ConfigureAwait(false)
                     is { Container: { } filedTo } place)
             {
                 return place.IsSecure
@@ -988,7 +989,8 @@ public sealed partial class RecordContainerResolver
                     continue; // task 172: only the document's own record links (MayStillStoreBesideEmlAsync)
                 }
 
-                decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, linkedId, _archiveContainerId, ct)
+                var read = new RowRead(FiledEmailColumns);
+                decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, linkedId, _archiveContainerId, ct, read)
                     .ConfigureAwait(false);
 
                 // Task 172: the files of a filed email may also be in its record's container. A document only linked to the email by
@@ -998,7 +1000,7 @@ public sealed partial class RecordContainerResolver
                         is EmailDocumentClassifier.SourceTypeEmailArchive or EmailDocumentClassifier.SourceTypeEmailAttachment)
                 {
                     archive = archiveContainer;
-                    filedEmail = await PlaceOfFiledEmailAsync(linkedId, withPrimary, ct).ConfigureAwait(false);
+                    filedEmail = await PlaceOfFiledEmailAsync(read.Row, withPrimary, ct).ConfigureAwait(false);
                     if (filedEmail is { IsPreferred: true } && await IsDocumentNarrowedAsync(documentId, ct).ConfigureAwait(false))
                     {
                         filedEmail = filedEmail with { IsPreferred = false };
