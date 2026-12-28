@@ -260,6 +260,9 @@ internal sealed class AdminJobsFakeAuthHandler : AuthenticationHandler<Authentic
 {
     public const string SchemeName = "AdminJobsFakeAuth";
 
+    /// <summary>A request with this header is signed in without the object id claim.</summary>
+    public const string NoObjectIdHeader = "X-Test-No-Oid";
+
     public AdminJobsFakeAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
@@ -295,6 +298,11 @@ internal sealed class AdminJobsFakeAuthHandler : AuthenticationHandler<Authentic
         {
             // Authenticated but lacking admin role → 403 on /api/admin/jobs/*
             claims.Add(new Claim("roles", "User"));
+        }
+
+        if (Request.Headers.ContainsKey(NoObjectIdHeader))
+        {
+            claims.RemoveAll(c => c.Type == "oid");
         }
 
         var identity = new ClaimsIdentity(claims, SchemeName);
