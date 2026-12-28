@@ -2800,12 +2800,35 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
 
-        // #4644: a post is a message in the conversation like any other, so the people in it are told. Never throws; the row is
-        // committed, so a caller that has gone away does not stop it.
+        // #4644: a post is a message in the conversation like any other, so the people in it are told. #4678: in the CommunicationPostSend
+        // job, so the author does not wait for it. Never throws; the row is committed, so a caller that has gone away does not stop it.
         if (_arrivedProducer is not null)
-            await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, CancellationToken.None);
+            await AnnounceThreadPostAsync(_arrivedProducer, communicationId, correlationId);
 
         return new ThreadPostResult(communicationId, postedAt, subject, body, BodyFormat.PlainText, direction, threadId);
+    }
+
+    /// <summary>
+    /// #4678: queues the announcement of a thread post, and nothing else (a post is not enriched and grants nobody). When the job cannot
+    /// be queued it is announced here instead, as a sent Message is.
+    /// </summary>
+    private async Task AnnounceThreadPostAsync(CommunicationArrivedProducer arrived, Guid communicationId, string correlationId)
+    {
+        if (await TryEnqueuePostSendAsync(
+                new CommunicationPostSendPayload(
+                    communicationId, RequestedByObjectId: null, Archive: false, Enrich: false, CreateThreadPrivate: false,
+                    Message: new CommunicationPostSendMessage(Announce: true)),
+                correlationId))
+        {
+            return;
+        }
+
+        // Null: a job whose submit landed late already has the work.
+        if (await ClaimInlinePostSendAsync(communicationId, correlationId) is not { } owner)
+            return;
+
+        await arrived.EmitCommunicationArrivedAsync(communicationId, CancellationToken.None);
+        await CompleteInlinePostSendAsync(communicationId, owner, correlationId, archived: true, enriched: false);
     }
 
     /// <summary>The 503 problem code of an external thread post whose thread step failed (retryable; the row was retired).</summary>

@@ -81,13 +81,21 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return row;
     }
 
+    /// <summary>The candidates' register is in the other table of this test: the evaluation's own recorder, with that register.</summary>
+    private sealed class WithTheRegister(CandidateWorld candidates, EvaluationRig rig)
+        : RunRecorder(rig.Rows.Service, rig.Owners.Object, rig.Time, NullLogger<RunRecorder>.Instance)
+    {
+        internal override Task<bool> ChangeCandidateAsync(Guid candidateId, Func<RunCandidate, RunCandidate> change, CancellationToken ct) =>
+            candidates.Register.ChangeCandidateAsync(candidateId, change, ct);
+    }
+
     /// <summary>One delivery of <paramref name="job"/> to the real evaluate job and the real plan executor.</summary>
     private Task<JobOutcome> Evaluate(JobContract job)
     {
         var services = new ServiceCollection()
             .AddSingleton(_eval.Rows.Service)
             .AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(_eval.Rows.Service))
-            .AddSingleton(_eval.Recorder)
+            .AddSingleton<RunRecorder>(new WithTheRegister(_candidates, _eval))
             .AddSingleton(_eval.Store.Store)
             .AddSingleton(_eval.Facts)
             .AddSingleton<IPlanExecutor>(RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), _tasks))
@@ -260,6 +268,41 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (await Evaluate(job)).Status.Should().Be(JobStatus.Completed);
         _tasks.Creates.Should().Be(_tasks.Rows.Count).And.BeGreaterThan(1);
         _tasks.Rows.Values.Should().OnlyContain(t => t.Create.EngineRightId == _evaluatedRight);
+    }
+
+    [Theory(DisplayName = "500b must-fire: an evaluation that refuses a changed Action puts it on the administrators' list at once, under the right it was confirmed for")]
+    [InlineData(true, EvaluateActionJobHandler.CandidateMovedReason)]
+    [InlineData(false, EvaluateActionJobHandler.CandidateNotAsConfirmedReason)]
+    public async Task ARefusedEvaluation_IsOnTheListAtOnce(bool moved, string reason)
+    {
+        var (candidate, action, job) = await AConfirmedCandidatesAction(row =>
+        {
+            if (moved)
+                row["sprk_regardingipright"] = new EntityReference("sprk_ipright", Cand.OtherRight);
+            else
+                row["sprk_basedate"] = new DateTime(2026, 12, 10);
+        });
+        await _candidates.RegisterAsync(candidate.Id, candidate.RightId, open: false);
+
+        await Evaluate(moved ? EvaluationOf(action.Id, Cand.OtherRight) : job);
+
+        (await _candidates.Store().CasesAsync(default)).Cases.Should().Equal(new CandidateCase(candidate.Id, "actionNotAsConfirmed", reason, _evaluatedRight));
+    }
+
+    [Fact(DisplayName = "500b must-fire: when the change cannot be recorded for the list, the evaluation is tried again, and then it is on the list and refused for good")]
+    public async Task AChangeThatIsNotRecorded_IsTriedAgain()
+    {
+        var (candidate, action, job) = await AConfirmedCandidatesAction(row => row["sprk_basedate"] = new DateTime(2026, 12, 10));
+        await _candidates.RegisterAsync(candidate.Id, candidate.RightId, open: false);
+        _candidates.UnwritableEntries.Add(candidate.Id);
+
+        var first = await Evaluate(job);
+        (first.Status, first.ErrorMessage).Should().Be((JobStatus.Failed, EvaluateActionJobHandler.CandidateUnavailableCode));
+        NothingIsPlanned();
+
+        _candidates.UnwritableEntries.Clear();
+        IsRefused(await Evaluate(job), action.Id, EvaluateActionJobHandler.CandidateNotAsConfirmedReason);
+        _candidates.EntryOf(candidate.Id)!.ActionMismatch.Should().Be(EvaluateActionJobHandler.CandidateNotAsConfirmedReason);
     }
 
     [Theory(DisplayName = "500b must-fire: an Action whose type or date is not the confirmed one is refused; put back, it is evaluated")]
