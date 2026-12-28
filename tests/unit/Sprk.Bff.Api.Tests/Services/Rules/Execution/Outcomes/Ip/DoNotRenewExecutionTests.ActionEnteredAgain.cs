@@ -342,6 +342,24 @@ public sealed partial class DoNotRenewExecutionTests
         _world.Renewals.Should().Be(3);
     }
 
+    [Theory(DisplayName = "Row 135: a cancelled row over periods 1 to 3 holds period 3 back although period 2 is paid; one over 1 to 2 does not")]
+    [InlineData(3, true)]
+    [InlineData(2, false)]
+    public async Task ACancelledRowOverSeveralPeriods_HoldsBackThroughItsLast(int covered, bool heldBack)
+    {
+        await StoredBeforeAsync(1, IpFactCodes.OutcomeCancelled);
+        _world.RenewalOf(1)[IpRenewalPeriodWriter.PeriodsCoveredColumn] = covered;
+        await StoredBeforeAsync(2, IpFactCodes.OutcomePaid);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, source: new IpFacts(_world).Resolver);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        if (heldBack)
+            HeldByCancelled(path, "period:3", 1);
+        EveryMember().Contains("period:3").Should().Be(!heldBack);
+        _world.Renewals.Should().Be(heldBack ? 2 : 3);
+    }
+
     /// <summary>The same Action in a run of its own.</summary>
     private static async Task EvaluateAgainAsync(JobPath path)
     {

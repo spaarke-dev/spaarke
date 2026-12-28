@@ -1334,6 +1334,19 @@ public sealed class RenewalComparisonTests
         Assert.DoesNotContain(Compare(input).Results, r => r.Reason == ExecutorCodes.NeighbourOutcomeUnknown);
     }
 
+    [Theory(DisplayName = "Row 135: a cancelled row that covers several periods holds back until the last one it covers is settled")]
+    [InlineData(1, 2, true)]
+    [InlineData(1, 1, false)]
+    [InlineData(2, 2, false)]
+    public void ACancelledRowOverSeveralPeriods_HoldsBackThroughItsLast(int recorded, int covered, bool heldBack)
+    {
+        var cancelled = CancelledBelow with { PeriodsCovered = covered }; // period 1; period 2 is expected
+
+        var said = Compare(Whole with { Rows = [cancelled, Row], LastRecordedPeriod = recorded }).Results;
+
+        Assert.Equal(heldBack, said.Any(r => r.Reason == ExecutorCodes.NeighbourOutcomeUnknown));
+    }
+
     // ── a reinstated right (task 405d): N is planned, and N - 1 is at the skip limit ─────────────────────────────────
 
     private static readonly RenewalRowState LeftBehind = Row with { Id = Id(101), Period = N - 1 };

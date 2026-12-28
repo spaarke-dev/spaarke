@@ -132,7 +132,7 @@ The same holds for `renewal_inputs_not_comparable`.
 | An outcome this version does not know | Nothing, `period_outcome_unknown` | The same |
 | Not readable | Nothing; retried, `renewal_inputs_unavailable`. With the switch off: creates its Tasks | The same. With the switch off: the open Tasks |
 
-**A cancelled earlier period.** A cancelled period has no agreed meaning for the next one. A later period is not written (no claim, no IP row, no Task; `neighbour_outcome_unknown` with the ids of the cancelled rows, and a `RenewalPeriodReview`) while nothing at or after the cancelled one is recorded, paid at the parent or not payable, in both positions of the renewal switch. A cancelled row the right's reinstatements leave behind holds nothing back. Correcting the row lets the next evaluation plan the period. One rule for a write and the daily check: `IpRenewalRowReader.CancelledBefore`. It is decided from the read at each write; nothing about it is recorded on a run.
+**A cancelled earlier period.** A cancelled period has no agreed meaning for the next one. A later period is not written (no claim, no IP row, no Task; `neighbour_outcome_unknown` with the ids of the cancelled rows, and a `RenewalPeriodReview`) until the last period the cancelled row covers, or a later one, is recorded, paid at the parent or not payable, in both positions of the renewal switch. A cancelled row the right's reinstatements leave behind holds nothing back. Correcting the row lets the next evaluation plan the period. One rule for a write and the daily check: `IpRenewalRowReader.CancelledBefore`. It is decided from the read at each write; nothing about it is recorded on a run.
 
 A Task a person deleted says nothing about the period: the next evaluation creates it again.
 

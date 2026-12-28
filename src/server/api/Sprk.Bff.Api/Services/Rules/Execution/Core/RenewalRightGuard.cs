@@ -225,9 +225,9 @@ internal sealed class RenewalRightGuard
         {
             if (!decides)
             {
-                // A period after a cancelled one that nothing settles is held back in both positions, as the cancelled period itself is.
+                // A cancelled period, and one after a cancelled period that nothing settles, is held back in both positions.
                 var shown = await AskForReviewAsync(ruleKey, period, action, ct).ConfigureAwait(false);
-                return (shown.Inputs != RenewalInputsAnswer.CancelledBefore, shown);
+                return (shown is { Inputs: not RenewalInputsAnswer.CancelledBefore, Row: not IpRenewalPeriodRowState.Cancelled }, shown);
             }
 
             var now = await _guard._inputs.AskAsync(_request, ruleKey, period, _underRelease, ct, action).ConfigureAwait(false);
