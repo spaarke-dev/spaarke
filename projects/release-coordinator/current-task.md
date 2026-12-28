@@ -83,7 +83,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "You take it" (15:55Z), paused; it asks "carry on" or test another account first (recommend carry on). Here: sign in to the browser pane for the look at the PCFs. One ordinary email with an attachment to the dev mailbox.
-Nudged 21:50Z (one message each, not again for the same stop): intake (#4844 green, merge), word-add-in (#4847 green, merge), mcp-r3 (its live checks fall under the test data rule).
+Nudged 21:50Z (one message each, not again for the same stop): intake (#4844 green, merge), word-add-in (#4847 green, merge), mcp-r3 (its live checks fall under the test data rule). All three done: #4844 and #4847 merged; mcp-r3's checks passed on 108 (filed #4849, #4850, #4851, no data loss; the 30 MB files need a time from me, on its request).
 
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
