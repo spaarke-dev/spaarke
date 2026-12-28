@@ -196,8 +196,8 @@ public sealed class IpProcessingJobStoreTests
         var open = await IpProcessingJobStore.OpenRowsAsync(_app.Object, FactsChanged, CancellationToken.None);
 
         open.Should().Equal(
-            new IpOpenJobRow(Id(4), day.AddHours(-4), true), new IpOpenJobRow(Id(3), day.AddHours(-3), false), new IpOpenJobRow(Id(2), day.AddHours(-2), false),
-            new IpOpenJobRow(Id(1), day.AddHours(-1), false), new IpOpenJobRow(Id(0), day, true));
+            new IpOpenJobRow(Id(4), day.AddHours(-4), true, "{}"), new IpOpenJobRow(Id(3), day.AddHours(-3), false), new IpOpenJobRow(Id(2), day.AddHours(-2), false),
+            new IpOpenJobRow(Id(1), day.AddHours(-1), false), new IpOpenJobRow(Id(0), day, true, "{}"));
     }
 
     [Fact]

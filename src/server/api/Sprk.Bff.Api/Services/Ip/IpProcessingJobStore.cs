@@ -32,8 +32,8 @@ public enum IpJobRowOutcome
 /// <summary>A usable row: its id, status, row version (the guard of every later write) and content.</summary>
 public sealed record IpJobRow(Guid Id, ProcessingJobStatus Status, string RowVersion, string? Content);
 
-/// <summary>One row of the list of open rows: its id, when it was created, and whether this application alone wrote it.</summary>
-public sealed record IpOpenJobRow(Guid Id, DateTime CreatedOn, bool Trusted);
+/// <summary>One row of the list of open rows: its id, when it was created, whether this application alone wrote it, and only then its content.</summary>
+public sealed record IpOpenJobRow(Guid Id, DateTime CreatedOn, bool Trusted, string? Content = null);
 
 /// <summary>One row of the administrators' list (<see cref="IpProcessingJobStore.UnfinishedRowsAsync"/>).</summary>
 /// <param name="Usable">Whether this application alone wrote the row and it says that it is open, or closed with a refused right. The content of any other row
@@ -205,8 +205,8 @@ public static class IpProcessingJobStore
     }
 
     /// <summary>
-    /// The open rows of <paramref name="jobType"/>, oldest first, without their content. A row that this application did not create and last modify, or that
-    /// does not say when it was created, is listed as not trusted. For the follow-up only: it reads as the application.
+    /// The open rows of <paramref name="jobType"/>, oldest first. A row that this application did not create and last modify, or that
+    /// does not say when it was created, is listed as not trusted and without its content. For the follow-up only: it reads as the application.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The job type is not one of this store.</exception>
     public static async Task<IReadOnlyList<IpOpenJobRow>> OpenRowsAsync(IGenericEntityService entities, ProcessingJobType jobType, CancellationToken ct)
@@ -216,7 +216,7 @@ public static class IpProcessingJobStore
         var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var query = new QueryExpression(Table)
         {
-            ColumnSet = new ColumnSet(CreatedOnColumn, "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"),
+            ColumnSet = new ColumnSet(CreatedOnColumn, ContentColumn, "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"),
             PageInfo = new PagingInfo { Count = OpenRowsPage, PageNumber = 1 },
         };
         query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)jobType);
@@ -231,7 +231,8 @@ public static class IpProcessingJobStore
             foreach (var row in page.Entities)
             {
                 var createdOn = row.GetAttributeValue<DateTime?>(CreatedOnColumn);
-                open.Add(new(row.Id, createdOn ?? DateTime.MaxValue, createdOn is not null && RunRecorder.IntegrityOf(row, app) == RunIntegrity.Intact));
+                var trusted = createdOn is not null && RunRecorder.IntegrityOf(row, app) == RunIntegrity.Intact;
+                open.Add(new(row.Id, createdOn ?? DateTime.MaxValue, trusted, trusted ? row.GetAttributeValue<string>(ContentColumn) : null));
             }
 
             if (!page.MoreRecords)
