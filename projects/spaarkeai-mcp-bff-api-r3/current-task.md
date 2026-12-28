@@ -12,7 +12,7 @@
 |-------|-------|
 | **Task** | None active. #4812 (AI marks after Back then Next) is done: PR #4819 merged (`949dc35e9e`). |
 | **Step** | Live retest PASSED on 2026-12-28 everywhere: Copilot form (BFF build 108), Console, Create Matter, Create Project, Summarize Files. Nothing saved. Results sent to the release coordinator. |
-| **Next Action** | The live checks left below, then 049, 080 `[done]`, 090. Branch `task/mcp-r3-closeout-notes` (notes and the corrected publish rule in the project CLAUDE.md; no PR yet, carry it with 049/080). |
+| **Next Action** | 049: write up the update results and close it, then 080 `[done]`, 090. Still open live: 30 MB files (agree a time with the release coordinator), high contrast (the pane cannot emulate it), 20-page pre-fill timing, routing eval with the owner. Branch `task/mcp-r3-closeout-notes` (notes only, no PR yet). |
 
 DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
@@ -31,6 +31,13 @@ Cowork file upload in the browser: use the input with id `upload-file-button`; t
 - Logs: PowerShell, `az monitor app-insights query --app 6a76b012-46d9-412f-b4ab-4905658a9559`, single-quoted KQL literals.
 
 ## Results so far
+2026-12-28 21:50-22:02Z, BFF build 108, Cowork unless noted, all PASS:
+- Refusals, no draft opened: 6 files ("At most 5 files can be attached to one draft; 6 were sent."), .zip (`record.file_type_not_allowed`), 12 MB (`record.files_too_large`).
+- Same title (PRJ-000053 and PRJ-000054, both "MCP R3 TEST retest B 1227"): no card, Copilot asked which one, then showed the chosen card.
+- Assigned To on PRJ-000054 set to contact Test User 1, saved from the card by keyboard, read back from Dataverse. Unticking the only change disables Save.
+- Console chat renamed PRJ-000054: saved directly with Undo (by design).
+- Light mode (emulated in the tab): card and create form. Keyboard: create form filled and finished, PRJ-000056 `481960a6-9129-4e52-b7cb-ec2abfef1896`; Tab order right, focus visible.
+- Filed: #4849 (Console replies with sources show raw markdown), #4850 (Copilot says unsaved after Save), #4851 (focus stays on the footer button after Next).
 2026-12-24, all PASS: Console matter and project with pre-fill (3.4-3.8 s), link and filing; show matter in Chat; Cowork create, update, concurrent change ("The record changed; ask again."), assigned attorney declined, project from a file, update from a file.
 2026-12-27 retest of PR #4632 (BFF build 101), all PASS; #4621, #4622, #4623 closed: Chat create and update with one "Allow once" and one server call; a new record by title (about 1 minute old) and by number; same-named files in Cowork create, Console Create Matter and Cowork update (stored as "... 1/2/3.docx").
 Server times: create_record 1.7-2.5 s; update_record 7.2 s; commit 3.5 s (no file), 9.5 s (37 KB); save 0.9 s; show 2.8 s; find_records 4.1 s.
