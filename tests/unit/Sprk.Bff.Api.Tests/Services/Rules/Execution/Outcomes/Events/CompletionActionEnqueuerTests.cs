@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Deletion;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Xunit;
 
@@ -54,6 +55,7 @@ public sealed class CompletionActionEnqueuerTests
         _jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Callback<JobContract, CancellationToken>((job, _) => _submitted.Add(job))
             .Returns(Task.CompletedTask);
+        _dataverse.WithNoMarks();
         TheStoredTask(RenewalTask);
     }
 
@@ -132,7 +134,12 @@ public sealed class CompletionActionEnqueuerTests
     {
         await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
         _submitted.Clear();
-        _claims.BeforeFind = () => _claims.Rows.Clear(); // deleted between the create's answer and the holder's read
+        var reads = 0;
+        _claims.BeforeFind = () =>
+        {
+            if (++reads == 2)
+                _claims.Rows.Clear(); // deleted between the answer that the claim is held and the holder's read
+        };
 
         var held = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
 

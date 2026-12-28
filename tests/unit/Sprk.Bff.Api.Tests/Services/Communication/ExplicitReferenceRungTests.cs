@@ -52,7 +52,7 @@ public class ExplicitReferenceRungTests
     public async Task Evaluate_SubjectMatterToken_ResolvesToMatter()
     {
         var matterId = Guid.NewGuid();
-        _dv.Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("sprk_matter") { Id = matterId });
 
         var matches = await _rung.EvaluateAsync(
@@ -81,7 +81,7 @@ public class ExplicitReferenceRungTests
             Envelope(CommunicationDirection.Outgoing, "Re: MAT-99999 different matter"), ctx, CancellationToken.None);
 
         matches.Should().ContainSingle().Which.Target!.Id.Should().Be(callerMatterId);
-        _dv.Verify(d => d.QueryMatterByReferenceNumberAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _dv.Verify(d => d.QueryMatterByReferenceNumberAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()), Times.Never);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public class ExplicitReferenceRungTests
     public async Task Evaluate_DirectionSymmetry_IdenticalMatchesInboundAndOutbound()
     {
         var matterId = Guid.NewGuid();
-        _dv.Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>()))
+        _dv.Setup(d => d.QueryMatterByReferenceNumberAsync("12345", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new DataverseEntity("sprk_matter") { Id = matterId });
 
         var inbound = await _rung.EvaluateAsync(

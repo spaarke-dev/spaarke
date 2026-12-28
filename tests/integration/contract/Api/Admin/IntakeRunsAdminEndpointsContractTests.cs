@@ -205,6 +205,34 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         text.Should().NotContain("@", "no address");
     }
 
+    /// <summary>Task 405an: a mark "deleted by a person" of the rules engine, as the application writes it.</summary>
+    private static Entity DeletionMark() => Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(
+        new Sprk.Bff.Api.Services.Rules.Evaluation.ActionDeletionMark(Guid.NewGuid(), Guid.NewGuid(), 1, [], Guid.NewGuid(), NodaTime.Instant.FromUtc(2026, 12, 26, 9, 0)),
+        ofPeriod: false, Guid.NewGuid()).Target;
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-26): the run list, the single run and its re-drive never show or take a mark of the rules engine")]
+    public async Task ADeletionMark_IsNeitherListedNorOpened()
+    {
+        var bed = _fixture.Arrange();
+        var run = SeedRun(bed, 8, ProcessingJobStatus.Completed, "Record", DateTime.UtcNow);
+        var mark = DeletionMark();
+        mark[IntakeRunStore.RunCreatedOn] = DateTime.UtcNow;
+        bed.Dataverse.Seed(mark);
+        using var client = _fixture.CreateAdminClient();
+
+        var list = await GetAsync(client, $"{Base}/runs");
+        var opened = await GetAsync(client, $"{Base}/runs/{mark.Id}");
+
+        RunIds(list.Body).Should().Equal(run);
+        opened.Status.Should().Be(HttpStatusCode.NotFound);
+        opened.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+
+        var redriven = await PostAsync(client, $"{Base}/runs/{mark.Id}/redrive", new { });
+        redriven.Status.Should().Be(HttpStatusCode.NotFound);
+        bed.Dataverse.Writes.Should().BeEmpty();
+        Bus.Sent.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(ProcessingJobType.DocumentSave)]
     [InlineData(ProcessingJobType.IpFactsChanged)]
@@ -275,6 +303,112 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotHeldCode);
         body["correlationId"].Should().NotBeNull();
         bed.Dataverse.Writes.Should().BeEmpty();
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RedriveRun_OfAReplyBehindAnOpenReview_Is409UntilThatReviewEnds_ThenItIsCurrentAndSent()
+    {
+        var bed = _fixture.Arrange();
+        var review = await bed.CreateRunAsync("review");
+        (await bed.Store.MakeCurrentRunAsync(IntakeRunTestBed.RequestId, review, CancellationToken.None)).Should().BeTrue();
+        var reply = await bed.CreateRunAsync("reply");
+        var owner = IntakeRunStore.ClaimOwner(Guid.NewGuid());
+        await bed.Store.TryClaimAsync(bed.Run(reply), owner, CancellationToken.None);
+        await bed.Store.WriteRunAsync(reply, owner,
+            s => s.Held = new IntakeRunHold(IntakeRunStage.Receive.ToString(), IntakeRunCodes.ReplyWaitsForOpenReview, bed.Time.GetUtcNow()),
+            null, release: true, CancellationToken.None);
+        var writes = bed.Dataverse.Writes.Count;
+        Guid Current() => bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId)
+            .GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id;
+        using var client = _fixture.CreateAdminClient();
+
+        var early = await PostAsync(client, $"{Base}/runs/{reply}/redrive", new { });
+
+        early.Status.Should().Be(HttpStatusCode.Conflict);
+        early.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunReviewOpenCode);
+        bed.Dataverse.Writes.Count.Should().Be(writes);
+        Bus.Sent.Should().BeEmpty();
+        Current().Should().Be(review);
+
+        var ended = bed.Dataverse.Get(IntakeRunStore.RunEntity, review);
+        ended[IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Completed);
+        bed.Dataverse.Seed(ended);
+        var late = await PostAsync(client, $"{Base}/runs/{reply}/redrive", new { });
+
+        late.Status.Should().Be(HttpStatusCode.Accepted);
+        Current().Should().Be(reply, "only the current run can be approved");
+        Bus.Sent.Should().ContainSingle();
+    }
+
+    private static async Task HoldAsync(IntakeRunTestBed bed, Guid run, string code)
+    {
+        var owner = IntakeRunStore.ClaimOwner(Guid.NewGuid());
+        await bed.Store.TryClaimAsync(bed.Run(run), owner, CancellationToken.None);
+        await bed.Store.WriteRunAsync(run, owner,
+            s => s.Held = new IntakeRunHold(IntakeRunStage.Receive.ToString(), code, bed.Time.GetUtcNow()), null, release: true, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task RedriveRun_OfARunWhoseSendFailed_BehindAnOpenReview_Is409_AndSendsNothing()
+    {
+        var bed = _fixture.Arrange();
+        var review = await bed.CreateRunAsync("review");
+        await bed.Store.MakeCurrentRunAsync(IntakeRunTestBed.RequestId, review, CancellationToken.None);
+        var unsent = await bed.CreateRunAsync("unsent");
+        await HoldAsync(bed, unsent, IntakeRunCodes.EnqueueFailed);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{unsent}/redrive", new { });
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunReviewOpenCode);
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(IntakeRequestStages.Closed, 0)]
+    [InlineData(IntakeRequestStages.Returned, 0)]
+    [InlineData(IntakeRequestStages.Submitted, 1)]
+    public async Task RedriveRun_OfAnUnsentRunOnARequestThatHasEnded_Is409_AndDoesNotReopenIt(int stage, int state)
+    {
+        var bed = _fixture.Arrange();
+        var reply = await bed.CreateRunAsync("reply");
+        await HoldAsync(bed, reply, IntakeRunCodes.ReplyWaitsForOpenReview);
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(stage);
+        request["statecode"] = new OptionSetValue(state);
+        bed.Dataverse.Seed(request);
+        var writes = bed.Dataverse.Writes.Count;
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{reply}/redrive", new { });
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RequestEndedCode);
+        bed.Dataverse.Writes.Count.Should().Be(writes);
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(IntakeRunCodes.ReplyWaitsForOpenReview)]
+    [InlineData(IntakeRunCodes.EnqueueFailed)]
+    [InlineData(IntakeRunCodes.EmailNotTaken)]
+    public async Task RedriveRun_OfAnEmailsRun_AsksTheDoorAgain_AndIs409WhenTheEmailMayNotBeUsed(string code)
+    {
+        var bed = _fixture.Arrange();
+        var email = Guid.Parse("04000000-0000-4000-8000-0000000000c9");
+        // Its filing was never written, so the door cannot tell whether it may be used.
+        bed.Dataverse.Seed(new Entity("sprk_communication", email) { ["sprk_direction"] = new OptionSetValue(100000000) });
+        var run = await bed.Store.CreateRunAsync(IntakeRunTestBed.RequestId, IntakeMailboxStep.PassFor(email).PassKey,
+            [IntakeRunTestBed.DocumentId], email.ToString("D"), initiatedBy: null, CancellationToken.None);
+        await HoldAsync(bed, run, code);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{run}/redrive", new { });
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunEmailRefusedCode);
         Bus.Sent.Should().BeEmpty();
     }
 

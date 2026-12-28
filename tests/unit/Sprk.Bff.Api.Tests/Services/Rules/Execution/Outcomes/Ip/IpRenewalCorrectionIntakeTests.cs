@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Deletion;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
 using Sprk.Bff.Api.Tests.Shared.Ip;
@@ -494,6 +495,109 @@ public sealed class IpRenewalCorrectionIntakeTests
         (finished.State, again.ActionEventId).Should().Be((IpRenewalCorrectionState.Taken, finished.ActionEventId));
         Actions().Should().ContainSingle();
         _world.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405an must-fire: a true outcome is recorded after a person deleted the Action the mistaken close recorded; after a person deleted the true outcome's own Action, the same raise records nothing and is logged as an error")]
+    public async Task ATrueOutcome_IsRecordedOnce_WhateverAPersonDeleted()
+    {
+        await _world.DeleteActionAsync(await PaidElsewhereAsync(), BeforeTheAnswer);
+        var row = _renewals[IpRenewalRowId.RowIdOf(Right, null, N)];
+        var statement = _mistakes.State(row);
+        await StateAsync(statement);
+        var answer = _mistakes.Settle(row, statement, Paid);
+
+        var settled = await RaiseAsync(Settled(statement, answer, Paid));
+
+        settled.State.Should().Be(IpRenewalCorrectionState.Taken);
+        Actions().Should().ContainSingle().Which.Id.Should().Be(settled.ActionEventId!.Value);
+
+        await _world.DeleteActionAsync(settled.ActionEventId!.Value);
+        _world.Submitted.Clear();
+        (await RaiseAsync(Settled(statement, answer, Paid))).Code.Should().Be("rules.completion.deleted_by_person");
+        NoAction();
+        _log.Entries.Should().ContainSingle(e => e.Text.Contains("rules.completion.deleted_by_person", StringComparison.Ordinal)).Which.Level.Should().Be(LogLevel.Error);
+    }
+
+    /// <summary>A deletion between the statement and its true outcome, which <see cref="MistakeRecords.Settle"/> dates 2027-01-22 10:00 UTC.</summary>
+    private static readonly DateTimeOffset BeforeTheAnswer = new(2027, 1, 22, 9, 0, 0, TimeSpan.Zero);
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-27) must-fire: a true outcome is on the Action the close recorded, and a person deletes that Action after it: the same raise records nothing, whatever time it says; the true outcome of a later mistake is recorded")]
+    public async Task ATrueOutcomeOnTheClosesAction_ThatIsDeletedAfterIt_IsNotRecordedAgain()
+    {
+        var action = await PaidElsewhereAsync();
+        var row = _renewals[IpRenewalRowId.RowIdOf(Right, null, N)];
+        var statement = _mistakes.State(row);
+        await StateAsync(statement);
+        var raise = Settled(statement, _mistakes.Settle(row, statement, Elsewhere), Elsewhere);
+        (await RaiseAsync(raise)).ActionEventId.Should().Be(action, "the premise: it is on the Action that was there");
+        await _world.DeleteActionAsync(action);
+        _world.Submitted.Clear();
+
+        foreach (var occurred in new[] { raise.OccurredAt, WorldDeletion.DeletedAt.AddDays(1) })
+        {
+            var again = await RaiseAsync(raise with { OccurredAt = occurred });
+            (again.State, again.Code).Should().Be((IpRenewalCorrectionState.Refused, "rules.completion.deleted_by_person"));
+            NoAction();
+        }
+
+        var second = _mistakes.State(row, createdOn: "2027-04-02");
+        await StateAsync(second);
+        var later = await RaiseAsync(Settled(second, _mistakes.Settle(row, second, Paid, at: "2027-04-02T10:00:00Z"), Paid));
+
+        later.State.Should().Be(IpRenewalCorrectionState.Taken);
+        Actions().Should().ContainSingle().Which.Id.Should().Be(later.ActionEventId!.Value);
+    }
+
+    [Theory(DisplayName = "405an (uac-r2 2026-12-27) must-fire: a mistake that is stated after a person deleted the Action its period was raised under ends with the code of that delete, as an error, and makes no Task; a mark that cannot be trusted is Unavailable")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMistakeStatedAfterItsPeriodsActionWasDeleted_SaysSo(bool trusted)
+    {
+        await PaidElsewhereAsync();
+        _world.Rows[MissWorld.SourceAction]["versionnumber"] = 1L;
+        await _world.DeleteActionAsync(MissWorld.SourceAction);
+        if (!trusted)
+            _world.Rows[RunRecorder.DeletedPeriodMarkIdOf(Right, N)]["modifiedby"] = new EntityReference("systemuser", MissWorld.Person);
+
+        var result = await StateAsync(_mistakes.State(_renewals[IpRenewalRowId.RowIdOf(Right, null, N)]));
+
+        result.Should().Be(trusted
+            ? new IpRenewalCorrectionResult(IpRenewalCorrectionState.Refused, "rules.ip_completion.mistake_after_delete")
+            : new IpRenewalCorrectionResult(IpRenewalCorrectionState.Unavailable, "rules.ip_completion.deleted_unreadable"));
+        NoTask();
+        _log.Entries.Should().ContainSingle(e => e.Text.Contains(result.Code!, StringComparison.Ordinal)).Which.Level.Should().Be(trusted ? LogLevel.Error : LogLevel.Warning);
+    }
+
+    [Fact(DisplayName = "405an must-not-fire: a claim row of the period is there whose Action cannot be confirmed: an old mark of the period says nothing, and the answer stays that there is no Action")]
+    public async Task AClaimThatIsThere_IsNotTheDeletedPeriod()
+    {
+        await PaidElsewhereAsync();
+        var claim = _world.Rows[Claim];
+        _world.Rows[MissWorld.SourceAction]["versionnumber"] = 1L;
+        await _world.DeleteActionAsync(MissWorld.SourceAction);
+        claim["createdby"] = new EntityReference("systemuser", MissWorld.Person);
+        _world.Rows[Claim] = claim;
+
+        (await StateAsync(_mistakes.State(_renewals[IpRenewalRowId.RowIdOf(Right, null, N)]))).Code.Should().Be(IpRenewalCorrectionCodes.NoSourceAction);
+    }
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-27) must-fire: a mistake in a period whose Action was deleted and whose completion Action was kept is not settled from the kept Action: refused with its own code, as an error; the kept Action stays as it is and is not evaluated again")]
+    public async Task ATrueOutcome_AfterItsPeriodsActionWasDeleted_IsNotRecorded()
+    {
+        var kept = await PaidElsewhereAsync();
+        _world.Rows[MissWorld.SourceAction]["versionnumber"] = 1L;
+        await _world.DeleteActionAsync(MissWorld.SourceAction);
+        _world.Submitted.Clear();
+        var before = Text(_world.Rows[kept]);
+        var row = _renewals[IpRenewalRowId.RowIdOf(Right, null, N)];
+
+        var result = await SettleAsync(row, _mistakes.State(row), Paid);
+
+        result.Code.Should().Be("rules.ip_completion.mistake_after_delete");
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Text.Contains(result.Code!, StringComparison.Ordinal));
+        Actions().Should().ContainSingle().Which.Id.Should().Be(kept);
+        Text(_world.Rows[kept]).Should().Be(before);
+        _world.Submitted.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405ad rule 13 must-fire: the same outcome recorded again leaves the Action the period has, under its own date")]

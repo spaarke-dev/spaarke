@@ -104,5 +104,6 @@ Release gates (build/gates.py, tests in build/tests):
 - **Verbatim wording.** `playbook_parse.py <playbook> --topics ... --check-plan edit-plan.json` fails (exit 4) when a whole
   clause (a find `*` replacement, or an inserted full sentence) written for a topic with model language is not made
   of that wording's sentences, word for word and in order (design rule 5.7-14). Party role names adapted to the
-  agreement's defined terms, part of the model language and a swapped state are `warnings`; a whole
+  agreement's defined terms, part of the model language, a swapped state and a clause inserted on a topic whose
+  model language is `n/a` are `warnings`; a whole
   clause with no or an unknown topic is `unchecked`; with `--profile`, house-position topics are `skipped`.

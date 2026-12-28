@@ -21,6 +21,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Deletion;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -942,6 +943,25 @@ public sealed class RaiseRenewalHandlerTests
         world.Submitted.Should().ContainSingle();
     }
 
+    [Fact(DisplayName = "405an must-fire: a person deleted the completion Action of a period paid by another channel: planned again it stands as IP has it, its Action is not recorded again and nothing is evaluated")]
+    public async Task PaidByAnotherChannel_ItsActionDeletedByAPerson_IsNotRecordedAgain()
+    {
+        var intent = Intent(2, paidOtherChannel: true);
+        var world = IntakeWorld(intent);
+        world.AppIdentity = Me;
+        world.ReleaseRead = _ => RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3);
+        var handler = new RaiseRenewalHandler(_dataverse.Entities.Object, _dataverse.Writer(), world.Actions(), _mistakes.Statements(), SwitchedOn, NullLogger<RaiseRenewalHandler>.Instance);
+        Task<OutcomeApplyResult> ApplyAsync() => this.RaiseAsync(Context(intent), handler: handler);
+        (await ApplyAsync()).Should().Be(RecordedAsPaid);
+        await world.DeleteActionAsync(world.Creator.Created.Should().ContainSingle().Subject);
+        world.Submitted.Clear();
+
+        (await ApplyAsync()).Should().Be(RecordedAsPaid);
+
+        world.Creator.Created.Should().ContainSingle("the one that was deleted");
+        world.Submitted.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "405b part 2 must-not-fire: a period that is not paid by another channel, one W3 refuses, and any period with the switch off record no completion Action")]
     [InlineData(null, null, true)]
     [InlineData(false, null, true)]
@@ -1447,7 +1467,7 @@ public sealed class RaiseRenewalHandlerTests
 
     private CompletionActionEnqueuer Actions(Sweeps.Miss.MissWorld? world = null)
     {
-        var rows = world?.Dataverse.Object ?? new Mock<IGenericEntityService>(MockBehavior.Strict).Object;
+        var rows = world?.Dataverse.Object ?? new Mock<IGenericEntityService>(MockBehavior.Strict).WithNoMarks().Object;
         return new CompletionActionEnqueuer(rows, _claims, RenewalReleaseTestData.Jobs(_submitted, () => _failSubmit),
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(rows),
             NullLogger<CompletionActionEnqueuer>.Instance)

@@ -492,6 +492,42 @@ public sealed class RuleGoldenSuiteTests
         }
     }
 
+    [Theory(DisplayName = "rule golden (405al): a case that names the reason nothing is planned passes only when the plan gives it; a name that is no kind does not read")]
+    [InlineData("RuleNotMatched", null)]
+    [InlineData("SeriesComplete", "US-PAT-MAINT-FEE/plant: reason SeriesComplete expected, but the plan has no such diagnostic of the rule, only RuleNotMatched")]
+    [InlineData("rulenotmatched", "'reason' is not a kind of diagnostic")]
+    [InlineData("8", "'reason' is not a kind of diagnostic")]
+    public void Reason_IsAsserted(string reason, string? said)
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root =>
+        {
+            var plant = root["cases"]![0]!.DeepClone().AsObject();
+            plant["key"] = "plant";
+            plant["facts"]!["asset.filingType.code"] = "US-PAT-PLANT";
+            plant["facts"]!["asset.filingType.subtypeCode"] = "PLANT";
+            plant["expect"] = new JsonObject { ["tasks"] = new JsonArray(), ["reason"] = reason };
+            root["cases"]!.AsArray().Add(plant);
+        });
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(said is null ? ExitCodes.Ok : ExitCodes.Errors, run.Out + run.Err);
+        run.Out.Should().Contain(said ?? "0 failed");
+    }
+
+    [Fact(DisplayName = "rule golden (405al, negative): a passed-over period that the plan does not name fails")]
+    public void PassedOver_IsCompared()
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root => root["cases"]![0]!["expect"]!["passedOver"] = new JsonArray(new JsonObject { ["period"] = 1, ["lastPayable"] = "2023-09-30" }));
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("passedOver [], expected [period:1 payable until 2023-09-30]");
+    }
+
     [Theory(DisplayName = "rule golden (405c): the two alternatives of a do-not-renew period pass only when the case names the closed outcome and each side")]
     [InlineData("Abandoned", "DoNotPayRecord", "OpenTasks", null)]
     [InlineData(null, "DoNotPayRecord", "OpenTasks", "closed Abandoned")]

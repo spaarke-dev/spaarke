@@ -212,6 +212,14 @@ internal sealed class MissWorld
                 : System.Threading.Tasks.Task.FromException<Entity>(new InvalidOperationException("Does Not Exist"));
         }
 
+        // Task 405an: a mark "deleted by a person", read by its id. A world holds none unless a test puts it there.
+        if (table == Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.RunEntity)
+        {
+            return Rows.TryGetValue(id, out var run)
+                ? System.Threading.Tasks.Task.FromResult(Project(Clone(run), new ColumnSet(columns)))
+                : Execution.SourceDeletedTestData.NotFound();
+        }
+
         RoleReads.Add((table, id));
         if (FailRoleRead)
             return System.Threading.Tasks.Task.FromException<Entity>(new TimeoutException("Simulated role read fault"));

@@ -146,7 +146,8 @@ public sealed class RenewalWriteProofGuardTests
         {
             [RulesOutcomeHandlerCallerGuardTests.ExecutorRunIntent] = new("the executor's claim of an intent, which is the Task itself", BeforePeriodTask),
             [Sig(Completions, "ClaimAndEnqueueAsync", "System.String", "System.String", "System.Guid", "System.Guid", "System.String", "NodaTime.LocalDate",
-                ExecutionNs + ".EngineEventStamp", "System.String", "System.String", Token, "System.Boolean")] = new("an Action that is recorded, never a Task"),
+                ExecutionNs + ".EngineEventStamp", "System.String", "System.String", Token, "System.Boolean", "System.Nullable`1<NodaTime.Instant>")] =
+                new("an Action that is recorded, never a Task"),
             [Sig(Completions, "RecordMissAsync", ExecutionNs + ".Outcomes.Events.MissedTask", "System.String",
                 "System.Collections.Generic.Dictionary`2<System.Guid,System.Nullable`1<System.Guid>>", Token)] = new("the TaskMissed Action, never a Task"),
             [Sig(ExecutionNs + ".Outcomes.Fields.HeldFieldChange", "RaiseAsync", Route, ExecutionNs + ".Outcomes.Fields.HeldFieldChangeRequest", Token)] =

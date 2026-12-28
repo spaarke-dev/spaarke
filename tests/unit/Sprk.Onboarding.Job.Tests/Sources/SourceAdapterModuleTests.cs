@@ -2,7 +2,11 @@ using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Onboarding.Job.Mapping.CodeLists;
+using Sprk.Onboarding.Job.Mapping.LoadOrder;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Sources;
 using Sprk.Onboarding.Job.Sources.Canonical;
@@ -30,6 +34,34 @@ public class SourceAdapterModuleTests
             .BuildServiceProvider();
 
         services.GetRequiredService<SourceAdapterRegistry>().Names.Should().Equal("canonical", "csv", "excel", "json", "sql");
+    }
+
+    [Fact]
+    public void AddOnboardingJob_RegistersTheCodeListsAndTheLoadOrder()
+    {
+        var services = new ServiceCollection().AddOnboardingJob(new ConfigurationBuilder().Build());
+
+        services.Select(service => service.ImplementationType)
+            .Should().Contain([typeof(CodeListFunction), typeof(UnmappedCodeValuesCheck), typeof(LoadOrderPlanner)]);
+    }
+
+    [Fact]
+    public void AddOnboardingJob_RegistersTheUsersMapAndTheAnswerClients()
+    {
+        var services = new ServiceCollection().AddOnboardingJob(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Onboarding:Bff:BaseUrl"] = "https://bff.example.test",
+            ["Onboarding:Bff:Scope"] = "api://sample/.default",
+        }).Build());
+
+        services.Select(service => service.ImplementationType).Should().Contain(
+            [typeof(UserRefFunction), typeof(UnresolvedUsersCheck), typeof(UsersMapResolver), typeof(UserMapCounts), typeof(OwnerAnswersClient),
+                typeof(PersonAnswersClient)]);
+        using var provider = services.BuildServiceProvider();
+        var settings = provider.GetRequiredService<IOptions<OnboardingBffOptions>>().Value;
+        (settings.BaseUrl, settings.Scope).Should().Be(("https://bff.example.test", "api://sample/.default"));
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(OwnerAnswersClient.HttpClientName);
+        client.Timeout.Should().Be(TimeSpan.FromMinutes(5), "a call can wait in the route's queue before it is answered");
     }
 
     [Theory]

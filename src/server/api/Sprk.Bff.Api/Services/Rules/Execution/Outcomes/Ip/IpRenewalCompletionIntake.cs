@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
@@ -60,6 +61,9 @@ internal sealed record IpRenewalCompletion(
     /// correction Task. <see cref="DecisionRecordId"/> is the Decision Record of that outcome.
     /// </summary>
     internal bool SettlesMistake { get; init; }
+
+    /// <summary>Task 405an: when that true outcome was decided (<see cref="RenewalPeriodCompletion.SettledAt"/>). Never <see cref="OccurredAt"/>, which only the raise says.</summary>
+    internal Instant? SettledAt { get; init; }
 }
 
 /// <summary>How a completion raise ended (<see cref="IpRenewalCompletionIntake.RaiseAsync"/>).</summary>
@@ -173,6 +177,23 @@ internal static class IpRenewalCompletionCodes
     /// a person can find it.</summary>
     internal const string NoPeriodClaim = "rules.ip_completion.no_period_claim";
 
+    /// <summary>
+    /// The period has no claim, and a mark says that a person deleted the Action it was raised under (task 405an). The same raise gives the same answer until the period is
+    /// raised again. Logged as an error, with the right and the period: no completion Action is recorded, so a person has to see to the next period. IP must not take it as
+    /// final before the entry for people is written with it (tasks 405m and 405aj).
+    /// </summary>
+    internal const string DeletedByPerson = "rules.ip_completion.deleted_by_person";
+
+    /// <summary>
+    /// The true outcome of a period closed by mistake was raised, and a person deleted the Action the period was raised under (task 405an; uac-r2 2026-12-27). Nothing is recorded,
+    /// also when the period's completion Action was kept, and the same raise gives the same answer. Logged as an error. IP must not take it as final before the entry for
+    /// people is written with it (the right, the period and the statement).
+    /// </summary>
+    internal const string MistakeAfterDelete = "rules.ip_completion.mistake_after_delete";
+
+    /// <summary>The period has no claim, and whether a person deleted its Action could not be read, or the mark cannot be trusted: raise it again.</summary>
+    internal const string DeletedUnreadable = "rules.ip_completion.deleted_unreadable";
+
     /// <summary>The period's claim row names this right, and the Action it was raised under is about another one.</summary>
     internal const string ClaimRightMismatch = "rules.ip_completion.claim_right_mismatch";
 
@@ -210,7 +231,7 @@ internal static class IpRenewalCompletionCodes
         SwitchedOff, InvalidRequest, ContractUnsupported, DesignItemUnsupported, RenewalMismatch, RenewalMissing, RenewalUntrusted, RenewalUnavailable,
         PeriodNotRecorded, PeriodNotPaid, PeriodPaid, PeriodNotAbandoned, PeriodOtherOutcome, PeriodEndedNotPaid, PeriodNeverRaised, PaidDateMissing, DueDateMissing, DecisionDateMissing,
         RightNotClosed, RightUnavailable, NoPeriodClaim, ClaimRightMismatch, ClaimRightUnconfirmed, TooManyRows, TaskChanged, Unavailable, RowUntrusted, RowUnbound, RowPending,
-        MistakeStated, MistakeUnavailable,
+        MistakeStated, MistakeUnavailable, DeletedByPerson, DeletedUnreadable, MistakeAfterDelete,
     ];
 }
 
@@ -240,6 +261,10 @@ internal static class IpRenewalCompletionCodes
 /// Stated: nothing is closed and nothing is recorded (<see cref="IpRenewalCompletionCodes.MistakeStated"/>, not final). The true outcome of such a period comes
 /// from <see cref="IpRenewalCorrectionIntake"/> (<see cref="IpRenewalCompletion.SettlesMistake"/>) and is asked the same, for a period stated once more since. At
 /// a lapse the right's open correction Tasks end as Not applicable with its other renewal Tasks (rule 17); the statements stay.</para>
+/// <para><b>The Action it was raised under was deleted by a person</b> (task 405an; uac-r2 2026-12-27). When the period's own completion Action was kept, the period is recorded: the
+/// raise closes what it closes and answers <see cref="IpRenewalCompletionState.AlreadyRecorded"/> with it (<see cref="KeptAsync"/>). Without one it is
+/// <see cref="IpRenewalCompletionCodes.DeletedByPerson"/>. A true outcome is refused in both cases (<see cref="IpRenewalCompletionCodes.MistakeAfterDelete"/>): it is never recorded
+/// from the kept Action.</para>
 /// <para><b>Once.</b> The Tasks close first, then the Action is recorded under the period's key and its evaluation enqueued. A raise repeated after a stop
 /// anywhere between the two finds the Tasks closed and goes on; a raise after a Task close, or the reverse, finds the key held. A Task that changed while it
 /// was being closed answers <see cref="IpRenewalCompletionState.Unavailable"/> before anything is recorded.</para>
@@ -255,6 +280,11 @@ internal static class IpRenewalCompletionCodes
 /// </remarks>
 internal class IpRenewalCompletionIntake
 {
+    /// <summary>What a person is told for <see cref="IpRenewalCompletionCodes.MistakeAfterDelete"/>.</summary>
+    internal const string MistakeAfterDeleteDetail =
+        "Nothing was recorded for this renewal period. The Action it was raised under was deleted by a person, so its true outcome cannot start any next steps, "
+        + "and sending it again does not change this. Check the right, and create the Tasks that are still needed, also those of the next period, by hand.";
+
     /// <summary>The most period rows of one right a raise reads: far above 200 periods of a claim and three Tasks.</summary>
     internal const int MaxRows = 2_000;
 
@@ -325,14 +355,25 @@ internal class IpRenewalCompletionIntake
 
             if (await ReadPeriodRowsAsync(_dataverse, raise.RightId, Columns, ct).ConfigureAwait(false) is not { } rows)
                 return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.TooManyRows));
+            IReadOnlyList<KeptCompletion> kept = [];
             if (ClaimOf(rows, raise.RightId, raise.PeriodNumber, app, _logger) is not { } claim)
             {
-                return Ended(raise, IpRenewalCompletionResult.Refused(
-                    WasNeverRaised(rows, raise, renewal) ? IpRenewalCompletionCodes.PeriodNeverRaised : IpRenewalCompletionCodes.NoPeriodClaim));
+                var (deleted, found) = await DeletedProblemAsync(rows, raise, ct).ConfigureAwait(false);
+                if (deleted is not null)
+                    return Ended(raise, deleted);
+                if (found.Count == 0)
+                {
+                    return Ended(raise, IpRenewalCompletionResult.Refused(
+                        WasNeverRaised(rows, raise, renewal) ? IpRenewalCompletionCodes.PeriodNeverRaised : IpRenewalCompletionCodes.NoPeriodClaim));
+                }
+
+                // The claim went with its Action; the kept Action says of the period what the claim said: under which Action and by which rule it was raised.
+                (kept, claim) = (found, found[0].Claim);
             }
 
-            // uac-r2 (2026-12-23): the claim's own right and its Action's must agree, as for a Task close; a read that faults is the catch below.
-            var actionRight = await _actions.ConfirmedRightOfAsync(claim.SourceAction, app, ct, refusalIsTheCallers: true).ConfigureAwait(false);
+            // uac-r2 (2026-12-23): the claim's own right and its Action's must agree, as for a Task close; a read that faults is the catch below. Not asked for a kept Action:
+            // its own proof names the right, and the Action the period was raised under is gone.
+            var actionRight = kept.Count > 0 ? raise.RightId : await _actions.ConfirmedRightOfAsync(claim.SourceAction, app, ct, refusalIsTheCallers: true).ConfigureAwait(false);
             if (actionRight is null)
             {
                 if (await SourceDeletedProblemAsync(claim.SourceAction, raise.RightId, app, ct).ConfigureAwait(false) is { } unconfirmed)
@@ -354,6 +395,11 @@ internal class IpRenewalCompletionIntake
                 : await _actions.ResolvePeriodActionAsync(claim.Stamp.ReleaseId, claim.Stamp.RuleKey, claim.Version, outcome, ct).ConfigureAwait(false);
             if (action.TypeCode is not { } typeCode)
                 return Ended(raise, action.Retry ? IpRenewalCompletionResult.Unavailable(action.Code!) : IpRenewalCompletionResult.Refused(action.Code!));
+
+            // A kept Action of another outcome does not record this one.
+            var recordedBefore = kept.FirstOrDefault(k => string.Equals(k.TypeCode, typeCode, StringComparison.Ordinal))?.Id;
+            if (kept.Count > 0 && recordedBefore is null)
+                return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.DeletedByPerson));
 
             var left = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var tasks = new List<OpenTask>();
@@ -401,9 +447,12 @@ internal class IpRenewalCompletionIntake
                     raise.RaiseKey, raise.RightId, string.Join(", ", left.Select(l => l.Key + "=" + l.Value.ToString(CultureInfo.InvariantCulture))));
             }
 
+            if (recordedBefore is not null)
+                return Ended(raise, new IpRenewalCompletionResult(IpRenewalCompletionState.AlreadyRecorded, null, recordedBefore, closed));
+
             var recorded = await _actions.RecordPeriodAsync(
                     new RenewalPeriodCompletion(claim.SourceAction, raise.RightId, raise.PeriodNumber, typeCode, baseDate, claim.Stamp, raise.RaiseKey)
-                    { SettlesMistake = raise.SettlesMistake }, correlationId, ct)
+                    { SettlesMistake = raise.SettlesMistake, SettledAt = raise.SettledAt }, correlationId, ct)
                 .ConfigureAwait(false);
             if (recorded.State is CompletionRecordState.Enqueued or CompletionRecordState.AlreadyRecorded)
                 LogZoneGap(raise, renewal, recorded.ActionEventId);
@@ -659,6 +708,67 @@ internal class IpRenewalCompletionIntake
     }
 
     /// <summary>
+    /// Task 405an, for a period without a verified claim: how the raise ends when a person deleted the Action the period was raised under, or when that cannot be told; or the
+    /// period's completion Actions that were kept, with which the raise goes on. Neither when no mark says so. Not asked while a claim row of the period is there, verified or not: the
+    /// period was raised again, or may have been, and an old mark says nothing about that.
+    /// </summary>
+    private async Task<(IpRenewalCompletionResult? Ends, IReadOnlyList<KeptCompletion> Kept)> DeletedProblemAsync(
+        IEnumerable<Entity> rows, IpRenewalCompletion raise, CancellationToken ct)
+    {
+        if (rows.Any(r => RenewalTaskMember.ClaimPeriodOf(r.GetAttributeValue<string>(EngineEventColumns.MemberKey)) == raise.PeriodNumber))
+            return (null, []);
+
+        var answer = await RunRecorder.ReadDeletedPeriodAsync(_dataverse, raise.RightId, raise.PeriodNumber, ct).ConfigureAwait(false);
+        if (answer.State == ActionDeletedState.NotFound)
+            return (null, []);
+        if (answer.State != ActionDeletedState.Found)
+            return (IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.DeletedUnreadable), []);
+        if (raise.SettlesMistake)
+            return (IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.MistakeAfterDelete), []);
+
+        var (kept, unclear) = await KeptAsync(raise.RightId, raise.PeriodNumber, ct).ConfigureAwait(false);
+        return (unclear ?? (kept.Count == 0 ? IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.DeletedByPerson) : null), kept);
+    }
+
+    /// <summary>
+    /// The completion Actions of <paramref name="period"/> that were kept when the Action it was raised under was deleted, the latest first: Actions of the engine without a source
+    /// Action, about the right, whose key is that right's, their own type's and this period's, each by the proof of <see cref="SourceDeletedAction"/>. Or why that cannot be told now.
+    /// </summary>
+    private async Task<(IReadOnlyList<KeptCompletion> Kept, IpRenewalCompletionResult? Unclear)> KeptAsync(Guid rightId, int period, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet([.. ActionColumns, CreatedOnColumn]), TopCount = MaxRows + 1 };
+        query.Criteria.AddCondition(EngineEventColumns.EngineRight, ConditionOperator.Equal, rightId);
+        query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Null);
+        query.Criteria.AddCondition(EngineEventColumns.MemberKey, ConditionOperator.Null);
+        query.Criteria.AddCondition(EngineEventRegardingLock.TypeCodeColumn, ConditionOperator.NotEqual, DocketCandidate.TypeCode); // task 500b: about the right too, and no Action
+        var found = await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        if (found.MoreRecords || found.Entities.Count > MaxRows)
+            return ([], IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.TooManyRows));
+
+        var kept = new List<KeptCompletion>();
+        foreach (var row in found.Entities.OrderByDescending(r => r.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MinValue).ThenBy(r => r.Id))
+        {
+            if (row.GetAttributeValue<string>(EngineEventRegardingLock.TypeCodeColumn) is not { } type || string.IsNullOrWhiteSpace(type)
+                || !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.IntentKey), CompletionActionKey.For(rightId, type, period), StringComparison.Ordinal))
+                continue;
+
+            var answer = await SourceDeletedAction.AskOfPeriodActionAsync(_dataverse, row, ct).ConfigureAwait(false);
+            if (answer.Reason == SourceDeletedAction.Unreadable)
+            {
+                _logger.LogWarning("[RULES-IP-COMPLETION] right={RightId}: whether the source Action of Action {ActionEventId} exists could not be read ({ExceptionType}).",
+                    rightId, row.Id, answer.FaultType);
+                return ([], IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.Unavailable));
+            }
+
+            if (answer.Action is { RightId: { } own, SourceActionId: { } source, TypeCode: { } proven, Stamp: { } stamp } && own == rightId
+                && int.TryParse(stamp.RuleVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var version))
+                kept.Add(new KeptCompletion(row.Id, proven, new PeriodClaim(source, stamp, version)));
+        }
+
+        return (kept, null);
+    }
+
+    /// <summary>
     /// Task 405ad (rule 6), for a person's close without a verified claim: whether the engine certainly never raised the period. No row of the right names it in
     /// any part, whatever the row's state or creator, and IP's row holds no rule key. A Task or a held item of the period, or a claim that is not verified, says
     /// that it was raised or may have been.
@@ -739,7 +849,8 @@ internal class IpRenewalCompletionIntake
     [
         IpRenewalCompletionCodes.PeriodNotRecorded, IpRenewalCompletionCodes.NoPeriodClaim, IpRenewalCompletionCodes.RenewalMissing, IpRenewalCompletionCodes.RenewalUntrusted,
         IpRenewalCompletionCodes.PaidDateMissing, IpRenewalCompletionCodes.DueDateMissing, IpRenewalCompletionCodes.DecisionDateMissing,
-        IpRenewalCompletionCodes.ClaimRightMismatch, RenewalPeriodCodes.ActionUnresolved,
+        IpRenewalCompletionCodes.ClaimRightMismatch, IpRenewalCompletionCodes.DeletedByPerson, IpRenewalCompletionCodes.MistakeAfterDelete, CompletionCodes.DeletedByPerson,
+        RenewalPeriodCodes.ActionUnresolved,
     ];
 
     private IpRenewalCompletionResult Ended(IpRenewalCompletion raise, IpRenewalCompletionResult result)
@@ -756,6 +867,9 @@ internal class IpRenewalCompletionIntake
 
     /// <summary>The period's verified claim row: the Action it was raised under, its stamps and the rule version its intent key binds.</summary>
     internal sealed record PeriodClaim(Guid SourceAction, EngineEventStamp Stamp, int Version);
+
+    /// <summary>A completion Action of the raised period that was kept (<see cref="KeptAsync"/>): its proven type, and what it says of the period's claim.</summary>
+    private sealed record KeptCompletion(Guid Id, string TypeCode, PeriodClaim Claim);
 
     private sealed record OpenTask(Guid Id, Guid SourceAction, EngineEventStamp Stamp, long Version);
 }

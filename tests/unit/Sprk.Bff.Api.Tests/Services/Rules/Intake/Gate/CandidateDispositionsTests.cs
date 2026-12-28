@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Xunit;
 
@@ -46,6 +47,37 @@ public sealed class CandidateDispositionsTests
         stored.ActionEventId.Should().Be(result.ActionEventId);
         stored.DispositionedBy.Should().Be(Cand.Person);
         stored.DispositionedAt.Should().Be(_time.GetUtcNow());
+    }
+
+    [Theory(DisplayName = "500b must-fire: a candidate whose date is one of the right's own is not confirmed, and none is corrected to one: nothing is written and nothing recorded")]
+    [InlineData(IpCreatingActionBaseDate.FilingCode, "sprk_filingdate")]
+    [InlineData(IpCreatingActionBaseDate.NationalPhaseEntryCode, "sprk_nationalphaseentrydate")]
+    public async Task ADateOfTheRight_IsNotConfirmed(string code, string column)
+    {
+        var ofTheRight = await Seed(Cand.Signal(code: code));
+        var other = await Seed(Cand.Signal(signalRef: "feed-2"));
+
+        var confirm = await Dispositions().ConfirmAsync(ofTheRight.Id, ofTheRight.Version, Caller, Cand.Person, "c", CancellationToken.None);
+        var correct = await Dispositions().CorrectAsync(other.Id, other.Version, new CandidateCorrectionRequest(code, null, null), Caller, Cand.Person, "c", CancellationToken.None);
+        var dateOnly = await Dispositions().CorrectAsync(
+            ofTheRight.Id, ofTheRight.Version, new CandidateCorrectionRequest(null, new DateOnly(2026, 12, 3), null), Caller, Cand.Person, "c", CancellationToken.None);
+
+        foreach (var result in new[] { confirm, correct, dateOnly })
+            (result.Outcome, result.Code, result.RightDateColumn).Should().Be((DispositionOutcome.Refused, GateCodes.DateOnRight, column));
+        _store.Replaces.Should().Be(0);
+        _recorder.Calls.Should().Be(0);
+        _store.All.Should().OnlyContain(c => c.State == CandidateState.Pending);
+    }
+
+    [Fact(DisplayName = "500b: a candidate whose date is one of the right's own can be dismissed, or corrected to another type")]
+    public async Task ADateOfTheRight_IsDismissedOrCorrected()
+    {
+        var first = await Seed(Cand.Signal(code: IpCreatingActionBaseDate.FilingCode));
+        var second = await Seed(Cand.Signal(signalRef: "feed-2", code: IpCreatingActionBaseDate.NationalPhaseEntryCode));
+
+        (await Dispositions().DismissAsync(first.Id, first.Version, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
+        (await Dispositions().CorrectAsync(second.Id, second.Version, new CandidateCorrectionRequest(Cand.Code, null, null), Caller, Cand.Person, "c", CancellationToken.None))
+            .Outcome.Should().Be(DispositionOutcome.Applied);
     }
 
     [Fact(DisplayName = "500: a double confirm creates nothing new: the second call never reaches the recorder and answers the same Action")]
@@ -204,7 +236,7 @@ public sealed class CandidateDispositionsTests
     {
         var candidate = await Seed();
 
-        var result = await Dispositions().DismissAsync(candidate.Id, Caller, Cand.Person, CancellationToken.None);
+        var result = await Dispositions().DismissAsync(candidate.Id, candidate.Version, Caller, Cand.Person, CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Applied);
         _recorder.Calls.Should().Be(0);
@@ -220,14 +252,14 @@ public sealed class CandidateDispositionsTests
         var confirmed = await Seed(Cand.Signal(signalRef: "s2", code: "US.PAT.OA.FINAL.MAILED"));
         var dispositions = Dispositions();
 
-        await dispositions.DismissAsync(dismissed.Id, Caller, Cand.Person, CancellationToken.None);
-        (await dispositions.DismissAsync(dismissed.Id, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
+        await dispositions.DismissAsync(dismissed.Id, dismissed.Version, Caller, Cand.Person, CancellationToken.None);
+        (await dispositions.DismissAsync(dismissed.Id, dismissed.Version, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
         var confirmAfter = await dispositions.ConfirmAsync(dismissed.Id, dismissed.Version, Caller, Cand.Person, "c", CancellationToken.None);
         confirmAfter.Outcome.Should().Be(DispositionOutcome.Refused);
         confirmAfter.Code.Should().Be(GateCodes.Dismissed);
 
         await dispositions.ConfirmAsync(confirmed.Id, confirmed.Version, Caller, Cand.Person, "c", CancellationToken.None);
-        var dismissAfter = await dispositions.DismissAsync(confirmed.Id, Caller, Cand.Person, CancellationToken.None);
+        var dismissAfter = await dispositions.DismissAsync(confirmed.Id, confirmed.Version, Caller, Cand.Person, CancellationToken.None);
         dismissAfter.Outcome.Should().Be(DispositionOutcome.Refused);
         dismissAfter.Code.Should().Be(GateCodes.AlreadyConfirmed);
         _recorder.Recorded.Should().ContainSingle().Which.Id.Should().Be(confirmed.Id);
@@ -311,6 +343,282 @@ public sealed class CandidateDispositionsTests
         _store.All[0].State.Should().Be(CandidateState.Corrected);
     }
 
+    // ── who may record, and an Action that is already there (task 500b) ────────
+
+    private Task<DispositionResult> Confirm(DocketCandidate candidate, params Guid[] known) =>
+        Dispositions().ConfirmAsync(candidate.Id, candidate.Version, Caller, Cand.Person, "c", CancellationToken.None, known);
+
+    private Task<DispositionResult> Correct(DocketCandidate candidate, params Guid[] known) =>
+        Dispositions().CorrectAsync(candidate.Id, candidate.Version, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null, known), Caller, Cand.Person, "c", CancellationToken.None);
+
+    private Task<DispositionResult> Record(bool correct, DocketCandidate candidate, params Guid[] known) =>
+        correct ? Correct(candidate, known) : Confirm(candidate, known);
+
+    /// <summary>The Actions already on the right that the caller can read, of the type and date the disposition records.</summary>
+    private void AlreadyThere(bool correct, DocketCandidate candidate, params Guid[] actions) =>
+        _access.Actions[correct ? candidate.Key with { ActionTypeCode = "US.PAT.OA.FINAL.MAILED" } : candidate.Key] = actions;
+
+    private void RefusedWith(DispositionResult result, DocketCandidate candidate, params Guid[] actions)
+    {
+        (result.Outcome, result.Code, result.ActionEventId).Should().Be((DispositionOutcome.Refused, GateCodes.ActionExists, null));
+        result.Candidate.Should().Be(candidate);
+        result.ActionEventIds.Should().Equal(actions);
+        _store.All.Single().Should().Be(candidate);
+        _store.Replaces.Should().Be(0);
+        _recorder.Calls.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a caller who may not create an event under the right can neither confirm nor correct nor finish a confirmation; nothing is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACallerWhoMayNotRecord_IsRefused(bool finishing)
+    {
+        var candidate = await Seed();
+        if (finishing)
+        {
+            _store.Mutate(candidate.Id, c => c with { State = CandidateState.Confirmed, DispositionedBy = Cand.Person, DispositionedAt = _time.GetUtcNow() });
+            candidate = _store.All.Single();
+        }
+
+        _access.NotRecordable.Add(candidate.RightId);
+
+        (await Confirm(candidate)).Should().Be(new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.NotPermitted));
+        if (!finishing)
+            (await Correct(candidate)).Should().Be(new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.NotPermitted));
+
+        _store.All.Single().Should().Be(candidate);
+        _store.Replaces.Should().Be(0);
+        _recorder.Calls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "500b must-fire: a corrected candidate that is not finished asks the same check before it is recorded")]
+    public async Task ACorrectedCandidate_AsksTheSameCheck()
+    {
+        var candidate = await Seed();
+        _recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+        await Correct(candidate);
+        _recorder.Force = null;
+        var calls = _recorder.Calls;
+        _access.NotRecordable.Add(candidate.RightId);
+
+        (await Correct(_store.All.Single())).Code.Should().Be(GateCodes.NotPermitted);
+
+        _recorder.Calls.Should().Be(calls);
+        _store.All.Single().IsFinishing.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "500b: dismiss needs no right to record")]
+    public async Task Dismiss_NeedsNoRightToRecord()
+    {
+        var candidate = await Seed();
+        _access.NotRecordable.Add(candidate.RightId);
+
+        (await Dispositions().DismissAsync(candidate.Id, candidate.Version, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
+        _access.RecordChecks.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "500b must-fire: Actions of the same type and date that the caller can read are already on the right: they are told all of them, in order, and nothing is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ActionsAlreadyThere_AreNamed(bool correct)
+    {
+        var candidate = await Seed();
+        Guid[] there = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        AlreadyThere(correct, candidate, there);
+
+        RefusedWith(await Record(correct, candidate), candidate, there);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a call that names exactly the Actions that are there, in any order and repeated, records a further one and keeps their ids with the confirmation")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFurtherAction_IsRecorded(bool correct)
+    {
+        var candidate = await Seed();
+        Guid[] there = [Guid.NewGuid(), Guid.NewGuid()];
+        AlreadyThere(correct, candidate, there);
+
+        var result = await Record(correct, candidate, there[1], there[0], there[1]);
+
+        result.Outcome.Should().Be(DispositionOutcome.Applied);
+        there.Should().NotContain(result.ActionEventId!.Value);
+        _recorder.Recorded.Should().ContainSingle();
+        var stored = _store.All.Single();
+        stored.KnownActionEventIds.Should().Equal(there);
+        (stored.State, stored.DispositionedBy, stored.DispositionedAt)
+            .Should().Be((correct ? CandidateState.Corrected : CandidateState.Confirmed, Cand.Person, _time.GetUtcNow()));
+        stored.Original?.KnownActionEventIds.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "500b must-fire: ids that are not exactly the Actions there now record nothing and are answered with the Actions there now")]
+    [InlineData(false, "one is missing")]
+    [InlineData(false, "one is not there")]
+    [InlineData(false, "one was added since")]
+    [InlineData(false, "one is gone since")]
+    [InlineData(false, "all are gone since")]
+    [InlineData(true, "one is missing")]
+    [InlineData(true, "one is not there")]
+    [InlineData(true, "one was added since")]
+    [InlineData(true, "one is gone since")]
+    [InlineData(true, "all are gone since")]
+    public async Task AnotherSet_RecordsNothing(bool correct, string how)
+    {
+        var candidate = await Seed();
+        var (first, second, other) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        AlreadyThere(correct, candidate, first, second);
+        RefusedWith(await Record(correct, candidate), candidate, first, second);
+        Guid[] now = how switch
+        {
+            "one was added since" => [first, second, other],
+            "one is gone since" => [second],
+            "all are gone since" => [],
+            _ => [first, second],
+        };
+        AlreadyThere(correct, candidate, now);
+        Guid[] named = how switch
+        {
+            "one is missing" => [second],
+            "one is not there" => [first, second, other],
+            _ => [first, second],
+        };
+
+        RefusedWith(await Record(correct, candidate, named), candidate, now);
+
+        (await Record(correct, candidate, now)).Outcome.Should().Be(DispositionOutcome.Applied, "the answer names what a further call needs");
+        _store.All.Single().KnownActionEventIds.Should().Equal(now.Length == 0 ? null : now);
+    }
+
+    [Fact(DisplayName = "500b must-fire: a candidate handed back to waiting loses the ids its confirmation named, and the next confirm is asked again")]
+    public async Task ACandidateHandedBack_LosesTheIds()
+    {
+        var candidate = await Seed();
+        var there = Guid.NewGuid();
+        AlreadyThere(false, candidate, there);
+        _recorder.Force = new CandidateRecordResult(CandidateRecordState.Refused, null, GateCodes.RecordRefused);
+
+        (await Confirm(candidate, there)).Code.Should().Be(GateCodes.RecordRefused);
+
+        var waiting = _store.All.Single();
+        (waiting.State, waiting.KnownActionEventIds).Should().Be((CandidateState.Pending, null));
+        CandidatePayload.TryParse(CandidatePayload.Serialize(waiting)).Should().NotBeNull();
+        _recorder.Force = null;
+        var again = await Confirm(waiting);
+        (again.Code, again.ActionEventIds!.Single()).Should().Be((GateCodes.ActionExists, there));
+        _recorder.Recorded.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "500b must-fire: ids that would not fit the payload with the candidate are refused before anything is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IdsThatDoNotFit_AreRefused(bool correct)
+    {
+        const int Room = 1_500; // enough for a correction, not for fifty ids
+        var empty = Cand.Candidate(Cand.Signal(facts: [new ExtractedFact("a", "")]));
+        var length = CandidatePayload.MaxLength - CandidatePayload.SerializeStored(empty with { Version = int.MaxValue }).Length;
+        var fact = new ExtractedFact("a", new string('y', correct ? (length - Room) / 2 : length - Room));
+        var candidate = await Seed(Cand.Signal(facts: [fact]));
+        var there = Enumerable.Range(0, 50).Select(_ => Guid.NewGuid()).ToArray();
+        AlreadyThere(correct, candidate, there);
+
+        var result = await Record(correct, candidate, there);
+
+        (result.Outcome, result.Code).Should().Be((DispositionOutcome.Refused, GateCodes.PayloadTooLarge));
+        _store.All.Single().Should().Be(candidate);
+        _recorder.Calls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "500b must-fire: the log of a refused confirm carries the candidate's id and the code, and nothing about how many Actions were found")]
+    public async Task TheLog_SaysNothingAboutTheActionsFound()
+    {
+        var candidate = await Seed();
+        var log = new Sprk.Bff.Api.Tests.Services.Rules.Store.ListLogger<CandidateDispositions>();
+        var dispositions = new CandidateDispositions(_store, _access, _recorder, _time, log);
+        Task<DispositionResult> Ask() => dispositions.ConfirmAsync(candidate.Id, candidate.Version, Caller, Cand.Person, "c", CancellationToken.None);
+
+        AlreadyThere(false, candidate, Guid.NewGuid());
+        await Ask();
+        AlreadyThere(false, candidate, Guid.NewGuid(), Guid.NewGuid());
+        await Ask();
+
+        log.Lines.Should().HaveCount(2);
+        log.Lines.Distinct().Should().ContainSingle().Which.Should().Contain(candidate.Id.ToString()).And.Contain(GateCodes.ActionExists);
+    }
+
+    [Fact(DisplayName = "500b: an Action the caller cannot read is not mentioned and the candidate is recorded; the look is for the corrected type and date")]
+    public async Task AnActionTheCallerCannotRead_IsNotMentioned()
+    {
+        var candidate = await Seed();
+        AlreadyThere(false, candidate, Guid.NewGuid()); // of the type the correction replaces
+
+        var result = await Correct(candidate);
+
+        (result.Outcome, result.Code, result.ActionEventIds).Should().Be((DispositionOutcome.Applied, null, null));
+        _store.All.Single().KnownActionEventIds.Should().BeNull();
+        _recorder.Recorded.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "500b must-fire: when the look for an Action that is already there has no answer, nothing is written")]
+    public async Task AnUnansweredLook_WritesNothing()
+    {
+        var candidate = await Seed();
+        _access.ActionReadFaults = true;
+
+        (await Confirm(candidate)).Outcome.Should().Be(DispositionOutcome.Unavailable);
+        (await Correct(candidate)).Outcome.Should().Be(DispositionOutcome.Unavailable);
+
+        _store.All.Single().Should().Be(candidate);
+        _recorder.Calls.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a confirmation that is already stored is finished without asking again, whatever Actions are there by then; the ids it named stay")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AFinishingCandidate_IsNotAskedAgain(bool correct, bool withoutACaller)
+    {
+        var candidate = await Seed();
+        var there = Guid.NewGuid();
+        AlreadyThere(correct, candidate, there);
+        _recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+        await Record(correct, candidate, there);
+        _recorder.Force = null;
+        AlreadyThere(correct, candidate, there, Guid.NewGuid());
+        var looks = _access.ActionLooks;
+
+        var result = withoutACaller
+            ? await Dispositions().FinishAsync(_store.All.Single(), "c", CancellationToken.None)
+            : await Record(correct, candidate);
+
+        result.Outcome.Should().Be(DispositionOutcome.Applied);
+        _access.ActionLooks.Should().Be(looks);
+        _store.All.Single().KnownActionEventIds.Should().Equal(there);
+    }
+
+    [Theory(DisplayName = "500b must-fire: finishing without a caller confirms nothing: only a stored confirmation that names its person is finished")]
+    [InlineData("Pending", true, false)]
+    [InlineData("Dismissed", true, false)]
+    [InlineData("Confirmed", false, false)]
+    [InlineData("Confirmed", true, true)]
+    [InlineData("Corrected", true, true)]
+    public async Task Finish_ConfirmsNothing(string stored, bool person, bool finished)
+    {
+        var state = Enum.Parse<CandidateState>(stored);
+        var candidate = await Seed();
+        _store.Mutate(candidate.Id, c => c with { State = state, DispositionedBy = person ? Cand.Person : null, DispositionedAt = _time.GetUtcNow() });
+        candidate = _store.All.Single();
+
+        var result = await Dispositions().FinishAsync(candidate, "c", CancellationToken.None);
+
+        result.Outcome.Should().Be(finished ? DispositionOutcome.Applied : DispositionOutcome.Refused);
+        _recorder.Calls.Should().Be(finished ? 1 : 0);
+        _store.All.Single().State.Should().Be(state);
+        if (!finished)
+            _store.All.Single().Should().Be(candidate);
+        _access.CallerChecks.Should().BeEmpty();
+        _access.RecordChecks.Should().BeEmpty();
+    }
+
     // ── reassign ────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "500: reassign moves a pending candidate to a reviewer who can read the right; nothing is recorded")]
@@ -319,13 +627,13 @@ public sealed class CandidateDispositionsTests
         var candidate = await Seed();
         _access.ReadableUsers.Add(Cand.Reviewer);
 
-        var result = await Dispositions().ReassignAsync(candidate.Id, Cand.Reviewer, Caller, CancellationToken.None);
+        var result = await Dispositions().ReassignAsync(candidate.Id, candidate.Version, Cand.Reviewer, Caller, CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Applied);
         _store.All.Single().OwnerId.Should().Be(Cand.Reviewer);
         _store.All.Single().State.Should().Be(CandidateState.Pending);
         _recorder.Calls.Should().Be(0);
-        (await Dispositions().ReassignAsync(candidate.Id, Cand.Reviewer, Caller, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
+        (await Dispositions().ReassignAsync(candidate.Id, candidate.Version, Cand.Reviewer, Caller, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
     }
 
     [Fact(DisplayName = "500: reassign to an empty id, or to someone who cannot read the right, is refused (an item must not be handed to a person who cannot see it)")]
@@ -336,7 +644,7 @@ public sealed class CandidateDispositionsTests
 
         foreach (var assignee in new[] { Guid.Empty, Cand.Reviewer })
         {
-            var result = await dispositions.ReassignAsync(candidate.Id, assignee, Caller, CancellationToken.None);
+            var result = await dispositions.ReassignAsync(candidate.Id, candidate.Version, assignee, Caller, CancellationToken.None);
             result.Outcome.Should().Be(DispositionOutcome.Refused);
             result.Code.Should().Be(GateCodes.AssigneeInvalid);
         }
@@ -351,7 +659,7 @@ public sealed class CandidateDispositionsTests
         _access.ReadableUsers.Add(Cand.Reviewer);
         await Dispositions().ConfirmAsync(done.Id, done.Version, Caller, Cand.Person, "c", CancellationToken.None);
 
-        var result = await Dispositions().ReassignAsync(done.Id, Cand.Reviewer, Caller, CancellationToken.None);
+        var result = await Dispositions().ReassignAsync(done.Id, done.Version, Cand.Reviewer, Caller, CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Refused);
         result.Code.Should().Be(GateCodes.AlreadyConfirmed);
@@ -373,8 +681,8 @@ public sealed class CandidateDispositionsTests
         {
             await dispositions.ConfirmAsync(candidate.Id, candidate.Version, Caller, Cand.Person, "c", CancellationToken.None),
             await dispositions.CorrectAsync(candidate.Id, candidate.Version, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null), Caller, Cand.Person, "c", CancellationToken.None),
-            await dispositions.ReassignAsync(candidate.Id, Cand.Reviewer, Caller, CancellationToken.None),
-            await dispositions.DismissAsync(candidate.Id, Caller, Cand.Person, CancellationToken.None),
+            await dispositions.ReassignAsync(candidate.Id, candidate.Version, Cand.Reviewer, Caller, CancellationToken.None),
+            await dispositions.DismissAsync(candidate.Id, candidate.Version, Caller, Cand.Person, CancellationToken.None),
         };
 
         results.Should().OnlyContain(r => r.Outcome == DispositionOutcome.NotFound && r.Candidate == null && r.Code == GateCodes.NotFound);

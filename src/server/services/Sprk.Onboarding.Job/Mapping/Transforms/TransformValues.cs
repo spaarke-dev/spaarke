@@ -45,6 +45,7 @@ internal static class TransformErrorCodes
     public const string BoolUnknown = "bool-unknown";
     public const string SourceKeyEmpty = "source-key-empty";
     public const string ParentKeyIncomplete = "parent-key-incomplete";
+    public const string CodeUnmapped = "code-unmapped";
 }
 
 /// <summary>A function of one source column that gives a text, or null when nothing is left. The column is its only argument.</summary>

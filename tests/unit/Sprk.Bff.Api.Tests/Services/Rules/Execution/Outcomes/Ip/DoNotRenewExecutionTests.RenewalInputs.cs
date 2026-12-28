@@ -569,6 +569,16 @@ public sealed partial class DoNotRenewExecutionTests
         state.Status.Should().Be(RulesRunStatus.Completed, "who planned is information: there is nothing for a person to do");
     }
 
+    [Theory(DisplayName = "405ah: a begun run whose plan and claims were stored under planner 5 is another planner's: it is finished on its own plan, with the note of an earlier planner")]
+    [InlineData(DueMember)]
+    [InlineData(OtherMember)]
+    public Task ABegunRunOfPlanner5_IsAnEarlierPlanners(string stoppedAt)
+    {
+        const int Offset = 5 - RenewalInputsFingerprint.PlannerNumber;
+        PlannedBy(Offset).Should().Equal(RunDiagnostics.PlannedByEarlierVersionKind);
+        return ABegunRun_IsFinishedOnItsOwnPlan(Offset, stoppedAt);
+    }
+
     [Fact(DisplayName = "405n: what the execution adds to a run that already holds as many review items as it keeps comes first, and the run says that something was left out")]
     public async Task AFullRun_SaysWhatWasLeftOut()
     {

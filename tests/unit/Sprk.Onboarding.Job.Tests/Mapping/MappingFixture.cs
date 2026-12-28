@@ -1,10 +1,17 @@
+using Azure.Core;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Spaarke.Dataverse;
 using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Mapping.SourceTemplates;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Mapping.Versioning;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Staging;
+using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
+using Sprk.Onboarding.Job.Tests.Sources;
 using Sprk.Onboarding.Job.Tests.Staging;
 
 namespace Sprk.Onboarding.Job.Tests.Mapping;
@@ -22,6 +29,10 @@ internal sealed class MappingFixture : IDisposable
         _services = new ServiceCollection()
             .AddOnboardingRegistries()
             .AddOnboardingMapping()
+            .AddOnboardingCodeListsAndLoadOrder()
+            .AddOnboardingUsers(new ConfigurationBuilder().Build())
+            .AddSingleton<IGenericEntityService>(Dataverse)
+            .AddSingleton<TokenCredential>(new FakeCredential())
             .AddSingleton<IQualityRule, SampleRequiredRule>()
             .AddSingleton<IStagingStore>(Staging)
             .AddLogging(logging => logging.AddProvider(Logs))
@@ -37,6 +48,11 @@ internal sealed class MappingFixture : IDisposable
     public InMemoryStagingStore Staging { get; } = new();
 
     public TestLogs Logs { get; } = new();
+
+    public ReadOnlyDataverse Dataverse { get; } = new();
+
+    public T Get<T>()
+        where T : notnull => _services.GetRequiredService<T>();
 
     public MappingDefinitionLoader Loader => _services.GetRequiredService<MappingDefinitionLoader>();
 

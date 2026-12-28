@@ -1519,6 +1519,11 @@ public sealed class TodoGenerationService : IScheduledJob
                     query.Criteria.AddCondition("statuscode", ConditionOperator.NotEqual, excluded);
                 query.Criteria.AddCondition(AssignedToDefaults.AssignedToAttribute, ConditionOperator.NotNull);
 
+                // Rules engine task 500b: a docket candidate is not work yet. An event without a type code stays (as in Rules 1 and 3).
+                var type = query.Criteria.AddFilter(LogicalOperator.Or);
+                type.AddCondition("sprk_eventtypecode", ConditionOperator.Null);
+                type.AddCondition("sprk_eventtypecode", ConditionOperator.NotEqual, Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode);
+
                 // Deterministic order — the same as Rules 1 and 3 (DataverseWebApiService.BuildEventQueryUrl): due date
                 // ascending, newest first, then the id as the final tiebreak, so pages never overlap or skip rows.
                 query.AddOrder("sprk_duedate", OrderType.Ascending);

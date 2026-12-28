@@ -1080,6 +1080,9 @@ public sealed class IpCreatingActionRaiseTests
 
         public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
             engine.FactsChangedAsync(rightId, changeId, passStartedOn, actingUserId, ct);
+
+        public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
+            engine.ReadDeletedByPersonAsync(actionIds, ct);
     }
 
     internal sealed class ListLogger<T> : ILogger<T>, ILogger

@@ -83,7 +83,10 @@ public static class IpModule
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>();
         services.TryAddScoped<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>(sp =>
             sp.GetService<Sprk.Bff.Api.Services.Rules.Evaluation.Ip.IpActionEntry>() is { } entry
-                ? new Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway(entry)
+                ? new Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway(
+                    entry,
+                    sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
+                    sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway>>())
                 : sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>());
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();

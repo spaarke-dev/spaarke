@@ -413,22 +413,15 @@ internal sealed class ProjectionRun
 
         foreach (var diagnostic in plan.Diagnostics)
         {
-            if (diagnostic.Kind is PlanDiagnosticKind.NotStarted or PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned
-                or PlanDiagnosticKind.SeriesComplete or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
+            // A kind nobody classified is shown as a defect, never dropped (the test of the table fails first).
+            if ((TimelineProjector.DiagnosticKinds.TryGetValue(diagnostic.Kind, out var known) ? known : ProjectionDiagnosticKind.ContentDefect) is not { } kind)
             {
-                // Information only (R4c-7, tasks 405c and 405k): the projection plans nothing for that start, as the evaluator decided; never a defect.
                 continue;
             }
 
             _diagnostics.Add(new ProjectionDiagnostic
             {
-                Kind = diagnostic.Kind switch
-                {
-                    PlanDiagnosticKind.MissingFact => ProjectionDiagnosticKind.MissingFact,
-                    PlanDiagnosticKind.HitPolicyConflict => ProjectionDiagnosticKind.HitPolicyConflict,
-                    PlanDiagnosticKind.OutsideCalendarCoverage => ProjectionDiagnosticKind.OutsideCalendarCoverage,
-                    _ => ProjectionDiagnosticKind.ContentDefect,
-                },
+                Kind = kind,
                 Message = diagnostic.Message,
                 Step = _steps,
                 ActionTypeCode = start.Action.TypeCode,

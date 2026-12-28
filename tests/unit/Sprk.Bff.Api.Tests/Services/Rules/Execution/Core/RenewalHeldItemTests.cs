@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
@@ -780,6 +781,14 @@ public sealed class RenewalHeldItemTests
             Untouched(before, item);
         }
     }
+
+    [Theory(DisplayName = "405ah must-fire: a run whose plan was stored under planner 5 is another planner's: it does not update the held item")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public Task ARunOfPlanner5_UpdatesNothing(bool switchedOn, bool ordinary) =>
+        AnotherPlannersRun_UpdatesNothing(5 - RenewalInputsFingerprint.PlannerNumber, switchedOn, ordinary);
 
     [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): what is so now cannot be read before the update: with the renewal switch on it is retried; off, nothing is delayed: the item stays and is shown with that code. The next evaluation updates it")]
     [InlineData(true, false)]
@@ -2273,6 +2282,23 @@ public sealed class RenewalHeldItemTests
 
         (result.State, result.Code).Should().Be(switchedOn ? (PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable) : (PlanExecutionState.Executed, null));
         Shown(result).Should().Equal(switchedOn ? [] : [(RenewalItemCodes.NotPlanned, item.Id)]);
+    }
+
+    [Theory(DisplayName = "405al: an earlier period with no record beside a plan that no longer holds the item's period: the rules did finish, so the item is not planned now; with another diagnostic for review it is shown as not updated")]
+    [InlineData(PlanDiagnosticKind.RenewalPeriodPassedOver, RenewalItemCodes.NotPlanned)]
+    [InlineData(PlanDiagnosticKind.SeriesComplete, RenewalItemCodes.NotPlanned)] // control: information only
+    [InlineData(PlanDiagnosticKind.FirstApplicationTypeNotCounted, ExecutorCodes.HeldItemNotUpdated)]
+    [InlineData(PlanDiagnosticKind.MissingFact, ExecutorCodes.HeldItemNotUpdated)]
+    public async Task AnItemOutsideThePlan_BesideADiagnostic(PlanDiagnosticKind kind, string code)
+    {
+        var item = await HoldAsync();
+        var plan = _world.Make().Only();
+        plan = plan with
+        {
+            Plan = plan.Plan with { Diagnostics = [new PlanDiagnostic { Kind = kind, RuleKey = RenewalWorld.RuleKey, MemberKey = "period:2", Message = "m", MissingFacts = kind == PlanDiagnosticKind.MissingFact ? ["asset.dates.grant"] : [] }] },
+        };
+
+        Shown((await PassAsync(plan)).Result).Should().Equal((code, item.Id));
     }
 
     [Theory(DisplayName = "405d: the right's reinstatements cannot be read after the plan: nothing is said about the item, in both positions of the switch, and the pass is retried, or still owed")]

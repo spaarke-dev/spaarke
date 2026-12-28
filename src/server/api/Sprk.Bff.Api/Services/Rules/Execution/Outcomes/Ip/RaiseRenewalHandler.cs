@@ -265,6 +265,14 @@ internal sealed class RaiseRenewalHandler : IRenewalOutcomeHandler
         var recorded = await _actions.RecordPeriodAsync(
             new RenewalPeriodCompletion(request.ActionEventId, request.RightId, intent.PeriodNumber, typeCode, intent.DueDate, stamp, intent.IntentId),
             request.CorrelationId, ct).ConfigureAwait(false);
+        if (recorded.Code == CompletionCodes.DeletedByPerson)
+        {
+            // Task 405an: it was recorded and a person deleted it since. The period stands as IP has it, and a refusal here would give the period's own claim back.
+            _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId}: a person deleted its completion Action ({Code}), so it is not recorded again: right={RightId}.",
+                request.RunId, intent.IntentId, recorded.Code, request.RightId);
+            return written;
+        }
+
         return recorded.State is CompletionRecordState.Enqueued or CompletionRecordState.AlreadyRecorded
             ? written
             : NotRecorded(recorded.Code ?? Codes.UnexpectedOutcome, recorded.State == CompletionRecordState.Unavailable);

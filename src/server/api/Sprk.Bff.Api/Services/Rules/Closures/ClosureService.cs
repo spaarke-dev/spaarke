@@ -660,7 +660,8 @@ internal sealed partial class ClosureService
             // verified is a row an administrator can correct while the Task stays closed, so it keeps the retry answer.
             return recorded is { State: CompletionRecordState.Refused, Code: not (null or ExecutorCodes.ClaimHolderUnverified) }
                 ? ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.CompletionRefused,
-                    "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
+                    recorded.Code == CompletionCodes.DeletedByPerson ? CompletionCodes.DeletedByPersonDetail
+                        : "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
                 : NotEnqueued(recorded.Code);
         }
 

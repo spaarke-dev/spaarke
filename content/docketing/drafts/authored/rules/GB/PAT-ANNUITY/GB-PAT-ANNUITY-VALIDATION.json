@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "GB-PAT-ANNUITY-VALIDATION",
+  "version": 1,
+  "title": "UK renewal fees of a European patent (UK)",
+  "description": "Draft - not counsel-verified. First fee for year 5: renewal date on the fourth anniversary of filing, last day to pay the end of that month (Patents Rules 2007, rules 37 and 38); late period to the end of the sixth month after (Patents Act 1977, section 25(4)). The Task carries the last day to pay. An unpaid patent ends back on the anniversary itself, which is earlier. Last fee: year 20. Counted from the filing date of the first application: the European application, the PCT application (international filing date) or, for a divisional, the earlier application. The first UK fee is for the first patent year that begins after the mention of grant, never before year 5; a year that begins on that very day is planned too, because the law is not clear there. The grant date is the day the mention of grant is published in the European Patent Bulletin; without it nothing is planned. Years paid at the EPO are not read. Planned only when the first application is recorded. A fee due shortly after the mention of grant may be paid later without surcharge; the rule shows the normal date. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-08", "AN-10", "AN-21", "AN-24", "AN-25", "AN-26", "AN-27", "AN-28", "MG-01"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["GB"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-VAL"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["EP-PAT-APP", "EP-PAT-EPCT", "EP-PAT-DIV"] },
+      { "attr": "asset.parentChain.firstApplication.filingTypeCode", "test": "in", "values": ["EP-PAT-APP", "WO-PAT-PCT"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "GB-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.parentChain.firstApplication.filingDate" },
+    "firstTermNumber": 5,
+    "firstTermOnOrAfter": "asset.dates.grant",
+    "firstPeriod": "P4Y",
+    "period": "P1Y",
+    "until": { "kind": "count", "count": 16 },
+    "grace": { "period": "P6M", "asTier": false },
+    "endOfMonth": true,
+    "roll": { "mode": "none" },
+    "startStageCodes": ["ALLOWED", "GRANT_FEE_DUE", "GRANTED", "IN_GRACE_PERIOD", "UNDER_OPPOSITION_OR_REVIEW"],
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "EPC-A141", "part": "trigger", "locator": "Article 141 EPC", "url": "https://www.epo.org/en/legal/epc/2020/a141.html" },
+    {
+      "authorityCode": "GB-PR2007-R37",
+      "part": "offset",
+      "locator": "Patents Rules 2007, rule 37",
+      "url": "https://www.legislation.gov.uk/uksi/2007/3291/rule/37"
+    },
+    {
+      "authorityCode": "GB-PR2007-R38",
+      "part": "offset",
+      "locator": "Patents Rules 2007, rule 38",
+      "url": "https://www.legislation.gov.uk/uksi/2007/3291/rule/38"
+    },
+    {
+      "authorityCode": "GB-PA1977-S25",
+      "part": "extension",
+      "locator": "Patents Act 1977, section 25(3), (4)",
+      "url": "https://www.legislation.gov.uk/ukpga/1977/37/section/25"
+    },
+    {
+      "authorityCode": "GB-MOPP-25",
+      "part": "general",
+      "locator": "Manual of Patent Practice, 25.05 to 25.13",
+      "url": "https://www.gov.uk/guidance/manual-of-patent-practice-mopp/section-25-term-of-patent"
+    }
+  ]
+}

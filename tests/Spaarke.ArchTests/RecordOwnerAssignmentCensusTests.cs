@@ -261,9 +261,10 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
-        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 6, Disposition.Routed,
+        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 7, Disposition.Routed,
             "AI review-log rows carry the message's suggestions — content of the communication (ContentOf); a refusal "
-            + "throws inside the best-effort enrichment step."),
+            + "throws inside the best-effort enrichment step. The seventh is the \"Submit as request\" suggestion "
+            + "(spaarke-intake-pipeline-r1 task 041): the same CreateReviewLogAsync, so the same owner and refusal."),
         new CensusEntry("CommunicationProposalApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Apply / dismiss / undo audit rows — owner resolved BEFORE the target write; a refusal is a 409."),
         new CensusEntry("CommunicationCreateTaskApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
@@ -318,6 +319,17 @@ public partial class RecordOwnerAssignmentCensusTests
             + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, created before the change it is about. "
             + "RowForTransaction: in the transaction of the base-date change it is about. Without exactly one team nothing is written.",
             WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
+            + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
+            + "Its shape: RunRowLines.",
+            WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.Deletion.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): DeletionMarkRequest, the mark that a person deleted an Action or the Action of a "
+            + "renewal period (job type RulesEvaluation, fixed id), created in the delete's own transaction and so not through RecordCreationService. It "
+            + "holds ids, a period, the key of an outcome and a moment, no name and no business text. Its owner is the Secure Record owner team (SecureTeamRunRow, RunRowLines); "
+            + "without that one team nothing is prepared, so nothing is written or deleted.",
+            WaiverKind.Permanent),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -353,7 +365,9 @@ public partial class RecordOwnerAssignmentCensusTests
             + "(RecordOwnershipContext WhenUnfiled = ActingUserTeam; OwnerWriteEntry below); a refusal creates nothing (403 / 500). It is "
             + "never a secure child, so it is not in the Secure Record Owner role set or the creator-person set; the requester is recorded on "
             + "the run (sprk_initiatedby) and the document (sprk_createdbyperson). OWNER DECISION NEEDED if a Console request may be "
-            + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns.",
+            + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns. Task 040: the same "
+            + "create serves the email door, where nobody is signed in: the request is owned by the default team of the MAILBOX's business "
+            + "unit (the resolver's own-row question over sprk_communicationaccount), and a refusal creates nothing and retries the job.",
             WaiverKind.Permanent),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_processingjob", 1, Disposition.Waived,
             "An Office job-tracking row (status and progress), authorized by its sprk_initiatedby creator lookup and "
@@ -848,9 +862,15 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-ip-module-r1: the change request of a key-field change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
         new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-ip-module-r1: the change request of a base-date change, owned by the Secure Record owner team its caller asked for in the same method."),
+        new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("RunRecorder.Deletion.cs", "DeletionMarkRequest", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): the mark \"deleted by a person\", in the delete's own transaction; its caller asks for the "
+            + "Secure Record owner team and prepares nothing without it."),
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
-            + "acting user (ActingUserTeam; the caller is an internal user with no contact); CreateRequestAsync refuses when the resolution is not owned."),
+            + "acting user (ActingUserTeam; the caller is an internal user with no contact), and the email door's (task 040) by the team it returned for the mailbox's "
+            + "business unit; CreateRequestAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("DocumentCheckoutService.cs", "CreateFileVersionAsync", 1, OwnerWriteKind.Routed,
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,
@@ -4901,6 +4921,7 @@ public partial class RecordOwnerAssignmentCensusTests
     private static readonly IReadOnlyDictionary<string, string> PersonLessWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
+        ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",

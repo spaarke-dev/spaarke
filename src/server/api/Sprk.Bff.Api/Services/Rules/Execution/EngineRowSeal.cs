@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution;
 
@@ -47,6 +48,10 @@ internal static class EngineRowSeal
 
     /// <summary><see cref="MissingSealKind"/>: the row has no seal and nothing shows that it is older than the start of sealing. A fault.</summary>
     internal const string HasNoSeal = "has_no_seal";
+
+    /// <summary><see cref="EngineSealVerdict.Kind"/>: a docket candidate (task 500b). It has no rule stamps, so it is refused here as <see cref="NotEngine"/>;
+    /// the candidate store has a check of its own (<c>CandidateRow.Check</c>). Named only for a row whose stamps are a candidate's, unchanged.</summary>
+    internal const string DocketCandidateKind = "docket_candidate";
 
     /// <summary>When the row was created (Dataverse sets it).</summary>
     internal const string CreatedOnColumn = "createdon";
@@ -230,6 +235,9 @@ internal readonly record struct EngineSealVerdict(VerifiedEngineRow? Verified, s
 {
     /// <summary>The seal itself is missing or different (the row is an engine row this application created in every other way).</summary>
     internal bool IsSealReason => Reason is EngineRowSeal.SealMissing or EngineRowSeal.SealMismatch;
+
+    /// <summary>What a refused row is, when it has a name of its own (<see cref="EngineRowSeal.DocketCandidateKind"/>); null otherwise. It grants nothing.</summary>
+    internal string? Kind { get; init; }
 }
 
 /// <summary>
@@ -288,7 +296,13 @@ internal sealed class VerifiedEngineRow
     {
         ArgumentNullException.ThrowIfNull(row);
         if (!EngineEventColumns.IsEngineStamped(row))
-            return new EngineSealVerdict(null, EngineRowSeal.NotEngine);
+        {
+            return new EngineSealVerdict(null, EngineRowSeal.NotEngine)
+            {
+                Kind = CandidateRow.HasCandidateStamps(row, app) ? EngineRowSeal.DocketCandidateKind : null,
+            };
+        }
+
         if (!EngineTaskRow.IsAppCreated(row, app))
             return new EngineSealVerdict(null, EngineRowSeal.NotAppCreated);
         if (!EngineRowSeal.HasSeal(row))

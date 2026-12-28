@@ -3491,8 +3491,9 @@ internal sealed class FreshRecordId
 /// holds it is refused (412, <see cref="RecordCreationService.RecordIdTakenCode"/>) and never updated, so a retry cannot duplicate and a
 /// planted row is never overwritten. Unlike <see cref="FreshRecordId"/> (DI-183, an upsert by a fresh id), it is deterministic.
 /// </summary>
-/// <remarks>A sealed class with a private constructor and ONE factory, <see cref="ForEngineDraft"/>, whose only caller is the rules engine's
-/// email-draft handler (ArchTest <c>CreateOnlyRecordIdCallerGuardTests</c>).</remarks>
+/// <remarks>A sealed class with a private constructor and two factories, each with one caller (ArchTest <c>EmailDraftOutcomeGuardTests</c>):
+/// <see cref="ForEngineDraft"/>, the rules engine's email-draft handler, and <see cref="ForCandidateAction"/>, its recorder of a confirmed docket
+/// candidate's Action.</remarks>
 internal sealed class CreateOnlyRecordId
 {
     private CreateOnlyRecordId(Guid value) => Value = value;
@@ -3502,14 +3503,30 @@ internal sealed class CreateOnlyRecordId
 
     /// <summary>
     /// The id of one engine email draft: a name-based Guid (SHA-256, version 5 bits, RFC 4122 variant) over the intent key AND the recipient
-    /// (built like <c>NotifyHandler.OutboxRowIdFor</c>, with its own prefix). The only way to make one.
+    /// (built like <c>NotifyHandler.OutboxRowIdFor</c>, with its own prefix).
     /// </summary>
     public static CreateOnlyRecordId ForEngineDraft(string intentKey, Guid recipientSystemUserId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
         if (recipientSystemUserId == Guid.Empty)
             throw new ArgumentException("The recipient is required.", nameof(recipientSystemUserId));
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"rules-email-draft|{intentKey}|{recipientSystemUserId:N}"));
+        return Named($"rules-email-draft|{intentKey}|{recipientSystemUserId:N}");
+    }
+
+    /// <summary>
+    /// The id of the one Action a confirmed docket candidate records (spaarke-rules-engine-r1 task 500b): derived like <see cref="ForEngineDraft"/>, from the
+    /// candidate's id alone, so every attempt to record it names the same row.
+    /// </summary>
+    public static CreateOnlyRecordId ForCandidateAction(Guid candidateId)
+    {
+        if (candidateId == Guid.Empty)
+            throw new ArgumentException("The candidate is required.", nameof(candidateId));
+        return Named($"rules-candidate-action|{candidateId:N}");
+    }
+
+    private static CreateOnlyRecordId Named(string name)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name));
         var bytes = hash.AsSpan(0, 16).ToArray();
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50);
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);

@@ -106,6 +106,15 @@ public static class IntakeRunCodes
     public const string EnqueueFailed = "intake.enqueue_failed";
 
     /// <summary>
+    /// Task 040: a reply arrived by email while an earlier run of its request is still open. An approval acts on the request's current run
+    /// only, so the reply's run is created and held at Receive; the re-drive starts it once the open review has ended.
+    /// </summary>
+    public const string ReplyWaitsForOpenReview = "intake.reply_waits_for_open_review";
+
+    /// <summary>Task 040: the email door refused the email of a run that was made but never sent. The re-drive asks the door again.</summary>
+    public const string EmailNotTaken = "intake.email_not_taken";
+
+    /// <summary>
     /// Task 021b: the Front Door's Return could not release the approved outputs (a document is not the run's approved output, its
     /// version changed since approval, the release could not be decided, or its all-or-nothing write failed). Nothing was released.
     /// </summary>
@@ -113,7 +122,8 @@ public static class IntakeRunCodes
 
     /// <summary>
     /// Task 021b: the outputs were released but the return message could not be posted (no author, the thread step failed, or a fault).
-    /// A re-drive counts the release as done and posts the message once.
+    /// A re-drive counts the release as done and posts the message once. Task 043: also the email door's return email; when an input
+    /// of it is missing or the outputs are too large to email, nothing is released either.
     /// </summary>
     public const string ReturnMessageFailed = "intake.return_message_failed";
 }
@@ -326,8 +336,8 @@ public sealed class IntakeRunState
 
     /// <summary>
     /// The most characters one stored note takes in the state's JSON, escapes included (<see cref="StoredReasonLength"/>): three at the
-    /// subject cap add under 700 characters to the state, which stays under 9 500 characters at its three-subject worst case (measured
-    /// 9 460; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
+    /// subject cap add under 700 characters to the state, which stays under 9 600 characters at its three-subject worst case (measured
+    /// 9 581; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
     /// yet enlarged to 20 000. The submit route's input limit is this same measure (<see cref="FrontDoorIntake.MaxAssertionReasonLength"/>),
     /// so an accepted note is stored whole.
     /// </summary>
@@ -420,6 +430,20 @@ public sealed class IntakeRunState
     /// <summary>Task 017 (ADR-007): the current SPE version id of each output document when it was approved (document id → version
     /// id), written in the same write as <see cref="ApprovedOn"/>. Ids only.</summary>
     public Dictionary<Guid, string>? ApprovedVersions { get; set; }
+
+    /// <summary>Task 043: the contact who approved, written in the same write as <see cref="ApprovedOn"/>. Null on a run approved before it
+    /// was stored.</summary>
+    public Guid? ApprovedByContactId { get; set; }
+
+    /// <summary>Task 043: which files were approved (<see cref="IntakeApprovalFingerprint.OfFiles"/> over the documents of
+    /// <see cref="ApprovedVersions"/>), written with <see cref="ApprovedOn"/>. Null on a run approved before it was stored.</summary>
+    [JsonPropertyName("af")]
+    public string? ApprovedFiles { get; set; }
+
+    /// <summary>Task 043: who the approved documents of an Email request go to (<see cref="IntakeApprovalFingerprint.OfRecipient"/>), written
+    /// with <see cref="ApprovedOn"/>. Null on another door's run, and when the requester could not be read at the approval.</summary>
+    [JsonPropertyName("ar")]
+    public string? ApprovedRecipient { get; set; }
 
     /// <summary>Task 017: set when the attorney rejected the run (the run then ends Cancelled, never Failed, and the request goes back
     /// to In review).</summary>
@@ -884,6 +908,9 @@ public sealed record IntakeRequestSnapshot
     public int? Channel { get; init; }
     public Guid? CurrentRunId { get; init; }
 
+    /// <summary>The request is closed, returned or inactive: an email does not reopen it (task 040).</summary>
+    public bool IsEnded { get; init; }
+
     /// <summary>The <c>versionnumber</c> read, for the conditional stage write.</summary>
     public string? RowVersion { get; init; }
 }
@@ -898,6 +925,8 @@ public sealed record IntakeApprovalRequestSnapshot
     public int? IntakeStage { get; init; }
     public Guid? CurrentRunId { get; init; }
     public Guid? ClaimedByContactId { get; init; }
+    public int? Channel { get; init; }
+    public Guid? RequestedByContactId { get; init; }
 
     /// <summary>The owning team, or null when the row is owned by a user (or the owner was not returned): no team, no approver.</summary>
     public Guid? OwningTeamId { get; init; }
@@ -947,6 +976,15 @@ public sealed record IntakeReturnContext
     /// document id → version id). A document with no entry was not approved.</summary>
     public IReadOnlyDictionary<Guid, string> ApprovedVersions { get; init; } = new Dictionary<Guid, string>();
 
+    /// <summary>Task 043: the contact who approved the run (<see cref="IntakeRunState.ApprovedByContactId"/>), or null when it is not stored.</summary>
+    public Guid? ApprovedByContactId { get; init; }
+
+    /// <summary>Task 043: which files were approved (<see cref="IntakeRunState.ApprovedFiles"/>), or null when it is not stored.</summary>
+    public string? ApprovedFiles { get; init; }
+
+    /// <summary>Task 043: who the email door may return to (<see cref="IntakeRunState.ApprovedRecipient"/>), or null when it is not stored.</summary>
+    public string? ApprovedRecipient { get; init; }
+
     /// <summary>Task 021b: the run's markers as read before the door was called (marker name → key).</summary>
     public IReadOnlyDictionary<string, string> Markers { get; init; } = new Dictionary<string, string>();
 
@@ -966,12 +1004,15 @@ public sealed record IntakeDoorReturnOutcome
     /// <summary>A closed sub-code for the admin-attention text (never content).</summary>
     public string? Detail { get; private init; }
 
+    /// <summary>Task 043: a run marker the hold sets, in the hold's own state write; null for none.</summary>
+    public (string Name, string Value)? Marker { get; private init; }
+
     public static IntakeDoorReturnOutcome Returned { get; } = new();
 
-    public static IntakeDoorReturnOutcome Held(string code, string? detail = null)
+    public static IntakeDoorReturnOutcome Held(string code, string? detail = null, (string Name, string Value)? marker = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new IntakeDoorReturnOutcome { HoldCode = code, Detail = detail };
+        return new IntakeDoorReturnOutcome { HoldCode = code, Detail = detail, Marker = marker };
     }
 }
 

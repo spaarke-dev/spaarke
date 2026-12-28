@@ -6,7 +6,7 @@
     "description": "SYNTHETIC - NOT A REAL RIGHT. DEV smoke-test portfolio (Rules:Facts:SyntheticPortfolio). US trademark application, pending and published for opposition, one class on an intent-to-use basis. Every id, number and date is invented.",
     "nullCases": [
       "dates.earliestPriority is null: no priority claimed (no claimed priority link).",
-      "dates.grant, registration, designation, expiry and nextRenewal are null: a pending, unregistered application.",
+      "dates.grant, registration, designation, nationalPhaseEntry, expiry and nextRenewal are null: a pending, unregistered application.",
       "classes[0].firstUseDate and firstUseInCommerceDate are null: a 1(b) class has no use yet.",
       "renewal is null: no renewal row (no renewal history, not a missing fact).",
       "parent is null and parentChain is empty: no procedural parent.",
@@ -48,6 +48,7 @@
     "grant": null,
     "registration": null,
     "designation": null,
+    "nationalPhaseEntry": null,
     "expiry": null,
     "nextRenewal": null
   },

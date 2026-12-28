@@ -146,8 +146,9 @@ public sealed class TolerantLandingReadTests
         await web.Sut.QueryEventsAsCallerAsync(Guid.NewGuid(), top: 10);
 
         web.EventReadUrls.Should().HaveCount(2);
-        Uri.UnescapeDataString(web.EventReadUrls[0]).Should().Contain("$filter=" + leftOut);
-        Uri.UnescapeDataString(web.EventReadUrls[1]).Should().NotContain("sprk_source eq").And.NotContain("sprk_source ne");
+        Uri.UnescapeDataString(web.EventReadUrls[0]).Should().Contain($"$filter={DataverseWebApiService.NoDocketCandidates} and {leftOut}&");
+        Uri.UnescapeDataString(web.EventReadUrls[1]).Should().Contain($"$filter={DataverseWebApiService.NoDocketCandidates}&")
+            .And.NotContain("sprk_source eq").And.NotContain("sprk_source ne");
     }
 
     [Fact]

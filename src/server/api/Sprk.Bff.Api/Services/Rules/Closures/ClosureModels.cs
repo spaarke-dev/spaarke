@@ -339,7 +339,10 @@ public sealed record TaskCloseResponse(
 /// <param name="Status">The HTTP status the single close would have answered.</param>
 /// <param name="ErrorCode">The stable code of a refusal.</param>
 /// <param name="Close">The close, when it succeeded.</param>
-public sealed record TaskBulkCloseItemResult(Guid? TaskId, string Result, int Status, string? ErrorCode, TaskCloseResponse? Close);
+/// <param name="ReasonCode">Task 405an: the reason a single close would have answered beside the code of a <c>failed</c> one, for the text a person reads. Omitted otherwise.</param>
+public sealed record TaskBulkCloseItemResult(
+    Guid? TaskId, string Result, int Status, string? ErrorCode, TaskCloseResponse? Close,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReasonCode = null);
 
 /// <summary>A bulk close's answer: one result per item, in request order (no all-or-nothing).</summary>
 public sealed record TaskBulkCloseResponse(IReadOnlyList<TaskBulkCloseItemResult> Items, int Succeeded, int Failed);

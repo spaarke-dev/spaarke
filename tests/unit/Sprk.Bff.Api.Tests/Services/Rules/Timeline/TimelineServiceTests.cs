@@ -594,6 +594,17 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
 
     private static ActualEventReader ReaderOver(TimelineHarness h) => h.Reader();
 
+    [Fact(DisplayName = "500b: the timeline's read leaves docket candidates out, and keeps an event with no type code")]
+    public void FetchXml_LeavesDocketCandidatesOut()
+    {
+        var filters = System.Xml.Linq.XElement.Parse(ActualEventReader.FetchXmlOf([RightA])).Element("entity")!.Elements("filter").ToList();
+
+        filters.Should().HaveCount(2, "the filters of an entity are all required");
+        ((string?)filters[1].Attribute("type")).Should().Be("or");
+        filters[1].Elements("condition").Select(c => ((string?)c.Attribute("attribute"), (string?)c.Attribute("operator"), (string?)c.Attribute("value")))
+            .Should().Equal(("sprk_eventtypecode", "null", null), ("sprk_eventtypecode", "ne", "SYS.DOCKET_CANDIDATE"));
+    }
+
     [Fact(DisplayName = "4333 (uac-r2): the query declares the type links, the type-code link and the Action link as OUTER links on the exact columns, each selecting its kind, the Action also its right and type")]
     public void FetchXml_DeclaresEachLink_AsOuter_OnTheExactColumns_WithItsAttributes()
     {
@@ -743,7 +754,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
 
         h.User.Gets.Should().ContainSingle("a family is one events read, not one per member");
         var fetch = System.Xml.Linq.XElement.Parse(Uri.UnescapeDataString(h.User.Gets[0][(h.User.Gets[0].IndexOf("fetchXml=", StringComparison.Ordinal) + 9)..]));
-        var filter = fetch.Element("entity")!.Elements("filter").Should().ContainSingle().Subject;
+        var filter = fetch.Element("entity")!.Elements("filter").First();
         ((string?)filter.Attribute("type")).Should().Be("or");
         filter.Elements("condition").Should().HaveCount(2);
         var own = filter.Elements("condition").Single(c => (string?)c.Attribute("attribute") == "sprk_regardingipright");

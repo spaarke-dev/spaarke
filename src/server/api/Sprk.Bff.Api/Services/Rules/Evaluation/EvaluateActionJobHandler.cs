@@ -253,6 +253,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The Action's own type code.</summary>
+    internal const string TypeCodeColumn = "sprk_eventtypecode";
+
     /// <summary>
     /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.With"/>), which holds its type
     /// code, its base date and its right links.
@@ -435,7 +438,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var action = await ReadActionAsync(entities, payload.ActionEventId, ct).ConfigureAwait(false);
         if (action is null)
         {
-            return await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
+            return await EndDeletedByPersonAsync(job, recorder, entities, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false)
+                   ?? await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
         }
 
         // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before this delivery creates or
@@ -538,8 +542,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         //     date. People hold Write on sprk_event, so the code and date IpActionEntry checked at the raise may have been edited since; they
         //     are checked again here, on the values this delivery evaluates. Scoped by identity, never by code (review F1): every app-created
         //     Action that is not the engine's is IP's (IpActionEntry.CheckBaseDateAsync). A resumed plan (above) was checked when evaluated.
-        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(entities, payload.ActionEventId, action.Row, action.TypeCode, rightId, baseDate, ct)
+        //     Task 500b: but for a confirmed docket candidate's, which is compared with its candidate (EvaluateActionJobHandler.CandidateAction.cs).
+        var baseDateCheck = await IpActionEntry.CheckBaseDateAsync(entities, payload.ActionEventId, action.Row, action.TypeCode, rightId, baseDate, ct,
+                ActionColumns, Execution.Intake.CandidateActionCheck.ReaderOver(entities, _logger))
             .ConfigureAwait(false);
+        if (baseDateCheck.Candidate is not null)
+            return await CandidateActionRefusedAsync(job, recorder, state, action.Row, baseDateCheck, stopwatch, ct).ConfigureAwait(false);
+
         if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
         {
             _logger.LogWarning(RulesEvaluationEvents.BaseDateRefused,
@@ -1348,7 +1357,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // A date-only column: its calendar date as stored, never converted through a time zone.
         var date = row.GetAttributeValue<DateTime?>("sprk_basedate");
         return new ActionRow(
-            row.GetAttributeValue<string>("sprk_eventtypecode")?.Trim(),
+            row.GetAttributeValue<string>(TypeCodeColumn)?.Trim(),
             date is { } d ? new LocalDate(d.Year, d.Month, d.Day) : null,
             row);
     }

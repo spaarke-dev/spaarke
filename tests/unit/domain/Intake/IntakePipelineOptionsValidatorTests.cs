@@ -57,7 +57,8 @@ public sealed class IntakePipelineOptionsValidatorTests
         var options = Bound(new());
 
         options.IsDoorEnabled(FrontDoorIntake.DoorName).Should().BeFalse("the Front Door is off unless an environment switches it on");
-        options.IsDoorEnabled("Email").Should().BeTrue("every other door keeps absent = on");
+        options.IsDoorEnabled("Email").Should().BeFalse("the email door ships off (task 040)");
+        options.IsDoorEnabled("Copilot").Should().BeTrue("every other door keeps absent = on");
     }
 
     [Theory]
@@ -78,6 +79,19 @@ public sealed class IntakePipelineOptionsValidatorTests
         Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:Console"] = "true" }).IsDoorEnabled("console").Should().BeTrue("the switch matches in any case");
         Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:Console"] = "false" }).IsDoorEnabled("Console").Should().BeFalse();
         Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:FrontDoor"] = "true" }).IsDoorEnabled("Console").Should().BeFalse("another door's switch does not turn the Console on");
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("JobBSuggest", "true", true)]
+    [InlineData("jobbsuggest", "true", true)]
+    [InlineData("JobBSuggest", "false", false)]
+    [InlineData("Email", "true", false)]
+    public void IsDoorEnabled_ForTheSubmitAsRequestSuggestion_IsOnOnlyWhenItsOwnSettingSaysSo(string? door, string? value, bool expected)
+    {
+        var options = Bound(door is null ? new() : new() { [$"{IntakePipelineOptions.SectionName}:Doors:{door}"] = value });
+
+        options.IsDoorEnabled("JobBSuggest").Should().Be(expected);
     }
 
     [Fact]

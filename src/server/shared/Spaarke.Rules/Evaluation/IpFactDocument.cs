@@ -46,6 +46,14 @@ public sealed class FactContractVersionException(string? version)
 /// ancestors a rule may anchor on is rule logic, and an extra earlier ancestor can only make a deadline earlier, never later.
 /// </para>
 /// <para>
+/// <b>The first application (task 405ak).</b> Two more reader derivations, <see cref="FirstApplicationFilingTypeFact"/> and
+/// <see cref="FirstApplicationFilingDateFact"/>: the filing type code and the filing date of the last entry of <c>parentChain</c> (it runs from
+/// the parent up). They come together or not at all: both are null when there is no parent, when the chain is missing or empty, when any
+/// ancestor has no filing type or no ISO filing date, or when the last entry is not the earliest of the dates above and of the right's own
+/// filing date (an application is never filed before the one it comes from, so the order or a date is wrong; an own date that is not an ISO date is taken as wrong too). A chain that ends too low cannot be seen here, so the date is used
+/// only with a test on the filing type (RV044): the PCT application that is not recorded is then an EP application, not a later date.
+/// </para>
+/// <para>
 /// <b>Links.</b> <see cref="LinkFact"/> feeds <c>linkDate</c> anchors: priority and benefit claims of this right. Only OUTGOING links with a
 /// link type are read. A <c>PRIORITY</c> or <c>US_PROVISIONAL_BENEFIT</c> link also needs <c>claimed: true</c> (a missing member is
 /// unclaimed); for every other link type <c>claimed</c> is ignored (contract 1.10, ip-module-r1 Q-400-1 answer). A link date that is not an
@@ -67,6 +75,30 @@ public sealed class IpFactDocument
     /// review wave 4b, R4b-1). See the class remarks, "Ancestors".
     /// </summary>
     public const string EarliestAncestorFilingDateFact = "asset.parentChain.earliestFilingDate";
+
+    /// <summary>
+    /// The filing type code of the right's first application, the last entry of <c>parentChain</c> (not a contract field; task 405ak). See the class
+    /// remarks, "The first application".
+    /// </summary>
+    public const string FirstApplicationFilingTypeFact = "asset.parentChain.firstApplication.filingTypeCode";
+
+    /// <summary>
+    /// The filing date of the right's first application: for a right that came through the PCT the international filing date (not a contract
+    /// field; task 405ak). A rule reads it only with a test on <see cref="FirstApplicationFilingTypeFact"/> (RV044).
+    /// </summary>
+    public const string FirstApplicationFilingDateFact = "asset.parentChain.firstApplication.filingDate";
+
+    /// <summary>
+    /// The filing types that are a first filing (task 405al): IP's filing types of the kind original that have no parent and need no link to another right. A
+    /// right that came from another one (a national or regional phase, a divisional, a national part) is none; nor is a provisional application, whose date does
+    /// not start a term, nor an international trademark registration, which rests on a basic mark. The only list: a rule that counts from the first application
+    /// may name these alone (RV044), and a test holds it against IP's reference rows.
+    /// </summary>
+    public static IReadOnlySet<string> FirstFilingTypes { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "BX-TM-APP", "EM-DES-RCD", "EM-TM-EUTM", "EP-PAT-APP", "US-DES-APP", "US-PAT-PLANT", "US-PAT-UTIL", "US-TM-APP", "WO-DES-IR", "WO-PAT-PCT",
+        "XX-DES-APP", "XX-PAT-APP", "XX-PAT-REG", "XX-TM-APP", "XX-TM-SERIES", "XX-UM-APP", "XX-UM-REG",
+    };
 
     private const string Prefix = "asset.";
 
@@ -149,7 +181,7 @@ public sealed class IpFactDocument
             }
         }
 
-        DeriveEarliestAncestorFilingDate(document, facts, names);
+        DeriveAncestorFacts(document, facts, names);
 
         var asOfText = ReadString(document, "asOf");
         var asOf = asOfText is not null && InstantPattern.ExtendedIso.Parse(asOfText) is { Success: true } parsed ? parsed.Value : (Instant?)null;
@@ -256,19 +288,20 @@ public sealed class IpFactDocument
         }
     }
 
-    // R4b-1: the earliest ancestor filing date (class remarks, "Ancestors"). Fail safe: never a date from a partial chain.
-    private static void DeriveEarliestAncestorFilingDate(JsonElement document, List<KeyValuePair<string, FactValue>> facts, HashSet<string> names)
+    // R4b-1 and task 405ak: the earliest ancestor filing date and the first application (class remarks). Fail safe: never a date from a partial chain.
+    private static void DeriveAncestorFacts(JsonElement document, List<KeyValuePair<string, FactValue>> facts, HashSet<string> names)
     {
         var hasParent = document.TryGetProperty("parent", out var parent);
         var hasChain = document.TryGetProperty("parentChain", out var chain);
         if (!hasParent && !hasChain)
         {
-            return; // the document holds neither: the fact stays missing
+            return; // the document holds neither: the facts stay missing
         }
 
         if (hasParent && parent.ValueKind == JsonValueKind.Null)
         {
-            Add(EarliestAncestorFilingDateFact, FactValue.Null, facts, names); // no procedural parent: the fact does not apply
+            Add(EarliestAncestorFilingDateFact, FactValue.Null, facts, names); // no procedural parent: the facts do not apply
+            AddFirstApplication(null);
             return;
         }
 
@@ -278,20 +311,47 @@ public sealed class IpFactDocument
         // stands in for a missing or incomplete chain; an absent or null one leaves the chain to decide; an unreadable one is null (fail safe).
         if (earliest is { } fromChain && hasParent)
         {
-            earliest = ParentFilingDate(parent, out var parentDate)
+            earliest = FilingDate(parent, out var parentDate)
                 ? (parentDate is { } date && date < fromChain ? date : fromChain)
                 : null;
         }
 
         Add(EarliestAncestorFilingDateFact, earliest is { } value ? FactValue.OfDate(value) : FactValue.Null, facts, names);
+
+        // The right's own filing date cannot be before its first application's either (task 405al); an absent or null one leaves the chain to decide.
+        var ownIsLater = FilingDate(document, out var own) && (own is not { } ownDate || earliest is not { } start || ownDate >= start);
+        AddFirstApplication(ownIsLater && earliest is { } first && FirstApplication(chain) is { } application && application.FilingDate == first ? application : null);
+
+        void AddFirstApplication((string FilingTypeCode, LocalDate FilingDate)? application)
+        {
+            Add(FirstApplicationFilingTypeFact, application is { } type ? FactValue.OfText(type.FilingTypeCode) : FactValue.Null, facts, names);
+            Add(FirstApplicationFilingDateFact, application is { } date ? FactValue.OfDate(date.FilingDate) : FactValue.Null, facts, names);
+        }
     }
 
-    // The parent's dates.filing: true with the date, or with null when it is absent or null; false when it is there but not an ISO date.
-    private static bool ParentFilingDate(JsonElement parent, out LocalDate? date)
+    // The last entry of a chain in which every ancestor has an ISO filingDate (the caller asked), or null when an ancestor has no filing type.
+    private static (string FilingTypeCode, LocalDate FilingDate)? FirstApplication(JsonElement chain)
+    {
+        (string, LocalDate)? last = null;
+        foreach (var ancestor in chain.EnumerateArray())
+        {
+            if (ReadString(ancestor, "filingTypeCode") is not { } code || string.IsNullOrWhiteSpace(code) || ParseDate(ReadString(ancestor, "filingDate")!) is not { } date)
+            {
+                return null;
+            }
+
+            last = (code, date);
+        }
+
+        return last;
+    }
+
+    // The dates.filing of the right itself or of its parent: true with the date, or with null when it is absent or null; false when it is there but not an ISO date.
+    private static bool FilingDate(JsonElement right, out LocalDate? date)
     {
         date = null;
-        if (parent.ValueKind != JsonValueKind.Object
-            || !parent.TryGetProperty("dates", out var dates)
+        if (right.ValueKind != JsonValueKind.Object
+            || !right.TryGetProperty("dates", out var dates)
             || dates.ValueKind != JsonValueKind.Object
             || !dates.TryGetProperty("filing", out var filing)
             || filing.ValueKind == JsonValueKind.Null)

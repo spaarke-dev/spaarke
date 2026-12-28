@@ -948,6 +948,8 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   stamp's ontology writer managed identity (§7.2 H2a), never the stamp identity's. The BFF writes Signals and Decision
   Records only as this identity; when it is absent the writer credential fails closed and every such write is refused.
   H4b writes it on both slots; H13 trap T7 reads it back.
+- `RecordRepair__Pass__GoLive` — **off by default, set by hand only on the owner's go** ([§6.5.6](#656-repair-pass-start-recordrepair__pass__golive--off-until-the-owner-decides)).
+  The start of the repair pass, which completes records created outside Spaarke. Provisioning does not write it.
 
 #### 6.5.1 Customer identity (`Customer__Id`) — required per stamp
 
@@ -1467,6 +1469,42 @@ customer target environment the BFF provisions users into, built by `ContactIden
 there, so the contact is created with no owner by design (`ContactCreateOwner.NoneForForeignEnvironment`, used by the factory
 alone). The BFF's own environment is never treated that way: `RegistrationDataverseService.ContactBinderFor` returns the
 owner-aware binder for it, however its URL is spelled (`IsSameEnvironment`).
+
+#### 6.5.6 Repair pass start (`RecordRepair__Pass__GoLive`) — off until the owner decides
+
+The repair pass is a BFF job (`record-repair-pass`, `RecordRepairPassJob`) that runs every 5 minutes. It completes records
+created outside Spaarke (a native form, a quick create, an import): it fills empty mapped fields, sets the owner team and sets
+the link to the main record. Records Spaarke creates get all of this when they are created and do not need the pass.
+
+**It is off in every new environment.** Provisioning does not write the setting, and no run checks it. Turning it on in an
+environment needs the environment owner's go, because from then on the job writes to records by itself.
+
+| | |
+|---|---|
+| **Setting** | `RecordRepair__Pass__GoLive` (configuration key `RecordRepair:Pass:GoLive`), the same value on both slots |
+| **Value** | the moment the pass is switched on: a full ISO 8601 instant with 7 decimals and an offset, for example `2026-11-01T00:00:00.0000000+00:00` |
+| **Absent or empty** | the pass is off: it reads and writes nothing, and logs a Warning on every run (`[RECORD-REPAIR-PASS] RecordRepair:Pass:GoLive is not configured ...`). That warning is expected. Records created outside Spaarke then get no mapped values, owner team or main-record link from the pass |
+| **Any other form** | the pass stays off and each run fails with an Error in the log |
+| **Set** | the pass handles only records created at or after that moment. **Never set an earlier moment:** the pass would then change records that already exist, and Spaarke does no backfill |
+
+**Before turning it on**
+
+1. `ExternalAccess__CustomerBusinessUnitId` is set (§6.5.5). Without it the pass leaves contacts alone and every run ends `partial`.
+2. When an earlier BFF identity created records in this environment, its Dataverse `systemuser` id is in
+   `RecordRepair__Pass__ProductPrincipalIds` (comma-separated), so the pass does not touch records Spaarke made. The current
+   identities are found automatically.
+
+```powershell
+$goLive = [DateTimeOffset]::UtcNow.ToString("o")
+az webapp config appsettings set --resource-group <rg> --name <app-service-name> --settings "RecordRepair__Pass__GoLive=$goLive"
+az webapp config appsettings set --resource-group <rg> --name <app-service-name> --slot staging --settings "RecordRepair__Pass__GoLive=$goLive"
+```
+
+Changing an app setting restarts the BFF.
+
+**Check:** `GET /api/admin/jobs/record-repair-pass/status` shows the last run, and its log line starts with
+`[RECORD-REPAIR-PASS]`. **To turn it off,** remove the setting from both slots; records it already completed stay as they are.
+`RecordRepair__Pass__MaxRowsPerTable` (default 200) limits the records per table in one run; the rest follow in the next runs.
 
 ---
 
@@ -2095,8 +2133,8 @@ nothing until both of these exist, so the BFF may be deployed before them:
    holds, directly or through a team, or through the System Administrator role. Without a proven Read, a Staged or Loading batch whose
    column comes back empty answers the same 503, and the BFF log says `[FLS-READ]` with the column.
 2. **Then the app role.** Define the application role `Onboarding.OwnerAnswers` (allowed member types: Applications) on the BFF's app
-   registration and assign it to the migration identity **only**. The role opens no other route, but its token still authenticates on
-   routes that ask only for a signed-in caller. This route accepts no person's token.
+   registration and assign it to the migration identity **only**. The role opens this route and the person-answers route below and no
+   other, but its token still authenticates on routes that ask only for a signed-in caller. Neither route accepts a person's token.
    The migration identity must also be exactly one enabled application user in the environment. Until then every call answers 403.
 
 No new setting. The rows' mapped creators are accepted only when they are enabled people whose business unit has the same top business
@@ -2104,6 +2142,28 @@ unit (the unit directly below the root) as the one set in `ExternalAccess__Custo
 GUID, or names the root, a missing unit or one the BFF cannot read, every row such a creator would decide is undecided
 (`onboarding.owner_answers.unavailable`), and the BFF logs one error per call naming the setting and why; correct it and ask again. A
 creator who is refused, or cannot be judged, holds back only a row whose owner he would decide.
+
+`POST /api/onboarding/batches/{batchId}/person-answers` (task 035) tells the same job who the people of its users map are, behind the same
+role and the same batch check, and answers 503 for the same reasons. It adds no setting and no role. The BFF's application user needs
+**Read** on seven more field-secured columns, granted as above. Run the script's `-Verify` in the environment before the first import;
+each must exit 0:
+
+| Column | Checked by `-Verify` of |
+|---|---|
+| `systemuser.sprk_primarycontact`, `contact.sprk_externalobjectid` | `scripts/Set-ContactIdentityBindingSchema.ps1` |
+| `systemuser.sprk_hometenantid`, `systemuser.sprk_homeobjectid`, `contact.sprk_externaltenantid` | `scripts/Set-WorkforceHomeIdentitySchema.ps1` |
+| `contact.sprk_identityplane`, `contact.sprk_externalaccessremovedon` | `scripts/Set-ExternalAccessContactSecuritySchema.ps1` |
+
+Without a proven Read the people it depends on are undecided and the import stops (`ONBOARDING_USERS_UNDECIDED`); the BFF log says
+`[FLS-READ]` with the column. The one exception is `contact.sprk_externalaccessremovedon`: without it the import goes on, and whether
+external access was removed is told as not known. A missing or wrong `ExternalAccess__CustomerBusinessUnitId` leaves every user
+undecided in the same way.
+
+The import report's section `unresolvedUsers` names each person of the users map that is undecided, with the cause: `read-failed` (run the
+stage again), `read-unproven` (grant the Read above), `configuration` (correct the setting or the schema) or `record-incomplete` (repair
+the user or contact record). `cause-unknown` means the call itself gave no usable answer: the job's log line of the failed call has the
+status, and a 403 means the app role is not assigned yet. In a mapping, a person is named in the section `users`, or found by the source key of the contact. A mapping
+cannot find a person by email or another column.
 
 **Release order for the control plane's own API and Worker.** The new API is in production before, or together with, the new
 Worker, and no run is in flight: both write the same run documents, and an API from before this rule drops the fields a newer
@@ -3870,6 +3930,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-24 | §6.0, §7.4 and §7.11: the Direct message setup (unit, owner team, two settings) is required on every environment and is still done after the run; §7.4 gives its order and commands. | `unified-access-control-r2` |
 | 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
 | 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |
+| 2026-12-27 | §6.5 and §6.5.6 (new): `RecordRepair__Pass__GoLive`, the start of the repair pass for records created outside Spaarke. Off by default; turning it on needs the owner's go. | `field-mapping-server-write-path-r1` |
 
 ---
 

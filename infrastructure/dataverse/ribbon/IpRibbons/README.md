@@ -13,6 +13,8 @@
   Add New, Add Existing, New and every Delete write straight to Dataverse and skip the BFF link and party rules. No replacement yet;
   task 043 builds the wizard that creates links, inventors and owners, and the typed BFF route deletes a link.
 
+- **New is hidden on the same seven tables' own list page and form** (New, Save & New): a row is created only through its BFF route.
+
 - **Right actions** (`sprk_ipright` main form; right-actions slice, owner 2026-12-20): a "Right actions" button opens the
   `sprk_iprightactions` dialog (`Spaarke.Commands.Wizards.openIpRightActionsFromForm`), which changes the right's stage, base dates
   and key fields through their typed BFF routes. Shown only on a saved right (`FormStateRule Existing`) to a user with Write on

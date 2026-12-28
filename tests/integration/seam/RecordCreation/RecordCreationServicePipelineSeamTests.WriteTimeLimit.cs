@@ -46,7 +46,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
     private Task NoAnswerWithinTheLimit(CancellationToken token)
     {
-        _clock.Advance(WriteTimeLimit.MaxCommitTime);
+        _createClock.Advance(WriteTimeLimit.MaxCommitTime);
         return token.IsCancellationRequested ? Task.FromCanceled(token) : Task.FromException(new InvalidOperationException("The send was not ended."));
     }
 
@@ -72,12 +72,12 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _user.ThrowOn = path =>
         {
             if (ReadsThePct(path) && ++reads == last)
-                _clock.Advance(ParentAge / 2);
+                _createClock.Advance(ParentAge / 2);
             return null;
         };
         _numbers.AfterSequenceRead = () =>
         {
-            _clock.Advance((ParentAge / 2) + TimeSpan.FromSeconds(secondsPast));
+            _createClock.Advance((ParentAge / 2) + TimeSpan.FromSeconds(secondsPast));
             return Task.CompletedTask;
         };
 
@@ -116,7 +116,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             }
             else
             {
-                _clock.Advance(ParentAge);
+                _createClock.Advance(ParentAge);
             }
 
             return Task.CompletedTask;
@@ -173,7 +173,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             _scripted.RowValues[IpPhaseType]["sprk_parentrule"] = 659490000;
         _numbers.AfterSequenceRead = () =>
         {
-            _clock.Advance(TimeSpan.FromHours(1));
+            _createClock.Advance(TimeSpan.FromHours(1));
             return Task.CompletedTask;
         };
         var sentWith = new CancellationToken(true);
@@ -224,7 +224,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         PhaseCreateWorld();
         _numbers.AfterSequenceRead = () =>
         {
-            _clock.Advance(ParentAge);
+            _createClock.Advance(ParentAge);
             return Task.CompletedTask;
         };
 
@@ -247,7 +247,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         {
             _numbers.AfterSequenceRead = () =>
             {
-                _clock.Advance(ParentAge);
+                _createClock.Advance(ParentAge);
                 return Task.CompletedTask;
             };
         }
@@ -270,11 +270,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             var result = minutes is { } valid
                 ? PreWriteResult.Admit with
                 {
-                    Limit = new(WriteTimeLimit.Starting(_clock, TimeSpan.FromMinutes(valid)), PreWriteRefusal.Undecided(name, "Nothing was created.")),
+                    Limit = new(WriteTimeLimit.Starting(_createClock, TimeSpan.FromMinutes(valid)), PreWriteRefusal.Undecided(name, "Nothing was created.")),
                 }
                 : PreWriteResult.Admit;
             if (time)
-                _clock.Advance(TimeSpan.FromMinutes(4));
+                _createClock.Advance(TimeSpan.FromMinutes(4));
             return Task.FromResult(result);
         });
         var rule = RecordTableRules.Get("sprk_event") with { PreWriteRules = [Limited("first", first), Limited("second", second, time: true)] };

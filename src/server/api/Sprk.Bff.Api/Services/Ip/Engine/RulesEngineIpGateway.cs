@@ -1,3 +1,5 @@
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 
 namespace Sprk.Bff.Api.Services.Ip.Engine;
@@ -17,6 +19,8 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 /// <see cref="IpRaiseOutcomeKind.Unavailable"/>, with the engine's code. None of them changes the right write's result: the raiser logs the code
 /// with ids and returns. The codes stay in server logs only; no HTTP response carries them (uac-r2 obligation 6). The entry point never throws
 /// except for the caller's cancellation, which passes through.</para>
+/// <para><b>The read.</b> <see cref="ReadDeletedByPersonAsync"/> asks the engine for its marks (<see cref="RunRecorder.ReadDeletedActionsAsync"/>, which throws only for
+/// the caller's cancellation) and maps each answer; whatever is not a plain yes or no is <see cref="IpActionDeletedAnswer.CannotTell"/>.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpActionEntry"/> (the engine's entry point, concrete, no
 /// interface, nothing derives from it: the guard pins that) and <see cref="NoEngineGateway"/> (the same seam with no engine). (2) Extension: the
 /// entry point cannot implement IP's interface (it would then be callable through it, which the guard forbids) and IP's seam cannot name the
@@ -34,11 +38,18 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
     /// <summary>The code of a refusal that carries none (the engine always names one; this is the fail-safe).</summary>
     internal const string RefusedCode = "ip_engine.refused";
 
-    private readonly IpActionEntry _entry;
+    /// <summary>The most different ids one <see cref="ReadDeletedByPersonAsync"/> takes: the engine reads the marks one after another. IP's largest question has 42.</summary>
+    internal const int MostActionsPerRead = 50;
 
-    public RulesEngineIpGateway(IpActionEntry entry)
+    private readonly IpActionEntry _entry;
+    private readonly IGenericEntityService _dataverse;
+    private readonly ILogger<RulesEngineIpGateway> _logger;
+
+    public RulesEngineIpGateway(IpActionEntry entry, IGenericEntityService dataverse, ILogger<RulesEngineIpGateway> logger)
     {
         _entry = entry ?? throw new ArgumentNullException(nameof(entry));
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <inheritdoc />
@@ -90,6 +101,33 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
     /// <inheritdoc />
     public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
         Task.FromResult(IpFactsChangedOutcome.Unavailable);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(actionIds);
+        var asked = actionIds.Distinct().ToList();
+        if (asked.Count > MostActionsPerRead)
+        {
+            _logger.LogWarning("[IP-ENGINE] deleted Actions not read | Asked: {Asked} | Most: {Most}", asked.Count, MostActionsPerRead);
+            return asked.ToDictionary(id => id, _ => IpActionDeletedAnswer.CannotTell);
+        }
+
+        var marks = await RunRecorder.ReadDeletedActionsAsync(_dataverse, asked, ct).ConfigureAwait(false);
+        var answers = marks.ToDictionary(m => m.Key, m => MapDeleted(m.Value.State));
+        var untold = marks.Where(m => answers[m.Key] == IpActionDeletedAnswer.CannotTell).Select(m => $"{m.Key:D} {m.Value.Reason ?? m.Value.State.ToString()}").ToList();
+        if (untold.Count > 0)
+            _logger.LogWarning("[IP-ENGINE] cannot tell whether Actions were deleted | Asked: {Asked} | ActionIds and codes: {Untold}", asked.Count, string.Join(", ", untold));
+        return answers;
+    }
+
+    /// <summary>The engine's answer about a mark as IP's. A state this build does not know is <see cref="IpActionDeletedAnswer.CannotTell"/>.</summary>
+    internal static IpActionDeletedAnswer MapDeleted(ActionDeletedState state) => state switch
+    {
+        ActionDeletedState.Found => IpActionDeletedAnswer.DeletedByPerson,
+        ActionDeletedState.NotFound => IpActionDeletedAnswer.NotDeleted,
+        _ => IpActionDeletedAnswer.CannotTell,
+    };
 
     /// <summary>IP's trigger as the engine's (same two members; an undefined value throws, and the raiser logs a fault code).</summary>
     internal static IpActionTrigger MapTrigger(IpCreatingTrigger trigger) => trigger switch

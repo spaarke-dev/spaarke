@@ -14,7 +14,7 @@
 | Application user's unit | The customer's main business unit (H10's rule). On DEV this is **Spaarke Business Unit 1** (`cb15f587-baa0-f111-aaac-000d3a99d1d7`). Never the root, never Secure Record, and never a member of a Secure Record team. |
 | Depth model | Deep is measured from the customer unit: it covers that unit's subtree and does **not** reach the Secure Record unit (a sibling on DEV) or another customer's unit. Global is used only on organisation-wide lookups (`_ref`, `team`, `businessunit`). |
 
-## Privileges (71; 72 with the override)
+## Privileges (70; 71 with the override)
 
 Depth names: Deep = Parent: Child Business Units; Global = Organization.
 
@@ -38,7 +38,6 @@ Depth names: Deep = Parent: Child Business Units; Global = Organization.
 | `sprk_recordtype_ref` | Read | Global | The load reads the field mappings (uac-r2, 2026-12-24). At a narrower depth Dataverse leaves rows out and says nothing. Read only: no AppendTo until task 015 derives the regarding pair server-side. |
 | `sprk_fieldmappingprofile` | Read | Global | As above. |
 | `sprk_fieldmappingrule` | Read | Global | As above. |
-| `systemuser` | Read | Deep | Resolves source users (`user_ref`, task 035) inside the application user's subtree. A source user who does not resolve to a reachable user is rejected per row with a stable code. **No AppendTo** until a task 035 descriptor maps a person lookup; then add AppendTo at Deep. Never Write, Assign or Share. |
 | `team` | Read | Global | The registry recognises the BU default teams and the reserved teams by id. |
 | `businessunit` | Read | Global | The registry recognises the customer unit and the reserved units by id. |
 
@@ -47,7 +46,7 @@ Depth names: Deep = Parent: Child Business Units; Global = Organization.
 **Left out on purpose:**
 - `sprk_externalidentifier`: not loaded in R1 (owner Q-O5, 2026-12-10). A Pester test keeps it out.
 - `sprk_recordtype_ref` AppendTo: out unless task 015 **derives** the regarding pair server-side. A record type taken from the source file is never written.
-- `systemuser` AppendTo: see the row above (task 035).
+- `systemuser`, every verb (uac-r2, 2026-12-27): the BFF resolves source users since task 035 and the job reads no user row. Dataverse offers Read on it at Local, Deep and Global only, so there is no own-row depth. The DEV proof tests that the connection works without it. If it fails, stop and report the exact error and the call to uac-r2; Local is not added without uac-r2 and the owner.
 - Create and Write on `_ref` (Q-021-3): see below.
 
 ## Platform defaults
@@ -69,7 +68,7 @@ Not in the plan by default. `Deploy-OnboardingMigrationRole.ps1 -IncludeCreatedO
 If the owner chooses the onboarding job instead, then:
 1. Add **Create and Write at Global** on the six `_ref` tables to `Get-OnboardingMigrationRoleRules` and the table above. They are organisation-owned (`sprk_eventtype_ref` is user-owned: Deep is enough there only if every type row is created in the customer's subtree; Global otherwise). Never Delete.
 2. The role can then edit the shared taxonomy that every customer user reads. FR-08's "merged with or replacing the H12b starter pack" would run as this identity. Replacement must still be done by update, never by delete.
-3. Tests: move the `_ref` Create case in `OnboardingMigrationRole.Tests.ps1` from the refusal list to the plan, and update the 71 count.
+3. Tests: move the `_ref` Create case in `OnboardingMigrationRole.Tests.ps1` from the refusal list to the plan, and update the 70 count.
 
 ## Default-team Read preflight
 

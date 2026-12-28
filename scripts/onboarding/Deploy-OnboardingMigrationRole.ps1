@@ -19,7 +19,6 @@
       6 _ref tables R1 rows bind   Read, AppendTo                                 Global
       3 mapping tables             Read                                           Global (sprk_recordtype_ref, sprk_fieldmappingprofile,
                                                                                   sprk_fieldmappingrule: a narrower depth leaves rows out)
-      systemuser                   Read                                           Deep (no AppendTo until task 035)
       team, businessunit           Read                                           Global
       prvOverrideCreatedOnCreatedBy                                               Global, ONLY with -IncludeCreatedOnOverride -Reason
 
@@ -119,6 +118,7 @@ try {
     Write-Host "1. Tables and privileges ($($Plan.Count) planned)" -ForegroundColor Cyan
     $resolved = [System.Collections.Generic.List[object]]::new()
     $absent = [System.Collections.Generic.List[string]]::new()
+    $refused = [System.Collections.Generic.List[string]]::new()   # every row is checked before the run is refused
     foreach ($table in @($Plan | Where-Object { $_.Table } | ForEach-Object { $_.Table } | Select-Object -Unique)) {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$table')?`$select=SchemaName,OwnershipType" -Retries 1
         if (-not $e) {
@@ -132,13 +132,14 @@ try {
         foreach ($p in @($Plan | Where-Object { $_.Table -eq $table })) {
             $name = "prv$($p.Verb)$suffix"
             $hit = @($privs | Where-Object { $_.name -ceq $name })
-            if ($hit.Count -ne 1) { throw [EscalationException]::new("Privilege $name was not found exactly once on $table. Nothing was changed.") }
-            if (-not $hit[0].("canbe$($p.Depth.ToLower())")) { throw [EscalationException]::new("$name cannot be held at $($p.Depth) ($table is $($e.OwnershipType)). Nothing was changed.") }
+            if ($hit.Count -ne 1) { $refused.Add("privilege $name was not found exactly once on $table"); continue }
+            if (-not $hit[0].("canbe$($p.Depth.ToLower())")) { $refused.Add("$name cannot be held at $($p.Depth) ($table is $($e.OwnershipType))"); continue }
             $resolved.Add([pscustomobject]@{ Table = $table; Verb = $p.Verb; Depth = $p.Depth; Privilege = $name; PrivilegeId = ([string]$hit[0].privilegeid).ToLower(); Reason = $p.Reason })
             $line += "$($p.Verb)=$($p.Depth)"
         }
         Write-Host ("  {0,-28} {1,-18} {2}" -f $table, $e.OwnershipType, ($line -join ' '))
     }
+    if ($refused.Count) { throw [EscalationException]::new("$($refused -join '; '). Nothing was changed.") }
     foreach ($p in @($Plan | Where-Object { -not $_.Table })) {
         $hit = @((Invoke-Dv "privileges?`$select=name,privilegeid,canbeglobal&`$filter=name eq '$($p.Privilege)'").value)
         if ($hit.Count -ne 1 -or -not $hit[0].canbeglobal) { throw [EscalationException]::new("$($p.Privilege) was not found as a Global privilege. Nothing was changed.") }

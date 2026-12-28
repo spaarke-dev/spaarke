@@ -140,7 +140,7 @@ public static class OwnerAnswersContract
         OwnerAnswersResponse? response, IEnumerable<Guid> asked, OwnerAnswerUse use)
     {
         ArgumentNullException.ThrowIfNull(asked);
-        var answers = (IsUsable(response, use) ? response!.Answers ?? [] : []).Where(a => a is not null).ToLookup(a => a.Id);
+        var answers = (IsUsable(response?.BatchStatus, use) ? response!.Answers ?? [] : []).Where(a => a is not null).ToLookup(a => a.Id);
         return asked.Distinct().ToDictionary(
             id => id, id => answers[id].Take(2).ToList() is [var only] ? Read(only) : OwnerAnswer.Undecided);
     }
@@ -153,15 +153,17 @@ public static class OwnerAnswersContract
     public static IReadOnlySet<string>? ReadConferringColumns(OwnerAnswersResponse? response, string table, OwnerAnswerUse use)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
-        var named = (IsUsable(response, use) ? response!.ConferringColumns : null)?
+        var named = (IsUsable(response?.BatchStatus, use) ? response!.ConferringColumns : null)?
             .Where(t => string.Equals(t.Key, table, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
         return named is [{ Value: { } columns }] && !columns.Any(string.IsNullOrWhiteSpace)
             ? columns.Select(c => c.Trim()).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
             : null;
     }
 
-    private static bool IsUsable(OwnerAnswersResponse? response, OwnerAnswerUse use) =>
-        response?.BatchStatus == LoadingStatus || (use == OwnerAnswerUse.Preview && response?.BatchStatus == StagedStatus);
+    /// <summary>Whether answers given under <paramref name="batchStatus"/> count for <paramref name="use"/>. <see cref="PersonAnswersContract"/>
+    /// asks it too.</summary>
+    internal static bool IsUsable(string? batchStatus, OwnerAnswerUse use) =>
+        batchStatus == LoadingStatus || (use == OwnerAnswerUse.Preview && batchStatus == StagedStatus);
 
     private static OwnerAnswer Read(OwnerAnswerItem answer)
     {

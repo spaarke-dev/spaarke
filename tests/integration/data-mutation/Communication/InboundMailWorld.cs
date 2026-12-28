@@ -65,6 +65,8 @@ internal sealed class InboundMailWorld
 {
     public const string Mailbox = "intake@contoso.com";
     public const string OtherMailbox = "claims@contoso.com";
+    public static readonly Guid MailboxId = Guid.Parse("26250000-0000-4000-8000-000000000071");
+    public static readonly Guid OtherMailboxId = Guid.Parse("26250000-0000-4000-8000-000000000072");
     public const string GraphId = "graph-msg-2625";
     public const string InternetId = "<inbound-2625@firm.example>";
     public const string Subject = "Kestrel exhibits";
@@ -96,9 +98,11 @@ internal sealed class InboundMailWorld
 
     /// <param name="mirrored">The association engine writes as in production: around its write runs the real email-document mirror, and
     /// a move of the regarding pair goes through the real owner step (<see cref="MirrorScopes"/>).</param>
-    public InboundMailWorld(bool mirrored = false)
+    /// <param name="services">What a test adds to the processor's scopes (task 040: the email door).</param>
+    public InboundMailWorld(bool mirrored = false, Action<IServiceCollection>? services = null)
     {
         _mirrored = mirrored;
+        _services = services;
         Pointers = new PointerWorld { ArchiveContainerId = ArchiveDrive };
         Pointers.BusinessUnits[BusinessUnit] = (TestRecordContainerResolver.PointerWorldRootBusinessUnit, "b!bu");
         Pointers.SecureClaims[SecureDrive] = ("sprk_matter", SecureMatter);
@@ -132,14 +136,34 @@ internal sealed class InboundMailWorld
 
         /// <summary>The file cannot be read on its own either.</summary>
         public bool ContentUnreadable { get; set; }
+
+        /// <summary>The Graph type of the attachment: a file, an attached email (item) or a link (reference).</summary>
+        public string Kind { get; init; } = "fileAttachment";
     }
 
     public List<MailFile> Attachments { get; set; }
 
     public string? InternetMessageId { get; set; } = InternetId;
 
+    /// <summary>The message's own headers.</summary>
+    public List<(string Name, string Value)> Headers { get; } = [];
+
+    /// <summary>The address in From; null: the message has none.</summary>
+    public string? From { get; set; } = Sender;
+
+    public string ReceivedAt { get; set; } = "2026-12-20T09:00:00Z";
+
+    /// <summary>The mailbox accounts cannot be read.</summary>
+    public bool AccountsDown { get; set; }
+
+    /// <summary>The thread the resolver puts the message on; null when threading fails.</summary>
+    public Guid? GivenThread { get; set; } = Thread;
+
     /// <summary>What the association engine finds; <see langword="null"/>: nothing.</summary>
     public EntityReference? Match { get; set; } = new("sprk_matter", Matter);
+
+    /// <summary>What the association engine finds besides <see cref="Match"/>, as sure as that.</summary>
+    public List<EntityReference> FurtherMatches { get; } = [];
 
     /// <summary>The message is no longer in the mailbox.</summary>
     public bool MessageGone { get; set; }
@@ -490,7 +514,9 @@ internal sealed class InboundMailWorld
                 return (await CreateAsync(row, ct), false);
             });
         dv.Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([Account(Mailbox), Account(OtherMailbox)]);
+            .ReturnsAsync(() => AccountsDown
+                ? throw new TimeoutException("accounts unavailable")
+                : [Account(MailboxId, Mailbox), Account(OtherMailboxId, OtherMailbox)]);
         return dv;
 
         Entity? ByGraphId(string id) =>
@@ -498,7 +524,7 @@ internal sealed class InboundMailWorld
         Entity? ByInternetId(string id) =>
             All("sprk_communication").FirstOrDefault(r => r.GetAttributeValue<string>("sprk_internetmessageid") == id);
 
-        static Entity Account(string mailbox) => new("sprk_communicationaccount", Guid.NewGuid())
+        static Entity Account(Guid id, string mailbox) => new("sprk_communicationaccount", id)
         {
             ["sprk_emailaddress"] = mailbox,
             ["sprk_name"] = mailbox,
@@ -567,6 +593,7 @@ internal sealed class InboundMailWorld
         services.AddScoped(_ => new Sprk.Bff.Api.Services.Signals.Actions.InquiryReplyTodoCreator(
             _dataverse, CoreAncestorResolverFixtures.Inert(), new RecordOwnershipResolverDouble(), _dataverse, Clock,
             NullLogger<Sprk.Bff.Api.Services.Signals.Actions.InquiryReplyTodoCreator>.Instance));
+        _services?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
@@ -602,10 +629,12 @@ internal sealed class InboundMailWorld
             {
                 await GateAsync("thread", ct);
                 ThreadRequests.Add(request);
+                if (GivenThread is not { } thread)
+                    return (Guid?)null;
                 Change(Rows[("sprk_communication", request.CommunicationId)],
-                    ("sprk_communicationthread", new EntityReference(CommunicationInternalOnlyFloor.ThreadEntity, Thread)));
+                    ("sprk_communicationthread", new EntityReference(CommunicationInternalOnlyFloor.ThreadEntity, thread)));
                 Effect("thread");
-                return (Guid?)Thread;
+                return thread;
             });
 
         var rung = new Mock<IAssociationRung>();
@@ -615,13 +644,11 @@ internal sealed class InboundMailWorld
             {
                 await GateAsync("associate", ct);
                 MatchedText.Add(message.AttachmentText);
-                return Match is null
-                    ? (IReadOnlyList<RungMatch>)[]
-                    : [new RungMatch
-                    {
-                        RegardingFieldName = $"sprk_regarding{Match.LogicalName["sprk_".Length..]}", Target = Match,
-                        Confidence = 0.6, Provenance = "test", Rung = RungKind.ExplicitReference,
-                    }];
+                return [.. new[] { Match }.Concat(FurtherMatches).OfType<EntityReference>().Select(match => new RungMatch
+                {
+                    RegardingFieldName = $"sprk_regarding{match.LogicalName["sprk_".Length..]}", Target = match,
+                    Confidence = 0.6, Provenance = "test", Rung = RungKind.ExplicitReference,
+                })];
             });
 
         var text = new Mock<ITextExtractor>();
@@ -676,6 +703,7 @@ internal sealed class InboundMailWorld
     }
 
     private readonly bool _mirrored;
+    private readonly Action<IServiceCollection>? _services;
 
     /// <summary>The scope the mirror is resolved from, as the host composes it: the real mirror and the real owner resolver over this
     /// world's rows. What runs after a re-file (shares, stamps) keeps to a world of its own.</summary>
@@ -840,12 +868,13 @@ internal sealed class InboundMailWorld
             {
                 ["id"] = Uri.UnescapeDataString(segments[^1]),
                 ["internetMessageId"] = world.InternetMessageId,
-                ["from"] = new { emailAddress = new { name = "Counsel", address = Sender } },
+                ["from"] = new { emailAddress = new { name = "Counsel", address = world.From } },
                 ["toRecipients"] = new[] { new { emailAddress = new { name = "Intake", address = Mailbox } } },
                 ["ccRecipients"] = Array.Empty<object>(),
                 ["subject"] = Subject,
+                ["internetMessageHeaders"] = world.Headers.Select(h => new { name = h.Name, value = h.Value }).ToArray(),
                 ["body"] = new { contentType = "text", content = "Please see the exhibits." },
-                ["receivedDateTime"] = "2026-12-20T09:00:00Z",
+                ["receivedDateTime"] = world.ReceivedAt,
                 ["hasAttachments"] = world.SaysItHasAttachments ?? world.Attachments.Count > 0,
                 ["attachments"] = world.Attachments.Take(world.ListedWithTheMessage)
                     .Select(a => Attachment(a, withContent: !a.ListedWithoutContent)).ToArray(),
@@ -859,7 +888,7 @@ internal sealed class InboundMailWorld
         {
             var body = new Dictionary<string, object?>
             {
-                ["@odata.type"] = "#microsoft.graph.fileAttachment",
+                ["@odata.type"] = $"#microsoft.graph.{file.Kind}",
                 ["id"] = file.Id,
                 ["name"] = file.Name,
                 ["contentType"] = "application/octet-stream",

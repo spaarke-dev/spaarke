@@ -58,6 +58,9 @@ public sealed class EngineRowSealGuardTests
         Rules + "Evaluation.EvaluateActionJobHandler.EngineActionRefusalAsync",
     ];
 
+    /// <summary>Task 500b: a docket candidate's own check. The row has the engine's origin and seal and no rule stamp, so it is never a <see cref="VerifiedEngineRow"/>.</summary>
+    private const string CandidateCheck = Rules + "Execution.Intake.CandidateRow.StampsOf";
+
     /// <summary>The lists a row is read with before it is checked. Each holds the seal.</summary>
     private static readonly string[] ReadLists =
     [
@@ -119,6 +122,21 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Events.EngineTaskOrigin.IsCreatedBy"] = "one of the check's questions; its callers are held to this rule",
         [Rules + "Execution.EngineEventCreator.BodyOf"] = "writes: the body of a new row",
         [Rules + "Execution.EngineEventCreator.CreateAsync"] = "writes: seals the new row in its one create",
+        [CandidateCheck] = "the check of a docket candidate (task 500b): it asks the seal, the creator and the payload, and gives no VerifiedEngineRow",
+        [Rules + "Execution.Intake.CandidateActionCheck..cctor"] = "declares the columns CandidateOf needs to have been read",
+        [Rules + "Execution.Intake.CandidateActionCheck.CandidateOf"] = "asks for an Action of origin System, which has no rule stamp and no seal (task 500b): the derived id, the claim, created by this application for nobody",
+        [Rules + "Execution.Intake.CandidateActionCheck.CompareRowAsync"] = "compares only (task 500b): CandidateOf proves the row and ClaimsEngine refuses one with engine marks before its type and date are compared; it gives an answer, never a right or a write",
+        [Rules + "Execution.Intake.CandidateActionRecorder..cctor"] = "declares the columns the holder of an Action's id or claim is read with",
+        [Rules + "Execution.Intake.CandidateActionRecorder.HoldersAsync"] = "a query's filter; IsActionOf judges every row it answers",
+        [Rules + "Execution.Intake.CandidateActionRecorder.IsActionOf"] = "asks for an Action of origin System, which has no rule stamp and no seal (task 500b): created by this application for nobody, about the same right",
+        [Rules + "Execution.Intake.CandidateActionRecorder.RequestFor"] = "writes: a new Action's type code, base date and claim key",
+        [Rules + "Intake.Gate.FactResolverCandidateAccess.FindReadableActionsAsync"] = "a query's filter, as the caller; the ids it finds are shown to that caller and compared with the ones they name, and give no right",
+        [Rules + "Execution.Intake.CandidateEventCreator.BodyOf"] = "writes: the body of a new candidate row",
+        [Rules + "Execution.Intake.CandidateEventCreator.CreateAsync"] = "writes: seals the new candidate row in its one create",
+        [Rules + "Execution.Intake.DataverseCandidateStore.ReadRightAsync"] = "a query's filter; CandidateRow.Check checks every row it answers",
+        [Rules + "Execution.Intake.CandidateRow.HasOnlyTheType"] = "leaves out only: a row with a candidate's type and no seal, key or payload is an ordinary event and is skipped; CandidateRow.Check checks every other row",
+        [Rules + "Execution.Intake.DataverseCandidateStore.RefuseForeignHolderAsync"] = "refuses only: any row at a new candidate's key stops the create and is logged by its id",
+        [Rules + "Execution.Intake.DataverseCandidateStore.ScanQuery"] = "a query's filter; CandidateRow.Check checks every row it answers",
         [Rules + "Execution.EngineEventCreator.OwnedByTheCreator"] = "refuses only: a create that names a column the creator sets",
         [Rules + "Execution.EngineEventCreator.ResolveEventTypeAsync"] = "another table: the event type of a new row, by its code",
         [Rules + "Execution.EngineEventUpdate.Fields"] = "names the columns a write asks for; the writer checks the row",
@@ -155,6 +173,9 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Evaluation.EngineOpenBlockReader.ReadRowsAsync"] = "a query's filter; Classify verifies every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.ReadPeriodRowsAsync"] = "a query's filter; Verified checks every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.WasNeverRaised"] = "refuses only: a row the check refused is a doubt too, and keeps a period from being answered as never raised",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.DeletedProblemAsync"] = "refuses only (task 405an): a claim row the check refused is a doubt too, and keeps an old mark from being asked",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"] =
+            "a query's filter, and which rows are asked about (task 405an); a row counts only by the proof of SourceDeletedAction, and its values are taken from that",
         [Rules + "Execution.Outcomes.Ip.EngineRenewalCloseInProgress.MayBeOf"] = "refuses only: a row the check refused may be the period's Task, and then no close by hand is allowed; it is never taken for the Task",
         [Rules + "Recalculation.RecalculationJobHandler.AffectedActionsAsync"] = "narrows only: which Actions to look at; the service verifies their Tasks",
         [Rules + "Recalculation.RecalculationService.ReadTasksAsync"] = "a query's filter; the service verifies every row it answers",
@@ -166,6 +187,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
+        [Rules + "Evaluation.EvaluateActionJobHandler.RecordChangedActionAsync"] = "refuses only (task 500b): the claim names the candidate whose register entry keeps why the Action was refused; CandidateActionCheck proved the row",
         [Rules + "Provenance.ProvenanceService.GetAsync"] = "display only: what a row says of its origin; nothing is decided from it",
         [Rules + "Provenance.ProvenanceService.OriginOf"] = "display only",
         [Rules + "Provenance.ReportByVersionService.IsSystemRow"] = "display only",
@@ -185,8 +207,10 @@ public sealed class EngineRowSealGuardTests
         ["Spaarke.Rules.Plans.EventSeal.Compute"] = [Rules + "Execution.EngineRowSeal.Seal"],
         [Rules + "Execution.EngineRowSeal.Seal"] =
             [Rules + "Execution.EngineRowSeal.ForCreate", Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.EngineRowSeal.IsSealOf"],
-        [Rules + "Execution.EngineRowSeal.IsSealOf"] = [Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.SourceDeletedAction.ProveAsync"],
-        [Rules + "Execution.EngineRowSeal.ForCreate"] = [Rules + "Execution.EngineEventCreator.CreateAsync"],
+        [Rules + "Execution.EngineRowSeal.IsSealOf"] =
+            [Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.SourceDeletedAction.ProveAsync", CandidateCheck],
+        [Rules + "Execution.EngineRowSeal.ForCreate"] =
+            [Rules + "Execution.EngineEventCreator.CreateAsync", Rules + "Execution.Intake.CandidateEventCreator.CreateAsync"], // task 500b: a docket candidate's one create
         [Rules + "Execution.EngineRowSeal.Reseal"] =
             [Rules + "Execution.EngineEventWriter.UpdateAsync", Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventWriter.HeldChangeRefreshed",
              Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync"], // task 405n: a held renewal Task that an evaluation plans again
@@ -197,21 +221,29 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.VerifiedEngineRow.ValuesOf"] =
         [
             Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.VerifiedEngineRow.Check",
-            Rules + "Execution.SourceDeletedAction.IsAbout", Rules + "Execution.SourceDeletedAction.ProveAsync",
+            Rules + "Execution.SourceDeletedAction.IsAbout", Rules + "Execution.SourceDeletedAction.ProveAsync", CandidateCheck,
         ],
 
         // The answer "verified, source deleted": given by one proof, behind two questions. The one about a renewal period's completion Action is asked for the
         // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action, or an Action of a passed date, by the right check of a close
-        // or confirm. Both right checks have a call of their own, only to compare its right with the row's own.
+        // or confirm, and (task 405an) by the read of what hangs on an Action, of the chosen Action alone, when that one was kept before: only its right, period, date, key and source
+        // Action are shown or marked. Both right checks have a call of their own, only to compare its right with the row's own.
         // Task 405ad (uac-r2 2026-12-26): the secure check of an Action asks the second one too, in this one method. It compares and names: whether the Action waits, or the
         // code of a deleted source Action. Nothing is evaluated or written from it.
+        // Task 405an (uac-r2 2026-12-27): IP's completion intake asks the first one also for a period whose own Action a person deleted (KeptAsync), to answer that the period is
+        // recorded already. No Action is recorded or evaluated from it.
         [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.ProveAsync"],
         [Question] = [PeriodQuestion, WiderQuestion],
         [PeriodQuestion] =
         [
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync",
         ],
-        [WiderQuestion] = [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync"],
+        [WiderQuestion] =
+        [
+            Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync",
+            Rules + "Execution.Deletion.ActionDeletion.ChosenAsync",
+        ],
         // The two that ask about a period's Action first ask whether the row says it is one of the engine's completion Actions with an empty link.
         [Rules + "Execution.SourceDeletedAction.IsAbout"] =
         [
@@ -222,7 +254,14 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Events.CompletionRegarding.ResolveAsync",
             Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
             Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.HeldSecureActionAsync", // task 405ad: compares and names; nothing is evaluated or written from it
+            Rules + "Execution.Deletion.ActionDeletion.ChosenAsync", // task 405an: the right of a kept Action that is deleted now
+            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync", // task 405an: compares it with the raised right
         ],
+        // Task 405an: the proven source Action, for the marks of a kept Action that is deleted now, and for the claim of the period a kept Action recorded; the stamp and type for the latter.
+        [Rules + "Execution.SourceDeletedAction.SourceActionId"] =
+            [Rules + "Execution.Deletion.ActionDeletion.ChosenAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"],
+        [Rules + "Execution.SourceDeletedAction.Stamp"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"],
+        [Rules + "Execution.SourceDeletedAction.TypeCode"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.KeptAsync"],
         [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync"] = [Rules + "Closures.ClosureRight.CheckAsync"],
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync"],
         [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"] =
@@ -238,14 +277,16 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.SourceAction"] =
             [Rules + "Execution.Outcomes.Fields.FieldProvenance.With", Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.PrintMembers"],
         [Rules + "Execution.Outcomes.Fields.FieldProvenance.SourceActionIdOf"] =
-            [Rules + "Execution.SourceDeletedAction.ProveAsync", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
+            [Rules + "Execution.SourceDeletedAction.ProveAsync", Rules + "Execution.Outcomes.Fields.FieldProvenance.With",
+             Rules + "Execution.Deletion.ActionDeletion.WhenKeptOf"], // task 405an: of a verified row, to say what the proof will answer later; it grants nothing
 
         // Looking at whether there is one.
         [Rules + "Execution.EngineRowSeal.HasSeal"] =
         [
             Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.EngineRowSeal.MissingSealKind",
             Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync", Rules + "Evaluation.EvaluateActionJobHandler.ClaimsEngine",
-            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync",
+            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", CandidateCheck,
+            Rules + "Execution.Intake.CandidateRow.HasOnlyTheType", // task 500b: one of three signs that a row with a candidate's type is an ordinary event
         ],
 
         // The column's own name.
@@ -253,6 +294,7 @@ public sealed class EngineRowSealGuardTests
         [
             Rules + "Execution.EngineEventColumns..cctor", Rules + "Execution.EngineRowSeal..cctor", Rules + "Execution.EngineRowSeal.HasSeal",
             Rules + "Execution.EngineRowSeal.IsSealOf", Rules + "Execution.EngineEventCreator.CreateAsync", Rules + "Execution.EngineEventWriter.UpdateAsync",
+            Rules + "Execution.Intake.CandidateEventCreator.CreateAsync",
             Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventRegardingLock..cctor",
             Rules + "Execution.EngineEventWriter.HeldChangeRefreshed", // task 405n: a held change that takes the stamp of the run that proposed its date again
             Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: a held renewal Task that an evaluation plans again
@@ -310,8 +352,10 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EngineOpenBlockReader..cctor",
             Rules + "Evaluation.EvaluateActionJobHandler..cctor",
             Rules + "Evaluation.RunRecorder.IsCurrentAsync",
+            Rules + "Execution.Deletion.ActionDeletion..cctor", // task 405an: an Action and the rows that hang on it, each verified in the same method
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", // task 405ah: with the row's state, so that a Task under the period's other form of key counts while it is open
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindHeldAsync", // task 405n: the period's items that are still held for a person
+            Rules + "Execution.Intake.CandidateActionCheck..cctor", // task 500b: a confirmed candidate's Action, proven to be nobody's engine row before it is compared
             Rules + "Execution.EngineEventCreator.FindClaimAsync",
             Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: the read its one write is bound to
             Rules + "Execution.EngineEventWriter.ReadAsync",
@@ -320,6 +364,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.EngineEventWriter.ReplaceHeldChangesAsync", // task 405n: a recalculation's held change replaces the ones before it
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.OwnMissActionBesideAsync",
+            Rules + "Execution.Intake.CandidateRow..cctor", // task 500b: the columns a candidate row is checked with
             Rules + "Execution.Outcomes.Events.CompletionRegarding..cctor",
             Rules + "Execution.Outcomes.Events.RightNotice.ReadTasksAsync", // task 405d: a right's notices of one kind
             Rules + "Execution.Outcomes.Events.TaskMissedRegarding..cctor",

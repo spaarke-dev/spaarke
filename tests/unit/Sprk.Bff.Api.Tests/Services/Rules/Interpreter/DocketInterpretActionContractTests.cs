@@ -88,6 +88,36 @@ public class DocketInterpretActionContractTests
         }
     }
 
+    [Theory]
+    [InlineData("docket-interpret.action.json")]
+    [InlineData("docket-interpret.examples.json")]
+    public void EveryShippedExample_ReturnsOnlyFactsTheCatalogDeclares(string file)
+    {
+        // Issue #4736: the model copies what the examples show. A fact the catalog does not declare for the type refuses the whole answer.
+        var declared = Directory.GetFiles(Path.GetDirectoryName(RepoFile("content", "docketing", "catalog", "US-PAT.json"))!, "*.json")
+            .SelectMany(f => Read("content", "docketing", "catalog", Path.GetFileName(f)).GetProperty("actionTypes").EnumerateArray())
+            .ToDictionary(a => a.GetProperty("code").GetString()!, FactNames);
+
+        var shown = new List<(string Code, IEnumerable<string> Facts)>();
+        foreach (var example in Read("infra", "dataverse", "actions", file).GetProperty("examples").EnumerateArray())
+        {
+            // The Action embeds the input as a JSON string.
+            var input = example.GetProperty("input");
+            using var embedded = JsonDocument.Parse(input.ValueKind == JsonValueKind.String ? input.GetString()! : input.GetRawText());
+            shown.AddRange(embedded.RootElement.GetProperty("candidates").EnumerateArray().Select(c => (c.GetProperty("code").GetString()!, (IEnumerable<string>)FactNames(c))));
+            var output = example.GetProperty("output");
+            shown.Add((output.GetProperty("actionTypeCode").GetString()!, FactNames(output)));
+        }
+
+        shown.Should().NotBeEmpty();
+        var undeclared = shown.Where(s => s.Code != DocketSignalInterpreter.NoneCode || s.Facts.Any())
+            .SelectMany(s => declared.TryGetValue(s.Code, out var names) ? s.Facts.Except(names).Select(f => $"{s.Code}: {f}") : [$"{s.Code}: not in the catalog"]);
+        undeclared.Distinct().Should().BeEmpty();
+    }
+
+    private static List<string> FactNames(JsonElement element) =>
+        element.TryGetProperty("facts", out var facts) ? facts.EnumerateArray().Select(f => f.GetProperty("name").GetString()!).ToList() : [];
+
     private static DocketInterpretationRequest RequestOf(JsonElement input)
     {
         var right = input.GetProperty("right");

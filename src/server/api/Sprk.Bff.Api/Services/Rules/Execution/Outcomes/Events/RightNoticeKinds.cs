@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -117,6 +118,21 @@ internal sealed partial class RightNoticeKinds
                && row.MemberKey!.StartsWith($"{MemberPrefix}{kind.Kind}:", StringComparison.Ordinal)
             ? kind
             : null;
+    }
+
+    /// <summary>
+    /// The renewal period a Task of <paramref name="kind"/> names in <paramref name="name"/>, or null when the name is not exactly the kind's own with a period. A name is not a
+    /// proven value (a person can change it), so it is for showing only.
+    /// </summary>
+    internal static int? PeriodOf(RightNoticeKind kind, string? name)
+    {
+        ArgumentNullException.ThrowIfNull(kind);
+        var at = kind.Name.IndexOf(PeriodMark, StringComparison.Ordinal);
+        if (at < 0 || name is null || name.Length <= kind.Name.Length - PeriodMark.Length
+            || !name.StartsWith(kind.Name[..at], StringComparison.Ordinal) || !name.EndsWith(kind.Name[(at + PeriodMark.Length)..], StringComparison.Ordinal))
+            return null;
+        var number = name.AsSpan(at, name.Length - (kind.Name.Length - PeriodMark.Length));
+        return number[0] != '0' && int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var period) ? period : null;
     }
 
     /// <summary>Whether <paramref name="row"/> is a notice of any kind, listed or not: its Task type and the shape of its member key.</summary>

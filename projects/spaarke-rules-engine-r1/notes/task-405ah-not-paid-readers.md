@@ -48,7 +48,7 @@ No reader was added to the list. No client file, saved view or OData filter read
 
 ## Decisions
 
-- **Planner number 5.** The plans of all earlier cases are the same (their hash without the three new cases is the one of line 4). A held renewal item of an earlier planner is out of date until the next evaluation, as with each new number.
+- **Planner number 6** (it was 5 until the merge with task 405al, whose planner is number 5). The plans of all earlier cases are the same (their hash without the three new cases is the one of line 4). A held renewal item of an earlier planner is out of date until the next evaluation, as with each new number.
 - **One reason for both.** The facts say that a period is recorded and has no payment, not why. So the kind and the code stay `Abandoned`, and the text says "abandoned or not paid", also for an abandoned right. Stored plans keep the text they were made with.
 - **The fingerprint's text format stays 2.** The lines of a right with no Not paid period are the same: `ARightWithoutNotPaid_KeepsItsFingerprintInputs` pins both places of each other outcome to the values of the reader before this change.
 - **The intake answers `Refused` with a code of its own**, not a new state: a state is part of what IP's gateway maps. It is logged as information, as "never raised" is, because there is nothing to do.

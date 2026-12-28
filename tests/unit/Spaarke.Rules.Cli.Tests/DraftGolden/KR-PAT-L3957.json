@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "KR-PAT-L3957",
+  "description": "Draft - not counsel-verified. Translation in the national phase: the earlier of two readings. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "KR",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "entry-near-the-limit",
+      "title": "The time limit for the entry, 31 months from the priority date, not 14 months from the entry (9 December 2026)",
+      "source": "WIPO PCT Applicant's Guide, national chapter KR",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_PHASE_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-10-15",
+            "due": "2025-10-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "early-entry",
+      "title": "Entry on request on 3 June 2024: 14 months from it is the earlier reading, 15 October 2025 the later one",
+      "source": "records the draft, not the law: rule KR-PAT-L3957 (legacy rule 3957); both readings are in phase-date-classes.json; the chapter KR (valid from 1 December 2026) has the time limit for the entry only",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2024-06-03"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2024-06-03"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_PHASE_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-08-03",
+            "due": "2025-08-03"
+          }
+        ]
+      }
+    }
+  ]
+}

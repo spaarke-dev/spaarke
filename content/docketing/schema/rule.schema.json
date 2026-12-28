@@ -1069,6 +1069,10 @@
           "maximum": 100,
           "description": "Parameter 3: number of the first term."
         },
+        "firstTermOnOrAfter": {
+          "$ref": "#/$defs/assetDateFact",
+          "description": "The series starts with the first term whose anniversary (the base plus its offset, before the month-end move and any roll) is on or after this date, never below firstTermNumber. Earlier terms are no part of the series; the stop does not move. A national part of a European patent: asset.dates.grant. The fact is required: with no date nothing is planned. Never with inheritPaidTermsFromParent or accumulatedAtGrant (RV080)."
+        },
         "firstPeriod": {
           "$ref": "#/$defs/period",
           "description": "Parameter 2: base to the first due date (legacy G10: may differ from period)."
@@ -1099,16 +1103,17 @@
           "properties": {
             "kind": { "enum": ["count", "assetDate"] },
             "count": { "type": "integer", "minimum": 1, "maximum": 100 },
-            "fact": { "$ref": "#/$defs/assetDateFact" }
+            "fact": { "$ref": "#/$defs/assetDateFact" },
+            "period": { "$ref": "#/$defs/period", "description": "assetDate only: the series ends this long after the fact (a patent: P20Y after the filing date). Absent: the fact is the last day." }
           },
           "allOf": [
             {
               "if": { "properties": { "kind": { "const": "count" } }, "required": ["kind"] },
               "then": { "required": ["count"], "propertyNames": { "enum": ["kind", "count"] } },
-              "else": { "required": ["fact"], "propertyNames": { "enum": ["kind", "fact"] } }
+              "else": { "required": ["fact"], "propertyNames": { "enum": ["kind", "fact", "period"] } }
             }
           ],
-          "description": "Parameter 5 (legacy G6): stop after a count of terms, or at the last cycle date on or before an asset date (maximum term, expiry). Required: no unbounded series."
+          "description": "Parameter 5 (legacy G6): stop after a count of terms, or at the last cycle date on or before an asset date or the end of a period after it (maximum term). The date is a recorded one: a date a field derivation writes, such as asset.dates.expiry, never bounds a cycle (RV081). Required: no unbounded series."
         },
         "grace": {
           "type": "object",
@@ -1240,7 +1245,9 @@
           },
           "then": { "required": ["decisionFlow"] },
           "else": { "not": { "required": ["decisionFlow"] } }
-        }
+        },
+        { "not": { "required": ["firstTermOnOrAfter", "inheritPaidTermsFromParent"] } },
+        { "not": { "required": ["firstTermOnOrAfter", "accumulatedAtGrant"] } }
       ],
       "description": "CycleSchedule (design 6.5, FR-04, Helios review 5.4 parameters 1-14). The full series is computed read-only on demand; only the next period is materialized. The current period is computable from the base as of a date with no completion history."
     },

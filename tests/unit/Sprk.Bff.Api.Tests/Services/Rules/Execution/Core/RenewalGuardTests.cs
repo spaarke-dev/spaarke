@@ -14,7 +14,12 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Intake;
+using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -214,6 +219,18 @@ public sealed class RenewalGuardTests
             RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
     }
 
+    [Fact(DisplayName = "405ah: a plan of planner 5 is another planner's to this one, whether or not its inputs are as they were")]
+    public void APlanOfPlanner5_IsAnotherPlanners()
+    {
+        var now = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        var stored = RenewalInputsDouble.InputsOf(_world.Make().Plan, RenewalWorld.RightId)! with { PlannerNumber = 5 };
+
+        Ask(now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Earlier));
+        Ask(now with { ReleaseContentHash = "sha256:" + new string('8', 64) }).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Earlier));
+
+        RenewalPlanComparison Ask(RenewalInputsRead read) => RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, read);
+    }
+
     [Fact(DisplayName = "405ad: a not payable period beside the planned one counts for a plan of this planner; a plan of planner 3, which was made without it, is not told as a right that changed but as an earlier planner's")]
     public void ANotPayableNeighbour_IsComparedAsThePlannerCountedIt()
     {
@@ -254,6 +271,26 @@ public sealed class RenewalGuardTests
 
         static RenewalInputsAnswer Ask(RenewalInputs stored, RenewalInputsRead now) =>
             RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now).Inputs;
+    }
+
+    [Theory(DisplayName = "405ak: another filing date of the parent or of the first application makes a stored plan out of date; a plan of planner 4, which no rule could make from them, is told as an earlier planner's")]
+    [InlineData("asset.parent.dates.filing")]
+    [InlineData("asset.parentChain.firstApplication.filingDate")]
+    public void AnotherFirstFilingDate_IsAChange(string fact)
+    {
+        var plan = _world.Make();
+        static RenewalInputsRead At(string fact, LocalDate date) => RenewalInputsDouble.Now(RenewalWorld.RightId) with { Facts = RenewalInputsDouble.Facts((fact, Spaarke.Rules.Evaluation.FactValue.OfDate(date))) };
+        var (then, now) = (At(fact, new LocalDate(2021, 6, 15)), At(fact, new LocalDate(2021, 6, 16)));
+
+        var stored = RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId, _ => then)!;
+        Ask(stored, then).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Same));
+        Ask(stored, now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Same));
+
+        var before = RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId)! with { PlannerNumber = 4 };
+        Ask(before, now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Earlier));
+
+        static RenewalPlanComparison Ask(RenewalInputs stored, RenewalInputsRead now) =>
+            RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
     }
 
     // ── The look-up ──
@@ -388,6 +425,114 @@ public sealed class RenewalGuardTests
             entries.Where(e => e.Event == RulesExecutionEvents.EngineSealRefused && e.Message.Contains("] Action of", StringComparison.Ordinal)).Should().ContainSingle()
                 .Which.Message.Should().Contain(RenewalWorld.OtherAction.ToString()).And.Contain(EngineRowSeal.SealMismatch).And.NotContain("another-release");
         }
+    }
+
+    /// <summary>A docket candidate of the right as the store leaves it, then with <paramref name="change"/>.</summary>
+    private Guid SeedCandidate(int daysBack, Action<Entity>? change = null)
+    {
+        var candidate = Cand.Candidate(Cand.Signal(right: RenewalWorld.RightId, officeDate: Cand.OfficeDate.AddDays(-daysBack)));
+        var body = CandidateEventCreator.BodyOf(candidate);
+        body[EngineEventColumns.EngineSeal] = EngineRowSeal.ForCreate(candidate.Id, body);
+        var row = CandidateWorld.RowOf(candidate.Id, body);
+        row.Attributes.Remove(EngineEventColumns.CandidatePayload); // the look-up does not read the candidate's own columns
+        row.Attributes.Remove(EngineEventColumns.CandidateFinished);
+        row["createdby"] = new EntityReference("systemuser", RenewalWorld.App);
+        row.RowVersion = "7";
+        change?.Invoke(row);
+        _world.Events[candidate.Id] = row;
+        return candidate.Id;
+    }
+
+    [Fact(DisplayName = "500b must-fire: docket candidates of the right, with their own stamps unchanged, are not refused rows: the look-up logs and counts none and makes no read for them")]
+    public async Task DocketCandidatesOfTheRight_AreNotRefusedRows()
+    {
+        for (var i = 0; i < 12; i++)
+            SeedCandidate(i);
+        var log = new Admin.CapturingLogger<RenewalPeriodTaskGuard>();
+        var request = _world.RequestOf(_world.Make(), NewRun);
+        var asked = 0;
+        using var refusals = EngineSealRefusals.Begin((_, _) =>
+        {
+            asked++;
+            return Task.FromResult(new HeldSecureAnswer(null, []));
+        });
+        _world.Log.Clear();
+
+        (await new RenewalPeriodTaskGuard(_world.Entities.Object, log).FindAsync(request, TaskOf("due", version: 4), null, CancellationToken.None))
+            .Should().Be(default(PeriodTaskLookup));
+
+        log.Entries.Should().BeEmpty();
+        (await CountedAsync()).Should().BeEmpty();
+        asked.Should().Be(0);
+        _world.Log.Should().ContainSingle("the one read of the right's rows");
+        _world.Entities.Verify(e => e.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a row without a docket candidate's own unchanged stamps is logged and counted; one that names the period is too, whatever it is called, and still stops the second Task")]
+    [InlineData("a Task given the type, without its rule stamps", false)]
+    [InlineData("a damaged seal", false)]
+    [InlineData("a key of another right", false)]
+    [InlineData("its member is the period's", true)]
+    [InlineData("its member is the period's, sealed again", true)]
+    public async Task ARowThatIsNoProvenCandidate_IsLoggedAndCounted(string what, bool concerns)
+    {
+        Guid row;
+        if (what.StartsWith("a Task", StringComparison.Ordinal))
+        {
+            row = await SeedAsync(TaskOf("grace", version: 3), "open");
+            var stored = _world.Events[row];
+            foreach (var column in new[] { EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction })
+                stored.Attributes.Remove(column);
+            stored[CreateTaskHandler.TypeCodeColumn] = DocketCandidate.TypeCode;
+        }
+        else
+        {
+            row = SeedCandidate(0, r =>
+            {
+                if (what == "a damaged seal")
+                    r[EngineEventColumns.EngineSeal] = "v1:sha256:" + new string('0', 64);
+                else if (what == "a key of another right")
+                    r[EngineEventColumns.IntentKey] = "cand:" + Guid.NewGuid().ToString("N") + ":X:20260101";
+                else
+                    r[EngineEventColumns.MemberKey] = TaskOf("due", version: 4).MemberKey;
+            });
+            if (what.EndsWith("sealed again", StringComparison.Ordinal))
+                _world.Events[row].Sealed();
+        }
+
+        var log = new Admin.CapturingLogger<RenewalPeriodTaskGuard>();
+        var request = _world.RequestOf(_world.Make(), NewRun);
+        using var refusals = EngineSealRefusals.Begin((_, _) => Task.FromResult(new HeldSecureAnswer(null, [])));
+
+        var answer = await new RenewalPeriodTaskGuard(_world.Entities.Object, log).FindAsync(request, TaskOf("due", version: 4), null, CancellationToken.None);
+
+        answer.Should().Be(new PeriodTaskLookup(null, null, concerns ? row : null));
+        log.Entries.Should().ContainSingle().Which.Message.Should().Contain(row.ToString()).And.Contain(EngineRowSeal.NotEngine);
+        (await CountedAsync()).Should().Equal(row);
+    }
+
+    [Fact(DisplayName = "500b must-not-fire: the look-up reads the seal check's columns and the row's state only, so it does not need the candidate's own columns to exist")]
+    public async Task TheLookUp_ReadsNoColumnOfTheCandidate()
+    {
+        Microsoft.Xrm.Sdk.Query.QueryExpression? asked = null;
+        _world.BeforeRead = q =>
+        {
+            asked ??= q;
+            return Task.CompletedTask;
+        };
+        await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance)
+            .FindAsync(_world.RequestOf(_world.Make(), NewRun), TaskOf("due", version: 4), null, CancellationToken.None);
+
+        asked!.ColumnSet.Columns.Should().BeEquivalentTo(EngineRowSeal.With(EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode));
+        asked.ColumnSet.Columns.Should().NotContain(["sprk_candidatepayload", "sprk_candidatefinished"]);
+    }
+
+    /// <summary>The rows a run's result would count as refused.</summary>
+    private static async Task<IEnumerable<Guid>> CountedAsync()
+    {
+        var state = new RulesRunState { RunId = NewRun };
+        await EngineSealRefusals.CountAsync(state, NullLogger.Instance, CancellationToken.None);
+        return state.RefusedRows?.RowIds ?? [];
     }
 
     [Fact(DisplayName = "405n G1: an answer that is not whole is a fault, never 'none'")]

@@ -396,3 +396,31 @@ Describe 'Renewals: subgrid, views, form and sub areas (task 060)' {
         foreach ($later in '$ViewIds = @{}', '$formSpecs = @(', '$mineIds = @($Areas', 'New-PublishParameterXml') { $script:ScriptText.IndexOf($later) | Should -BeGreaterThan $at -Because $later }
     }
 }
+
+# -Verify reads only, so it runs in any environment; -Apply and the dry run stay DEV only. The script is run up to its environment check:
+# the first file it loads after that check is replaced by one that ends the run.
+Describe 'the environment check' {
+    BeforeAll {
+        $script:Stub = Join-Path $TestDrive 'scripts'
+        New-Item -ItemType Directory -Path (Join-Path $script:Stub 'lib') -Force | Out-Null
+        Copy-Item $script:Deploy (Join-Path $script:Stub 'Deploy-IpMatterManagementUi.ps1')
+        Set-Content (Join-Path $script:Stub 'lib/Publish-SolutionComponents.ps1') "throw 'PASSED THE ENVIRONMENT CHECK'"
+        $script:Copy = Join-Path $script:Stub 'Deploy-IpMatterManagementUi.ps1'
+        $script:Other = 'https://example.crm.dynamics.com'
+        $script:Dev = 'https://spaarkedev1.crm.dynamics.com'
+    }
+
+    It 'lets -Verify run in another environment' {
+        { & $script:Copy -EnvironmentUrl $script:Other -Verify } | Should -Throw '*PASSED THE ENVIRONMENT CHECK*'
+    }
+
+    It 'refuses -Apply and the dry run in another environment' {
+        { & $script:Copy -EnvironmentUrl $script:Other -Apply } | Should -Throw 'Refusing*only -Verify runs outside DEV*'
+        { & $script:Copy -EnvironmentUrl $script:Other } | Should -Throw 'Refusing*only -Verify runs outside DEV*'
+    }
+
+    It 'lets every mode run in DEV' {
+        { & $script:Copy -EnvironmentUrl $script:Dev } | Should -Throw '*PASSED THE ENVIRONMENT CHECK*'
+        { & $script:Copy -EnvironmentUrl $script:Dev -Apply } | Should -Throw '*PASSED THE ENVIRONMENT CHECK*'
+    }
+}

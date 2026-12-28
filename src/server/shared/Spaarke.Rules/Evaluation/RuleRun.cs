@@ -265,6 +265,34 @@ internal static class Diagnostics
     internal static PlanDiagnostic RuleNotMatched(string ruleKey, string reason) => Decided(
         PlanDiagnosticKind.RuleNotMatched, ruleKey, "The rule does not apply to the right: " + reason + ". The rule plans nothing for it; information only.");
 
+    /// <summary>The right's first application is of a type the rule does not count from (task 405al): for review.</summary>
+    internal static PlanDiagnostic FirstApplicationTypeNotCounted(string ruleKey, string filingType) => Decided(
+        PlanDiagnosticKind.FirstApplicationTypeNotCounted,
+        ruleKey,
+        "The first application recorded for the right is of the type " + filingType + ", and the rule does not count from one of that type. An earlier application, such as a PCT application, may not be recorded. The rule plans nothing for the right.");
+
+    /// <summary>
+    /// A renewal period with no record that the plan does not raise (task 405al): for review. <paramref name="asOf"/> tells whether its last payable day has passed.
+    /// </summary>
+    internal static PlanDiagnostic RenewalPeriodPassedOver(RenewalPeriodPassedOver passed, LocalDate asOf)
+    {
+        var until = passed switch
+        {
+            { LastPayableDay: null } => "The last day it can be paid is not known",
+            { LastPayableDay: { } day, NotRolled: true } => "Date passed: it could be paid until about " + Iso(day) + "; closed days may have moved that day",
+            { LastPayableDay: { } day } => (day < asOf ? "Date passed: it could be paid until " : "It can be paid until ") + Iso(day),
+        };
+        return new PlanDiagnostic
+        {
+            Kind = PlanDiagnosticKind.RenewalPeriodPassedOver,
+            Message = "Renewal period " + Number(passed.Period) + (passed.ThroughPeriod == passed.Period ? string.Empty : "-" + Number(passed.ThroughPeriod))
+                + " of the right has no record, and nothing is planned for it. " + until + ". Check whether it was paid.",
+            RuleKey = passed.RuleKey,
+            MemberKey = Cycles.CycleMemberKeys.Of(passed.Period),
+            MissingFacts = [],
+        };
+    }
+
     /// <summary>The right's latest reinstatement is not trusted (task 405d): for review.</summary>
     internal static PlanDiagnostic ReinstatementNotTrusted(string ruleKey) => Decided(
         PlanDiagnosticKind.ReinstatementNotTrusted, ruleKey, "The right's latest reinstatement cannot be relied on, so nobody can say which of its renewal periods count. The rule plans nothing for it.");

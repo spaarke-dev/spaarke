@@ -75,7 +75,7 @@ public static class JobProcessingModule
         // row as the state machine (design §4 written reason: every stage uses BFF domain code; low volume; the one long wait,
         // approval, is a persisted status). Unconditional: IAgreementAi resolves to its Null peer when the AI gate is off
         // (the run is then held), and ITextExtractor has its Null peer too. Kill switches: IntakePipelineOptions, read per run.
-        // Door returns plug in as IIntakeDoorReturn (Front Door 021b below; Console 022, email 043, Copilot 044 to come).
+        // Door returns plug in as IIntakeDoorReturn (Front Door 021b, Console 022 and email 043 below; Copilot 044 to come).
         // Task 021c-5: bound with a validator (MaxSubjectsPerRun 1..3: above 3 the engine dispatch id cannot name the subject) checked at
         // start; a later invalid reload fails the reads of the options, which the review-path routes answer with their own 503.
         services.AddOptions<IntakePipelineOptions>()
@@ -115,7 +115,14 @@ public static class JobProcessingModule
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Intake.IntakeRunStarter>>()));
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRequestSubmitService>();
+        // Task 040 (FR-17): the email door, called by IncomingCommunicationProcessor once an email is filed. Unconditional; ships off:
+        // IntakePipeline:Doors:Email (ADR-032). A factory only for the column probe, which is the ancestor resolver's own.
+        services.AddScoped(sp => ActivatorUtilities.CreateInstance<Sprk.Bff.Api.Services.Intake.IntakeMailboxStep>(
+            sp, (Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.EntityColumnProbe)
+                sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>().ProbeColumnsAsync));
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.ConsoleReturn>();
+        // Task 043 (FR-20): the email door's Return: the same release, then one reply from the shared mailbox with the approved outputs.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.EmailReturn>();
 
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
         // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging

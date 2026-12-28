@@ -19,16 +19,16 @@
     "fact": "asset.dates.filing"
   },
   "scope": {
-    "offices": ["DK", "EE", "EP", "FI", "NO", "SE", "UA"],
+    "offices": ["DK", "EE", "FI", "NO", "SE"],
     "ipTypes": ["PATENT"]
   },
   "match": {
-    "trigger": "ASSET.FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": ["EP-PAT-EPCT", "XX-PAT-NP"]
+        "values": ["XX-PAT-NP"]
       },
       {
         "attr": "asset.parent.officeSt3Code",
@@ -38,7 +38,7 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": ["EP-PAT-EPCT", "XX-PAT-NP"]
+        "values": ["XX-PAT-NP"]
       }
     ]
   },

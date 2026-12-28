@@ -31,7 +31,7 @@ IP asks for this day when a period is about to lapse, and compares it with the e
 ## Decisions
 
 - **Two parts.** Nothing under `Services/Rules/Execution` may hold a fact (`ExecutionFactPartyIdGuardTests`), so the reads and the planning are a method of the reader on the evaluation side, and the closed answer is the class IP calls.
-- **Every start of a series.** The daily check plans a series from two milestones. Committed rules also start from the grant and the filing outside the US. `ExpectedRenewal.ForAnyStart` adds those two; `For` is unchanged.
+- **Every start of a series.** Committed rules also start from the grant and the filing outside the US. Since task 405al `ExpectedRenewal.For` asks for every milestone a series starts from, for the daily check too, so this call uses it and there is one list (`Milestones`).
 - **The rule that is named** is the first rule of the slot, also when the period was raised by the slot's next-fee rule. The test over every committed rule shows that both give the same day.
 - **An undecided slot goes before a planned one.** With one slot planned and another not decided, nobody can say that only one rule plans the period.
 - **Facts and rows that differ** are a doubt and not a fault. They can differ because a row changed between the two reads; the next call then answers.
@@ -67,7 +67,7 @@ IP owns the gateway. In one change:
 
 - **`EngineLapseDate`.** Existing: the planner and the inputs reader, both used. Extension: neither has an answer for IP, and the reader's facts may not be held on the execution side. Without it: IP has one date and needs two to compare.
 - **`PlanOwnPeriodAsync`.** A method of the reader there is, with the same rows, judge, facts and rule store. Without it, a second way to read a plan's inputs would be needed.
-- **`ForAnyStart`, `SeriesStarts`, `Rule`** on the expected renewal. Additions only. Without them a committed rule that starts from the grant or the filing would have no answer, and the answer could not name the version it was worked out with.
+- **`Rule`** on the expected renewal. An addition only. Without it the answer could not name the version it was worked out with.
 - Placement: the BFF, as a class of the rules module beside the other two entries IP calls. No endpoint, package, column, table or background work.
 
 ## Tests

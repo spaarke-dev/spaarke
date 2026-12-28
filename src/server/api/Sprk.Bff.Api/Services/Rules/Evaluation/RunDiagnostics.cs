@@ -25,6 +25,15 @@ internal static class RunDiagnostics
     /// </summary>
     public const string SubjectInactiveKind = "SubjectInactive";
 
+    /// <summary>A run-level kind (task 405an): a person deleted the run's Action, so nothing more was evaluated or executed. Information only.</summary>
+    public const string ActionDeletedKind = "ActionDeletedByPerson";
+
+    /// <summary>
+    /// A run-level kind (task 405an; uac-r2 2026-12-27): a person deleted the run's Action after the run had begun to apply its plan, so what it made since may stay. A review item with
+    /// <c>EvaluateActionJobHandler.ActionDeletedByPersonCode</c> and the right's id: a person looks at the right's open Tasks and closes what nothing asks for any more.
+    /// </summary>
+    public const string ActionDeletedWhileRunningKind = "ActionDeletedWhileRunning";
+
     /// <summary>
     /// A run-level kind (task 405n): the renewal parts of the plan were not applied, because its inputs have changed since it was made. A review item, so
     /// the run is never a plain Completed; the intents carry the code (<c>rules.exec.renewal_superseded</c>) and the daily check decides about the period.
@@ -75,6 +84,13 @@ internal static class RunDiagnostics
     /// </summary>
     public const string OverdueTaskUnprovenKind = "OverdueTaskUnproven";
 
+    /// <summary>
+    /// A run-level kind (task 500b): the Action of a confirmed docket candidate is not what was confirmed, so nothing was evaluated or planned from it. A review
+    /// item with the Action's id and why (<c>EvaluateActionJobHandler.CandidateMovedReason</c> or <c>CandidateNotAsConfirmedReason</c>); the words of each are
+    /// <c>EvaluateActionJobHandler.CandidateMismatchText</c>.
+    /// </summary>
+    public const string CandidateActionChangedKind = "CandidateActionChanged";
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -87,6 +103,10 @@ internal static class RunDiagnostics
             // A reinstated right that a renewal rule cannot plan for (task 405d): a person must look.
             [PlanDiagnosticKind.ReinstatementNotTrusted] = RunDiagnosticSeverity.Review,
             [PlanDiagnosticKind.ReinstatementDesignItems] = RunDiagnosticSeverity.Review,
+
+            // A renewal that may be owed (task 405al): an earlier application may not be recorded, or a period has no record and is not planned.
+            [PlanDiagnosticKind.FirstApplicationTypeNotCounted] = RunDiagnosticSeverity.Review,
+            [PlanDiagnosticKind.RenewalPeriodPassedOver] = RunDiagnosticSeverity.Review,
 
             // Informational: a cycle did not start because the right was at a stage outside its start stages. Never a review item, never blocking.
             [PlanDiagnosticKind.NotStarted] = RunDiagnosticSeverity.Info,
@@ -148,9 +168,20 @@ internal static class RunDiagnostics
     /// <summary>The run-level diagnostic of a run Skipped because its right is Closed (<see cref="SubjectInactiveKind"/>).</summary>
     public static RunDiagnostic SubjectInactive() => new(SubjectInactiveKind, RunDiagnosticSeverity.Info);
 
+    /// <summary>The run-level diagnostic of a run whose Action a person deleted (<see cref="ActionDeletedKind"/>).</summary>
+    public static RunDiagnostic ActionDeleted() => new(ActionDeletedKind, RunDiagnosticSeverity.Info);
+
+    /// <summary>The review item of a run that had begun to apply its plan when a person deleted its Action (<see cref="ActionDeletedWhileRunningKind"/>).</summary>
+    public static RunDiagnostic ActionDeletedWhileRunning(Guid rightId) =>
+        new(ActionDeletedWhileRunningKind, RunDiagnosticSeverity.Review, Code: EvaluateActionJobHandler.ActionDeletedByPersonCode, RowIds: [rightId]);
+
     /// <summary>The review item of a completion Action that stays refused (<see cref="CompletionActionUnprovenKind"/>).</summary>
     public static RunDiagnostic CompletionActionUnproven(Guid actionEventId, string reason) =>
         new(CompletionActionUnprovenKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId], RightUnproven: true);
+
+    /// <summary>The review item of a candidate's Action that is not what was confirmed (<see cref="CandidateActionChangedKind"/>).</summary>
+    public static RunDiagnostic CandidateActionChanged(Guid actionEventId, string reason) =>
+        new(CandidateActionChangedKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId]);
 
     /// <summary>The review item of an overdue engine Task that is not verified (<see cref="OverdueTaskUnprovenKind"/>).</summary>
     /// <param name="taskId">The Task.</param>

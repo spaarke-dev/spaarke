@@ -56,7 +56,11 @@ internal sealed record AssemblyResult(
     int CuratedRules,
     IReadOnlyDictionary<string, int> WarningCounts,
     IReadOnlyList<string> OtherWarnings,
-    int Passes);
+    int Passes)
+{
+    /// <summary>The included drafts with an open question for a patent attorney, each taken by name (<see cref="Commands.OpenDoubts"/>).</summary>
+    public IReadOnlyDictionary<string, string> OpenDoubts { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+}
 
 /// <summary>The reasons a draft is left out of the assembled release.</summary>
 internal static class DraftReasons
@@ -66,6 +70,9 @@ internal static class DraftReasons
 
     /// <summary>Held by task 203 under <c>_deferred/</c> (U-14, owner question Q-203-3).</summary>
     public const string Deferred = "deferred-u14";
+
+    /// <summary>Listed in <c>drafts/withheld.json</c>: known to be wrong, and left out until its correction is confirmed.</summary>
+    public const string Withheld = "withheld";
 
     /// <summary>Its rule key or release path is already taken.</summary>
     public const string Duplicate = "duplicate";
@@ -81,7 +88,7 @@ internal static class DraftReasons
 /// Assembles one release tree from the curated content folder and the task 203 drafts folder (task 213, owner direction 2026-12-09:
 /// every migrated draft, every jurisdiction). The curated content is copied byte for byte. Draft rules are added under
 /// <c>rules/{JUR}/{AREA}/</c> unless a curated rule covers every legacy rule they came from (superseded), task 203 deferred them
-/// (<c>_deferred/</c>, U-14) or their key is taken. Draft catalogs are added without the entries the curated catalogs already define
+/// (<c>_deferred/</c>, U-14), <c>withheld.json</c> names them or their key is taken. Draft catalogs are added without the entries the curated catalogs already define
 /// (the curated definition wins); an Action type a draft rule triggers on is widened to that rule's offices and IP types where its
 /// definition does not reach them (rule-preserving: the rule is not changed, the Action type is allowed where the rule says it
 /// happens). Draft signal maps are added unless a curated map of the same name replaces them. Then the tree is validated (publish
@@ -99,6 +106,12 @@ internal static class DraftAssembler
     public static AssemblyResult? Assemble(string contentRoot, string draftsRoot, string outFolder, IReadOnlyList<string> updatableFields, List<CliFinding> failures)
     {
         var drafts = ReadDrafts(draftsRoot);
+        var withheld = ReadWithheld(draftsRoot, drafts, failures);
+        if (withheld is null)
+        {
+            return null;
+        }
+
         var curatedRules = CuratedRules(contentRoot);
         var curatedLegacy = curatedRules.SelectMany(r => (r.MigratedFrom ?? []).Select(id => (Id: id, r.RuleKey)))
             .GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.Select(p => p.RuleKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
@@ -111,7 +124,7 @@ internal static class DraftAssembler
         var takenPaths = curatedRules.Select(r => r.Path).ToHashSet(StringComparer.Ordinal);
         foreach (var draft in drafts)
         {
-            var excluded = FirstDecision(draft, curatedLegacy, takenKeys, takenPaths, out var path);
+            var excluded = FirstDecision(draft, curatedLegacy, withheld, takenKeys, takenPaths, out var path);
             if (excluded is not null)
             {
                 outcomes[draft.Source] = excluded;
@@ -262,6 +275,39 @@ internal static class DraftAssembler
         return files;
     }
 
+    /// <summary>
+    /// The rules <c>withheld.json</c> leaves out, rule key to reason; empty without the file. A file that does not read, an entry
+    /// without a reason and a key no draft has stop the run: a typing error must not let a wrong rule into a release.
+    /// </summary>
+    private static Dictionary<string, string>? ReadWithheld(string draftsRoot, List<DraftFile> drafts, List<CliFinding> failures)
+    {
+        const string name = "withheld.json";
+        var path = Path.Combine(draftsRoot, name);
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        try
+        {
+            var withheld = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? throw new JsonException("it is null");
+            var keys = drafts.Select(d => d.Document?.RuleKey).ToHashSet(StringComparer.Ordinal);
+            var wrong = withheld.Where(w => !keys.Contains(w.Key) || string.IsNullOrWhiteSpace(w.Value)).Select(w => w.Key).Order(StringComparer.Ordinal).ToList();
+            if (wrong.Count == 0)
+            {
+                return withheld;
+            }
+
+            failures.Add(new CliFinding(ContentSeverity.Error, "WITHHELD-ENTRY", "drafts/" + name, string.Empty, "no draft has this rule key, or its reason is empty: " + string.Join(", ", wrong)));
+        }
+        catch (JsonException ex)
+        {
+            failures.Add(new CliFinding(ContentSeverity.Error, "WITHHELD-FILE", "drafts/" + name, string.Empty, "not an object of rule key to reason: " + ex.Message));
+        }
+
+        return null;
+    }
+
     private static List<CuratedRule> CuratedRules(string contentRoot)
     {
         var folder = Path.Combine(contentRoot, "rules");
@@ -278,7 +324,7 @@ internal static class DraftAssembler
             .ToList();
     }
 
-    private static DraftOutcome? FirstDecision(DraftFile draft, Dictionary<int, List<string>> curatedLegacy, HashSet<string> takenKeys, HashSet<string> takenPaths, out string? path)
+    private static DraftOutcome? FirstDecision(DraftFile draft, Dictionary<int, List<string>> curatedLegacy, Dictionary<string, string> withheld, HashSet<string> takenKeys, HashSet<string> takenPaths, out string? path)
     {
         path = null;
         if (draft.Document is not { } document)
@@ -298,6 +344,11 @@ internal static class DraftAssembler
             var by = legacy.SelectMany(id => curatedLegacy[id]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
             return Outcome(draft, included: false, null, DraftReasons.Superseded,
                 "every legacy rule it was migrated from is covered by the curated rule(s) " + string.Join(", ", by), []);
+        }
+
+        if (withheld.TryGetValue(document.RuleKey, out var why))
+        {
+            return Outcome(draft, included: false, null, DraftReasons.Withheld, why, []);
         }
 
         var target = ReleasePath(draft, document);

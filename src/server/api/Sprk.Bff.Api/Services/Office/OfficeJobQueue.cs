@@ -54,6 +54,7 @@ public class OfficeJobQueue
     /// <param name="emailFilingDecision">Task 155c: what the Outlook email save decided for its <c>.eml</c> under the communication
     /// (<see cref="UploadFinalizationPayload.EmailFilingDecision"/>), so the worker's documents for the save take it. Null for every
     /// other save (omitted from the payload).</param>
+    /// <param name="besideArchivedEml">Task 171: <see cref="UploadFinalizationPayload.BesideArchivedEml"/>.</param>
     public async Task QueueUploadFinalizationAsync(
         Guid jobId,
         string idempotencyKey,
@@ -71,7 +72,8 @@ public class OfficeJobQueue
         Guid? createdByPersonId = null,
         Guid? relatedCommunicationId = null,
         bool attachmentsOnly = false,
-        EmailFilingDecisionPayload? emailFilingDecision = null)
+        EmailFilingDecisionPayload? emailFilingDecision = null,
+        bool besideArchivedEml = false)
     {
         _logger.LogDebug(
             "Queueing upload finalization job {JobId} for {ContentType}",
@@ -152,6 +154,7 @@ public class OfficeJobQueue
             CreatedByPersonId = createdByPersonId, // task 146 c1-r1 — carried with the team
             RelatedCommunicationId = relatedCommunicationId, // task 130 — the children's communication link
             AttachmentsOnly = attachmentsOnly, // task 138 — add missing attachments under the existing .eml only
+            BesideArchivedEml = besideArchivedEml, // task 171 — decided again right before the worker stores
             EmailFilingDecision = emailFilingDecision, // task 155c — the .eml's filing, for the documents the worker creates
         };
 

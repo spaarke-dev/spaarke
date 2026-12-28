@@ -161,7 +161,7 @@ public sealed class ClosureConfirmRenewalTests
     public static TheoryData<string, bool> Changes()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var change in new[] { "a fact", "the release", "the Action's date", "the Action is gone", "none recorded", "an earlier planner", "a later planner", "the period is paid" })
+        foreach (var change in new[] { "a fact", "the release", "the Action's date", "the Action is gone", "none recorded", "an earlier planner", "a later planner", "planner 5", "the period is paid" })
         {
             data.Add(change, true);
             data.Add(change, false);
@@ -178,10 +178,11 @@ public sealed class ClosureConfirmRenewalTests
         {
             if (change == "none recorded")
                 _rig.RecordsOfRenewals = _ => null;
-            else if (change.EndsWith("planner", StringComparison.Ordinal))
+            else if (change.Contains("planner", StringComparison.Ordinal))
             {
                 var recorded = _rig.RecordsOfRenewals;
-                _rig.RecordsOfRenewals = plan => recorded(plan)! with { PlannerNumber = RenewalInputsFingerprint.PlannerNumber + (change == "a later planner" ? 1 : -1) };
+                var planner = change == "planner 5" ? 5 : RenewalInputsFingerprint.PlannerNumber + (change == "a later planner" ? 1 : -1);
+                _rig.RecordsOfRenewals = plan => recorded(plan)! with { PlannerNumber = planner };
             }
             else if (change == "the period is paid")
                 _outcome = 100000001;

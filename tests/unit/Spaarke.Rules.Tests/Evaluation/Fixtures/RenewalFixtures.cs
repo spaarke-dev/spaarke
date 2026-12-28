@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using NodaTime;
 using Spaarke.Rules.Calendars;
@@ -69,11 +70,15 @@ internal static class RenewalFixtures
         ["asset.dates.registration"] = FactValue.Null,
         ["asset.dates.filing"] = FactValue.Null,
         ["asset.dates.earliestPriority"] = FactValue.Null,
+        ["asset.dates.nationalPhaseEntry"] = FactValue.Null,
         ["asset.dates.nextRenewal"] = FactValue.Null,
         ["asset.parent"] = FactValue.Null,
         ["asset.parent.dates.grant"] = FactValue.Null,
+        ["asset.parent.dates.filing"] = FactValue.Null,
         ["asset.parent.filingTypeCode"] = FactValue.Null,
         ["asset.parent.lastPaidPeriod"] = FactValue.Null,
+        ["asset.parentChain.firstApplication.filingTypeCode"] = FactValue.Null,
+        ["asset.parentChain.firstApplication.filingDate"] = FactValue.Null,
         ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
         ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
         ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
@@ -118,6 +123,47 @@ internal static class RenewalFixtures
         facts["asset.office.st3Code"] = FactValue.OfText("AE");
         facts["asset.dates.filing"] = Day(filing);
         return facts;
+    }
+
+    /// <summary>One rule of the authored patent annuity drafts, as a JSON copy.</summary>
+    internal static JsonObject AuthoredRule(string ruleKey) => EveryRenewalRule().Single(rule => rule.Rule["ruleKey"]!.GetValue<string>() == ruleKey).Rule;
+
+    internal const string EuroPctSlot = "GB-PAT-ANNUITY";
+
+    /// <summary>
+    /// A throw-away rule, in no content folder: the UK part of a European patent that came through the PCT. The authored draft for every European patent,
+    /// narrowed to one that came through the PCT.
+    /// </summary>
+    internal static JsonObject EuroPctRule() => EvaluationFixtures.Variant(AuthoredRule("GB-PAT-ANNUITY-VALIDATION"), "TEST-GB-PART-OF-EURO-PCT", rule =>
+    {
+        rule["match"]!["tests"] = new JsonArray(
+            In("asset.filingType.code", "XX-PAT-VAL"), In("asset.parent.filingTypeCode", "EP-PAT-EPCT"), In(IpFactDocument.FirstApplicationFilingTypeFact, "WO-PAT-PCT"));
+        static JsonNode In(string fact, string value) => new JsonObject { ["attr"] = fact, ["test"] = "in", ["values"] = new JsonArray(value) };
+    });
+
+    /// <summary>
+    /// A UK part of a European patent, granted 2024-09-18, as the reader gives it from a fact document. The European and the UK right hold the day of entry,
+    /// 2023-01-10, as their filing date; <paramref name="pct"/> is the PCT application's, null when it is not recorded.
+    /// </summary>
+    internal static Dictionary<string, FactValue> EuroPctPart(string? pct, Action<JsonObject>? edit = null)
+    {
+        const string entry = "2023-01-10";
+        var json = JsonNode.Parse(File.ReadAllText(EvaluationFixtures.RepoPath("content", "docketing", "golden", "facts", "renewal-due-patent-gb-validation.json")))!.AsObject();
+        json["dates"]!["filing"] = entry;
+        json["dates"]!["nationalPhaseEntry"] = null;
+        json["parent"]!["dates"]!["filing"] = entry;
+        json["parentChain"]![0]!["filingDate"] = entry;
+        if (pct is not null)
+        {
+            json["parentChain"]!.AsArray().Add(new JsonObject { ["rightId"] = "5b1c2d3e-0000-4000-8000-000000000120", ["filingTypeCode"] = "WO-PAT-PCT", ["officeSt3Code"] = "WO", ["filingDate"] = pct });
+        }
+
+        json["renewal"] = null;
+        json["renewalInstruction"] = new JsonObject { ["code"] = "ASK", ["source"] = "DEFAULT", ["fromPeriod"] = null, ["serviceStartDate"] = null, ["belowFromPeriod"] = null };
+        edit?.Invoke(json);
+        using var document = JsonDocument.Parse(json.ToJsonString());
+        var facts = IpFactDocument.Read(document.RootElement).Facts;
+        return facts.Names.ToDictionary(name => name, name => facts.TryGet(name, out var value) ? value : FactValue.Null, StringComparer.Ordinal);
     }
 
     /// <summary>The facts with one replaced.</summary>

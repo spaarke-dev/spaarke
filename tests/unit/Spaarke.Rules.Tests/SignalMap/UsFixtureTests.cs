@@ -392,7 +392,7 @@ public class UsFixtureTests
         var resolver = ResolverOver(release.Maps);
         using var expectations = Json(SignalsDir + "/email/corpus-expectations.json");
         var translation = expectations.RootElement.GetProperty("actionTypes").EnumerateArray()
-            .ToDictionary(e => e.GetProperty("corpusCode").GetString()!, e => e.GetProperty("catalogCode").GetString(), StringComparer.Ordinal);
+            .ToDictionary(e => e.GetProperty("corpusCode").GetString()!, e => e.TryGetProperty("noSignal", out _) ? null : e.GetProperty("catalogCode").GetString(), StringComparer.Ordinal);
         var unresolvedTitles = expectations.RootElement.GetProperty("unresolvedTitles").EnumerateArray().Select(e => e.GetProperty("title").GetString()!).ToHashSet(StringComparer.Ordinal);
         var failures = new List<string>();
         int placed = 0, listedNoAction = 0, listedTitle = 0, interpreter = 0;
@@ -461,7 +461,7 @@ public class UsFixtureTests
         Assert.True(listedTitle >= 10, "shared or date-gap titles " + listedTitle);
     }
 
-    [Fact(DisplayName = "task 012 ratchet: a corpus code without a catalog Action stays listed only while no catalog defines it; a translated code is a catalog Action")]
+    [Fact(DisplayName = "task 012 ratchet: a corpus code without a catalog Action stays listed only while no catalog defines it, and one without a signal only while no map names it; a translated code is a catalog Action")]
     public void CorpusTranslationMatchesTheCatalogs()
     {
         var catalog = Loaded.Value.Catalog;
@@ -481,7 +481,13 @@ public class UsFixtureTests
             }
             else
             {
-                Assert.NotNull(catalog.FindActionType(entry.GetProperty("catalogCode").GetString()));
+                var catalogCode = entry.GetProperty("catalogCode").GetString();
+                Assert.NotNull(catalog.FindActionType(catalogCode));
+                if (entry.TryGetProperty("noSignal", out var noSignal))
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(noSignal.GetString()), corpusCode);
+                    Assert.DoesNotContain(Loaded.Value.Maps.SelectMany(m => m.Entries), e => e.ActionTypeCode == catalogCode);
+                }
             }
         }
     }

@@ -603,16 +603,16 @@ public class IntakeApprovalService
         var run = check.Context!.Run!;
         if (run.State.ApprovedOn is null)
         {
-            var versions = await CaptureVersionsAsync(run, ct).ConfigureAwait(false);
-            if (versions is null)
+            if (await CaptureVersionsAsync(run, ct).ConfigureAwait(false) is not { } approved)
             {
                 return Refuse(IntakeApprovalOutcome.Unavailable, "The approved version of an output document could not be read; nothing was approved.") with { NothingWritten = true };
             }
 
+            var (versions, files) = approved;
             IntakeApprovalWriteResult written;
             try
             {
-                written = await _store.RecordApprovalAsync(run, check.Context.Request, versions, ct).ConfigureAwait(false);
+                written = await _store.RecordApprovalAsync(run, check.Context.Request, versions, files, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -751,8 +751,11 @@ public class IntakeApprovalService
         }
     }
 
-    /// <summary>The current SPE version id of every output document (ADR-007, through the SpeFileStore facade); null when any cannot be read.</summary>
-    private async Task<Dictionary<Guid, string>?> CaptureVersionsAsync(IntakeRunSnapshot run, CancellationToken ct)
+    /// <summary>
+    /// The current SPE version id of every output document (ADR-007, through the SpeFileStore facade), and which files they are
+    /// (<see cref="IntakeApprovalFingerprint.OfFiles"/> over the locations the versions were read at); null when any cannot be read.
+    /// </summary>
+    private async Task<(Dictionary<Guid, string> Versions, string Files)?> CaptureVersionsAsync(IntakeRunSnapshot run, CancellationToken ct)
     {
         var outputs = run.State.Outputs!;
         var documents = outputs.DocumentIdsByRole.Values
@@ -762,19 +765,21 @@ public class IntakeApprovalService
             .ToList();
 
         var versions = new Dictionary<Guid, string>();
+        var files = new List<(Guid DocumentId, string DriveId, string ItemId)>();
         foreach (var documentId in documents)
         {
             try
             {
                 var location = await _store.ReadDocumentLocationAsync(documentId, ct).ConfigureAwait(false);
                 var version = location is { } at ? await _files.GetCurrentVersionIdAsync(at.DriveId, at.ItemId, ct).ConfigureAwait(false) : null;
-                if (string.IsNullOrWhiteSpace(version))
+                if (location is not { } read || string.IsNullOrWhiteSpace(version))
                 {
                     _logger.LogWarning("Intake approval: run {RunId} output document {DocumentId} has no readable version", run.RunId, documentId);
                     return null;
                 }
 
                 versions[documentId] = version;
+                files.Add((documentId, read.DriveId, read.ItemId));
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -783,7 +788,7 @@ public class IntakeApprovalService
             }
         }
 
-        return versions;
+        return (versions, IntakeApprovalFingerprint.OfFiles(files));
     }
 
     /// <summary>
