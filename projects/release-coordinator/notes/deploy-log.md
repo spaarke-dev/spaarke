@@ -8,9 +8,9 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Checks:** full tests on this commit, run 52336053650, every shard passed; Router green; both schema verifies pass; 245 settings, same names as 107, must-be-off names absent; IP's stop condition not triggered; no import batch on dev.
 - **Agreed at this commit:** uac-r2, intake, rules-engine, ai-consolidation, data-onboarding, ontology. Intake agreed to deploy during the owner's NDA test, before the approval of RQST-0031 (nothing in flight; its state unchanged after the deploy).
 - **Deploy:** `-SkipBuild` from `C:\wtbffe-7d5e4db55a`, 19:48:50Z to 19:50:31Z. Read-back 19:50:37Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401; 245 settings.
-- **Passed:** mcp-r3's Copilot create form (marks stay after Back then Next, no record created); intake's first read-only look.
+- **Passed:** mcp-r3's Copilot create form (marks stay after Back then Next, no record created); intake's first read-only look. ai-consolidation's chat run (19:56:48Z): one playbook Action, exactly one run row, it names the signed-in person, no document text in it; not tested: a failing or cancelled Action, a coded Action, a chat opened on a record.
 - **Rollback:** 107, snapshot `C:\wtbffe-7d5e4db55a\deploy\rollback\wwwroot-20261228T171327Z`; only for a real fault, `CommunicationPostSend` empty first. Not once data-onboarding's three batch columns are on dev, and not while `JobBSuggest` is on.
-- **Open:** the watch to 20:21Z; uac-r2 (one access reconcile run), ai-consolidation (one chat run), intake (approval and return of RQST-0031, the run list as administrator); after the first night: scheduled jobs still record their runs (ontology).
+- **Open:** the watch to 20:21Z; uac-r2 (one access reconcile run), intake (approval and return of RQST-0031, the run list as administrator); after the first night: scheduled jobs still record their runs (ontology).
 
 ## 2026-12-28 — Eight PCF controls at `3967cbe1cf` (dev was behind since #4723): LIVE, look at the forms still open
 
