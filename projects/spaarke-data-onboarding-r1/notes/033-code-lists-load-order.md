@@ -9,7 +9,7 @@ Decided before the build, on top of `032-mapping-definition.md` section 4 and th
   looked up in `CodeList.Values` (`CodeList.KeyComparer`), nothing more.
 - A value the list lacks takes the default. Without one the result is `TransformResult.Failed("code-unmapped", ...)`: that is the
   marker and the field has no value. The reason names the list, never the value (NFR-07).
-- `RuleDetail` is `code_list:{list name}`.
+- `RuleDetail` is `code_list:{list name}`. (Since task 034 slice 2 `code_list` gives no detail: a function gives one only when it depends on the row.)
 - A choice gives a `long`; a reference row gives its id as text in the form of ADR-044.
 
 ## 2. What is read before the rows

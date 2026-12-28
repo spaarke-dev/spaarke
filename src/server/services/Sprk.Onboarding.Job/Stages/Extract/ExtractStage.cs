@@ -117,28 +117,11 @@ public sealed class ExtractStage(
     /// <summary>The adapter and the source the newest mapping version of the batch's customer and source system names.</summary>
     private async Task<(int MappingVersion, ISourceAdapter Adapter, SourceReference Source)> SourceAsync(Guid batchId, ImportBatchSnapshot batch, CancellationToken ct)
     {
-        var version = await LatestMappingAsync(batch, ct).ConfigureAwait(false) ?? throw new StageRefusedException(StageCodes.MappingMissing);
+        var version = await mappings.GetLatestAsync(batch, ct).ConfigureAwait(false) ?? throw new StageRefusedException(StageCodes.MappingMissing);
         var definition = loader.Load(version.Files.Definition).Definition ?? throw new StageRefusedException(StageCodes.MappingInvalid);
         var adapter = adapters.Find(definition.Source.Format) ?? throw new StageRefusedException(StageCodes.SourceFormatUnknown);
         var system = (string)batch.Extra[ImportBatchStore.SourceSystemColumn]!; // the mapping was found under it
         return (version.Version, adapter, new SourceReference(StagingPaths.SourcePrefix(batchId), definition.Source.Options, system));
-    }
-
-    private async Task<MappingVersion?> LatestMappingAsync(ImportBatchSnapshot batch, CancellationToken ct)
-    {
-        if (batch.Extra[ImportBatchStore.CustomerIdColumn] is not string customer || batch.Extra[ImportBatchStore.SourceSystemColumn] is not string system)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await mappings.GetLatestAsync(customer, system, ct).ConfigureAwait(false);
-        }
-        catch (ArgumentException)
-        {
-            return null; // no mapping can stand under a customer or a source system of another form
-        }
     }
 
     private static async Task<IReadOnlyList<SourceSet>> SetsAsync(ISourceAdapter adapter, SourceReference source, CancellationToken ct)

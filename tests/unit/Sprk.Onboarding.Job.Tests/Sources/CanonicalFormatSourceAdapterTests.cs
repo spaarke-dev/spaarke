@@ -53,6 +53,7 @@ public class CanonicalFormatSourceAdapterTests
         var sets = await Adapter.SetsAsync();
 
         sets.Select(s => s.Name).Should().BeEquivalentTo(Tables.Tables);
+        sets.Should().OnlyContain(s => !s.ColumnsFromData, "the format names every column");
         foreach (var table in Tables.All)
         {
             sets.Single(s => s.Name == table.Table).Columns.Should().Equal(ColumnsOf(table));
