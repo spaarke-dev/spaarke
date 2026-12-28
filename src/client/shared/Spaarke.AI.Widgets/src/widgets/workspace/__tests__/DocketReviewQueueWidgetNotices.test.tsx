@@ -46,11 +46,11 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 const QUEUE = 'GET ';
-const STOPPED = 'A confirmation of a docket candidate could not be finished. Please check it in the review queue.';
-const DELETED = 'A docket candidate was deleted before it was decided. Please check the right.';
-const JOINED = 'A new office event belongs to a docket candidate that was already decided. Please check the right.';
+const STOPPED = 'The confirmation of a suggested Action could not be finished. Please check it in the review queue.';
+const DELETED = 'A suggested Action was deleted before it was decided. Please check the right.';
+const JOINED = 'A new office event belongs to a suggested Action that was already decided. Please check the right.';
 const CHANGED =
-  'The Action of a confirmed docket candidate is not as it was confirmed. Please check the right and its Tasks with your docketing team.';
+  'The Action of a confirmed suggestion is not as it was confirmed. Please check the right and its Tasks with your docketing team.';
 const NOT_READ = 'Your notices about suggestions could not be read.';
 const NOT_DISMISSED = 'The notice could not be dismissed. Try again.';
 

@@ -111,7 +111,7 @@ ebilling-r1 task 201 (ontology-r1 conditions 1–7 and C1–C3). Design rules: n
 | Depends on | Service Bus | `JobSubmissionService` | Background job enqueue/dequeue |
 | Consumed by | VisualHost PCF | Denormalized fields on `sprk_matter`/`sprk_project` | Native Dataverse chart rendering |
 | Consumed by | AI Playbooks | `FinancialCalculationToolHandler`, `InvoiceExtractionToolHandler` | IAiToolHandler implementations (ADR-013) |
-| Consumed by | Subgrid rollup | `sprk_subgrid_parent_rollup.js` web resource | Triggers `FinanceRollupService` on form changes |
+| Consumed by | Financials section | `RecordSection` PCF on the Matter and Project main forms | Calls the recalculate route (`FinanceRollupService`) from its Refresh button and when the invoice or budget subgrid changes |
 
 ---
 
