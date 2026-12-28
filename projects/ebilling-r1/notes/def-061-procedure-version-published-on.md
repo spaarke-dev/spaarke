@@ -117,6 +117,8 @@ Counts and the fail-before run are in section 9.
 
 ## 7. Field security: not added, and probably not needed
 
+> **Replaced by the owner's decision of 2026-12-28 (#4482):** the column is field-secured, with the nine person and time columns, through the target `ProcedurePeople`. Its own writer sets it.
+
 DEF-061 adds no field security, as scoped. The stamp is a fact the BFF writes with the application user, and the refusal above stops every generic writer for every identity, so a masked read is the only remaining risk: if a profile ever secured the column, a caller without the profile would read "empty", which the resolver treats as not published. That is why the column is created not secured and why `-Verify` prints a note if it finds the column secured. The owner can decide later whether a direct Dataverse edit by a user with table-level write is a risk worth securing; if so, the BFF application user would need the profile with read and update on the column, and the resolver's reader would need the same.
 
 ## 8. Live commands for the coordinator (fix round 1 order)
