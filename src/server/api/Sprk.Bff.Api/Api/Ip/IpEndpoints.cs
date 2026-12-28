@@ -76,8 +76,8 @@ public static class IpEndpoints
                 "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand) and " +
                 "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
                 "the base-date route), and, when a right that is a PCT application or a European patent afterwards gets another filing date, " +
-                "ip_filing_date.others_follow and ip_filing_date.tasks_keep_dates. Another filing date of a right that is a PCT application or a European patent before or after the change is 503 " +
-                "ip_pct_filing_date_not_available while the setting Ip:PctFilingDateCorrection:Enabled is off. " +
+                "ip_filing_date.others_follow and ip_filing_date.tasks_keep_dates. While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a right " +
+                "that is a PCT application or a European patent before or after the change is 503 ip_pct_filing_date_not_available; the first filing date of a right that holds none is saved, without these two notices. " +
                 "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved. " +
                 "Another parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
                 "saved (503 ip_change_not_available, 500 ip_check_failed).")
@@ -208,8 +208,8 @@ public static class IpEndpoints
                 "the date the filing type's code names and the right has a creating Action, that Action's base date is set to the same date in " +
                 "the same transaction (both or neither; an Action the application did not write for this right is 500 ip_check_failed, nothing " +
                 "written). Another filing date or entry date, or another base date of that Action while both dates stay, is recorded for the follow-up in that same transaction; when that can't be done nothing is written (503 " +
-                "ip_change_not_available, 500 ip_check_failed). Another filing date of a PCT application or a European patent is 503 ip_pct_filing_date_not_available " +
-                "while the setting Ip:PctFilingDateCorrection:Enabled is off. On, the rights directly below that take their filing date from it (of a PCT application the national and regional " +
+                "ip_change_not_available, 500 ip_check_failed). While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a PCT application or a European patent is 503 " +
+                "ip_pct_filing_date_not_available; the first filing date of one that holds none is saved and answers 204, and no other right is changed. On, the rights directly below that take their filing date from it (of a PCT application the national and regional " +
                 "phase rights, of a European patent the validations and the unitary patent), that the caller can read and that hold the earlier date or none, get the " +
                 "new one, a validation together with its creating Action's base date, and the answer is 200: rights (id, and outcome FOLLOWED, OTHER_DATE for a right that holds another date and is " +
                 "not changed, or NOT_YET for one the follow-up still comes to) and notices (a code and a sentence each), always ip_filing_date.others_follow and " +

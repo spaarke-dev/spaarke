@@ -34,8 +34,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// caller is 400 <see cref="IpErrorCodes.FilingDateFromEuropean"/>; another date than the recorded one is 400 <see cref="IpErrorCodes.FilingDateNotEuropean"/>;
 /// with none recorded, any date is taken. A change of the entry date alone is not asked.</para>
 /// <para><b>Another filing date of a PCT application or a European patent</b> (<see cref="IpPctFilingDateCorrection"/>). Its filing type's code is read as the
-/// caller. While the setting is off it is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> for every one of them. On: after the write, the rights
-/// directly below that take their date from it (the phase rights of a PCT application; the validations and the unitary patent of a European patent) and that
+/// caller. While the setting is off, replacing or clearing a stored date is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> for every one of them, and
+/// the first date of a right that holds none, on the version read, is saved with its change request and answered with 204: nothing is read or written below
+/// the right. On: after the write, the rights directly below that take their date from it (the phase rights of a PCT application; the validations and the unitary patent of a European patent) and that
 /// the caller can read get the date, and the answer is 200 with those rights and two sentences.</para>
 /// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) needs nothing more. Clearing a date
 /// of a right that is active (stored lifecycle neither Planned nor Closed; a stage with no readable lifecycle is refused at the read) reads its filing type's
@@ -173,7 +174,7 @@ internal static class IpBaseDateChange
         if (await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false) is { } unconfirmed)
             return unconfirmed;
 
-        // ── Another filing date of a PCT application or a European patent: behind the setting, the same answer for every one of them ──
+        // ── Another filing date of a PCT application or a European patent: behind the setting, except a first date; the same answer for every one of them ──
         var (correction, correctionRefusal) = await DateCorrectionAsync(id, stored!, change!, user, configuration, logger, traceId, ct).ConfigureAwait(false);
         if (correctionRefusal is not null)
             return correctionRefusal;
@@ -298,8 +299,8 @@ internal static class IpBaseDateChange
 
     /// <summary>
     /// The date to copy when the change gives a PCT application or a European patent another filing date (its person is set by the caller), or the refusal of
-    /// that change: the setting is off, or the filing type or the stored date could not be read. Neither for any other change. The filing type is read as the
-    /// caller.
+    /// that change: the setting is off and a stored date would be replaced or cleared, or the filing type or the stored date could not be read. Neither for any
+    /// other change, and none for a first date while the setting is off: its change request waits for the follow-up. The filing type is read as the caller.
     /// </summary>
     private static async Task<(IpDateToCopy? Copy, IResult? Refusal)> DateCorrectionAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, IConfiguration configuration, ILogger logger, string traceId,
@@ -332,7 +333,7 @@ internal static class IpBaseDateChange
         }
 
         if (!IpPctFilingDateCorrection.IsOn(configuration))
-            return (null, IpPctFilingDateCorrection.NotAvailable(Tag, id, logger, traceId));
+            return (null, IpPctFilingDateCorrection.IsFirstDate(replaced, date) ? null : IpPctFilingDateCorrection.NotAvailable(Tag, id, logger, traceId));
         return (new IpDateToCopy(id, sourceCode, date, replaced, Guid.Empty), null);
     }
 
