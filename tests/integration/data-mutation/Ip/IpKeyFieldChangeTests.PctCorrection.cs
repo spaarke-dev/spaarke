@@ -73,7 +73,19 @@ public partial class IpKeyFieldChangeTests
             .ProblemDetails.Detail.Should().Be("The filing date of a PCT application or a European patent can't be changed right now, so nothing was changed. Ask your administrator.");
         _jobs.Stored.Should().BeEmpty();
 
-        (await Apply(on: true)).Should().BeOfType<NoContent>();
+        var saved = await Apply(on: true);
+        if (becomes)
+        {
+            saved.Should().BeOfType<Ok<IpKeyFieldChange.KeyChangeNotices>>().Subject.Value!.Notices.Select(n => n.Message).Should().Equal(
+                "Rights that you can't open may also follow this date, and dates that depend on it are calculated again later.",
+                "Open Tasks keep their old dates until then.");
+            _jobs.Single().Change.ReplacedDate.Should().Be(new DateOnly(2023, 6, 1), "the follow-up copies the date");
+        }
+        else
+        {
+            saved.Should().BeOfType<NoContent>("the right gives its date to no other");
+        }
+
         WrittenFilingDate().Should().Be("2024-06-01");
     }
 

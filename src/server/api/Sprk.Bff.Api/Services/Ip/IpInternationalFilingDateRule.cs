@@ -178,10 +178,6 @@ internal static class IpInternationalFilingDateRule
         ? (IpErrorCodes.FilingDateFromEuropean, FromEuropeanDetail)
         : (IpErrorCodes.FilingDateFromPct, FromPctDetail);
 
-    /// <summary>Whether the filing type's route is a phase route; <c>null</c> when it could not be read. A right with no filing type is on none.</summary>
-    internal static async Task<bool?> IsPhaseRightAsync(IpRecordLookup? read, Guid? filingTypeId, CancellationToken ct) =>
-        await OriginAsync(read, filingTypeId, ct).ConfigureAwait(false) is { } origin ? origin == IpFilingDateOrigin.PctApplication : null;
-
     /// <summary>Where the filing date of a right with this filing type comes from, by the type's route; <c>null</c> when it could not be read. With no filing
     /// type: from the right itself.</summary>
     internal static async Task<IpFilingDateOrigin?> OriginAsync(IpRecordLookup? read, Guid? filingTypeId, CancellationToken ct)

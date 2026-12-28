@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 (PCT filing date, slice 3): <see cref="IpFactsChangedJob"/>, the follow-up of a changed right. It copies a corrected date of a PCT
-/// application to the phase rights below it, tells the engine about the changed right and every descendant, keeps its place, and closes a row only after a
+/// application or a European patent to the rights that take it, tells the engine about the changed right and every descendant, keeps its place, and closes a row only after a
 /// complete pass that started late enough.
 /// </summary>
 /// <remarks>The application's client is the module boundary: a strict mock over <see cref="IpJobRows"/> and an in-memory set of rights, so any other read or
@@ -94,6 +94,7 @@ public sealed partial class IpFactsChangedJobTests
                     throw new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
                 _writes.Add((id, version, fields));
                 row["sprk_filingdate"] = fields["sprk_filingdate"];
+                row["modifiedon"] = _time.GetUtcNow().UtcDateTime;
                 row["versionnumber"] = (long)row["versionnumber"] + 1;
                 return Task.CompletedTask;
             });
@@ -117,11 +118,12 @@ public sealed partial class IpFactsChangedJobTests
         return copy;
     }
 
-    private static Entity TypeRow(Guid id) => new("sprk_ipfilingtype_ref", id)
+    private static Entity TypeRow(Guid id)
     {
-        ["sprk_code"] = id == PctType ? "WO-PAT-PCT" : "XX-" + id.ToString("N")[^2..],
-        ["sprk_route"] = new OptionSetValue(id == NationalType ? 659490002 : id == RegionalType ? 659490004 : 659490000),
-    };
+        var (code, route, creating) = EuropeanTypes.TryGetValue(id, out var type) ? type
+            : (id == PctType ? "WO-PAT-PCT" : "XX-" + id.ToString("N")[^2..], id == NationalType ? 659490002 : id == RegionalType ? 659490004 : 659490000, null);
+        return new("sprk_ipfilingtype_ref", id) { ["sprk_code"] = code, ["sprk_route"] = new OptionSetValue(route), ["sprk_creatingactioncode"] = creating };
+    }
 
     private Entity Right(Guid id, Guid? parent, Guid? type, DateOnly? date) => _rights[id] = new Entity("sprk_ipright", id)
     {

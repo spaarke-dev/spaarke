@@ -3176,8 +3176,8 @@ public partial class RouteAuthorizationGuardTests
             + "ids (CreatingActionAsync, IpCreatingActionWriter.ReadActionsOfAsync; a fault is 500, nothing written). An Action of the earlier filing type is told in the 200 answer as fixed sentences without an id, a name, a date "
             + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); it never changes the answer. After every check and before "
             + "the caller's PATCH, another parent, filing type or filing date creates one change request row app-only (RecordChangeAsync, IpProcessingJobStore.KeepBeforeChangeAsync: ids, codes and the replaced date, "
-            + "owned by the Secure Record owner team, never read back to the caller); without the row nothing is written (503 or 500). Another filing date of a right that is a PCT application before or after the change "
-            + "(PctFilingDateAsync, the filing types' codes read AS THE CALLER) is 503 while the setting Ip:PctFilingDateCorrection:Enabled is off; on, the 200 answer has two fixed sentences and no other right is read or written."),
+            + "owned by the Secure Record owner team, never read back to the caller); without the row nothing is written (503 or 500). Another filing date of a right that is a PCT application or a European patent before or after the change "
+            + "(SourceFilingDateAsync, the filing types' codes read AS THE CALLER) is 503 while the setting Ip:PctFilingDateCorrection:Enabled is off; on, the 200 answer has two fixed sentences and no other right is read or written."),
         new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
             new[] { "IpLinkChange.DeleteAsync" },
             "spaarke-ip-module-r1 task 025 (coordinator 2026-12-09): the link is read AS THE CALLER through IDataverseUserClient "
@@ -3245,12 +3245,13 @@ public partial class RouteAuthorizationGuardTests
             + "(IpBaseDateChange.cs:188, IGenericEntityService.UpdateIfRowVersionMatchesAsync), or, with an Action to keep in step, the right's version-conditional update and the "
             + "Action's sprk_basedate alone (IpCreatingActionWriter.BaseDateUpdate, the same value, conditional on the Action's version read with the trust check) in ONE ExecuteTransaction (:195); either way conditional on the version read in this "
             + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
-            + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between. "
+            + "Action update's callers are pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between. "
             + "Another filing date or entry date, or another base date of the Action while both dates stay, adds the create of one change request row to that transaction (ChangeRowAsync, IpProcessingJobStore.RowForTransaction: ids and the replaced date, owned by the Secure Record owner "
-            + "team, never read back to the caller); without an owner team nothing is written (503). Another filing date of a PCT application or a European patent (PctCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
-            + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off. On, the phase rights below a PCT application are listed AS THE CALLER before the write "
-            + "(IpPctFilingDateCorrection.ReadablePhaseRightsAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
-            + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). The 200 answer names those rights by id with an outcome, and always the same two sentences: "
+            + "team, never read back to the caller); without an owner team nothing is written (503). Another filing date of a PCT application or a European patent (DateCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
+            + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off. On, the rights directly below that take their date from it (the phase rights of a PCT application, the validations and the unitary patent of a European patent) are listed AS THE CALLER before the write "
+            + "(IpPctFilingDateCorrection.ReadableRightsBelowAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
+            + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). A validation's creating Action, read app-only at its ids (ActionToMoveAsync, the same trust check), gets the same "
+            + "base date in the same transaction, or neither is written; the reason is logged as a code and the answer says NOT_YET only. The 200 answer names those rights by id with an outcome, and always the same two sentences: "
             + "no application read reaches it, so it is the same with and without rights the caller can't read."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },

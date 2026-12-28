@@ -42,7 +42,7 @@ public sealed partial class IpBaseDateChangeTests
 
     private static Guid Phase(int n) => Guid.Parse($"0b400000-0000-4000-8000-00000000{n:x4}");
 
-    private static IpPctFilingDateCorrection.PhaseRightOutcome Row(Guid id, string outcome) => new(id, outcome);
+    private static IpPctFilingDateCorrection.RightOutcome Row(Guid id, string outcome) => new(id, outcome);
 
     /// <summary>The right is a PCT application filed on 2026-03-14; the filing types of the rights below it.</summary>
     private void PctWorld()
@@ -163,7 +163,7 @@ public sealed partial class IpBaseDateChangeTests
         (await Correct("""{"sprk_filingdate":"2026-03-14"}""", setting: null)).Should().BeOfType<NoContent>("the date stays");
         _writes.Clear();
 
-        (await Correct(setting: "true")).Should().BeOfType<NoContent>();
+        Saved(await Correct(setting: "true")).Rights.Should().BeEmpty("the answer is the one of a PCT application, with or without rights below");
         Written()["sprk_filingdate"].Should().Be(new DateTime(2026, 4, 1));
         _jobs.Single().Change.ReplacedDate.Should().Be(new DateOnly(2026, 3, 14), "the change is recorded as every other one");
         (await Correct("""{"sprk_nationalphaseentrydate":"2026-06-01"}""", setting: null)).Should().BeOfType<NoContent>("the filing date is not named");

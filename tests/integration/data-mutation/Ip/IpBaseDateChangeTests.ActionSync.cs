@@ -71,7 +71,7 @@ public sealed partial class IpBaseDateChangeTests
         if (right.Count > 0 && _rightTransactionFault is { } fault)
             throw fault;
         var events = requests.OfType<UpdateRequest>().Where(r => r.Target.LogicalName == "sprk_event").ToList();
-        if (right.Any(r => r.Target.RowVersion != Convert.ToString(StoredRight["versionnumber"], System.Globalization.CultureInfo.InvariantCulture))
+        if (right.Any(r => r.Target.RowVersion != Convert.ToString(_caller.Rows[$"sprk_iprights({r.Target.Id:D})"]["versionnumber"], System.Globalization.CultureInfo.InvariantCulture))
             || events.Any(r => r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
                                && r.Target.RowVersion != Convert.ToString(_actionRows[r.Target.Id]["versionnumber"], System.Globalization.CultureInfo.InvariantCulture)))
         {
@@ -85,6 +85,9 @@ public sealed partial class IpBaseDateChangeTests
                 _actionRows[update.Target.Id][attribute.Key] = attribute.Value;
             _actionRows[update.Target.Id]["versionnumber"] = (long)_actionRows[update.Target.Id]["versionnumber"] + 1;
         }
+
+        foreach (var below in right.Where(r => r.Target.Id != RightId))
+            _caller.Rows[$"sprk_iprights({below.Target.Id:D})"]["sprk_filingdate"] = ((DateTime)below.Target["sprk_filingdate"]).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
         _jobs.Commit(requests);
         if (events.Count > 0)

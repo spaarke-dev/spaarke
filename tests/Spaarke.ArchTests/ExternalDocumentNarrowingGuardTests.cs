@@ -1416,7 +1416,7 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ip.IpProcessingJobStore::MoveOnAsync"] =
             "spaarke-ip-module-r1 (PCT filing date): writes a sprk_processingjob's sprk_payload and sprk_status only (Table, two literal keys), under the row version read; never a document.",
         ["Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection::CopyAsync"] =
-            "spaarke-ip-module-r1 (PCT filing date): writes a sprk_ipright's sprk_filingdate and sprk_keychangebyid only (IpFamilyInvariant.RightTable, two literal keys), under the row version read; never a document.",
+            "spaarke-ip-module-r1 (PCT filing date): writes a sprk_ipright's sprk_filingdate and sprk_keychangebyid only (IpFamilyInvariant.RightTable, two literal keys), under the row version read, and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
         // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
         // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",

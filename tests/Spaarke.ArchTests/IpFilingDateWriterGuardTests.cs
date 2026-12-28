@@ -46,7 +46,7 @@ public class IpFilingDateWriterGuardTests
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
             "The base-date change: PhaseFilingDateAsync (IpInternationalFilingDate.Decide and AgainstEntry), then the base-date rule on a clear.",
         ["Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection::CopyAsync"] =
-            "The corrected date of a PCT application, to one phase right below it: read again, on the replaced date or none. IpInternationalFilingDate.Decide.",
+            "The corrected date of a PCT application or a European patent, to one right below it that takes it: read again, on the replaced date or none. IpInternationalFilingDate.Decide.",
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::ApplyAsync"] =
             "Another parent or filing type: PhaseBeforeAsync and FilingDateAfterAsync (IpInternationalFilingDate.Decide), then the base-date rule.",
         ["Spaarke.Dataverse.Ip.IpInternationalFilingDateDerivation::Derive"] =

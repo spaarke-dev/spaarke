@@ -34,8 +34,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// not there, is 400 <see cref="IpErrorCodes.FilingDateFromEuropean"/>; another date than the recorded one is 400 <see cref="IpErrorCodes.FilingDateNotEuropean"/>;
 /// with none recorded, any date is taken. A change of the entry date alone is not asked.</para>
 /// <para><b>Another filing date of a PCT application or a European patent</b> (<see cref="IpPctFilingDateCorrection"/>). Its filing type's code is read as the
-/// caller. While the setting is off it is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> for every one of them. On: after the write to a PCT
-/// application, the phase rights below it that the caller can read get the date, and the answer is 200 with those rights and two sentences.</para>
+/// caller. While the setting is off it is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> for every one of them. On: after the write, the rights
+/// directly below that take their date from it (the phase rights of a PCT application; the validations and the unitary patent of a European patent) and that
+/// the caller can read get the date, and the answer is 200 with those rights and two sentences.</para>
 /// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) needs nothing more. Clearing a date
 /// of a right that is active (stored lifecycle neither Planned nor Closed; a stage with no readable lifecycle is refused at the read) reads its filing type's
 /// creating-Action code AS THE CALLER and decides with <see cref="IpBaseDateRule.Decide"/> on the right as it will be: clearing the date the code
@@ -144,7 +145,8 @@ internal static class IpBaseDateChange
     /// <summary>
     /// Changes right <paramref name="id"/>'s base dates: shape, the caller's read, the caller's Write, the comparison of the stored status
     /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right that takes it from its parent, the rule on a clear, then one version-conditional application write. The HTTP result (204, 200 with
-    /// <see cref="IpPctFilingDateCorrection.CorrectionAnswer"/> for another filing date of a PCT application, or ProblemDetails with an <c>ip_</c> code).
+    /// <see cref="IpPctFilingDateCorrection.CorrectionAnswer"/> for another filing date of a PCT application or a European patent, or ProblemDetails with an
+    /// <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, WriteAccess? access,
@@ -172,9 +174,9 @@ internal static class IpBaseDateChange
             return unconfirmed;
 
         // ── Another filing date of a PCT application or a European patent: behind the setting, the same answer for every one of them ──
-        var (pctCorrection, pctRefusal) = await PctCorrectionAsync(id, stored!, change!, user, configuration, logger, traceId, ct).ConfigureAwait(false);
-        if (pctRefusal is not null)
-            return pctRefusal;
+        var (correction, correctionRefusal) = await DateCorrectionAsync(id, stored!, change!, user, configuration, logger, traceId, ct).ConfigureAwait(false);
+        if (correctionRefusal is not null)
+            return correctionRefusal;
 
         // ── The filing date of a right on a phase route comes from its PCT application, that of a part of a European patent from the patent ──
         clock ??= TimeProvider.System;
@@ -216,13 +218,13 @@ internal static class IpBaseDateChange
         if (IpKeyChangePerson.Changes(stored!.Row, fields))
             IpKeyChangePerson.Set(fields, actingUser);
 
-        // ── The phase rights below a PCT application that the caller can read, listed before its date is written ──────────────────────
-        IReadOnlyList<Guid> phaseRights = [];
-        if (pctCorrection is not null)
+        // ── The rights below that take this date and that the caller can read, listed before the date is written ──────────────────────
+        IReadOnlyList<Guid> rightsBelow = [];
+        if (correction is not null)
         {
             try
             {
-                phaseRights = await IpPctFilingDateCorrection.ReadablePhaseRightsAsync(user, id, ct).ConfigureAwait(false);
+                rightsBelow = await IpPctFilingDateCorrection.ReadableRightsBelowAsync(user, id, correction.SourceCode, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -242,7 +244,7 @@ internal static class IpBaseDateChange
 
         // ── One write, as the application: the right's two date columns and that name only, conditional on the version read; with an Action to keep in step
         //    or a change request, the right's update, the Action's sprk_basedate and the row in ONE transaction (all or none) ──────────────────
-        // The date to copy is as old as this write: a copy is sent within the same limit as any other use of a PCT application's date.
+        // The date to copy is as old as this write: a copy is sent within the same limit as any other use of the date of the right it comes from.
         var copyLimit = WriteTimeLimit.Starting(clock, IpInternationalFilingDateRule.MaxParentAge);
         var rowVersion = stored.Version.ToString(CultureInfo.InvariantCulture);
         try
@@ -285,21 +287,21 @@ internal static class IpBaseDateChange
 
         logger.LogInformation("{Tag} {Id}: base date(s) changed: {Columns} | ChangeId: {ChangeId} (traceId={TraceId})",
             Tag, id, string.Join(",", change.Dates.Keys), changeRow?.Target.Id, traceId);
-        if (pctCorrection is null)
+        if (correction is null)
             return Results.NoContent();
 
-        // ── The date is saved: the phase rights the caller can read follow it now, the others and the rest with the follow-up ─────────
-        var outcomes = await IpPctFilingDateCorrection.CopyForCallerAsync(user, entities, phaseRights,
-            pctCorrection with { PersonId = actingUser }, copyLimit, clock, logger, ct).ConfigureAwait(false);
+        // ── The date is saved: the rights directly below that the caller can read follow it now, the others and the rest with the follow-up ──
+        var outcomes = await IpPctFilingDateCorrection.CopyForCallerAsync(user, entities, rightsBelow,
+            correction with { PersonId = actingUser }, copyLimit, clock, logger, ct).ConfigureAwait(false);
         return Results.Ok(new IpPctFilingDateCorrection.CorrectionAnswer(outcomes, IpPctFilingDateCorrection.Notices));
     }
 
     /// <summary>
-    /// The date to copy when the change gives a PCT application another filing date (its person is set by the caller), or the refusal of another filing date
-    /// of a PCT application or a European patent: the setting is off, or the filing type or the stored date could not be read. Neither for any other change.
-    /// The filing type is read as the caller.
+    /// The date to copy when the change gives a PCT application or a European patent another filing date (its person is set by the caller), or the refusal of
+    /// that change: the setting is off, or the filing type or the stored date could not be read. Neither for any other change. The filing type is read as the
+    /// caller.
     /// </summary>
-    private static async Task<(IpDateToCopy? Copy, IResult? Refusal)> PctCorrectionAsync(
+    private static async Task<(IpDateToCopy? Copy, IResult? Refusal)> DateCorrectionAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, IConfiguration configuration, ILogger logger, string traceId,
         CancellationToken ct)
     {
@@ -309,10 +311,10 @@ internal static class IpBaseDateChange
         if (readable && replaced == date)
             return (null, null);
 
-        (bool Gives, bool Pct)? type = null;
+        (bool Read, string? Code) source = default;
         try
         {
-            type = await IpPctFilingDateCorrection.GivesItsDateAsync(IpInternationalFilingDateRule.CallerReads(user),
+            source = await IpPctFilingDateCorrection.SourceCodeAsync(IpInternationalFilingDateRule.CallerReads(user),
                 stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -321,9 +323,9 @@ internal static class IpBaseDateChange
                 Tag, id, ex.GetType().Name, traceId);
         }
 
-        if (type is { Gives: false })
+        if (source is { Read: true, Code: null })
             return (null, null);
-        if (type is not { } known || !readable)
+        if (source.Code is not { } sourceCode || !readable)
         {
             return (null, IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                 "A check could not be completed, so nothing was changed.", traceId));
@@ -331,7 +333,7 @@ internal static class IpBaseDateChange
 
         if (!IpPctFilingDateCorrection.IsOn(configuration))
             return (null, IpPctFilingDateCorrection.NotAvailable(Tag, id, logger, traceId));
-        return (known.Pct ? new IpDateToCopy(id, date, replaced, Guid.Empty) : null, null);
+        return (new IpDateToCopy(id, sourceCode, date, replaced, Guid.Empty), null);
     }
 
     /// <summary>The create of the change request row, when the change gives the right another date than <paramref name="storedRow"/> holds or
@@ -438,8 +440,9 @@ internal static class IpBaseDateChange
     private static bool WillHold(JsonElement storedRow, Change change, string column, out DateOnly? date) =>
         change.Dates.TryGetValue(column, out date) || IpInternationalFilingDateRule.TryReadStoredDate(storedRow, column, out date);
 
-    /// <summary>The right's update inside the transaction: the named date columns and who changed them (a cleared one null), conditional on <paramref name="rowVersion"/>.</summary>
-    private static UpdateRequest RightUpdate(Guid id, string rowVersion, IReadOnlyDictionary<string, object> fields)
+    /// <summary>The right's update inside a transaction with its Action's: the named date columns and who changed them (a cleared one null), conditional on
+    /// <paramref name="rowVersion"/>. Shared with the copy of a corrected date (<see cref="IpPctFilingDateCorrection"/>).</summary>
+    internal static UpdateRequest RightUpdate(Guid id, string rowVersion, IReadOnlyDictionary<string, object> fields)
     {
         var right = new Entity(IpFamilyInvariant.RightTable, id) { RowVersion = rowVersion };
         foreach (var (column, value) in fields)

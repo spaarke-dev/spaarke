@@ -16,17 +16,20 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 (PCT filing date, slice 3): the follow-up of a changed right. Every five minutes it goes through the open change requests
 /// (<see cref="IpProcessingJobStore"/>, job type <see cref="ProcessingJobType.IpFactsChanged"/>), oldest first: it copies a corrected date of a PCT application
-/// to the phase rights below it, and tells the rules engine about the changed right and every right that descends from it.
+/// or a European patent to the rights that take theirs from it, and tells the rules engine about the changed right and every right that descends from it.
 /// </summary>
 /// <remarks>
 /// <para><b>One row.</b> A row starts a pass, or goes on with the one it is in. At the start of a pass the date is copied
-/// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>): the date the PCT application has now, to the phase rights that hold the replaced date or none.
+/// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>): the date the changed right has now, to the rights below it that take it and hold the replaced date or none.
 /// Then <see cref="IIpRulesEngineGateway.FactsChangedAsync"/> is called for the changed right first and its descendants after it, in the order of their ids,
 /// whatever the rights hold; for the changed right alone when no kind of the row reaches further (<see cref="IpFactsChange.ReachesDescendants"/>).
 /// The place is kept in the row after every <see cref="ChunkSize"/> rights and whenever the row is left, on the row's own version.</para>
 /// <para><b>The copy does not wait for the engine.</b> In a row younger than <see cref="RareAfter"/> every run copies first and then goes on with the walk, while
 /// the pass under way is one that can't close the row (it started before <see cref="LateAfter"/>, or left a right without the date), and while the row waits for
 /// its next pass. A copy in the middle of a pass never stops its walk.</para>
+/// <para><b>Level by level.</b> The phase rights of a PCT application take its date, and the validations and the unitary patent of a European patent take that
+/// one's, also when it is itself a phase right. So the copy goes on below a right that others take their date from, but only when that right holds the
+/// corrected date now, read there or given by this run. Below one with another date, or one that is not there yet, nothing is written.</para>
 /// <para><b>The answers.</b> Refused: the right and the code are noted (<see cref="IpFactsChange.WithRefused"/>) and the pass goes on. Unavailable, or a call that
 /// faults: the pass goes on past the right and says so (<see cref="IpFactsPlace.NotAllAnswered"/>). <see cref="UnansweredInARow"/> such rights in a row, of one row
 /// or of several, mean that the engine is not there: the place stays at the last right before them, and this run tells the engine nothing more. The dates of the
@@ -35,15 +38,17 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// the stored row. A later pass has another start, and the engine reads the facts again for it. Accepted means that the engine has stored the request durably and
 /// reads the facts after that.</para>
 /// <para><b>Closing.</b> A row is closed only by a complete pass that started at least <see cref="LateAfter"/> after the row was created, whose copy at its start
-/// left nothing over, and in which the engine answered for every right. Any other complete pass is followed by a new one: with the next run, or, when the engine
+/// left nothing over on any level and gave no right the date that others take it from (<see cref="SettlesAfter"/>), and in which the engine answered for every
+/// right. Any other complete pass is followed by a new one: with the next run, or, when the engine
 /// did not answer for every right, at least <see cref="UnansweredInterval"/> after its start. The replaced date and the place are removed on closing. A closed row
 /// with a refused right has the status Failed, any other Completed. A row whose change did not happen, or whose outcome is not known, is closed by the same rule.</para>
 /// <para><b>A row that can't finish.</b> From <see cref="RareAfter"/> after the row's creation a new pass starts at most once in <see cref="RareInterval"/>:
 /// the start of a complete pass that could not close the row is kept in it (<see cref="IpFactsChange.LastPassOn"/>), and a pass that is under way for that long is
 /// given up, at any place, for a new one. Until then it goes on with every run, without copying again. The row stays open and on the administrators' list
-/// (<see cref="IpUnfinishedList"/>), which also names the phase rights that hold another date. A person opens such a right, removes what keeps it from being changed
-/// or gives it the PCT application's filing date ("Set dates"); the next pass then finds nothing left over and closes the row.</para>
-/// <para><b>A read that faults</b> while the copy looks for the rights (the PCT application, its type, the rights below it, their types) is no pass: nothing is
+/// (<see cref="IpUnfinishedList"/>), which also names the rights that hold another date than the one they take it from. A person opens such a right, removes what
+/// keeps it from being changed or gives it that date ("Set dates"); the next pass then finds nothing left over and closes the row. Which rights the copy could
+/// not give the date, and why, is in the row and the log only (<see cref="IpFactsChange.NotCopied"/>).</para>
+/// <para><b>A read that faults</b> while the copy looks for the rights (the changed right, its type, the rights below it, their types) is no pass: nothing is
 /// stored, the row counts as faulted, and the next run tries again. What is read but can't be used (a type that isn't there, a date that is no date) leaves the
 /// right over, and the walk goes on.</para>
 /// <para><b>Rows that can't be used</b> (not created and last modified by this application, or with another content) are counted and left as they are.</para>
@@ -58,7 +63,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// others go on, and the run says so. Every step can be repeated.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>RecalculationJobHandler</c> and the sweeps of the rules engine start from the engine's own
 /// Tasks and rules. (2) Extension: none reads the IP module's change requests or copies a date between rights. (3) Cost of doing nothing: the change requests stay
-/// open, phase rights a request did not come to keep the earlier date, and the engine is not told about a changed right.</para>
+/// open, rights a request did not come to keep the earlier date, and the engine is not told about a changed right.</para>
 /// <para>ADR-015: ids, codes, counts and exception types are logged, never a date.</para>
 /// </remarks>
 public sealed class IpFactsChangedJob : IScheduledJob
@@ -90,6 +95,13 @@ public sealed class IpFactsChangedJob : IScheduledJob
     /// </summary>
     internal static readonly TimeSpan LateAfter = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// How long a right that others take their date from (a European patent that is itself a phase right) is unchanged when a pass that may close the row
+    /// starts. <see cref="LateAfter"/> counts from the row, and the copy can give such a right the date long after that. A right below it that was checked
+    /// against its earlier date just before is written up to <see cref="LongestWrite"/> later, so only a pass that starts after that has seen it.
+    /// </summary>
+    internal static readonly TimeSpan SettlesAfter = LongestWrite + ClockMargin;
+
     /// <summary>From this age on a new pass over an open row starts at most once in <see cref="RareInterval"/>.</summary>
     internal static readonly TimeSpan RareAfter = TimeSpan.FromHours(24);
 
@@ -116,6 +128,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
     /// <summary>The code that is noted when the engine's own is not a plain code.</summary>
     internal const string OtherRefusalCode = "ip_facts_changed.refused";
 
+    private const string ModifiedOnColumn = "modifiedon";
     private const int PageSize = 5000;
     private const int InBatchSize = 100;
 
@@ -150,7 +163,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
     /// <inheritdoc />
     public string Description =>
-        "Copies a corrected filing date of a PCT application to the phase rights below it, and tells the rules engine about changed rights and their descendants. " +
+        "Copies a corrected filing date of a PCT application or a European patent to the rights that take it, and tells the rules engine about changed rights and their descendants. " +
         "Runs only when Ip:PctFilingDateCorrection:Enabled is on.";
 
     /// <inheritdoc />
@@ -251,8 +264,13 @@ public sealed class IpFactsChangedJob : IScheduledJob
         if (underWay)
         {
             // Rights told before in this pass were told what they held then: with a mark or an early start the pass does not close the row, and a later one tells them.
-            if (!rare && !CanClose(change.Place!) && await CopyAsync(row.Id, change, run, ct).ConfigureAwait(false) != CopyStep.Done)
-                change = change with { Place = change.Place! with { NotAllCopied = true } };
+            if (!rare && !CanClose(change.Place!))
+            {
+                var (step, notCopied) = await CopyAsync(row.Id, change, run, ct).ConfigureAwait(false);
+                change = change with { NotCopied = notCopied };
+                if (step != CopyStep.Done)
+                    change = change with { Place = change.Place! with { NotAllCopied = true } };
+            }
         }
         else
         {
@@ -264,14 +282,12 @@ public sealed class IpFactsChangedJob : IScheduledJob
             }
 
             change = change with { Place = IpFactsPlace.StartingAt(now), Refused = null, MoreRefused = null, LastPassOn = null };
-            switch (await CopyAsync(row.Id, change, run, ct).ConfigureAwait(false))
-            {
-                case CopyStep.LimitReached:
-                    return; // The next run starts the pass again, with fewer rights left.
-                case CopyStep.NotAll:
-                    change = change with { Place = change.Place with { NotAllCopied = true } };
-                    break;
-            }
+            var (step, notCopied) = await CopyAsync(row.Id, change, run, ct).ConfigureAwait(false);
+            if (step == CopyStep.LimitReached)
+                return; // The next run starts the pass again, with fewer rights left.
+            change = change with { NotCopied = notCopied };
+            if (step == CopyStep.NotAll)
+                change = change with { Place = change.Place! with { NotAllCopied = true } };
         }
 
         var pass = new Pass(change, row);
@@ -292,7 +308,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
         }
 
         var status = pass.Change.Refused is { Count: > 0 } ? ProcessingJobStatus.Failed : ProcessingJobStatus.Completed;
-        if (await KeepAsync(pass, pass.Change with { Place = null, ReplacedDate = null }, status, run, ct).ConfigureAwait(false))
+        if (await KeepAsync(pass, pass.Change with { Place = null, ReplacedDate = null, NotCopied = null }, status, run, ct).ConfigureAwait(false))
             run.Counts.Closed++;
     }
 
@@ -400,7 +416,8 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
     private enum CopyStep
     {
-        /// <summary>Some rights could not be read or written; the pass does not close the row. The default.</summary>
+        /// <summary>Some rights could not be read or written, or one that others take the date from got it just now; the pass does not close the row. The
+        /// default.</summary>
         NotAll = 0,
 
         /// <summary>No right is left that should get the date.</summary>
@@ -410,84 +427,147 @@ public sealed class IpFactsChangedJob : IScheduledJob
         LimitReached,
     }
 
-    /// <summary>Copies the PCT application's date for one row, within the limits of the run and <see cref="CopyTimeLimit"/>. A read that faults while it looks for
-    /// the rights throws.</summary>
-    private async Task<CopyStep> CopyAsync(Guid rowId, IpFactsChange change, Run run, CancellationToken ct)
+    /// <summary>Copies the date of the row's right for one row, level by level (see the class remarks), within the limits of the run and
+    /// <see cref="CopyTimeLimit"/>, and says which rights could not get it. A read that faults while it looks for the rights throws.</summary>
+    private async Task<(CopyStep Step, IReadOnlyList<IpRefusedRight>? NotCopied)> CopyAsync(Guid rowId, IpFactsChange change, Run run, CancellationToken ct)
     {
         if (!change.Kinds.Contains(IpFactsChangeKind.FilingDate))
-            return CopyStep.Done;
+            return (CopyStep.Done, null);
 
-        // The right as it is now: only a PCT application's date is copied, and only the one it has.
+        // The right as it is now: only the date of a right that gives it on is copied, and only the one it has.
         var started = _time.GetTimestamp();
         var limit = WriteTimeLimit.Starting(_time, IpInternationalFilingDateRule.MaxParentAge);
         var (state, right) = await IpFilingTypeReader.ReadRowAsync(run.Read, IpFamilyInvariant.RightTable, change.RightId,
             [IpFilingTypeReader.LookupSelect(IpIdentity.FilingTypeColumn), IpBaseDateMap.FilingDateColumn], ct).ConfigureAwait(false);
         if (state == IpRecordReadState.Missing)
-            return CopyStep.Done;
-        if (state != IpRecordReadState.Read
-            || await IpPctFilingDateCorrection.IsPctApplicationAsync(run.Read, IpFilingTypeReader.LookupOf(right!, IpIdentity.FilingTypeColumn), ct)
-                .ConfigureAwait(false) is not { } isPct)
+            return (CopyStep.Done, null);
+        var left = new LeftOver();
+        var source = state == IpRecordReadState.Read
+            ? await IpPctFilingDateCorrection.SourceCodeAsync(run.Read, IpFilingTypeReader.LookupOf(right!, IpIdentity.FilingTypeColumn), ct).ConfigureAwait(false)
+            : default;
+        if (source is { Read: true, Code: null })
+            return (CopyStep.Done, null);
+        if (source.Code is not { } code || !TryDateOf(right!, out var date))
         {
-            return CopyStep.NotAll;
+            left.Add(change.RightId, IpPctFilingDateCorrection.NotReadCode);
+            return left.Answer(CopyStep.NotAll);
         }
 
-        if (!isPct)
-            return CopyStep.Done;
-        if (!TryDateOf(right!, out var date))
-            return CopyStep.NotAll;
-
-        var copy = new IpDateToCopy(change.RightId, date, change.ReplacedDate, change.PersonId);
-        var below = await BelowAsync([change.RightId], [IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn], run.Entities, ct).ConfigureAwait(false);
-        var all = CopyStep.Done;
-        var left = new List<Guid>();
-        foreach (var row in below.OrderBy(r => r.Id, IpPctFilingDateCorrection.ByText))
+        var tried = false;
+        IReadOnlyList<IpDateToCopy> sources = [new(change.RightId, code, date, change.ReplacedDate, change.PersonId)];
+        while (sources.Count > 0)
         {
-            var phase = await IpInternationalFilingDateRule.IsPhaseRightAsync(
-                run.Read, IpFilingTypeReader.LookupOf(row, IpIdentity.FilingTypeColumn), ct).ConfigureAwait(false);
-            if (phase == false)
-                continue;
-            if (phase is null || !TryDateOf(row, out var held))
+            var takers = await TakersBelowAsync(sources, left, run, ct).ConfigureAwait(false);
+            var given = new List<IpDateToCopy>();
+
+            // From the right after the one that was tried last, so one that takes long does not hold back the same ones every time.
+            var from = _lastCopyTried.TryGetValue(rowId, out var last)
+                ? Math.Max(0, takers.FindIndex(t => IpPctFilingDateCorrection.ByText.Compare(t.Id, last) > 0))
+                : 0;
+            foreach (var (rightId, givesOnAs, copy) in takers.Skip(from).Concat(takers.Take(from)))
             {
-                all = CopyStep.NotAll;
-                continue;
+                if (tried && _time.GetElapsedTime(started) >= CopyTimeLimit)
+                    return left.Answer(left.Tried ? CopyStep.NotAll : CopyStep.LimitReached);
+                if (run.Copies >= MaxCopiesPerRun || run.TimeIsUp())
+                    return left.Answer(CopyStep.LimitReached);
+
+                tried = true;
+                KeepTurn(rowId, rightId);
+                var (outcome, notYet) = await IpPctFilingDateCorrection.CopyAsync(run.Read, run.Entities, rightId, copy, limit, _logger, ct).ConfigureAwait(false);
+                switch (outcome)
+                {
+                    case IpDateCopyOutcome.Followed:
+                        run.Copies++;
+                        run.Counts.Copied++;
+                        if (givesOnAs is not null)
+                            given.Add(copy with { SourceRightId = rightId, SourceCode = givesOnAs });
+                        break;
+                    case IpDateCopyOutcome.NotYet:
+                        left.Add(rightId, notYet!);
+                        left.Tried = true;
+                        break;
+                }
             }
 
-            switch (IpPctFilingDateCorrection.Settled(held, copy))
-            {
-                case null:
-                    left.Add(row.Id);
-                    break;
-                case IpDateCopyOutcome.OtherDate:
-                    run.Counts.OtherDate++;
-                    break;
-            }
+            // The rights below one that got the date just now: this run goes on there, and a later pass closes the row (SettlesAfter).
+            left.NotSettled |= given.Count > 0;
+            sources = given;
         }
 
-        // From the right after the one that was tried last, so one that takes long does not hold back the same ones every time.
-        var from = _lastCopyTried.TryGetValue(rowId, out var last) ? Math.Max(0, left.FindIndex(r => IpPctFilingDateCorrection.ByText.Compare(r, last) > 0)) : 0;
-        var (tried, notYet) = (false, false);
-        foreach (var rightId in left.Skip(from).Concat(left.Take(from)))
-        {
-            if (tried && _time.GetElapsedTime(started) >= CopyTimeLimit)
-                return notYet ? CopyStep.NotAll : CopyStep.LimitReached;
-            if (run.Copies >= MaxCopiesPerRun || run.TimeIsUp())
-                return CopyStep.LimitReached;
+        return left.Answer(left.Any ? CopyStep.NotAll : CopyStep.Done);
+    }
 
-            tried = true;
-            KeepTurn(rowId, rightId);
-            switch (await IpPctFilingDateCorrection.CopyAsync(run.Read, run.Entities, rightId, copy, limit, _logger, ct).ConfigureAwait(false))
+    /// <summary>
+    /// The rights that should get the date they take from one of <paramref name="sources"/>, and the same on every level below that is reached through rights
+    /// that hold the date already: in the order of their ids, each with its own filing type's code when others take their date from it. What can't be used, and
+    /// a right on the way that was changed too short a time ago (<see cref="SettlesAfter"/>), is noted in <paramref name="left"/>.
+    /// </summary>
+    private async Task<List<(Guid Id, string? GivesOnAs, IpDateToCopy Copy)>> TakersBelowAsync(
+        IReadOnlyList<IpDateToCopy> sources, LeftOver left, Run run, CancellationToken ct)
+    {
+        var takers = new List<(Guid Id, string? GivesOnAs, IpDateToCopy Copy)>();
+        var seen = sources.Select(s => s.SourceRightId).ToHashSet();
+        while (sources.Count > 0)
+        {
+            var bySource = sources.ToDictionary(s => s.SourceRightId);
+            var holding = new List<IpDateToCopy>();
+            var below = await BelowAsync([.. bySource.Keys],
+                [IpClassificationRules.ParentColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, ModifiedOnColumn], run.Entities, ct).ConfigureAwait(false);
+            foreach (var row in below)
             {
-                case IpDateCopyOutcome.Followed:
-                    run.Copies++;
-                    run.Counts.Copied++;
-                    break;
-                case IpDateCopyOutcome.NotYet:
-                    notYet = true;
-                    break;
+                var copy = bySource[IpFilingTypeReader.LookupOf(row, IpClassificationRules.ParentColumn)
+                    ?? throw new InvalidOperationException("The right that a filing date comes from was not answered.")];
+                var type = IpFilingTypeReader.LookupOf(row, IpIdentity.FilingTypeColumn);
+                var takes = await IpPctFilingDateCorrection.TakesDateFromAsync(run.Read, type, copy.SourceCode, ct).ConfigureAwait(false);
+                if (takes == false || !seen.Add(row.Id))
+                    continue;
+                var givesOn = takes is null ? default : await IpPctFilingDateCorrection.SourceCodeAsync(run.Read, type, ct).ConfigureAwait(false);
+                if (!givesOn.Read || !TryDateOf(row, out var held))
+                {
+                    left.Add(row.Id, IpPctFilingDateCorrection.NotReadCode);
+                    continue;
+                }
+
+                switch (IpPctFilingDateCorrection.Settled(held, copy))
+                {
+                    case null:
+                        takers.Add((row.Id, givesOn.Code, copy));
+                        break;
+                    case IpDateCopyOutcome.OtherDate:
+                        run.Counts.OtherDate++;
+                        break;
+                    case IpDateCopyOutcome.Followed when givesOn.Code is { } code && copy.Date is not null:
+                        left.NotSettled |= row.GetAttributeValue<DateTime?>(ModifiedOnColumn) is not { } modified
+                            || _time.GetUtcNow().UtcDateTime - modified < SettlesAfter;
+                        holding.Add(copy with { SourceRightId = row.Id, SourceCode = code });
+                        break;
+                }
             }
+
+            sources = holding;
         }
 
-        return notYet ? CopyStep.NotAll : all;
+        takers.Sort((a, b) => IpPctFilingDateCorrection.ByText.Compare(a.Id, b.Id));
+        return takers;
+    }
+
+    /// <summary>What one copy could not finish.</summary>
+    private sealed class LeftOver
+    {
+        private readonly List<IpRefusedRight> _rights = [];
+
+        /// <summary>A right that others take the date from got it, or was changed, too short a time ago.</summary>
+        public bool NotSettled { get; set; }
+
+        /// <summary>One of the rights was tried, and not only read.</summary>
+        public bool Tried { get; set; }
+
+        public bool Any => NotSettled || _rights.Count > 0;
+
+        public void Add(Guid rightId, string code) => _rights.Add(new(rightId, code));
+
+        public (CopyStep Step, IReadOnlyList<IpRefusedRight>? NotCopied) Answer(CopyStep step) =>
+            (step, _rights.Count == 0 ? null : [.. _rights.Take(IpFactsChange.MaxNotCopied)]);
     }
 
     /// <summary>The next run's copy for this row starts after <paramref name="rightId"/>.</summary>
