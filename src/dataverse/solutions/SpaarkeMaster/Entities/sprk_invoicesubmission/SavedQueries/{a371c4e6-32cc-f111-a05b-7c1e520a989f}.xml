@@ -1,0 +1,53 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<savedqueries xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <savedquery>
+    <IsCustomizable>1</IsCustomizable>
+    <CanBeDeleted>1</CanBeDeleted>
+    <isquickfindquery>0</isquickfindquery>
+    <isprivate>0</isprivate>
+    <isdefault>0</isdefault>
+    <savedqueryid>{a371c4e6-32cc-f111-a05b-7c1e520a989f}</savedqueryid>
+    <layoutxml>
+      <grid name="resultset" jump="sprk_name" select="1" icon="1" preview="1">
+        <row name="result" id="sprk_invoicesubmissionid">
+          <cell name="sprk_name" width="220" />
+          <cell name="sprk_trackingnumber" width="150" />
+          <cell name="sprk_vendororg" width="150" />
+          <cell name="sprk_processingstatus" width="150" />
+          <cell name="sprk_outcomereasoncode" width="150" />
+          <cell name="sprk_adminattention" width="220" />
+          <cell name="sprk_receivedon" width="150" />
+          <cell name="modifiedon" width="150" />
+        </row>
+      </grid>
+    </layoutxml>
+    <querytype>0</querytype>
+    <fetchxml>
+      <fetch version="1.0" mapping="logical">
+        <entity name="sprk_invoicesubmission">
+          <attribute name="sprk_invoicesubmissionid" />
+          <attribute name="sprk_name" />
+          <attribute name="sprk_trackingnumber" />
+          <attribute name="sprk_vendororg" />
+          <attribute name="sprk_processingstatus" />
+          <attribute name="sprk_outcomereasoncode" />
+          <attribute name="sprk_adminattention" />
+          <attribute name="sprk_receivedon" />
+          <attribute name="modifiedon" />
+          <order attribute="modifiedon" descending="true" />
+          <filter type="or">
+            <condition attribute="sprk_adminattention" operator="not-null" />
+            <condition attribute="sprk_processingstatus" operator="eq" value="100000004" />
+          </filter>
+        </entity>
+      </fetch>
+    </fetchxml>
+    <IntroducedVersion>1.0</IntroducedVersion>
+    <LocalizedNames>
+      <LocalizedName description="Submissions needing attention" languagecode="1033" />
+    </LocalizedNames>
+    <Descriptions>
+      <Description description="Submissions an administrator should review: a billing Signal could not be created (Needs Admin Attention is set), or processing failed. Clear Needs Admin Attention after review (D-133)." languagecode="1033" />
+    </Descriptions>
+  </savedquery>
+</savedqueries>

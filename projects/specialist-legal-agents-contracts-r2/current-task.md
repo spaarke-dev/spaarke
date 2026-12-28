@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-13 (task 041 done: dev build 83 = d05d1c3e10)
+> **Last Updated**: 2026-12-28 (PR #4397 on master; 043 waits for the engine image switch)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -11,30 +11,31 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (tasks/043-golden-sets-and-probes*.poml). Started 2026-12-15 (owner "Start 043"). STANDARD; 9.5 gates mandatory (testing tags). |
-| **Step** | Task 042: page on DEV and loads in Matter Management; plugin 1.4.0 built and handed to the owner, R4 row recorded (#4292). Dev firm profile seeded; plugin 1.4.0 uploaded by the owner, agent opens in Copilot (shown as "Spaarke"). Open: owner's tool-call and sign-in-card check, agent-name decision. Dev baseline build 97 = `edd015abb0` (rollback 96 = `677b7e8079`); master PR #4397 open (all pre-merge reviews clear). |
-| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 ✅ |
-| **Next Action** | 043 golden sets blocked: engine image from our branch (3c5f3bcf6f, run 49716884833) passed every gate but the OIDC push login allows master only. Owner 2026-12-16: wait for master (no identity change). Then swap the dev engine job image per intake conditions (rollback digest in decisions.md), uac-r2 sets ContractAgents__EngineOperations__Enabled on the owner's go in its own session, rerun Invoke-ContractsGoldenDev.ps1 -Apply. Doc checks wait 024; Run Review waits 025. |
+| **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (`tasks/043-*.poml`). STANDARD; Step 9.5 gates mandatory (testing tags). |
+| **Step** | Ratchet probes done (0 escapes). Golden sets not run: every review on dev returns `contract.engine_disabled`. |
+| **Status** | 001, 002, 003, 010–014, 020, 021, 030, 032, 033, 040–042 ✅; 022, 023, 025 🔄 (portable parts built; rest waits for the shared runner); 031 🔄 (built, page on dev; full end-to-end checks not done); 043 🔄; 024, 044, 090 🔲 |
+| **Next Action** | Wait for the release coordinator's LIVE notice for the engine image. Then, in order: (1) the owner's separate go for `ContractAgents__EngineOperations__Enabled=true` on dev; (2) rerun `scripts/specialist-legal-agents/Invoke-ContractsGoldenDev.ps1 -Apply`; (3) the "which document" end-to-end check (mcp-r2 N2); (4) update `notes/verification.md`; (5) Step 9.5 on the new scripts. |
 
-### Task 030 state
-- Built: 1e620e0434. First-review fixes: 4c2de74c33 (merged 9da9bade70). Both Opus passes (auth-relevant, so two) found no auth or ratchet hole.
-- Second-pass fixes b050e7060f: exact own-row version-fault kinds; `versionnumber` read first, then `Entity.RowVersion`. **Confirm on the first live second write after deploy.** AgentProfile filter 280/280.
-- Documented known limits: a matter layer is ratchet-checked against firm only (role still applies at run time); import port has no catalogue (unknown ids stored, side applied to every topic); other attorneys see a matter edit within the 90 s cache.
-- Open for 031 / ADR-028: who may write Firm and Role layers and who sets the role link.
+### Engine image switch (owner approved 2026-12-24)
+- The release coordinator does it, not us. It waits for intake-pipeline-r1 to report that the owner's Front Door NDA test passed, and for no engine run in flight.
+- Job `spaarke-intake-job-dev`. Now, and the rollback: `sha256:81b77e8ec6943f2dd352b1ce590fe67890d8d13d893d451d840df2db248822f5`. New: `sha256:f2e7beffb2eca63a7689f370429652891b2f840d94de336fee2a3f009688219f`.
 
-### Blocked tasks (owner 2026-12-10: wait for the shared runner, consolidation task 063)
+### Blocked tasks (owner 2026-12-10: wait for the shared runner, consolidation task 063; still open on 2026-12-28)
 - **022** key-term compare: facade 865236b573 + cell rows c3de25421f built. Waits: job start, run plumbing, MCP start call.
 - **023** obligations: facade 592d476334 + review fixes 27fafd6a03 (intake accepted both). Waits: extract/confirm tools, proposal storage, gated create.
 - **025** Word playbook export: mapper and staging gate 6e284c302c + review fixes ac96b886f5. Waits: start method, completion (store docx, complete the run), file delivery. Topic titles: the BFF has no catalogue; titles come from a lookup or the id slug. Embedding `topics.yaml` is an open choice.
+- Document checks in 043 wait for 024; Word Run Review waits for 025.
+
+### Next plugin version (owner decides and uploads)
+- Name it "Spaarke"; scope "never draft contract text" to contract review; add instructions for a plain list request and for Word agreements first. Measure routing before the agent becomes the general one. Decision row: 2026-12-23.
 
 ### Critical Context
-- **Merge gate.** No BFF code merges to master before umbrella task 031 is done; nothing under `Services/Intake/**` before intake's Phase 1 closes. Intake-approved facade changes still need the owner's merge go.
-- **Master merged 2026-12-10 (92a921e35c, consolidation #4074).** Review rows serialise and read through `RunInputContext`. Our golden utterances are GU-158..161. Consolidation's schema test renamed `TheSolutionSchema_HasTheAgreedColumns` (Entity.xml specialist-column assertion dropped, agreed with them). Tell consolidation before adding any field to sprk_inputcontextjson.
-- **Consolidation's task 031 PR** (after #4074; number to come): `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync` take a `ClaimsPrincipal caller` instead of the oid string. On that master merge, update the 7 calls in `EngineNodeRunStoreTests`. Our review reads (`GetOwnedReviewRunAsync`, route-code and conversation finders) are untouched and stay starter-only.
-- **Owner gates.** Every DEV write or deploy needs the owner's go; dev BFF deploys only through uac-r2.
+- **Owner gates.** Every DEV Dataverse write needs the owner's go. Deploys go only through the release coordinator.
 - **Pre-commit scan.** Run `pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1` before every commit.
-- **Full-suite noise.** Failures in unrelated web-host classes during full unit runs pass in isolation (machine load).
+- **Consolidation.** Tell them before adding any field to `sprk_inputcontextjson`.
 - **#1576 guard.** Keep `"isdisabled"` a string literal in `PlaybookRunRecordStore.ReviewRunQuery`.
+- **Task 030, still to confirm on a live second profile write:** exact own-row version-fault kinds (b050e7060f). Known limits: a matter layer is ratchet-checked against firm only (role still applies at run time); the import port has no catalogue; other attorneys see a matter edit within the 90 s cache.
+- **Open for ADR-028:** who may write Firm and Role layers, and who sets the role link.
 
 ---
 
@@ -42,14 +43,13 @@
 
 | From | What | Since |
 |---|---|---|
-| consolidation-r1 (`local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`) | PR #4074 on master; notice when task 063 (shared runner) is done | 2026-12-10 |
-| acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | check_quote parity (Python side #4051 merged) | 2026-12-10 |
-| Owner | Task 040 remainder: the four Binding rows (`-Item Consumer`) after 041 puts our BFF on DEV; the Action rows for 021–023 are live (pass 2, 2026-12-11) | 2026-12-11 |
-| Triage task | #3950 fix PR #4049 (re-run after #4050); left to the daily triage run | 2026-12-10 |
+| intake-pipeline-r1, then the release coordinator | NDA test result, then the engine image switch | 2026-12-24 |
+| consolidation-r1 | Task 063 (shared runner); 063c waits for intake's "Phase 1 closed" | 2026-12-10 |
+| Owner | The review switch on dev, after the image is live | — |
 
 ## Open owner questions
 
-- None blocking. (#4049: left for triage unless the owner says otherwise.)
+- None now.
 
 ---
 

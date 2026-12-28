@@ -10,6 +10,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Interpreter;
 internal static class InterpreterTestSupport
 {
     public const string FinalCode = "US.PAT.OA.FINAL.MAILED";
+    public const string Model = "gpt-4.1-mini-2025-04-14";
     public const string Quote = "Claims 1-6 are refused.";
 
     public static DocketRightContext Right() => new()
@@ -53,7 +54,7 @@ internal static class InterpreterTestSupport
 
     public static DocketInterpreterOptions Options(double? threshold = 0.999)
     {
-        var options = new DocketInterpreterOptions { Enabled = true };
+        var options = new DocketInterpreterOptions { Enabled = true, CalibratedModel = Model };
         if (threshold is { } value)
         {
             options.HighThresholds[Code] = value;
@@ -62,6 +63,6 @@ internal static class InterpreterTestSupport
         return options;
     }
 
-    public static DocketInterpretationResult Decide(JsonElement answer, DocketInterpretationRequest? request = null, double? score = 1.0, double? threshold = 0.999) =>
-        DocketSignalInterpreter.Decide(request ?? Item(), DocketSignalInterpreter.ParseProposal(answer)!, score, Options(threshold));
+    public static DocketInterpretationResult Decide(JsonElement answer, DocketInterpretationRequest? request = null, double? score = 1.0, double? threshold = 0.999, string? model = Model) =>
+        DocketSignalInterpreter.Decide(request ?? Item(), DocketSignalInterpreter.ParseProposal(answer)!, score, model, Options(threshold));
 }

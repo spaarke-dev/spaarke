@@ -127,6 +127,7 @@ public sealed class PersonAnswersRouteAuthTests
         var data = new TheoryData<string>
         {
             "no such batch", "loading, nobody claimed it", "loading, another identity", "staged, another identity", "loading, no approval",
+            "loading, another fallback team", "loading, a team that was not approved",
         };
         foreach (var status in Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Loading, ImportBatchStatus.Staged]))
             data.Add(status.ToString());
@@ -170,8 +171,48 @@ public sealed class PersonAnswersRouteAuthTests
                 var row = OwnerAnswersWorld.LoadingBatch();
                 row.Attributes.Remove(ImportBatchStore.ApprovalColumn);
                 return row;
+            case "loading, another fallback team": return LoadingWith(OwnerAnswersWorld.FallbackTeam, OwnerAnswersWorld.OtherLoader);
+            case "loading, a team that was not approved": return LoadingWith(OwnerAnswersWorld.FallbackTeam, null);
             default: throw new ArgumentOutOfRangeException(nameof(batch), batch, null);
         }
+    }
+
+    /// <summary>The caller's Loading batch with this team as chosen and as approved; Dataverse leaves an empty column out.</summary>
+    private static Entity LoadingWith(Guid? chosen, Guid? approved)
+    {
+        var row = OwnerAnswersWorld.LoadingBatch();
+        if (chosen is { } team)
+            row[ImportBatchStore.FallbackTeamColumn] = new EntityReference("team", team);
+        if (approved is { } held)
+            row[ImportBatchStore.ApprovedFallbackTeamColumn] = new EntityReference("team", held);
+        return row;
+    }
+
+    /// <summary>The batch holds one of the two teams, and the BFF may not read the column of the other.</summary>
+    [Theory]
+    [InlineData(ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task ALoadingBatch_WithATeamTheBffMayNotRead_Is503_AndNobodyIsRead(string column)
+    {
+        World.BatchRow = column == ImportBatchStore.FallbackTeamColumn
+            ? LoadingWith(null, OwnerAnswersWorld.FallbackTeam)
+            : LoadingWith(OwnerAnswersWorld.FallbackTeam, null);
+        World.ReadGrants.Remove((ImportBatchStore.EntityName, column));
+        await using var host = await _people.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+        ShouldHaveRead("caller", "batch", "proof");
+    }
+
+    [Fact]
+    public async Task ALoadingBatch_WithATeamThatIsNoTeam_Is503_AndNobodyIsRead()
+    {
+        World.BatchRow = OwnerAnswersWorld.LoadingBatch();
+        World.BatchRow[ImportBatchStore.FallbackTeamColumn] = World.BatchRow[ImportBatchStore.ApprovedFallbackTeamColumn] = Self;
+        await using var host = await _people.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+        ShouldHaveRead("caller", "batch");
     }
 
     [Theory]

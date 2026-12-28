@@ -160,13 +160,16 @@ public sealed partial class RecordContainerResolver
         CoreAncestorRestampQueue? restampQueue = null,
         Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Configuration.CommunicationOptions>? communicationOptions = null,
         Sprk.Bff.Api.Infrastructure.Graph.ISpeFileOperations? speFiles = null,
-        Microsoft.Extensions.Configuration.IConfiguration? configuration = null)
+        Microsoft.Extensions.Configuration.IConfiguration? configuration = null,
+        CoreAncestorResolver? coreAncestors = null)
     {
         _securableEntities = securableEntities ?? throw new ArgumentNullException(nameof(securableEntities));
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _restampQueue = restampQueue;
         _archiveContainerId = communicationOptions?.Value?.ArchiveContainerId;
+        _filedEmailContainerSince = communicationOptions?.Value?.FiledEmailContainerSinceUtc();
+        _coreAncestors = coreAncestors;
         _speFiles = speFiles;
         _bffApplicationIds = BffApplicationIdsFrom(configuration);
         _strictDerivedContainer = StrictDerivedContainerFrom(configuration);
@@ -245,9 +248,21 @@ public sealed partial class RecordContainerResolver
         string entityLogicalName,
         Guid recordId,
         string? nonSecureFallbackContainerId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        RowRead? alsoRead = null)
         => ResolveCoreAsync(
-            entityLogicalName, recordId, nonSecureFallbackContainerId, deriveBusinessUnitFallback: false, ct);
+            entityLogicalName, recordId, nonSecureFallbackContainerId, deriveBusinessUnitFallback: false, ct, alsoRead: alsoRead);
+
+    /// <summary>
+    /// word-add-in-r1 task 172: columns a caller also needs from the record's own row, read in the walk's one read of it.
+    /// <see cref="Row"/> is that row; it stays <see langword="null"/> when the record was decided without reading one.
+    /// </summary>
+    internal sealed class RowRead(IReadOnlyCollection<string> columns)
+    {
+        public IReadOnlyCollection<string> Columns { get; } = columns;
+
+        public Entity? Row { get; set; }
+    }
 
     /// <summary>
     /// <see cref="ResolveForRecordWithFixedFallbackAsync"/> for a row that is NOT SAVED YET: <paramref name="preparedRow"/> is the
@@ -283,7 +298,8 @@ public sealed partial class RecordContainerResolver
         string? nonSecureFallbackContainerId,
         bool deriveBusinessUnitFallback,
         CancellationToken ct,
-        Entity? preparedRow = null)
+        Entity? preparedRow = null,
+        RowRead? alsoRead = null)
     {
         if (string.IsNullOrWhiteSpace(entityLogicalName))
         {
@@ -420,6 +436,11 @@ public sealed partial class RecordContainerResolver
             columns.AddRange(ancestorLinks.AllColumns);
         }
 
+        if (alsoRead is not null)
+        {
+            columns.AddRange(alsoRead.Columns.Except(columns, StringComparer.Ordinal).ToList());
+        }
+
         Entity record;
         if (preparedRow is not null)
         {
@@ -434,6 +455,10 @@ public sealed partial class RecordContainerResolver
         try
         {
             record = await ReadRecordAsync(normalizedEntity, recordId, [.. columns], ct).ConfigureAwait(false);
+            if (alsoRead is not null)
+            {
+                alsoRead.Row = record;
+            }
         }
         catch (Exception ex) when (
             (isChild || (ancestorLinks is not null && !isSecurable)) && ex is not SdapProblemException && !IsCallerCancellation(ex, ct))
@@ -1144,6 +1169,12 @@ public sealed partial class RecordContainerResolver
 
         /// <summary>Set when an Office-carrier row's carrier names a root its direct link does not (task 156).</summary>
         public string? CarrierDisagreement { get; set; }
+
+        /// <summary>
+        /// Task 172: a read that FAILED while a held link was being checked. The refusal keeps its code and carries this as its inner
+        /// exception, so a caller that acts on the code (<see cref="IsUnverifiable"/>) can tell a verdict from a fault.
+        /// </summary>
+        public Exception? ReadFault { get; set; }
     }
 
     /// <summary>
@@ -1289,7 +1320,7 @@ public sealed partial class RecordContainerResolver
         {
             throw Unverifiable(
                 walkRecordEntity, walkRecordId, Via(viaPrefix, rowEntity, string.Join(", ", held)),
-                heldBy: viaPrefix is null ? null : rowEntity);
+                heldBy: viaPrefix is null ? null : rowEntity, fault: walk.ReadFault);
         }
 
         var own = rowLinks.FollowedLinks
@@ -1489,6 +1520,7 @@ public sealed partial class RecordContainerResolver
                 "[SECURE-CONTAINER] Could not read service request {ServiceRequestId} on {Entity} {RecordId}; "
                 + "the service request stays held ({Code}).",
                 request.Id, walk.RecordEntity, walk.RecordId, AncestorUnverifiableCode);
+            walk.ReadFault = ex;
             return setIntermediates;
         }
 
@@ -1586,8 +1618,13 @@ public sealed partial class RecordContainerResolver
             pairEntity = await ReadRegardingTypeAsync(typeRefId, walk.RecordEntity, walk.RecordId, pairId, ct)
                 .ConfigureAwait(false);
         }
-        catch (SdapProblemException)
+        catch (SdapProblemException ex)
         {
+            if (ex.StatusCode != 409)
+            {
+                walk.ReadFault = ex;
+            }
+
             return Held("its regarding pair's type could not be read");
         }
 
@@ -1896,7 +1933,9 @@ public sealed partial class RecordContainerResolver
     /// <see langword="null"/> when the record's OWN row is filed under the intermediate; otherwise the type of the record
     /// ABOVE it that is (task 155 f4) — the advice then names that record, since the record itself is filed correctly.
     /// </param>
-    private SdapProblemException Unverifiable(string normalizedEntity, Guid recordId, string via, string? heldBy = null)
+    /// <param name="fault">The failed read that left the link held, or <see langword="null"/>: the filing itself cannot be verified.</param>
+    private SdapProblemException Unverifiable(
+        string normalizedEntity, Guid recordId, string via, string? heldBy = null, Exception? fault = null)
     {
         _logger.LogWarning(
             "[SECURE-CONTAINER] REFUSED {Entity} {RecordId}: {Holder} is filed under another record that belongs to a "
@@ -1919,7 +1958,8 @@ public sealed partial class RecordContainerResolver
             code: AncestorUnverifiableCode,
             title: "Cannot resolve a storage container",
             detail: detail,
-            statusCode: 409);
+            statusCode: 409,
+            innerException: fault);
     }
 
     /// <summary>The polymorphic regarding pair's record id column (a STRING, no referential integrity).</summary>

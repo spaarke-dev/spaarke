@@ -449,14 +449,14 @@ internal sealed class DirectMessageParticipantShares
             // positive answer, round 70), and never an unflagged user's.
             if (rowAnswer == FlaggedAnswer.Hidden)
             {
-                var (ownerKept, rowRevoked) = await RevokeHiddenAsync(table, id, access, flagged, communicationId, owner, hiddenRevoked, ct)
+                var rowRevoked = await RevokeHiddenAsync(table, id, access, flagged, communicationId, owner, hiddenRevoked, ct)
                     .ConfigureAwait(false);
-                if (!ownerKept)
+                if (rowRevoked is null)
                 {
                     return new Outcome(Status.Unknown, granted, revoked, false, HiddenRevokeOwnerChanged, hiddenRevoked, filesRevoked);
                 }
 
-                complete &= rowRevoked;
+                complete &= rowRevoked.Value;
             }
 
             var isFile = files.Contains((table, id));
@@ -693,10 +693,12 @@ internal sealed class DirectMessageParticipantShares
         // false: the message's owner changed, and nothing more is written.
         async Task<bool> RevokeRowAsync(string table, Guid id, IReadOnlyList<DataversePrincipalAccess> access)
         {
-            var (ownerKept, rowRevoked) = await RevokeHiddenAsync(table, id, access, flagged, communicationId, directTeam, hiddenRevoked, ct)
+            var rowRevoked = await RevokeHiddenAsync(table, id, access, flagged, communicationId, directTeam, hiddenRevoked, ct)
                 .ConfigureAwait(false);
-            complete &= rowRevoked;
-            return ownerKept;
+            if (rowRevoked is null)
+                return false;
+            complete &= rowRevoked.Value;
+            return true;
         }
     }
 
@@ -1029,18 +1031,18 @@ internal sealed class DirectMessageParticipantShares
     /// <summary>
     /// uac-r2 task 197b: on one row hidden from users flagged external, revokes the direct share of each <paramref name="flagged"/>
     /// user holding one (<paramref name="access"/>), each confirmed and added to <paramref name="hiddenRevoked"/>. The message's owner
-    /// is read again directly before the revokes. <c>OwnerKept</c> <c>false</c>: it changed or could not be read, and nothing was
-    /// revoked. <c>Complete</c> <c>false</c>: a revoke failed or was not confirmed. Never throws (cancellation aside).
+    /// is read again directly before the revokes. <c>null</c>: it changed or could not be read, and nothing was revoked.
+    /// <c>false</c>: a revoke failed or was not confirmed. Never throws (cancellation aside).
     /// </summary>
-    private async Task<(bool OwnerKept, bool Complete)> RevokeHiddenAsync(
+    private async Task<bool?> RevokeHiddenAsync(
         string table, Guid id, IReadOnlyList<DataversePrincipalAccess> access, IReadOnlySet<Guid> flagged, Guid communicationId, Guid owner,
         List<(string Table, Guid RowId, Guid UserId)> hiddenRevoked, CancellationToken ct)
     {
         var held = DirectUsers(access).Where(flagged.Contains).ToList();
         if (held.Count == 0)
-            return (true, true);
+            return true;
         if (!await OwnerUnchangedAsync(communicationId, owner, "hidden revoke", ct).ConfigureAwait(false))
-            return (false, false);
+            return null;
 
         var complete = true;
         foreach (var user in held)
@@ -1052,7 +1054,7 @@ internal sealed class DirectMessageParticipantShares
                 complete = false;
         }
 
-        return (true, complete);
+        return complete;
     }
 
     /// <summary>uac-r2 task 197b: revokes one user's share on one row and confirms it by a strict read-back. Never throws

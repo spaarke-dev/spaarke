@@ -263,8 +263,9 @@ public partial class ChildAccessPermissionReconcileTests
     public async Task Run_AnAttachmentCopyCreatedWithItsOwnLevelOnly_TakesWhatItsFilingGives(int source)
     {
         // word-add-in-r1 task 172: what its filing gives could not be decided at its create, so it carries its source's level only
-        // (none for Standard). It is linked to its email, which is filed to a Restricted matter.
-        var job = new Harness();
+        // (none for Standard). It is linked to its email, which is filed to a Restricted matter. The email records its own narrowing
+        // (it has none), so its level follows the matter and never counts as its own for the copy below it.
+        var job = WithCommunicationRecords();
         var matter = job.Root("sprk_matter", Restricted);
         var email = job.Child("sprk_communication", Restricted, ("sprk_regardingmatter", "sprk_matter", matter));
         var copy = job.Child("sprk_document", source, ("sprk_relatedcommunication", "sprk_communication", email));

@@ -32,6 +32,21 @@ public class CommunicationOptions
     public string? ArchiveContainerId { get; set; }
 
     /// <summary>
+    /// word-add-in-r1 task 172: files of an email created on or after this UTC time and filed to a record are stored in that record's
+    /// container instead of <see cref="ArchiveContainerId"/>. Written <c>yyyy-MM-ddTHH:mm:ssZ</c>. Unset, or not in that form
+    /// (reported once at start): off. Setting it changes where files are stored, so it needs the owner's go per environment.
+    /// </summary>
+    public string? FiledEmailContainerSince { get; set; }
+
+    /// <summary><see cref="FiledEmailContainerSince"/> as a UTC time; <see langword="null"/> when unset or malformed.</summary>
+    internal DateTime? FiledEmailContainerSinceUtc() =>
+        DateTime.TryParseExact(
+            FiledEmailContainerSince?.Trim(), "yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var since)
+            ? since
+            : null;
+
+    /// <summary>
     /// Public URL that Microsoft Graph calls back to for webhook notifications.
     /// Must be HTTPS and publicly accessible. Environment-specific.
     /// Example: https://{app-service}.azurewebsites.net/api/communications/incoming-webhook

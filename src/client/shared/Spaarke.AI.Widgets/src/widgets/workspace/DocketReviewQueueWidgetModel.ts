@@ -238,6 +238,8 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   'rules.candidate.not_permitted': 'You cannot record events on this right.',
   [CODE_ACTION_EXISTS]: ACTION_EXISTS_TEXT,
   'rules.candidate.conflict': 'Someone changed this in the meantime.',
+  'rules.candidate.right_closed':
+    'The right is closed. Nothing was recorded. If the Action should be recorded, the right must be reopened first.',
   'rules.candidate.dismissed': 'This was already dismissed.',
   'rules.candidate.already_confirmed': 'This was already confirmed.',
   'rules.candidate.key_held': 'There is already a suggestion with this type and date. Decide that one.',
@@ -600,12 +602,12 @@ export function correctionOf(draft: CorrectionDraft): CorrectionRequest | null {
 /** The outcome kinds of a `rules-notice` that belong to this screen, each with the server's text (`RulesNoticeEnvelope`), word for word. */
 const NOTICE_TEXT: Readonly<Record<string, string>> = {
   'candidate-stopped':
-    'A confirmation of a docket candidate could not be finished. Please check it in the review queue.',
-  'candidate-deleted': 'A docket candidate was deleted before it was decided. Please check the right.',
+    'The confirmation of a suggested Action could not be finished. Please check it in the review queue.',
+  'candidate-deleted': 'A suggested Action was deleted before it was decided. Please check the right.',
   'candidate-event-joined':
-    'A new office event belongs to a docket candidate that was already decided. Please check the right.',
+    'A new office event belongs to a suggested Action that was already decided. Please check the right.',
   'candidate-action-changed':
-    'The Action of a confirmed docket candidate is not as it was confirmed. Please check the right and its Tasks with your docketing team.',
+    'The Action of a confirmed suggestion is not as it was confirmed. Please check the right and its Tasks with your docketing team.',
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -686,13 +688,18 @@ const CARD_STOP_TEXT: Readonly<Record<string, string>> = {
     'Recording stopped: it is not known whether the Action was recorded or was deleted. Check the right. Confirm again only if it should be recorded. For another type or date, enter it on the right yourself.',
 };
 
+/** `action_not_found` on a card that waits for a decision again: the confirmation is over, so it can be corrected and dismissed. */
+const OPEN_NOT_FOUND_TEXT =
+  'It is not known whether the Action of this confirmation was recorded or was deleted. None was found. Check the right. Confirm or correct only if it should be recorded. If not, dismiss the suggestion.';
+
 /** `stopped`, and a reason this screen does not know. */
 const UNKNOWN_STOP_TEXT = 'Recording stopped. Check the right. Confirm again only if this should still be recorded.';
 
-/** The words of a stop reason, and whether a stopped recording offers "Confirm again". */
-export function stoppedCard(stopReason: string): { text: string; confirmAgain: boolean } {
+/** The words of a stop reason on a card that is `open` (or still finishing), and whether a stopped recording offers "Confirm again". */
+export function stoppedCard(stopReason: string, open: boolean): { text: string; confirmAgain: boolean } {
+  const text = has(CARD_STOP_TEXT, stopReason) ? CARD_STOP_TEXT[stopReason] : UNKNOWN_STOP_TEXT;
   return {
-    text: has(CARD_STOP_TEXT, stopReason) ? CARD_STOP_TEXT[stopReason] : UNKNOWN_STOP_TEXT,
+    text: open && stopReason === 'action_not_found' ? OPEN_NOT_FOUND_TEXT : text,
     confirmAgain: stopReason !== 'right_gone',
   };
 }

@@ -56,6 +56,14 @@ public class StartupValidationService : IHostedService
             _logger.LogInformation("✅ Configuration validation successful");
             LogConfigurationSummary();
 
+            // word-add-in-r1 task 172: a start date that is not a UTC time counts as unset, and is said once.
+            if (!string.IsNullOrWhiteSpace(_communicationOptions.Value.FiledEmailContainerSince)
+                && _communicationOptions.Value.FiledEmailContainerSinceUtc() is null)
+            {
+                _logger.LogError(
+                    "Communication:FiledEmailContainerSince is not a UTC time (yyyy-MM-ddTHH:mm:ssZ), so it is off: filed emails are stored in the email archive.");
+            }
+
             // uac-r2 task 197b: a retired setting that still has a value is reported (key only), never silently ignored.
             if (_configuration is not null)
                 Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer.ReportRetiredSettings(_configuration, _logger);

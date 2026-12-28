@@ -82,7 +82,7 @@ public sealed class SolutionImportOptions
     /// <summary>
     /// Base URI of the `provisioning-artifacts` blob container (e.g.
     /// <c>https://{account}.blob.core.windows.net/provisioning-artifacts</c>).
-    /// SAME underlying container task 116's <c>deploy-bff-api.yml</c> +
+    /// SAME underlying container <c>publish-bff-artifact.yml</c> +
     /// task 117's ARM-JSON publish + task 132's H9 artifact both use — naming
     /// matches <c>BffDeployOptions.ProvisioningArtifactsContainerUri</c> /
     /// <c>BicepInfraDeployOptions.ProvisioningArtifactsContainerUri</c>

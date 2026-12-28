@@ -13,6 +13,9 @@
  * While a decision is being sent there is no way out of the card from here (Back, Escape); should the view go anyway, a decision that
  * was not taken is said above the list. A typed correction is not dropped without asking.
  *
+ * A row whose reviewer no longer matches the reviewer filter is not listed. Where the open card cannot tell whether "Me" still matches, the
+ * queue is read again on the way back.
+ *
  * The list reads on by continuation as its end comes into view (ADR-051: no pager). ADR-021: Fluent v9 and tokens only. ADR-012:
  * everything outside comes through `ReviewHost`. React 19, NOT PCF-safe.
  */
@@ -68,6 +71,7 @@ import { usePagedList, type PagedList } from './DocketReviewQueueWidgetPaging';
 import { DocketReviewCard, OPEN_RIGHT_LABEL, type NotSavedDecision, type ReviewHost } from './DocketReviewCard';
 import { forgetNotSaved, keepNotSaved, useNotSaved } from './DocketReviewQueueWidgetNotSaved';
 import { NoticeList, useReviewNotices } from './DocketReviewQueueWidgetNotices';
+import { announceNoticesChanged } from './noticesChanged';
 
 export const QUEUE_TAB_LABEL = 'Queue';
 export const ATTENTION_TAB_LABEL = 'Needs attention';
@@ -456,7 +460,11 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
     setOpenFailed(false);
     setSelected(candidateId);
   };
+  /** True when the open card could not tell whether its row still matches the reviewer filter. */
+  const recheck = React.useRef(false);
   const closeSuggestion = () => {
+    if (recheck.current) list.reload();
+    recheck.current = false;
     setAskLeave(false);
     setTyped(false);
     setOpenFailed(false);
@@ -468,22 +476,23 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
     else closeSuggestion();
   };
 
-  // Keyboard focus follows: into the card, and back to the row it was opened from.
+  // Keyboard focus follows: into the card, and back to the row it was opened from, once a read of the queue has answered.
+  const reading = list.phase === 'loading';
   const root = React.useRef<HTMLDivElement>(null);
   const back = React.useRef<HTMLButtonElement>(null);
   const opened = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (selected) {
-      opened.current = selected;
-      back.current?.focus();
-      return;
-    }
-    if (!opened.current) return;
+    if (!selected) return;
+    opened.current = selected;
+    back.current?.focus();
+  }, [selected]);
+  React.useEffect(() => {
+    if (selected || !opened.current || reading) return;
     const rows = Array.from(root.current?.querySelectorAll<HTMLElement>('[data-candidate]') ?? []);
     const row = rows.find(r => r.getAttribute('data-candidate') === opened.current);
     (row ?? root.current)?.focus();
     opened.current = null;
-  }, [selected]);
+  }, [selected, reading]);
 
   const { update } = list;
   const drop = React.useCallback(
@@ -496,17 +505,23 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
         // A reviewer that could not be checked is not a reviewer that is needed.
         const row = reviewerState === 'unknown' ? { ...candidate, needsOwner: false } : candidate;
         update(items => items.map(i => (i.candidateId === row.candidateId ? row : i)));
+        recheck.current = filters.reviewer === 'me' && reviewerState === 'unknown';
       } else {
         drop(candidate.candidateId);
       }
     },
-    [update, drop]
+    [update, drop, filters.reviewer]
   );
   const onDecided = React.useCallback(
     (disposition: ReviewDisposition) => {
-      if (isDecided(disposition.status)) drop(disposition.candidateId);
+      const { candidateId, status, ownerId } = disposition;
+      if (isDecided(status)) drop(candidateId);
+      // The answer names the reviewer as stored, also when the card cannot be read afterwards.
+      else if (ownerId) {
+        update(items => items.map(i => (i.candidateId === candidateId ? { ...i, ownerId, needsOwner: false } : i)));
+      }
     },
-    [drop]
+    [update, drop]
   );
   // A decision the server has answered, taken or not, may change what needs attention.
   const onSendingChange = (now: boolean) => {
@@ -520,7 +535,8 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
       return;
     }
     list.refresh();
-    notices.refresh();
+    // Read again here and wherever else notices are counted.
+    announceNoticesChanged();
     if (attention.failure && attention.failure.status !== 403) attention.refresh();
   };
 
@@ -536,7 +552,12 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
     );
   }
 
-  const rows = filters.reviewer === 'none' ? list.items.filter(i => i.needsOwner) : list.items;
+  // A card read may have changed a row's reviewer since the server listed it.
+  const rows = list.items.filter(i => {
+    if (filters.reviewer === 'none') return i.needsOwner;
+    if (filters.reviewer === 'me') return i.ownerId?.toLowerCase() === currentUserId?.toLowerCase();
+    return true;
+  });
   const filtered =
     filters.band !== 'all' || filters.reviewer !== 'anyone' || filters.office !== '' || filters.minAgeDays !== '';
 

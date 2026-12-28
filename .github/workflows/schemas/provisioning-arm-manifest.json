@@ -9,7 +9,7 @@
   "properties": {
     "buildId": {
       "type": "string",
-      "description": "Deterministic, monotonic, human-sortable build identifier: {UTC yyyy.MM.dd}-{github.run_number}. Matches the exact convention used by .github/workflows/deploy-bff-api.yml (task 116) and build-provisioning-sidecar.yml (task 115) for cross-artifact consistency. Every blob name in this manifest embeds this buildId.",
+      "description": "Deterministic, monotonic, human-sortable build identifier: {UTC yyyy.MM.dd}-{github.run_number}. Matches the exact convention used by .github/workflows/publish-bff-artifact.yml (task 116) and build-provisioning-sidecar.yml (task 115) for cross-artifact consistency. Every blob name in this manifest embeds this buildId.",
       "pattern": "^\\d{4}\\.\\d{2}\\.\\d{2}-\\d+$"
     },
     "sha": {

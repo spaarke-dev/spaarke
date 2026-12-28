@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Collections.Concurrent;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -689,7 +690,7 @@ public sealed partial class RecordContainerResolver
 
         try
         {
-            return await DeriveDocumentContainersCoreAsync(documentId, ct).ConfigureAwait(false);
+            return await DeriveDocumentContainersCoreAsync(documentId, ct, withPrimary: true).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -720,12 +721,14 @@ public sealed partial class RecordContainerResolver
     /// ran and found nothing derivable; an exception is a derivation that could not be made (a Dataverse fault). The public
     /// method folds the latter into <c>Undecided</c> (the contract the download, relocator and migration callers rely on);
     /// the delete's pointer verdict (<see cref="StrictRefusalAsync"/>) tells them apart so a fault is a 503, not a 409
-    /// (R3 ISS-004 re-check F3-1). Cancellation of the caller propagates from both.
+    /// (R3 ISS-004 re-check F3-1). Cancellation of the caller propagates from both. Without <paramref name="withPrimary"/> the
+    /// primary of a filed email's document is not worked out (task 172: it costs reads a pointer check does not need).
     /// </summary>
-    private Task<DocumentContainerDerivation> DeriveDocumentContainersCoreAsync(Guid documentId, CancellationToken ct)
+    private Task<DocumentContainerDerivation> DeriveDocumentContainersCoreAsync(
+        Guid documentId, CancellationToken ct, bool withPrimary = false)
         => documentId == Guid.Empty
             ? Task.FromResult(DocumentContainerDerivation.Undecided("an empty document id names no document"))
-            : DeriveCoreAsync(documentId, depth: 0, ct);
+            : DeriveCoreAsync(documentId, depth: 0, ct, withPrimary: withPrimary);
 
     /// <summary>
     /// The container(s) a COMMUNICATION's content belongs in — the communication pipeline's own answer (its secure root's
@@ -737,8 +740,11 @@ public sealed partial class RecordContainerResolver
     /// moved file but is not linked to the moved document is classified by the subtree of the record its communication is
     /// regarding — inside the moved file's container (re-keyed to the copy), outside it (the source stays for it), or
     /// undecidable (pending). Fail closed: an unreadable communication or an ambiguous / refused resolution is NOT decided.
+    /// <para>word-add-in-r1 task 172: a filed email's content may also be in its record's container, which is then allowed beside the
+    /// archive.</para>
     /// </remarks>
-    internal async Task<DocumentContainerDerivation> DeriveCommunicationContainersAsync(Guid communicationId, CancellationToken ct = default)
+    internal async Task<DocumentContainerDerivation> DeriveCommunicationContainersAsync(
+        Guid communicationId, CancellationToken ct = default)
     {
         if (communicationId == Guid.Empty)
         {
@@ -747,8 +753,28 @@ public sealed partial class RecordContainerResolver
 
         try
         {
-            var decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, communicationId, _archiveContainerId, ct)
+            var read = new RowRead(FiledEmailColumns);
+            var decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, communicationId, _archiveContainerId, ct, read)
                 .ConfigureAwait(false);
+            if (decision.Outcome == ContainerDecisionOutcome.ResolvedFallback && ContainerOf(decision) is { } archive
+                && await PlaceOfFiledEmailAsync(read.Row, ct).ConfigureAwait(false)
+                    is { Container: { } filedTo } place)
+            {
+                if (place.IsSecure)
+                {
+                    return new DocumentContainerDerivation(
+                        true, [filedTo], filedTo, IsSecure: true, "the secure container of the communication's record");
+                }
+
+                var both = Distinct([archive, filedTo]);
+                var primary = both.Count == 1
+                    ? archive
+                    : await PrimaryOfFiledEmailAsync(place, archive, otherwise: archive, documentId: null, ct).ConfigureAwait(false);
+                return new DocumentContainerDerivation(
+                    true, both, primary, IsSecure: false,
+                    "the communication's container or its record's (not secure)" + (primary is null ? LevelNotKnown : string.Empty));
+            }
+
             return decision.Outcome switch
             {
                 ContainerDecisionOutcome.ResolvedSecure when !string.IsNullOrWhiteSpace(decision.ContainerId)
@@ -933,12 +959,15 @@ public sealed partial class RecordContainerResolver
         return records.Count > 0;
     }
 
+    private static List<string> Distinct(IEnumerable<string> containers) => containers.Distinct(StringComparer.Ordinal).ToList();
+
     private async Task<DocumentContainerDerivation> DeriveCoreAsync(
-        Guid documentId, int depth, CancellationToken ct, bool withCommunication = true)
+        Guid documentId, int depth, CancellationToken ct, bool withCommunication = true, bool withPrimary = false)
     {
         var columns = DocumentLinkFields.LogicalNames
             .Append(ParentDocumentColumn)
             .Append(OwningBusinessUnitColumn)
+            .Append(EmailDocumentClassifier.SourceTypeColumn)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var row = await _entityService.RetrieveAsync("sprk_document", documentId, columns, ct).ConfigureAwait(false);
@@ -950,6 +979,12 @@ public sealed partial class RecordContainerResolver
         var secure = new List<string>();
         var plain = new List<string>();
         var consulted = new List<string>();
+        var linkedRecords = new List<Guid>();
+        string? archive = null;
+        FiledEmailPlace? filedEmail = null;
+        var isEmailFile = row.GetAttributeValue<OptionSetValue>(EmailDocumentClassifier.SourceTypeColumn)?.Value
+            is EmailDocumentClassifier.SourceTypeEmailArchive or EmailDocumentClassifier.SourceTypeEmailAttachment;
+        var unverifiable = new List<(Guid Record, ExceptionDispatchInfo Refusal)>();
 
         foreach (var link in DocumentLinkFields.All)
         {
@@ -966,13 +1001,36 @@ public sealed partial class RecordContainerResolver
                     continue; // task 172: only the document's own record links (MayStillStoreBesideEmlAsync)
                 }
 
-                decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, linkedId, _archiveContainerId, ct)
+                var read = new RowRead(FiledEmailColumns);
+                decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, linkedId, _archiveContainerId, ct, read)
                     .ConfigureAwait(false);
+
+                // Task 172: the files of a filed email may also be in its record's container. A document only linked to the email by
+                // hand is no file of it, and keeps the rule it had.
+                if (isEmailFile && decision.Outcome == ContainerDecisionOutcome.ResolvedFallback
+                    && ContainerOf(decision) is { } archiveContainer)
+                {
+                    archive = archiveContainer;
+                    filedEmail = await PlaceOfFiledEmailAsync(read.Row, ct).ConfigureAwait(false);
+                }
             }
             else if (ChildAncestorLinks.KindOf(link.TargetEntityLogicalName) is ChildAncestorLinks.RecordKind.Root
                      or ChildAncestorLinks.RecordKind.Intermediate)
             {
-                decision = await ResolveForRecordAsync(link.TargetEntityLogicalName, linkedId, ct).ConfigureAwait(false);
+                try
+                {
+                    decision = await ResolveForRecordAsync(link.TargetEntityLogicalName, linkedId, ct).ConfigureAwait(false);
+                }
+                catch (SdapProblemException refusal) when (isEmailFile && IsUnverifiable(refusal))
+                {
+                    // Decided after the loop, when the email's own answer is known.
+                    unverifiable.Add((linkedId, ExceptionDispatchInfo.Capture(refusal)));
+                    consulted.Add(link.LogicalName);
+                    linkedRecords.Add(linkedId);
+                    continue;
+                }
+
+                linkedRecords.Add(linkedId);
             }
             else
             {
@@ -997,12 +1055,28 @@ public sealed partial class RecordContainerResolver
             }
         }
 
+        // Task 172: a filed email's file is linked to the email's record as well. When that record's filing cannot be verified but the
+        // email's own walk answered ordinary, its files are in the archive (PreferredContainerOfFiledEmailAsync): the same answer
+        // here. Any other record that cannot be verified, or a secure one beside it, stays a refusal.
+        if (unverifiable.Count > 0
+            && (secure.Count > 0 || filedEmail is not { IsUnverifiable: true }
+                || unverifiable.Any(u => u.Record != filedEmail.Email.Governing.Id)))
+        {
+            unverifiable[0].Refusal.Throw();
+        }
+
+        // Task 172: after the document's own answers, so that the first of them stays the primary while the setting is off.
+        if (filedEmail?.Container is { } filedTo)
+        {
+            (filedEmail.IsSecure ? secure : plain).Add(filedTo);
+        }
+
         // A document linked to a communication never asks its parent, also when that link is left out here (task 172).
         if (secure.Count == 0 && plain.Count == 0 && consulted.Count == 0 && depth == 0 && withCommunication
             && row.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { Id: var parentId }
             && parentId != Guid.Empty && parentId != documentId)
         {
-            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct).ConfigureAwait(false);
+            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct, withPrimary: withPrimary).ConfigureAwait(false);
             return viaParent.Decided
                 ? viaParent with { Reason = $"the parent document's: {viaParent.Reason}" }
                 : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}") with { OrdinaryWithoutContainer = viaParent.OrdinaryWithoutContainer };
@@ -1024,9 +1098,15 @@ public sealed partial class RecordContainerResolver
         var distinctPlain = plain.Distinct(StringComparer.Ordinal).ToList();
         if (distinctPlain.Count > 0)
         {
+            // Task 172: a filed email's file, unless the document is also linked to a record the email is not filed to. With one
+            // container there is nothing to choose, so nothing more is read.
+            var primary = withPrimary && distinctPlain.Count > 1 && filedEmail is not null && archive is not null
+                          && linkedRecords.All(filedEmail.Email.Records.Contains)
+                ? await PrimaryOfFiledEmailAsync(filedEmail, archive, otherwise: distinctPlain[0], documentId, ct).ConfigureAwait(false)
+                : distinctPlain[0];
             return new DocumentContainerDerivation(
-                true, distinctPlain, distinctPlain[0], IsSecure: false,
-                $"the container(s) of its record(s) ({string.Join(", ", consulted)})");
+                true, distinctPlain, primary, IsSecure: false,
+                $"the container(s) of its record(s) ({string.Join(", ", consulted)})" + (primary is null ? LevelNotKnown : string.Empty));
         }
 
         if (consulted.Count > 0)
@@ -1603,7 +1683,8 @@ public sealed partial class RecordContainerResolver
 /// </summary>
 /// <param name="Decided">A container could be derived. When false the strict rule refuses and the migration reports it.</param>
 /// <param name="AllowedContainers">Every container the file may live in: exactly one when <paramref name="IsSecure"/>.</param>
-/// <param name="PrimaryContainer">The one a misplaced file is moved into.</param>
+/// <param name="PrimaryContainer">The one a misplaced file is moved into. Decided without one (task 172): the containers a filed
+/// email's file may be in are known, but its Access Permission is not, so nothing is moved.</param>
 /// <param name="IsSecure">The derivation is a secure record's own container.</param>
 /// <param name="Reason">Why — for logs and the migration report.</param>
 public sealed record DocumentContainerDerivation(

@@ -384,8 +384,7 @@ export class OfficeNaaStrategy implements AuthStrategy {
     try {
       const loginHint = account?.username;
       console.info(
-        `[OfficeNaaStrategy] acquireTokenPopup naa=${this._isNaaActive}` +
-          (loginHint ? ` hint=${loginHint}` : ' (no hint)')
+        `[OfficeNaaStrategy] acquireTokenPopup naa=${this._isNaaActive}` + (loginHint ? ' (hint)' : ' (no hint)')
       );
       const result = await msal.acquireTokenPopup({
         scopes,

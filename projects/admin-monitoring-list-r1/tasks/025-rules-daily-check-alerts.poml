@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="025" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Rules: daily check not finished, rights without a paralegal</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>blocked: rules-engine tasks 405l, 405m and 405o; uac-r2 reviews the producer</gate>
+    <status>blocked</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Counts business records: totals only</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Depends on work in another project</parallel-reason>
+    <deps>020</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Raise a row when the daily check did not finish in time, and one row with the number of rights that have findings and no paralegal.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Both problems show in the list and close themselves.</goal>
+  <context>
+    <background>A failed daily check already shows through the scheduler (FR-08). A check that stopped cannot report itself, so the sweep watches it. Requirements: FR-24.</background>
+    <relevant-files>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/RulesDailyCheckAlertTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/tasks/TASK-INDEX.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">Sweep of failed messages per queue</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-24">rules:check-late is raised by the sweep, not by the check, and resolved by a complete check. rules:no-paralegal is one row with a total, raised at the end of a complete pass and resolved at 0. An incomplete pass changes neither its number nor its status.</constraint>
+    <constraint source="NFR-01">The total is never split by matter, client or person, and the row names no right.</constraint>
+    <constraint source="project">spaarke-rules-engine-r1 owns the check: agree on the call and on how "finished" is read before starting.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="TASK-INDEX.md" location="projects/spaarke-rules-engine-r1/tasks/TASK-INDEX.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the daily check as built and agree on the two calls.</step>
+    <step order="2">Add the codes, the watch in the sweep and the call at the end of a pass.</step>
+    <step order="3">Ask uac-r2 to review the producer.</step>
+    <step order="4">Write the tests; measure the publish size.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs (task 020)</existing>
+    <extension>Yes for the code: one check and one call are added. Only the test file is new.</extension>
+    <cost-of-doing-nothing>A stopped check looks the same as a check without findings.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/RulesDailyCheckAlertTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests for raise and resolve of both codes.</criterion>
+    <criterion testable="true">Negative: an incomplete pass does not change the number or close a row.</criterion>
+    <criterion testable="true">uac-r2 agreed to the producer at the merged commit.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

@@ -45,6 +45,12 @@ This directory contains authoritative documentation for Dataverse entity schemas
 |----------|-------------|--------------|---------------|--------|
 | [sprk_processingjob.md](sprk_processingjob.md) | Processing Job run record: Office save jobs and intake pipeline runs (job type "Intake run"); request and output-document lookups, harness key, engine execution id, staging prefix, re-drive marker; one request has many runs; BFF-only writers; no content | 2026-11-26 | 2026-11-26 | Current |
 
+### Entity Documentation — System Alerts
+
+| Document | Description | Last Updated | Last Reviewed | Status |
+|----------|-------------|--------------|---------------|--------|
+| [sprk_systemalert.md](sprk_systemalert.md) | System Alert: one row per problem in Spaarke's own operation, organization-owned, written by the BFF; columns, choices, audit flags and row life (admin-monitoring-list-r1 task 001) | 2026-12-26 | 2026-12-26 | Draft (script written, not yet applied) |
+
 ### Entity Documentation — Specialist Legal Agents
 
 | Document | Description | Last Updated | Last Reviewed | Status |

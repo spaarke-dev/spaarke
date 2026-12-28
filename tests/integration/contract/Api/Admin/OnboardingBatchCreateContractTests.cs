@@ -36,6 +36,10 @@ public sealed class OnboardingBatchHostFixture : AdminJobsTestFixture
 
     public List<(Guid Batch, string Request, Guid Person)> PolicyCalls { get; } = [];
 
+    public OnboardingFallbackTeamResult FallbackTeamResult { get; set; } = new(OnboardingFallbackTeamOutcome.Unavailable, null);
+
+    public List<(Guid Batch, Guid? Team, Guid Person)> FallbackTeamCalls { get; } = [];
+
     public List<Guid?> DecidedBatches { get; } = [];
 
     public void Reset(OnboardingCapabilityDecision decision)
@@ -43,6 +47,8 @@ public sealed class OnboardingBatchHostFixture : AdminJobsTestFixture
         Decision = decision;
         CreateResult = new OnboardingBatchCreateResult(OnboardingBatchCreateOutcome.Created, Guid.NewGuid(), ImportBatchStatus.Draft);
         PolicyResult = new OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcome.Stored, ImportBatchStatus.Draft);
+        FallbackTeamResult = new OnboardingFallbackTeamResult(OnboardingFallbackTeamOutcome.Unavailable, null);
+        FallbackTeamCalls.Clear();
         Creates.Clear();
         PolicyCalls.Clear();
         DecidedBatches.Clear();
@@ -89,6 +95,12 @@ public sealed class OnboardingBatchHostFixture : AdminJobsTestFixture
                         PolicyCalls.Add((batch, request, person));
                         return PolicyResult;
                     });
+                batches.Setup(s => s.SetFallbackTeamAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((Guid batch, Guid? team, Guid person, CancellationToken _) =>
+                    {
+                        FallbackTeamCalls.Add((batch, team, person));
+                        return FallbackTeamResult;
+                    });
                 return batches.Object;
             });
         });
@@ -96,8 +108,8 @@ public sealed class OnboardingBatchHostFixture : AdminJobsTestFixture
 }
 
 /// <summary>
-/// The wire contract of <c>POST /api/admin/onboarding/batches</c> and <c>PUT /api/admin/onboarding/batches/{batchId}/trigger-policy</c>
-/// (spaarke-data-onboarding-r1 task 048): 401 without a token; 403 for a create refusal; one 404 for a batch the caller may not operate;
+/// The wire contract of <c>POST /api/admin/onboarding/batches</c>, <c>PUT /api/admin/onboarding/batches/{batchId}/trigger-policy</c>
+/// (spaarke-data-onboarding-r1 task 048) and <c>PUT /api/admin/onboarding/batches/{batchId}/fallback-team</c> (task 035): 401 without a token; 403 for a create refusal; one 404 for a batch the caller may not operate;
 /// 400 naming the field for a malformed body; the outcome to status and code map (ADR-019); and the person taken from the filter's
 /// resolved caller, never the body.
 /// </summary>
@@ -416,5 +428,132 @@ public sealed class OnboardingBatchCreateContractTests : IClassFixture<Onboardin
         status.Should().Be(HttpStatusCode.BadRequest);
         body.GetProperty("detail").GetString().Should().Contain(named);
         _fixture.PolicyCalls.Should().BeEmpty();
+    }
+
+    // ── PUT fallback-team (035) ───────────────────────────────────────────────────────────────────────────────────────
+
+    private static readonly Guid Team = Guid.Parse("03500000-0000-4000-8000-0000000000a1");
+    private const string TeamName = "Quillfeather Intake";
+
+    private static Task<(HttpStatusCode Status, JsonElement Body)> PutTeamAsync(HttpClient client, object? body) =>
+        SendAsync(client, HttpMethod.Put, $"/api/admin/onboarding/batches/{Batch}/fallback-team", body);
+
+    [Fact(DisplayName = "035: the fallback team route without a token is 401; nothing is decided and nothing runs")]
+    public async Task PutTeam_NoToken_Is401()
+    {
+        _fixture.Reset(Granted);
+        using var client = _fixture.CreateUnauthenticatedClient();
+
+        (await PutTeamAsync(client, new { teamId = Team })).Status.Should().Be(HttpStatusCode.Unauthorized);
+        _fixture.DecidedBatches.Should().BeEmpty();
+        _fixture.FallbackTeamCalls.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "035 must-fire: a batch the caller may not operate is the trigger policy route's 404, and every other refusal its 403")]
+    [InlineData(OnboardingCapabilityReason.NotAMember, HttpStatusCode.NotFound)]
+    [InlineData(OnboardingCapabilityReason.BatchUnknownOrNotOwned, HttpStatusCode.NotFound)]
+    [InlineData(OnboardingCapabilityReason.CallerUnresolved, HttpStatusCode.Forbidden)]
+    [InlineData(OnboardingCapabilityReason.TeamUnresolved, HttpStatusCode.Forbidden)]
+    [InlineData(OnboardingCapabilityReason.ReadFault, HttpStatusCode.Forbidden)]
+    [InlineData(OnboardingCapabilityReason.Timeout, HttpStatusCode.Forbidden)]
+    public async Task PutTeam_ARefusedCaller_IsAnsweredAsTheTriggerPolicyRouteAnswers(OnboardingCapabilityReason reason, HttpStatusCode expected)
+    {
+        _fixture.Reset(new OnboardingCapabilityDecision(reason == OnboardingCapabilityReason.CallerUnresolved ? null : Caller, reason));
+        using var client = _fixture.CreateNonAdminClient();
+
+        var (status, body) = await PutTeamAsync(client, new { teamId = Team });
+        var (policyStatus, policyBody) = await PutPolicyAsync(client, new { preset = "delta" });
+
+        status.Should().Be(expected);
+        policyStatus.Should().Be(expected);
+        foreach (var member in new[] { "errorCode", "detail", "title" })
+            body.GetProperty(member).GetString().Should().Be(policyBody.GetProperty(member).GetString(), member);
+        _fixture.DecidedBatches.Should().Equal([Batch, Batch], "the decision is asked about the batch the route names");
+        _fixture.FallbackTeamCalls.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "035: a choice is 200 with the team, its name and its people, stored as the resolved caller")]
+    [InlineData(OnboardingFallbackTeamOutcome.Stored, true, 4)]
+    [InlineData(OnboardingFallbackTeamOutcome.Unchanged, false, 0)]
+    [InlineData(OnboardingFallbackTeamOutcome.Stored, true, null)]
+    public async Task PutTeam_AChoice_Is200(OnboardingFallbackTeamOutcome outcome, bool changed, int? people)
+    {
+        _fixture.Reset(Granted);
+        _fixture.FallbackTeamResult = new OnboardingFallbackTeamResult(outcome, ImportBatchStatus.Staged, Team, TeamName, people);
+        using var client = _fixture.CreateNonAdminClient();
+
+        var (status, body) = await PutTeamAsync(client, new { teamId = Team });
+
+        status.Should().Be(HttpStatusCode.OK);
+        body.GetProperty("batchId").GetGuid().Should().Be(Batch);
+        body.GetProperty("status").GetString().Should().Be("Staged");
+        body.GetProperty("changed").GetBoolean().Should().Be(changed);
+        body.GetProperty("teamId").GetGuid().Should().Be(Team);
+        body.GetProperty("teamName").GetString().Should().Be(TeamName);
+        if (people is { } known)
+            body.GetProperty("enabledPeople").GetInt32().Should().Be(known);
+        else
+            ShouldBeNull(body, "enabledPeople");
+        _fixture.FallbackTeamCalls.Should().Equal([(Batch, Team, Caller)]);
+    }
+
+    [Fact(DisplayName = "035: null clears the team, as the resolved caller; the answer states none")]
+    public async Task PutTeam_Null_Clears()
+    {
+        _fixture.Reset(Granted);
+        _fixture.FallbackTeamResult = new OnboardingFallbackTeamResult(OnboardingFallbackTeamOutcome.Stored, ImportBatchStatus.Staged);
+        using var client = _fixture.CreateNonAdminClient();
+
+        var (status, body) = await PutTeamAsync(client, """{"teamId":null}""");
+
+        status.Should().Be(HttpStatusCode.OK);
+        body.GetProperty("changed").GetBoolean().Should().BeTrue();
+        foreach (var member in new[] { "teamId", "teamName", "enabledPeople" })
+            ShouldBeNull(body, member);
+        _fixture.FallbackTeamCalls.Should().Equal([(Batch, null, Caller)]);
+    }
+
+    /// <summary>Null, or left out as the host's JSON settings leave a null out.</summary>
+    private static void ShouldBeNull(JsonElement body, string member) =>
+        (!body.TryGetProperty(member, out var value) || value.ValueKind == JsonValueKind.Null).Should().BeTrue(member);
+
+    [Theory(DisplayName = "035: the refusals map to their status and code, and no refusal names a rule or the team")]
+    [InlineData(OnboardingFallbackTeamOutcome.WrongState, HttpStatusCode.Conflict, "ONBOARDING_BATCH_WRONG_STATE")]
+    [InlineData(OnboardingFallbackTeamOutcome.TeamNotAllowed, HttpStatusCode.Conflict, "ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED")]
+    [InlineData(OnboardingFallbackTeamOutcome.Changed, HttpStatusCode.Conflict, "ONBOARDING_BATCH_CHANGED")]
+    [InlineData(OnboardingFallbackTeamOutcome.NotFound, HttpStatusCode.NotFound, "ONBOARDING_BATCH_NOT_FOUND")]
+    [InlineData(OnboardingFallbackTeamOutcome.Unavailable, HttpStatusCode.ServiceUnavailable, "ONBOARDING_FALLBACK_TEAM_UNAVAILABLE")]
+    public async Task PutTeam_Refusals_Map(OnboardingFallbackTeamOutcome outcome, HttpStatusCode expected, string code)
+    {
+        _fixture.Reset(Granted);
+        _fixture.FallbackTeamResult = new OnboardingFallbackTeamResult(outcome, ImportBatchStatus.Staged);
+        using var client = _fixture.CreateNonAdminClient();
+
+        var (status, body) = await PutTeamAsync(client, new { teamId = Team });
+
+        status.Should().Be(expected);
+        body.GetProperty("errorCode").GetString().Should().Be(code);
+        body.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
+        body.GetProperty("detail").GetString().Should().NotContain(Team.ToString()).And.NotContainAny("Ontology", "Collaborators", "Secure", "Direct");
+    }
+
+    [Theory(DisplayName = "035 must-fire: a body that does not say what to store is 400 naming the field; nothing is stored")]
+    [InlineData("""{}""", "teamId")]
+    [InlineData("""{"teamId":"00000000-0000-0000-0000-000000000000"}""", "teamId")]
+    [InlineData("""{"teamId":"Quill"}""", "teamId")]
+    [InlineData("""{"teamId":null,"chosenBy":"x"}""", "body")]
+    [InlineData("{", "body")]
+    [InlineData("", "body")]
+    public async Task PutTeam_AnInvalidBody_Is400(string raw, string named)
+    {
+        _fixture.Reset(Granted);
+        using var client = _fixture.CreateNonAdminClient();
+
+        var (status, body) = await PutTeamAsync(client, raw);
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        body.GetProperty("errorCode").GetString().Should().Be(OnboardingBatchRequests.InvalidRequestCode);
+        body.GetProperty("detail").GetString().Should().Contain(named).And.NotContain("Quill");
+        _fixture.FallbackTeamCalls.Should().BeEmpty();
     }
 }
