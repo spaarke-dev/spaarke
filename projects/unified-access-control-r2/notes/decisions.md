@@ -3711,3 +3711,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 IP branch work/spaarke-ip-module-r1 = ed5406bbebbb4235ae2c65c963f2aebec8085fe7 (rows 130 and 135, master up to 32ccf61ab0): landed as agreed, complete run reported clean (11 classes timed out on the busy PC and passed alone). Control-plane tests still to run on the PR to master. Next to uac-r2: 408b's recalculation part.
 - 2026-12-28 PR 4840: AGREE at 03fd8fb35f6dffa343d7feec41d3205c6bc93a73, replaces eaa2002115 (requests are asked before the page is cut; same scope and answers).
 - 2026-12-28 PRs 4832, 4833, 4836 landed (e01e49075c, 9e5bebaaf7, c58792b995). PR 4843 (condition 6 of #4774, the scored run always sends Linux line endings): AGREE at 8fc737b9604e827a501222ce4dea3a6f9eac310b on clean checks. Open before a threshold: conditions 2, 7, 8.
+- 2026-12-28 PR 4840: AGREE at dd6acb25ce819ba1c3f88e4c0e7cb8c8be72ae88, replaces 03fd8fb35f (one client lint comment).
