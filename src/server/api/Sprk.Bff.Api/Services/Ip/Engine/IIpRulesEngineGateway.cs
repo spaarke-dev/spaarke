@@ -46,6 +46,19 @@ internal sealed record IpRaiseOutcome(IpRaiseOutcomeKind Kind, string Code)
     internal static IpRaiseOutcome NoEngine { get; } = new(IpRaiseOutcomeKind.NoEngine, NoEngineCode);
 }
 
+/// <summary>Whether a person deleted one Action. <see cref="CannotTell"/> is the default on purpose: an answer nobody gave is never "not deleted".</summary>
+internal enum IpActionDeletedAnswer
+{
+    /// <summary>It could not be read. The caller does nothing on it, and may ask again.</summary>
+    CannotTell = 0,
+
+    /// <summary>There is no mark of a deletion. It does not say that the Action exists, and a deletion made directly in Dataverse reads so too.</summary>
+    NotDeleted = 1,
+
+    /// <summary>A person deleted the Action, and the mark that was written with the deletion is there.</summary>
+    DeletedByPerson = 2,
+}
+
 /// <summary>
 /// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16): THE seam through which the BFF hands a right's creating Action to the
 /// rules engine, in the request, after the right's write committed, the acting user's AppendTo check on the right passed and the Action was
@@ -103,4 +116,16 @@ internal interface IIpRulesEngineGateway
     /// <summary>Says that a person stated that a period was closed by mistake, or recorded its true outcome (<see cref="IpClosedByMistakeRaise.Kind"/>). The
     /// one caller is <see cref="IpPeriodCloseRaise"/>, after the write.</summary>
     Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>
+    /// Rules-engine task 405an: whether a person deleted these Actions, by the mark the engine writes with such a deletion. The one read of this seam: it raises and writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>Every id asked is in the answer, a repeated one once. An empty id is <see cref="IpActionDeletedAnswer.CannotTell"/>, and so is every id that could not be read. Never throws
+    /// except for the caller's cancellation. It checks no access: the caller has done that before it tells anyone the answer.</para>
+    /// <para><b>A deletion made directly in Dataverse leaves no mark and reads as <see cref="IpActionDeletedAnswer.NotDeleted"/>.</b></para>
+    /// <para>One call takes at most <see cref="RulesEngineIpGateway.MostActionsPerRead"/> different ids; of a larger one nothing is read, and each id is
+    /// <see cref="IpActionDeletedAnswer.CannotTell"/>.</para>
+    /// </remarks>
+    Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct);
 }

@@ -879,6 +879,9 @@ public sealed partial class IpRenewalDecisionWriterTests
         public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
+            throw new NotSupportedException();
     }
 
     /// <summary>The caller as Dataverse knows them, and their rights on the right and on a Task; null: not answered.</summary>

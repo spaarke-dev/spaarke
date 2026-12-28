@@ -88,6 +88,10 @@ internal sealed class StubRulesEngine : IIpRulesEngineGateway
     public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
 
+    /// <summary>The stub keeps no mark of a deletion, so it cannot tell: the answer that lets nobody act.</summary>
+    public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>>(actionIds.Distinct().ToDictionary(id => id, _ => IpActionDeletedAnswer.CannotTell));
+
     /// <summary>
     /// The canned answer to a creating Action: one docketing task, and the CycleSchedule renewal for the NEXT period only (period 1, anchored on
     /// the asset date, expiring one term later), never the periods after it.

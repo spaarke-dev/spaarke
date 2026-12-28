@@ -961,6 +961,9 @@ public sealed class IpCreatingActionRaiseTests
 
         public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
             engine.RaiseClosedByMistakeAsync(raise, actingUserId, ct);
+
+        public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
+            engine.ReadDeletedByPersonAsync(actionIds, ct);
     }
 
     internal sealed class ListLogger<T> : ILogger<T>, ILogger
