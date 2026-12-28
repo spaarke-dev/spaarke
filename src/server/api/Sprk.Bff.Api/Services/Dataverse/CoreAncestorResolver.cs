@@ -1178,7 +1178,7 @@ public sealed class CoreAncestorResolver
         /// <summary>The run was to finish without documents, but an output is already open on the request.</summary>
         public const string AlreadyReturned = "release_output_already_returned";
 
-        /// <summary>An output that no longer carries the hold is looser than a subject document of its run is now. A person decides which
+        /// <summary>The own level of an output that no longer carries the hold is looser than a subject document of its run is now. A person decides which
         /// of the two levels is right: the release never changes a row without the hold.</summary>
         public const string LooserThanSubject = "release_output_looser_than_subject";
     }
@@ -1203,7 +1203,7 @@ public sealed class CoreAncestorResolver
     /// <item><b>Never looser than its source.</b> The result of a review takes over the Access Permission of its source: the strictest
     /// OWN level of <paramref name="subjectDocumentIds"/> as they are now (<see cref="StrictestOwnLevelAsync"/>). Limited becomes the
     /// output's own narrowing, a plain one without the marker, in the same update. Restricted holds the plan
-    /// (<see cref="ReturnReleaseHoldCodes.SubjectRestricted"/>), and so does an output without the hold that is looser than that level.</item>
+    /// (<see cref="ReturnReleaseHoldCodes.SubjectRestricted"/>), and so does an output without the hold whose own level is looser than that one.</item>
     /// <item><b>Fail closed.</b> A missing column, an unreadable row or record, an unknown level, a missing row version, a parent walk
     /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document, or a subject whose own level cannot
     /// be told, holds the whole plan
@@ -1260,7 +1260,8 @@ public sealed class CoreAncestorResolver
                     return HoldRelease(ReturnReleaseHoldCodes.RecordUnreadable, documentId);
 
                 var holdStands = record is { OwnUntilReturn: true } && record.IsUntouched(stored);
-                if (!holdStands && storedRank < subjectRank)
+                var own = OwnLevelOf(record, stored); // a level that only a parent gives goes when the parent loosens
+                if (!holdStands && SecureRootInheritance.RankOf(own) < subjectRank)
                     return HoldRelease(ReturnReleaseHoldCodes.LooserThanSubject, documentId);
 
                 if (!holdStands)
@@ -1272,7 +1273,7 @@ public sealed class CoreAncestorResolver
                         released ? ReturnReleaseKind.AlreadyReleased : ReturnReleaseKind.KeptByHand, Stored: stored)
                     {
                         Withheld = !released && storedRank > subjectRank,
-                        Closed = OwnLevelOf(record, stored) == InheritedAccessPermission.Restricted,
+                        Closed = own == InheritedAccessPermission.Restricted,
                     });
                     continue;
                 }

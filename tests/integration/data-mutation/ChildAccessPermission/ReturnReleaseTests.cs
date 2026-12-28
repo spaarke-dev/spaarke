@@ -525,11 +525,14 @@ public class ReturnReleaseTests
     [InlineData("released at Standard", Limited)]
     [InlineData("released at Standard", Restricted)]
     [InlineData("released at Limited", Restricted)]
+    [InlineData("released at Standard, Limited only by its parent", Limited)]
     [InlineData("set to Standard by hand", Limited)]
     public async Task ReturnRelease_AnOutputWithoutTheHold_LooserThanASubjectIsNow_HoldsThePlan_AndReleasesNoOther(string shape, int subjectNow)
     {
         var subject = Subject(shape == "released at Limited" ? Limited : Standard);
-        var first = HeldOutput();
+        var first = shape == "released at Standard, Limited only by its parent"
+            ? HeldOutput(("sprk_matter", "sprk_matter", Root("sprk_matter", Limited)))
+            : HeldOutput();
         if (shape == "set to Standard by hand")
             _world.Set(Document, first, Column, new OptionSetValue(Standard));
         else
