@@ -71,7 +71,7 @@ permissions:
 
 concurrency:
   group: build-provisioning-sidecar-${{ github.ref }}
-  cancel-in-progress: false  # Never cancel an in-flight image push (matches deploy-bff-api.yml convention)
+  cancel-in-progress: false  # Never cancel an in-flight image push (matches publish-bff-artifact.yml convention)
 
 env:
   IMAGE_NAME: provisioning-sidecar

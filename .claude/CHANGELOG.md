@@ -7,6 +7,12 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-27 - `deploy-bff-api.yml` deleted
+
+- **The workflow deployed only to the shared production App Service**, decommissioned 2026-08-31 (owner, 2026-12-27: remove it). Customers get the BFF from `publish-bff-artifact.yml` plus the control plane's H9 step; dev from `scripts/Deploy-BffApi.ps1`.
+- Updated: `constraints/bff-extensions.md` F.4 (it still described a deploy on push to master), ADR-036 (the slot rule itself is unchanged), and the skills `azure-deploy` and `ci-cd`.
+- `settings.json` still asks before `gh workflow run deploy-bff-api*`. The rule is harmless and covers an old branch that still has the file.
+
 ###### 2026-12-25 - The machine cleanup never removes an open project's worktree
 
 - **`Clean-DevMachine.ps1`** (owner, 2026-12-25: open projects can be quiet for weeks): a project worktree is removable only when `projects/<name>/.archived` on master marks it finished and names that folder and branch, and `projects/INDEX.md` no longer lists it. INDEX-listed folders and branches count as project worktrees whatever their name. Unreadable register: every worktree is kept.
