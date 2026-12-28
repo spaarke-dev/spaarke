@@ -2,6 +2,12 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-28 — External portal at `bd39b306fe` (D-25, spa-r4): LIVE on dev
+
+- **Commit:** `bd39b306fec64838315c29ad8fe5ccb9fdeb896a`, tag `external-spa-dev-bd39b306fe`, run 52277048123, success. Before: `604e525e59` (2026-12-11). The grid rows were on dev already (owner's yes in spa-r4).
+- **Read-back 10:43Z:** 200, last changed 10:37:05Z, the texts of the new Events and Invoices lists are in the served bundle. Not checked: anything behind a sign-in (spa-r4 arranges it with the owner).
+- **Rollback:** tag `external-spa-dev-rollback-604e525e59` (`gh workflow run deploy-external-spa.yml --ref <tag> -f environment=dev`), the portal first, the grid rows after.
+
 ## 2026-12-28 — Dev BFF build 106: `bd39b306fe` (master): LIVE, watch PASSED
 
 - **Commit:** `bd39b306fec64838315c29ad8fe5ccb9fdeb896a`, 25 merges after 105; among them #4757, #4759, #4760, #4761, #4781, #4196, #2153. Agreed at this commit by uac-r2, rules-engine and intake.
