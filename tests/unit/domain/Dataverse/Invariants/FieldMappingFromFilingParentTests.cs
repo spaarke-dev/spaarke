@@ -889,6 +889,28 @@ public class FieldMappingFromFilingParentTests
         world.Outcome!.State.Should().Be(FilingParentFillState.Undecided);
     }
 
+    /// <summary>The batch's fallback team says nothing of the record a row is filed under, whichever way the row names it.</summary>
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task AnAnswerGivenByTheFallbackTeam_NeverCoversTheRecordTheValuesComeFrom(string table)
+    {
+        foreach (var reason in Enum.GetValues<OwnerFallbackReason>())
+        {
+            foreach (var row in new[]
+                     {
+                         NewUnderTheMatter(table), New(table, Pair(MatterType, MatterId)),
+                         Stored(table, [("sprk_description", "d")], Pair(MatterType, MatterId)),
+                     })
+            {
+                var world = WithAnAttorney(table);
+                world.Answer = _ => OwnerAnswer.OwnedByFallback(OwnerFixture.OwnerTeam, reason);
+
+                await Refused(world, row, OwnerCheck.UndecidedCode);
+                world.Outcome!.State.Should().Be(FilingParentFillState.Undecided);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(OwnerAnswerState.Undecided)]
     [InlineData(OwnerAnswerState.Refused)]

@@ -64,7 +64,8 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// batched reads (communications, threads) over the DISTINCT communications, chunked the same way (task 160: the
 /// communication's Access Permission is one more column of the communication read, not another request). Never one read per row.
 /// The counts are returned (<see cref="DocumentNarrowingResult.Cost"/>) and logged once per request by the seam. No cache:
-/// an own Access Permission change or a flag change applies on the next request.</para>
+/// an own Access Permission change or a flag change applies on the next request. A level lifted from a communication or a parent
+/// document reaches the documents below it with the next writing reconcile run, because they store what they inherit.</para>
 /// <para><b>Component Justification (CLAUDE.md §11):</b> (1) Existing — <see cref="ExternalMultiRootRule"/> decides by
 /// ROOTS; the 065 rule decides a communication; r3 task 078's <c>ExternalCallerCommunicationGuard</c> applied one leg in the
 /// assistant only. All are reused; 078's document leg is REMOVED in favour of this class. (2) Extension — the multi-root

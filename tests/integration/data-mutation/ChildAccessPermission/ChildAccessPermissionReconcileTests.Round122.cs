@@ -50,8 +50,9 @@ public partial class ChildAccessPermissionReconcileTests
     [Fact]
     public async Task Round122_ALinkedProvisionalEml_FollowsItsCommunicationsTops_AndTheReleaseIsPersistedOnce()
     {
-        // Must fire. Before round 122 the save-time Restricted was the document's own for good.
-        var job = new Harness();
+        // Must fire. Before round 122 the save-time Restricted was the document's own for good. The communication records its own
+        // narrowing (it has none), so its level follows its matter and never counts as its own for the document below it.
+        var job = WithCommunicationRecords();
         var (matter, communication) = CommunicationUnder(job, Limited);
         var eml = SavedUnidentified(job);
         await job.RunAsync();
@@ -84,7 +85,8 @@ public partial class ChildAccessPermissionReconcileTests
     [InlineData(3)]
     public async Task Round122_AnAttachmentChild_IsReleased_WhenTheEmlItHangsUnderIsLinked(int hops)
     {
-        // Must fire: the child is linked to its .eml through sprk_parentdocument, never to the communication itself.
+        // Must fire: the child is linked to its .eml through sprk_parentdocument, never to the communication itself. The narrowings
+        // are released in the run that sees the link; each still counts for the rows below it in that run, so the values follow in the next.
         var job = new Harness();
         var (_, communication) = CommunicationUnder(job, Standard);
         var eml = SavedUnidentified(job);
@@ -95,6 +97,12 @@ public partial class ChildAccessPermissionReconcileTests
         chain.Should().OnlyContain(d => ValueOf(job, d) == Restricted);
 
         Link(job, eml, communication);
+        await job.RunAsync();
+
+        ValueOf(job, eml).Should().Be(Standard);
+        chain.Skip(1).Should().OnlyContain(d => ValueOf(job, d) == Restricted && RecordOf(job, d).OwnPermission == null);
+
+        TheWriteLists(job, eml);
         await job.RunAsync();
 
         foreach (var document in chain)
@@ -118,6 +126,8 @@ public partial class ChildAccessPermissionReconcileTests
 
         Link(job, eml, communication);
         await job.RunAsync();
+        TheWriteLists(job, eml);
+        await job.RunAsync();
 
         chain.Take(4).Should().OnlyContain(d => ValueOf(job, d) == Standard);
         ValueOf(job, chain[4]).Should().Be(Restricted, "its link is 4 hops up");
@@ -131,7 +141,8 @@ public partial class ChildAccessPermissionReconcileTests
         // Fix round 1 (K4): the loop decides the outcome. The walk visits every document on a loop before it sees the loop,
         // so a link ON the loop would be found; what the loop does is end the walk before the document that carries the
         // link. Here b's parent is a (the loop) instead of the linked c: the floor is decided (a is also filed under a
-        // matter), and only the loop keeps the child Restricted. Re-pointing b to c, nothing else changed, releases it.
+        // matter, and a's own save-time Restricted counts), and only the loop keeps the child's own Restricted. Re-pointing b to c,
+        // nothing else changed, releases a, b and the child; the child's value follows in the run after a's release.
         var job = new Harness();
         var (matter, communication) = CommunicationUnder(job, Standard);
         var c = SavedUnidentified(job);
@@ -146,7 +157,7 @@ public partial class ChildAccessPermissionReconcileTests
 
         ValueOf(job, child).Should().Be(Restricted, "its walk ends at the loop, before any link");
         RecordOf(job, child).OwnProvisional.Should().BeTrue();
-        RecordOf(job, child).FloorPermission.Should().Be(Standard, "its floor was decided: only the loop keeps it Restricted");
+        RecordOf(job, child).FloorPermission.Should().Be(Restricted, "its floor was decided: a's own Restricted is on its way to the matter");
         job.World.AccessPermissionWrites.Should().NotContain(w => w.Id == child);
         first.GetProperty("accessPermission").GetProperty("undetermined").GetInt32().Should().Be(
             0, "a loop is no link within the bound, not an undecidable step: it is not carried");
@@ -155,9 +166,11 @@ public partial class ChildAccessPermissionReconcileTests
         job.World.Set("sprk_document", b, "sprk_parentdocument", new EntityReference("sprk_document", c)); // the loop gives way
         job.World.Modified("sprk_document", b, job.Now.UtcDateTime);
         await job.RunAsync();
+        RecordOf(job, child).OwnProvisional.Should().BeFalse("the same chain without the loop reaches c's link at 3 hops");
+        TheWriteLists(job, a);
+        await job.RunAsync();
 
-        ValueOf(job, child).Should().Be(Standard, "the same chain without the loop reaches c's link at 3 hops");
-        RecordOf(job, child).OwnProvisional.Should().BeFalse();
+        ValueOf(job, child).Should().Be(Standard);
     }
 
     [Fact]
@@ -272,7 +285,7 @@ public partial class ChildAccessPermissionReconcileTests
         {
             ValueOf(job, child).Should().Be(Restricted, $"{chain.IndexOf(child)} hop(s) below a person's Restricted");
             RecordOf(job, child).OwnProvisional.Should().BeTrue("unreleased, so it keeps the marker");
-            RecordOf(job, child).FloorPermission.Should().Be(Standard, "its floor is the communication's tops: only the rule keeps it");
+            RecordOf(job, child).FloorPermission.Should().Be(Restricted, "the .eml's own Restricted is on its way to the matter");
         }
 
         linked.GetProperty("accessPermission").GetProperty("undetermined").GetInt32().Should().Be(
@@ -305,14 +318,14 @@ public partial class ChildAccessPermissionReconcileTests
         ValueOf(job, middle).Should().Be(Restricted, "its own");
         ValueOf(job, child).Should().Be(Restricted, "never wider than the person's Restricted above it");
         RecordOf(job, child).OwnProvisional.Should().BeTrue();
-        RecordOf(job, child).FloorPermission.Should().Be(Standard, "the floor is the tops only: the rule keeps it");
+        RecordOf(job, child).FloorPermission.Should().Be(Restricted, "the person's Restricted is on its way to the matter");
     }
 
     [Fact]
     public async Task Round122Fix1_AnUnreadableRecordOnTheWayToTheLink_KeepsTheChildRestricted_AndCarriesIt()
     {
         // F1 + B: whether the .eml above holds a person's narrowing cannot be read, so the child stays Restricted and is
-        // decided again next run; once the record reads again the child is released.
+        // decided again next run; once the record reads again both are released, and the child's value follows in the run after.
         var job = new Harness();
         var (_, communication) = CommunicationUnder(job, Standard);
         var eml = SavedUnidentified(job);
@@ -331,10 +344,14 @@ public partial class ChildAccessPermissionReconcileTests
         accessPermission.GetProperty("problems").EnumerateArray().Select(p => p.GetString())
             .Should().Contain(p => p!.Contains(child.ToString("D")) && p.Contains("chain_record_unreadable"));
 
-        job.World.Set("sprk_document", eml, Record, emlRecord); // the record reads again; nothing lists the child but its carry
+        job.World.Set("sprk_document", eml, Record, emlRecord); // the record reads again; nothing lists the two but their carry
+        await job.RunAsync();
+        ValueOf(job, eml).Should().Be(Standard, "carried, so it is decided again and released");
+        RecordOf(job, child).OwnPermission.Should().BeNull("carried, so it is decided again and released");
+        TheWriteLists(job, eml);
         await job.RunAsync();
 
-        ValueOf(job, child).Should().Be(Standard, "carried, so it is decided again and released");
+        ValueOf(job, child).Should().Be(Standard);
     }
 
     [Fact]
@@ -366,9 +383,17 @@ public partial class ChildAccessPermissionReconcileTests
 
         await job.RunAsync();
 
-        ValueOf(job, child).Should().Be(Standard, "carried, and released on the next run");
-        RecordOf(job, child).OwnProvisional.Should().BeFalse();
+        RecordOf(job, child).OwnProvisional.Should().BeFalse("carried, and released on the next run");
         RecordOf(job, child).OwnPermission.Should().BeNull();
+        ValueOf(job, child).Should().Be(Restricted, "the .eml has not been listed yet and still holds its own Restricted");
+
+        job.World.Modified("sprk_document", eml, job.Now.UtcDateTime); // the .eml is listed (in production: its write, or the sweep)
+        await job.RunAsync();
+        ValueOf(job, eml).Should().Be(Standard);
+        TheWriteLists(job, eml);
+        await job.RunAsync();
+
+        ValueOf(job, child).Should().Be(Standard);
     }
 
     [Fact]

@@ -36,8 +36,8 @@ public enum BulkWriteMode
 public sealed record BulkWriteRow(string? SourceId, IReadOnlyDictionary<string, object?> Attributes)
 {
     /// <summary>
-    /// Who owns the row: the team or user the Create seam binds as <c>ownerid</c>, as given. It is the caller's answer, never a column
-    /// of the source, and the registry judges it as the seam's bind. A Create row without a team or user with an id is refused
+    /// Who owns the row: the team the Create seam binds as <c>ownerid</c>, as given. It is the caller's answer, never a column
+    /// of the source, and the registry judges it as the seam's bind. A Create row without a team with an id is refused
     /// (<see cref="BulkWriteCodes.OwnerUnbound"/>). An Update never sends it. It counts in the row's etag, as the column <c>ownerid</c>.
     /// </summary>
     public EntityReference? Owner { get; init; }

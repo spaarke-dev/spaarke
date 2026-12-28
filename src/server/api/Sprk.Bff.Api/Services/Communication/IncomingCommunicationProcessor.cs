@@ -2472,9 +2472,12 @@ public sealed class IncomingCommunicationProcessor
     /// <para><c>container_ancestor_stale</c> (task 156) is TRANSIENT and deliberately absent: the row's copy of the
     /// root of the record it is filed under is out of date, the resolver has enqueued its re-stamp, and a retry
     /// succeeds once that lands (the reconciliation job repairs it within one cycle otherwise).</para>
+    ///
+    /// <para><c>container_ancestor_unverifiable</c> that carries a failed read (task 172) is TRANSIENT too: nothing was decided.</para>
     /// </remarks>
     internal static bool IsPermanentContainerRefusal(Infrastructure.Exceptions.SdapProblemException ex)
-        => ex.Code is "secure_record_container_missing"
+        => !Infrastructure.Dataverse.RecordContainerResolver.IsReadFault(ex)
+           && (ex.Code is "secure_record_container_missing"
                or "communication_secure_container_ambiguous"
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorAmbiguousCode
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorUnverifiableCode
@@ -2483,7 +2486,7 @@ public sealed class IncomingCommunicationProcessor
                // container_ancestor_unresolved at 409, below.)
                or Infrastructure.Dataverse.RecordContainerResolver.IpSecureFamilyNotSupportedCode
            || (ex.Code == Infrastructure.Dataverse.RecordContainerResolver.AncestorUnresolvedCode
-               && ex.StatusCode == 409);
+               && ex.StatusCode == 409));
 
     /// <summary>
     /// Archives the incoming email as a .eml file in SPE and creates a sprk_document record.

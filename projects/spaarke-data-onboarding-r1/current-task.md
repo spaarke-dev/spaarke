@@ -1,15 +1,15 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-27
+> **Last Updated**: 2026-12-28
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`, on master after PR #4763 (006dfadf8a) plus the local commits after it |
-| **Active** | Task 035 (users and owners), FULL. Part 1 is merged (PR #4750). Between the parts: the migration role plan holds nothing on `systemuser` (uac-r2, 2026-12-27), 70 privileges; its own small PR, DEV dry run clean before the review. The plan of 006dfadf8a must not be applied (it refuses by itself, exit 2). |
-| **Next action** | (a) PR for the migration role change; after uac-r2's AGREE and the merge send it the SHA and the dry-run list from a clean export (it asks the owner for the live step). (b) Task 035 part 2: fallback team, a column on `sprk_importbatch` and a route change (notes/035-users-owners.md, section 7), and `BulkRecordWriter.RequireOwner` narrowed to team with its census entry and a refusal test (uac-r2; first check that no caller passes a user); two Opus passes, uac-r2's read, the owner's go for the DEV column. (c) Then 034 (read its new constraints first). SpaarkeMaster 1.6.0.0 (build 2026.12.26-572) is imported nowhere yet; a BFF build with #4695 goes to a stamp only after that import. DEV has run it since 2026-12-27. |
+| **Branch** | `work/spaarke-data-onboarding-r1`, on master 8417d3d3d7 plus the commits of 035 part 2 |
+| **Active** | Task 035 (users and owners), FULL. Part 1 (PR #4750) and the migration role change (PR #4766) are merged. The state of the migration role on DEV is in the shared notes folder, not here. **Part 2 (fallback team), one PR in three slices**, design notes/035-users-owners.md sections 9 and 10 (10 wins): slice 1 (columns, store, approval) is commit 9feeb0627e; slice 2 (answer contract `owned_by_fallback`, `OwnerJudgment`/`OwnerCheck`, job client, `BulkRecordWriter.RequireOwner` to a team only; 408b confirmed no caller passes a user) is commit 4e792350c3; slice 3 (team check, `PUT .../fallback-team`, fallback in the owner answers, Decision Record) is the commit after it. |
+| **Next action** | (a) Done: slices 1 to 3 committed. (b) Done: uac-r2 has the resolver's mark and its callers. (c) Two Opus passes done (2026-12-28): fix round 1 is committed and its diff re-checked; master merged in; complete run (set the size side m in the scratchpad's size-049.ps1 to the merged master first), PR (it says approvals on DEV wait for the columns), uac-r2's read at the full SHA, merge under the standing go, dry-run list of the three columns to uac-r2. (d) Before the first load: `-Verify` and `-VerifyRoles` in one session. (e) Then 034 (read its constraints first): it builds the report, which must state `fallbackTeam` and `fallbackTeamPeople`; until then no approval can succeed. A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup, and the owner's renewal answer. |
 | **Open owner questions** | (1) Migrated IP rights carry renewal instruction, from-period, scope and service start: yes when the source has them (recommended; uac-r2 must also approve) / no. (2) Before the first load: the import identity's extra Read, its field security profile, and CREATE only on the communication's access record. None blocks work now. |
 

@@ -40,7 +40,7 @@ Understanding the distinction between CI, deployment, and sync:
 1. **CI ≠ Deployment**: CI validates code quality. There is **no staging environment and no automatic "deploy after CI" chain**. (`deploy-staging.yml` / `deploy-to-azure.yml` were documented here previously; neither exists — removed from this skill 2026-09-25.)
 
 2. **"Merge to master" updates origin/master** but does NOT:
-   - Deploy the BFF — BFF deploys are **operator-driven** (`/bff-deploy`, or `deploy-bff-api.yml` via `workflow_dispatch`); CI never auto-deploys the BFF on merge
+   - Deploy the BFF — BFF deploys are **operator-driven** (dev: `/bff-deploy`, by the release coordinator; customers: `publish-bff-artifact.yml`, then a provisioning run); CI never auto-deploys the BFF on merge
    - Sync the main repo's local master (must be done explicitly when using worktrees)
 
 3. **No push to master deploys anything.** A push builds the Console (`deploy-spaarke-ai.yml`) and the Office add-ins (`deploy-office-addins.yml`) and publishes neither: only the release coordinator does, by manual dispatch. Those builds can fail independently of CI. `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") is path-triggered too, but it only lints and compiles Bicep — it has no deploy job since task 249 (customer stamps are deployed by the L2 control plane).
@@ -112,7 +112,7 @@ Verified against `.github/workflows/` on 2026-09-25. There is no staging environ
 
 | Workflow | Deploys | Trigger |
 |----------|---------|---------|
-| `deploy-bff-api.yml` | BFF API (App Service) | `workflow_dispatch` only — BFF deploys are operator-driven; prefer the `/bff-deploy` skill |
+| `publish-bff-artifact.yml` | BFF build for customers (deploys nothing) | `workflow_dispatch` only; the control plane's H9 step deploys the published build |
 | `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") | Bicep infrastructure | PR + push to master on `infrastructure/bicep/**`, or `workflow_dispatch` → lint every Bicep file + compile `customer.bicep` and the remaining stacks; **deploys nothing** (task 249, D19) |
 | `deploy-spaarke-ai.yml` | SpaarkeAi code page | Push to master (Console paths): build only. Publish: manual dispatch (dev: release coordinator) |
 | `deploy-office-addins.yml` | Office add-ins (Static Web App) | Push to master (add-in paths): build only. Publish: `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>` (release coordinator) |
@@ -184,8 +184,9 @@ None of these is a required check. Full per-workflow detail: [`docs/procedures/c
 ### Deploying the BFF
 
 ```
-Use the /bff-deploy skill (operator-driven). Or, on demand:
-   gh workflow run deploy-bff-api.yml -f environment=<env>
+Dev: the release coordinator uses the /bff-deploy skill.
+Customers: publish the build, then start an upgrade run (/provision-environment); its H9 step deploys it:
+   gh workflow run publish-bff-artifact.yml --ref master -f publish=true
 Monitor: gh run watch
 Verify:  curl https://{app}.azurewebsites.net/ping
 ```
@@ -289,7 +290,7 @@ Each `deploy-*.yml` declares its own secrets / OIDC federation — read the work
 | `push-to-github` | After push, check `gh pr checks` before merge |
 | `adr-check` | Local validation mirrors Tier 1 Arch Tests + Tier 2 ADR Compliance |
 | `azure-deploy` | Bicep / Key Vault deployment (manual; `deploy-infrastructure.yml` only validates Bicep — customer stamps deploy via the L2 control plane) |
-| `bff-deploy` | BFF deployment (automated counterpart: `deploy-bff-api.yml`, `workflow_dispatch` only) |
+| `bff-deploy` | BFF deployment to dev (no workflow deploys the BFF) |
 | `dataverse-deploy` | Solution / PCF / web resource deployment (no plugins — ADR-002) |
 | `code-review` | Local quality gate; CI's closest counterparts are Tier 2 format/lint/unit tests |
 

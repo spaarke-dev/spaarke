@@ -36,6 +36,7 @@ import type { IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 import type { ICreateMatterFormState } from './formTypes';
 import { useHandoffFileLeg } from '../CreateRecordWizard/useHandoffFileLeg';
 import { CreateRecordStep } from './CreateRecordStep';
+import { createAiPrefillSession } from '../../hooks/useAiPrefill';
 import {
   MatterService,
   IFollowOnActions,
@@ -339,15 +340,12 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
     }
   }, [open, seededFormState]);
 
-  // Host mode (task 030 fix 1): true once the host pre-fill was applied, so Back-then-Next (the info step remounts)
-  // does not re-run it over the user's edits. Reset each time the wizard opens.
-  const hostPrefillDoneRef = React.useRef(false);
+  // #4272: what the AI pre-fill remembers across Back-then-Next (the info step remounts): the files already applied and
+  // the fields the user changed. A new one each time the wizard opens.
+  const prefillSessionRef = React.useRef(createAiPrefillSession());
   React.useEffect(() => {
-    if (open) hostPrefillDoneRef.current = false;
+    if (open) prefillSessionRef.current = createAiPrefillSession();
   }, [open]);
-  const handleHostPrefillApplied = React.useCallback(() => {
-    hostPrefillDoneRef.current = true;
-  }, []);
 
   // -- Search callbacks --
   const handleSearchContacts = React.useCallback(
@@ -468,8 +466,7 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
               uploadedFileNames={wizardFiles.map(f => f.name)}
               uploadedFiles={wizardFiles}
               hostStagedFiles={hostStagedFiles}
-              hostPrefillDone={hostPrefillDoneRef.current}
-              onHostPrefillApplied={handleHostPrefillApplied}
+              prefillSession={prefillSessionRef.current}
               onValidChange={setStep2Valid}
               onSubmit={values => setStep2FormValues(values)}
               initialFormValues={step2FormValues}
@@ -680,9 +677,24 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
             bffBaseUrl,
           });
           if (!assocResult.success) {
+            // #4588: with no link the filing below never runs, so for a project the warning also says what that leaves.
+            // A project the user kept filed under another matter is as they chose: nothing to add.
+            let notFiled = '';
+            if (context.association.entityType === 'sprk_project') {
+              const projectId = cleanGuid(context.association.recordId);
+              const filing = await getProjectFiling(projectId);
+              if (filing.kind !== 'filed') {
+                notFiled =
+                  ' The project is also not filed under this matter. ' +
+                  'Its access does not follow the matter until it is filed.';
+              } else if (moveProjectRef.current[projectId] === true) {
+                notFiled = ` The project was not moved and stays filed under ${filing.label}.`;
+              }
+            }
             result.warnings.push(
               `Matter created, but could not link to "${context.association.recordName}". ` +
-                'You can associate them manually from the matter record.'
+                'You can associate them manually from the matter record.' +
+                notFiled
             );
           } else if (context.association.entityType === 'sprk_project') {
             // Task 195 (#2352): the N:N above is an association; it confers nothing. The project's filing root is its
@@ -799,7 +811,6 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       hideNextSteps,
       hostStagedFiles,
       navPropFetch,
-      handleHostPrefillApplied,
       handleAssociationChange,
       filingView,
       moveProject,

@@ -125,6 +125,7 @@ public sealed class EngineRowSealGuardTests
         [CandidateCheck] = "the check of a docket candidate (task 500b): it asks the seal, the creator and the payload, and gives no VerifiedEngineRow",
         [Rules + "Execution.Intake.CandidateActionCheck..cctor"] = "declares the columns CandidateOf needs to have been read",
         [Rules + "Execution.Intake.CandidateActionCheck.CandidateOf"] = "asks for an Action of origin System, which has no rule stamp and no seal (task 500b): the derived id, the claim, created by this application for nobody",
+        [Rules + "Execution.Intake.CandidateActionCheck.CompareRowAsync"] = "compares only (task 500b): CandidateOf proves the row and ClaimsEngine refuses one with engine marks before its type and date are compared; it gives an answer, never a right or a write",
         [Rules + "Execution.Intake.CandidateActionRecorder..cctor"] = "declares the columns the holder of an Action's id or claim is read with",
         [Rules + "Execution.Intake.CandidateActionRecorder.HoldersAsync"] = "a query's filter; IsActionOf judges every row it answers",
         [Rules + "Execution.Intake.CandidateActionRecorder.IsActionOf"] = "asks for an Action of origin System, which has no rule stamp and no seal (task 500b): created by this application for nobody, about the same right",
@@ -181,6 +182,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
+        [Rules + "Evaluation.EvaluateActionJobHandler.RecordChangedActionAsync"] = "refuses only (task 500b): the claim names the candidate whose register entry keeps why the Action was refused; CandidateActionCheck proved the row",
         [Rules + "Provenance.ProvenanceService.GetAsync"] = "display only: what a row says of its origin; nothing is decided from it",
         [Rules + "Provenance.ProvenanceService.OriginOf"] = "display only",
         [Rules + "Provenance.ReportByVersionService.IsSystemRow"] = "display only",
@@ -327,6 +329,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EvaluateActionJobHandler..cctor",
             Rules + "Evaluation.RunRecorder.IsCurrentAsync",
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindHeldAsync", // task 405n: the period's items that are still held for a person
+            Rules + "Execution.Intake.CandidateActionCheck..cctor", // task 500b: a confirmed candidate's Action, proven to be nobody's engine row before it is compared
             Rules + "Execution.EngineEventCreator.FindClaimAsync",
             Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: the read its one write is bound to
             Rules + "Execution.EngineEventWriter.ReadAsync",

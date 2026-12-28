@@ -9,6 +9,9 @@
  *      (build artifact - do NOT hand-edit; it is copied from out/ after build)
  *   5. Solution/pack.ps1                                ($version = "X.Y.Z.0")
  *
+ * 1.0.5 (2026-12-28) - rebuild from master for the SpaarkeMaster package (the first package that contains this control).
+ *   No new behaviour: it picks up the shared-library changes since 1.0.4, among them the shared theme hook (#4327).
+ *   A new number because the bundle differs from the 1.0.4 one on dev.
  * 1.0.4 (2026-12-12) - ebilling-r1 task 207: a timeline layout may name stacked series (timeline.series: stored row
  *   keys; timeline.fieldSeries: a record value placed in the month of a record date) and an emptyText; it then draws
  *   @spaarke/visuals StackedBarChart with a legend. Any timeline with nothing above 0 to plot shows its empty text
@@ -31,4 +34,4 @@
  *   slots. A separate control from RecordHeader (owner decision 2026-12-07):
  *   RecordHeader is unchanged.
  */
-export const CONTROL_VERSION = '1.0.4';
+export const CONTROL_VERSION = '1.0.5';

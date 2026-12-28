@@ -806,7 +806,7 @@ jobs:
             tests/scripts
             content/docketing/releases
             projects/spaarke-rules-engine-r1/notes
-            src/dataverse/solutions/SpaarkeMaster/environmentvariabledefinitions
+            src/dataverse/solutions/SpaarkeMaster
             src/server
 
       - name: Pester
@@ -815,6 +815,16 @@ jobs:
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
           $r = Invoke-Pester -Path tests/scripts/Deploy-RulesEventSchema.Tests.ps1, tests/scripts/Deploy-RulesEventTypeSchema.Tests.ps1, tests/scripts/Deploy-RulesPolicyStoreSchema.Tests.ps1, tests/scripts/Deploy-RulesProcessingJobType.Tests.ps1, tests/scripts/Deploy-RulesProductContentOwnerTeam.Tests.ps1, tests/scripts/Deploy-RulesReminderTable.Tests.ps1, tests/scripts/Deploy-RulesSimulationTable.Tests.ps1, tests/scripts/Import-RulesRelease.Tests.ps1, tests/scripts/Invoke-RulesSmokeTest.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+      # ebilling-r1: the billing form scripts, and the SpaarkeMaster source that must keep the shape they build (forms, RecordSection
+      # control, Procedures menu entry). Here because this job already has the checkout and the Pester version they need.
+      - name: Pester (eBilling forms and package source)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1
+          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
