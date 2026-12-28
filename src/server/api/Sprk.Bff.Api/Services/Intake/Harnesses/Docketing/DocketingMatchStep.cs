@@ -51,6 +51,12 @@ internal sealed class DocketingMatchStep
     public async Task<IntakeHarnessStepOutcome> RunAsync(IntakeHarnessRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (!_staging.IsConfigured)
+        {
+            _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, IntakeEngineCodes.NotConfigured);
+            return IntakeHarnessStepOutcome.Held(IntakeEngineCodes.NotConfigured);
+        }
+
         if (request.Content.FirstOrDefault()?.DocumentId is not { } documentId || documentId == Guid.Empty)
         {
             _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, IntakeRunCodes.ContentInvalid);
@@ -64,11 +70,11 @@ internal sealed class DocketingMatchStep
             return IntakeHarnessStepOutcome.Held(DocketingReasons.SecureSetupUnknown);
         }
 
-        var receivedOn = await _reading.ReceivedOnAsync(documentId, ct).ConfigureAwait(false);
-        var items = await ItemsAsync(documentId, receivedOn, ct).ConfigureAwait(false);
+        var filedOn = await _reading.FiledOnAsync(documentId, ct).ConfigureAwait(false);
+        var items = await ItemsAsync(documentId, filedOn, ct).ConfigureAwait(false);
         var blob = await DocketingStaging.WriteAsync(
             _staging, request.RunId, DocketingStaging.MatchStep, request.Subject,
-            new DocketingResult(DocketingResult.CurrentVersion, documentId, receivedOn, items), ct).ConfigureAwait(false);
+            new DocketingResult(DocketingResult.CurrentVersion, documentId, filedOn, items), ct).ConfigureAwait(false);
         if (blob is null)
         {
             _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, IntakeRunCodes.HarnessContract);
@@ -81,19 +87,19 @@ internal sealed class DocketingMatchStep
         return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = DocketingStaging.MatchKind, Reference = blob });
     }
 
-    private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(Guid documentId, DateOnly? receivedOn, CancellationToken ct)
+    private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(Guid documentId, DateOnly? filedOn, CancellationToken ct)
     {
         var text = await _reading.TextAsync(documentId, ct).ConfigureAwait(false);
         if (text is null)
         {
-            return [new DocketingItem { Number = 1, Reason = DocketingReasons.RightNotFound }];
+            return [NotReadWhole(1)];
         }
 
         var resolver = await _reading.ReleaseAsync(ct).ConfigureAwait(false);
-        var received = receivedOn ?? throw new InvalidOperationException($"Document {documentId:D} has text but no created date.");
+        var filed = filedOn ?? throw new InvalidOperationException($"Document {documentId:D} has text but no created date.");
         try
         {
-            return await ReadAsync(text, received, resolver, ct).ConfigureAwait(false);
+            return await ReadAsync(text, filed, resolver, ct).ConfigureAwait(false);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -102,7 +108,7 @@ internal sealed class DocketingMatchStep
         }
     }
 
-    private async Task<IReadOnlyList<DocketingItem>> ReadAsync(string text, DateOnly receivedOn, SignalMapResolver resolver, CancellationToken ct)
+    private async Task<IReadOnlyList<DocketingItem>> ReadAsync(string text, DateOnly filedOn, SignalMapResolver resolver, CancellationToken ct)
     {
         var scan = await _reading.ScanAsync(text, ct).ConfigureAwait(false);
         if (scan.TimedOut)
@@ -146,7 +152,7 @@ internal sealed class DocketingMatchStep
             var right = await _reading.RightAsync(rightId, ct).ConfigureAwait(false);
             var own = DocketingItemFinder.TextOf(scan.Text, mentions, rightId, scan.ReadWhole);
             var officeDate = right.Office is null ? null : OfficeNoticeReader.OfficeDate(right.Office, own, _reading.Patterns).Date;
-            var placed = _reading.Place(resolver, right, receivedOn, own);
+            var placed = _reading.Place(resolver, right, filedOn, own);
             var decided = placed is { Resolution.IsAmbiguous: false } ? placed : null;
             items.Add(new DocketingItem
             {
@@ -216,8 +222,8 @@ internal sealed class DocketingReading
 
     internal Task<string?> TextAsync(Guid documentId, CancellationToken ct) => _content.ReadTextAsync(documentId, ct);
 
-    /// <summary>When the document was filed; null when there is no such document.</summary>
-    internal async Task<DateOnly?> ReceivedOnAsync(Guid documentId, CancellationToken ct)
+    /// <summary>The day (UTC) the document was filed here, not the day it was received; null when there is no such document.</summary>
+    internal async Task<DateOnly?> FiledOnAsync(Guid documentId, CancellationToken ct)
     {
         try
         {
@@ -373,11 +379,11 @@ internal sealed class DocketingReading
     }
 
     /// <summary>The office-notice rule over a right's own text; null when the right has no office or nothing places the text.</summary>
-    internal OfficeNoticeDetector.Picked? Place(SignalMapResolver resolver, DocketingRight right, DateOnly receivedOn, string text) =>
+    internal OfficeNoticeDetector.Picked? Place(SignalMapResolver resolver, DocketingRight right, DateOnly filedOn, string text) =>
         right.Office is null
             ? null
             : OfficeNoticeDetector.PlaceText(
-                resolver, right.Office, new LocalDate(receivedOn.Year, receivedOn.Month, receivedOn.Day), right.IpType,
+                resolver, right.Office, new LocalDate(filedOn.Year, filedOn.Month, filedOn.Day), right.IpType,
                 subject: null, text, _options.Value.MaxSignalLines, Patterns);
 
     private async Task<string?> CodeAsync(Entity row, string lookup, string table, string column, CancellationToken ct)

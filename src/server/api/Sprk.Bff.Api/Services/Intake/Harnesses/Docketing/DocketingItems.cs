@@ -29,7 +29,7 @@ internal static class DocketingReasons
     /// <summary>Set by the persist step.</summary>
     internal const string AlreadyDecided = "already-decided";
 
-    /// <summary>The document was not read to the end. Always the last item.</summary>
+    /// <summary>The document was not read to the end, or its text could not be read at all. Always the last item.</summary>
     internal const string NotReadWhole = "not-read-whole";
 }
 
@@ -62,7 +62,11 @@ internal sealed record DocketingItem
 }
 
 /// <summary>The staged result of the match step.</summary>
-internal sealed record DocketingResult(int Version, Guid DocumentId, DateOnly? ReceivedOn, IReadOnlyList<DocketingItem> Items)
+/// <param name="Version">The shape.</param>
+/// <param name="DocumentId">The document.</param>
+/// <param name="FiledOn">The day (UTC) the document was filed here. It picks the signal map in force; it is not the date of receipt.</param>
+/// <param name="Items">What the document names.</param>
+internal sealed record DocketingResult(int Version, Guid DocumentId, DateOnly? FiledOn, IReadOnlyList<DocketingItem> Items)
 {
     internal const int CurrentVersion = 1;
 }

@@ -1,11 +1,14 @@
 using System.Text;
+using Azure.Core;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Ai;
@@ -136,6 +139,8 @@ internal sealed class DocketingWorld
 
     public bool SetupIsKnown { get; set; } = true;
 
+    public bool StagingIsConfigured { get; set; } = true;
+
     public List<string> Logs { get; } = [];
 
     public List<QueryExpression> Queries { get; } = [];
@@ -167,7 +172,7 @@ internal sealed class DocketingWorld
 
     public Task<IntakeHarnessStepOutcome> RunMatchAsync(IntakeHarnessRequest? request = null, CancellationToken ct = default) => new DocketingMatchStep(
         _content.Object, _matcher, _entities.Object, _maps, _ => Task.FromResult(Release),
-        OfficeNoticeTestSupport.Wrap(OfficeNoticeTestSupport.Options()), _staging,
+        OfficeNoticeTestSupport.Wrap(OfficeNoticeTestSupport.Options()), StagingIsConfigured ? _staging : NoStaging(),
         (ids, _) =>
         {
             UsableAsked.Add(ids);
@@ -200,6 +205,10 @@ internal sealed class DocketingWorld
             _staging, RunId, DocketingStaging.MatchStep, 0, new DocketingResult(DocketingResult.CurrentVersion, DocumentId, null, items), CancellationToken.None);
         return await DocketingStaging.ReadAsync(_staging, RunId, DocketingStaging.MatchStep, 0, blob!, CancellationToken.None);
     }
+
+    private static IntakeEngineStaging NoStaging() => new(
+        Mock.Of<IOptionsMonitor<IntakePipelineOptions>>(o => o.CurrentValue == new IntakePipelineOptions()),
+        Mock.Of<TokenCredential>(), NullLogger<IntakeEngineStaging>.Instance);
 
     private EntityCollection Query(QueryExpression query)
     {

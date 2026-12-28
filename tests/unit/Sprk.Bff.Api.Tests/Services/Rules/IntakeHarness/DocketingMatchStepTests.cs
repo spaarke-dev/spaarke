@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using FluentAssertions;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Intake.Harnesses.Docketing;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
@@ -33,7 +34,7 @@ public sealed class DocketingMatchStepTests
         outcome.Result.Reference.Should().MatchRegex($"^{DocketingWorld.RunId:D}/in/docketing/match-[0-9a-f]{{64}}\\.json$");
         var result = await world.ReadAsync(outcome);
         result.DocumentId.Should().Be(DocketingWorld.DocumentId);
-        result.ReceivedOn.Should().Be(new DateOnly(2026, 12, 10));
+        result.FiledOn.Should().Be(new DateOnly(2026, 12, 10));
         result.Items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem
         {
             Number = 1,
@@ -258,15 +259,15 @@ public sealed class DocketingMatchStepTests
     }
 
     [Theory]
-    [InlineData("A letter that names no right.")]
-    [InlineData(null)]
-    public async Task NothingNamedOrNoText_IsOneItemWithNoRight(string? text)
+    [InlineData("A letter that names no right.", DocketingReasons.RightNotFound)]
+    [InlineData(null, DocketingReasons.NotReadWhole)]
+    public async Task NothingNamedOrNoText_IsOneItemWithNoRight(string? text, string reason)
     {
         var world = new DocketingWorld(text);
 
         var items = await world.MatchAsync();
 
-        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem { Number = 1, Reason = DocketingReasons.RightNotFound });
+        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem { Number = 1, Reason = reason });
         world.UsableAsked.Should().BeEmpty();
     }
 
@@ -539,6 +540,18 @@ public sealed class DocketingMatchStepTests
     }
 
     // ---------- the run ----------
+
+    [Fact]
+    public async Task WithoutTheStagingStore_TheRunIsHeld_AndNothingIsRead()
+    {
+        var world = new DocketingWorld(Head + "US Application No. 99/000,001") { StagingIsConfigured = false };
+        world.Add(app: Norm(1));
+
+        var outcome = await world.RunMatchAsync();
+
+        (outcome.Kind, outcome.HoldCode).Should().Be((IntakeHarnessStepOutcomeKind.Held, IntakeEngineCodes.NotConfigured));
+        world.Queries.Should().BeEmpty();
+    }
 
     [Fact]
     public async Task WithoutADocument_TheRunIsHeld()
