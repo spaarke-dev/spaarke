@@ -10,7 +10,7 @@ public sealed class StageRefusedException(string code) : Exception("The stage wa
     public string Code { get; } = code;
 }
 
-/// <summary>The stable reasons of the extract, profile and map stages. Safe to log. The batch's and the run's own codes stand on
+/// <summary>The stable reasons of the extract, profile, map and validate stages. Safe to log. The batch's and the run's own codes stand on
 /// <c>ImportBatchStore</c>, <c>ImportBatchStateMachine</c> and <c>ImportBatchStageRuns</c>.</summary>
 public static class StageCodes
 {
@@ -63,4 +63,10 @@ public static class StageCodes
 
     /// <summary>Staging holds another number of rows than the stage that wrote them states.</summary>
     public const string StagedRowsDiffer = "ONBOARDING_STAGED_ROWS_DIFFER";
+
+    /// <summary>The decisions about a table's rows contradict each other, fit no row, or are not those that were stated.</summary>
+    public const string DecisionsInvalid = "ONBOARDING_DECISIONS_INVALID";
+
+    /// <summary>The validation report is larger than the limit; it was not stored.</summary>
+    public const string ReportTooLarge = "ONBOARDING_REPORT_TOO_LARGE";
 }

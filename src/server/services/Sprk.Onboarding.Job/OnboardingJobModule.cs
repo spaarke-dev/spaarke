@@ -106,7 +106,7 @@ public static class OnboardingJobModule
         services.AddOnboardingExtract(); // task 031: the extract and profile stages, and the reader of what they stage
         services.AddOnboardingCodeListsAndLoadOrder(); // task 033: code lists (function and report section) and the load order
         services.AddOnboardingUsers(configuration); // task 035: the users map (user_ref and report section) and the owner-answers client
-        services.AddOnboardingValidation(); // task 034: the map stage
+        services.AddOnboardingValidation(configuration); // task 034: the map stage, and what the validation stage reads and writes with
 
         return services;
     }

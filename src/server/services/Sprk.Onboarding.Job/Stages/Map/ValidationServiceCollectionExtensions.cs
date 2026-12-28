@@ -1,4 +1,7 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Sprk.Onboarding.Job.Stages.Validate;
 
 namespace Sprk.Onboarding.Job.Stages.Map;
 
@@ -8,11 +11,19 @@ namespace Sprk.Onboarding.Job.Stages.Map;
 /// </summary>
 public static class ValidationServiceCollectionExtensions
 {
-    public static IServiceCollection AddOnboardingValidation(this IServiceCollection services)
+    public static IServiceCollection AddOnboardingValidation(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddOnboardingStage<MapStage>(StageNames.Map);
+
+        services.AddSingleton<IValidateOptions<ValidationOptions>, ValidationOptionsValidator>();
+        services.AddOptions<ValidationOptions>().Bind(configuration.GetSection(ValidationOptions.SectionName)).ValidateOnStart();
+        services.AddSingleton<MappedRowReader>();
+        services.AddSingleton<DecisionLists>();
+        services.AddSingleton<AcceptedRows>();
+        services.AddSingleton<ValidationReportWriter>();
 
         return services;
     }

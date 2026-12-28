@@ -72,6 +72,25 @@ public static class StagingRowCodec
         }
     }
 
+    /// <summary>The value as a store gives it back: a value that was staged is its own answer.</summary>
+    /// <exception cref="ArgumentException">A store would not take the value.</exception>
+    internal static object? AsStored(object? value)
+    {
+        if (value is null or bool or long or decimal || value is string text && !SourceText.HasLoneSurrogate(text))
+        {
+            return value;
+        }
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        {
+            WriteValue(writer, value);
+        }
+
+        using var document = JsonDocument.Parse(buffer.ToArray());
+        return ReadValue(document.RootElement);
+    }
+
     private static void WriteValue(Utf8JsonWriter writer, object? value)
     {
         switch (value)

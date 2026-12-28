@@ -247,6 +247,18 @@ internal sealed class HookedStagingStore : IStagingStore
         await (hook?.Invoke() ?? Task.CompletedTask);
     }
 
+    public Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        Writes.Add("validation report");
+        return Inner.PutValidationReportAsync(batchId, content, ct);
+    }
+
+    public Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
+    {
+        Writes.Add("text file");
+        return Inner.PutTextFileAsync(batchId, write, ct);
+    }
+
     public Task RemoveRawTableAsync(Guid batchId, string table, CancellationToken ct = default)
     {
         Writes.Add($"remove {table}");
