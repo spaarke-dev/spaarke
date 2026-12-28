@@ -142,15 +142,23 @@ public sealed class AlertingBackgroundJobStoreTests :
     }
 
     [Theory]
-    [InlineData("host shutdown")]
-    [InlineData("lost lease")]
-    public async Task Run_StoppedBeforeItEnded_NeitherRaisesNorResolves(string cause)
+    [InlineData("host shutdown", false)]
+    [InlineData("lost lease", false)]
+    [InlineData("lost lease", true)] // the job catches the cancellation and returns a success
+    public async Task Run_StoppedBeforeItEnded_NeitherRaisesNorResolves(string cause, bool jobReturnsSuccess)
     {
         var running = NewSignal();
         _job.Run = async (_, ct) =>
         {
             running.SetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            catch (OperationCanceledException) when (jobReturnsSuccess)
+            {
+            }
+
             return Result(success: true);
         };
         await _host.TriggerNowAsync(JobId, null, CancellationToken.None);
@@ -173,9 +181,10 @@ public sealed class AlertingBackgroundJobStoreTests :
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)] // the job catches the cancellation and returns its own result
-    public async Task Run_LongerThanTheMaximum_CountsAsAFailedRun(bool jobReturnsItsOwnResult)
+    [InlineData(null)]
+    [InlineData(false)] // the job catches the cancellation and returns its own result
+    [InlineData(true)]
+    public async Task Run_LongerThanTheMaximum_CountsAsAFailedRun(bool? jobReturns)
     {
         _hostOptions.MaxRunDuration = TimeSpan.FromMinutes(1);
         _job.Run = async (_, ct) =>
@@ -184,16 +193,18 @@ public sealed class AlertingBackgroundJobStoreTests :
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             }
-            catch (OperationCanceledException) when (jobReturnsItsOwnResult)
+            catch (OperationCanceledException) when (jobReturns is not null)
             {
             }
 
-            return Result(success: false);
+            return Result(jobReturns ?? false);
         };
 
         await RunByHandAsync();
 
-        _inner.RunRecords.Should().ContainSingle().Which.Result!.Cancelled.Should().BeFalse();
+        var result = _inner.RunRecords.Should().ContainSingle().Which.Result!;
+        (result.Success, result.Cancelled).Should().Be((false, false));
+        result.ErrorMessage.Should().NotBeNullOrEmpty();
         StatusOf(_rows.Get(Table, RowId)).Should().Be(Open);
     }
 
@@ -272,7 +283,8 @@ public sealed class AlertingBackgroundJobStoreTests :
 
         await store.RecordRunCompleteAsync(runId, Result(success: false), CancellationToken.None);
 
-        _logs.Entries.Should().ContainSingle().Which.Message.Should().Contain(runId.ToString()).And.Contain("no system alert raised or resolved");
+        _logs.Entries.Should().ContainSingle().Which.Message.Should().Contain(runId.ToString()).And.Contain("no system alert raised or resolved")
+            .And.NotContain("store-fault", "the message of an exception stays out of the log");
     }
 
     // ── Two runs of one job close together ──────────────────────────────────────────────────────────

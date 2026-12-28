@@ -888,8 +888,16 @@ public sealed class ScheduledJobHost : BackgroundService
                     "{JobKind} '{JobId}' completed runId={RunId} success={Success} processedItems={ProcessedItems} duration={DurationMs}ms attempt={Attempt}",
                     jobKind, jobId, context.RunId, result.Success, result.ProcessedItems, (long)result.Duration.TotalMilliseconds, attempt);
 
-                // A job may catch the cancellation and return its own result: it keeps that result, marked as cancelled.
-                return !result.Success && WasCancelled() ? result with { Cancelled = true } : result;
+                // A job may catch the cancellation, stop early and return its own result, some of them as a success.
+                // It keeps that result, marked as cancelled; a run that took too long has not succeeded.
+                if (WasCancelled())
+                {
+                    return result with { Cancelled = true };
+                }
+
+                return result.Success && hold.RanTooLong
+                    ? result with { Success = false, ErrorMessage = cancelledMessage() }
+                    : result;
             }
             catch (OperationCanceledException) when (runToken.IsCancellationRequested)
             {

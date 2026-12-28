@@ -309,11 +309,11 @@ public class ScheduledJobHostTests
     }
 
     [Theory]
-    [InlineData("returns not successful", false, true)]
-    [InlineData("throws another error on the last attempt", false, true)]
-    [InlineData("finishes its work", true, false)]
-    public async Task StopAsync_JobThatHandlesTheCancellationItself_IsMarkedCancelledUnlessItSucceeded(
-        string reaction, bool success, bool cancelled)
+    [InlineData("returns not successful", false)]
+    [InlineData("throws another error on the last attempt", false)]
+    [InlineData("leaves its loop early and returns a success", true)]
+    public async Task StopAsync_JobThatHandlesTheCancellationItself_KeepsItsResultAndIsMarkedCancelled(
+        string reaction, bool success)
     {
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var job = new FakeScheduledJob("own-ending", async (ctx, ct) =>
@@ -355,7 +355,7 @@ public class ScheduledJobHostTests
         result.ErrorMessage.Should().Be(
             success ? null : reaction.StartsWith("throws", StringComparison.Ordinal) ? "connection closed" : "stopped early",
             "the job's own result is recorded as before");
-        result.Cancelled.Should().Be(cancelled);
+        result.Cancelled.Should().BeTrue("a success does not show that a stopped run did all its work");
     }
 
     [Fact]

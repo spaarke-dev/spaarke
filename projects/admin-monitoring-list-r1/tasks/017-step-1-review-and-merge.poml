@@ -4,7 +4,7 @@
     <title>Step 1 review and merge</title>
     <phase>2 Service, jobs and bell</phase>
     <gate>uac-r2 reviews the code of step 1</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth</rigor-reason>
     <model-tier>opus</model-tier>
