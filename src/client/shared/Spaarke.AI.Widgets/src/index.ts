@@ -315,6 +315,17 @@ export {
 export type { WorklistLookupDataSource } from './widgets/workspace/worklistLookup';
 
 // ---------------------------------------------------------------------------
+// Docketing (rules-engine task 609): what the host needs for the button that opens the tab, and for its `rules-notice` handler.
+// ---------------------------------------------------------------------------
+export {
+  DOCKETING_LABEL,
+  DOCKETING_WIDGET_TYPE,
+  noticeCountLabel,
+  useWaitingNoticeCount,
+} from './widgets/workspace/docketingEntry';
+export { announceNoticesArrived } from './widgets/workspace/noticesChanged';
+
+// ---------------------------------------------------------------------------
 // Ontology admin gate (ontology task 104, D-22): the host starts it after sign-in; it registers the
 // 'ontology-admin' tab only when the BFF capability probe says the caller can author policies.
 // registerOntologyAdminWidget is deliberately NOT exported: the gate is its only caller.
