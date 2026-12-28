@@ -236,6 +236,10 @@ builder.Services.AddEmailServicesModule(builder.Configuration);
 // Job processing (handlers, Service Bus, background services, AI platform options)
 builder.Services.AddJobProcessingModule(builder.Configuration, builder.Logging);
 
+// System alerts (admin-monitoring-list-r1 task 012): the service behind the administrators' list of problems. Unconditional (ADR-032):
+// SystemAlerts:Enabled (default false) is read inside the service. No endpoint and no background work.
+builder.Services.AddSystemAlertsModule();
+
 // R3 task 020 (FR-2.6) — in-process Spaarke.Scheduling registry + run-history store
 // for the /api/admin/jobs/* admin surface. Unconditional per bff-extensions.md §F.1
 // (the endpoints map unconditionally; their dependencies must too).

@@ -965,7 +965,7 @@ public class OpenAiClient : IOpenAiClient
                 "Structured raw completion finished. Model={Model}, Schema={Schema}, ResponseLength={Length}",
                 deploymentName, schemaName, content.Length);
 
-            return new StructuredCompletion(content, withProbabilities ? TokensOf(response.Value) : []);
+            return new StructuredCompletion(content, withProbabilities ? TokensOf(response.Value) : [], response.Value.Model);
         }
         catch (BrokenCircuitException)
         {

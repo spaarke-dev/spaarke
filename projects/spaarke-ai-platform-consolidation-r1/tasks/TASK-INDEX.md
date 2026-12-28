@@ -12,13 +12,13 @@
 | 011 | Send to Index indexes without re-profiling | 1 Defects | ✅ [done] | none | Group A |
 | 012 | One writer for records-index documents | 1 Defects | ✅ [done] | none | Group A |
 | 013 | Cancel a run as the caller from any instance | 1 Defects | ✅ [done] | none | Group A |
-| 015 | Deployment, wiring and architecture docs match the code | 1 Defects | 🔲 [open] | 001 | — |
+| 015 | Deployment, wiring and architecture docs match the code | 1 Defects | ✅ [done] | 001 | — |
 | 016 | Deploy Phase 1 to dev and verify | 1 Defects | 🔄 [wip] | 010, 011, 012, 013 | — (deploy, uac-r2) |
 | 020 | Ratchet: no new node-engine caller | 2 Ratchets | ✅ [done] | none | Group A |
 | 021 | Ratchet: MCP tools and Assistant handlers call facades only | 2 Ratchets | ✅ [done] | none | Group A |
 | 022 | Guard: no third durable runtime in the BFF | 2 Ratchets | ✅ [done] | none | Group B |
 | 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | ✅ [done] | none | Group B |
-| 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
+| 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔄 [wip] | none (#3857 merged 2026-12-08) | — |
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
 | 030 | Every run kind writes a run row with its trigger source | 3 Run record | ✅ [done] | 013, 032; mcp-r2 agrees schema | — |
 | 031 | Run-row read rule: admins, starter, document access | 3 Run record | ✅ [done] | 030 | — |
@@ -45,7 +45,7 @@
 | 066 | Remove the profile engine fallback; reconcile seed sets | 6 Durable | ✅ [done] | 020, 032 | Group E |
 | 067 | Measure the BFF runner's volume cap on dev | 6 Durable | 🔲 [open] | 063, 068 | — (deploy, main session for ADR edit) |
 | 068 | Deploy Phase 6 to dev and verify | 6 Durable | 🔲 [open] | 063, 064, 065, 066 | — (deploy, uac-r2) |
-| 070 | Coordination map and notice log refresh | Ongoing | 🔲 [open] | none | Group B |
+| 070 | Coordination map and notice log refresh | Ongoing | ✅ [done] | none | Group B |
 | 090 | Project Wrap-up | Wrap-up | 🔲 [open] | all tasks | — |
 
 Totals: 38 tasks (0b: 1 · Phase 1: 6 · Phase 2: 3 · Phase 2b: 3 · Phase 3: 5 · Phase 4: 5 · Phase 5: 4 · Phase 6: 9 · Ongoing: 1 · Wrap-up: 1). Task 014 was dropped: #3615 already shipped the failure category (FR-05 done).
