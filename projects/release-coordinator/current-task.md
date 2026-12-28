@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 108: full tests GREEN on the exact commit (run 52336053650, every shard, 16:56Z), Router green; 245 settings, same names as 107, must-be-off names absent, second schema verify PASS (~17:00Z); first schema verify and the local build (`build108.txt` in scratch) running. THE OWNER IS DOING THE NDA TEST as Tony Howe with intake (seen ~16:58Z): no deploy, do not message intake meanwhile |
-| **Next action** | After the owner signs in to the browser pane (asked ~16:55Z): look at a Document, Message and Matter form (`recs.py` in scratch prints the links). Then the gates for 108 (2 below), not while the owner's NDA test runs |
+| **Active** | Build 108 is READY to deploy: full tests green on the exact commit, both schema verifies PASS, settings as on 107, built (BUILD OK 17:13:00Z, `C:/wtbffe-7d5e4db55a/deploy/api-publish`), snapshot of 107 `C:/wtbffe-7d5e4db55a/deploy/rollback/wwwroot-20261228T171327Z`. It waits only for the end of the owner's NDA test as Tony Howe: intake says when; do not message intake meanwhile |
+| **Next action** | On intake's word: settings names once more, BEFORE to uac-r2, intake, rules-engine, ai-consolidation, data-onboarding, messaging; `Deploy-BffApi.ps1 -Environment dev -SkipBuild` from that checkout; read-back; 30-minute watch; LIVE notices; log. Then the Console publish (3). The look at the PCFs on forms waits for the owner's sign-in in the browser pane |
 | **Not to do** | Nothing at ACME. Nothing on `sprk_event` on dev. No ACME cut commit before #4482's fix is merged and checked on dev. No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
