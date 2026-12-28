@@ -551,10 +551,13 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
                 sourceDocumentRecordId = sourceDocumentId,
             });
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK, "the step projection rides on the body");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the file itself is stored");
         createdEntity.Should().BeNull("where the document belongs is not known");
         var body = await response.Content.ReadAsStringAsync();
-        body.Should().Contain("partially-recorded").And.NotContain("source record unreadable");
+        body.Should().Contain("partially-recorded");
+        using var saved = System.Text.Json.JsonDocument.Parse(body);
+        (saved.RootElement.TryGetProperty("documentRecordId", out var recordId) ? recordId.ValueKind : System.Text.Json.JsonValueKind.Null)
+            .Should().Be(System.Text.Json.JsonValueKind.Null, "no row was recorded");
     }
 
     // ── REWRITTEN for issue #858 (was: CreateOnSave_WhenContainerIdMissing_Returns400) ────────────
