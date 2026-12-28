@@ -27,6 +27,6 @@ Placement: in the BFF, for the reasons in `design.md` §9. One scheduled job (AD
 
 - The number is what one peek of up to 100 returns (`DeadLetterQueueService.GetSummaryAsync`). Service Bus may return fewer than are there, so below 100 the number can be low.
 
-## Still open for the pull request
+## Measured for the pull request (020 and 021 together, 2026-12-28)
 
-Publish size and the package check.
+Publish size, zipped with `Compress-Archive`: 45.880 MB, against 45.875 MB for a fresh build of master a80601b512; +0.005 MB, 185 files in both. No vulnerable package.

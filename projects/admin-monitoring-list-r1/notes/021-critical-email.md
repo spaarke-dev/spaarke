@@ -12,14 +12,13 @@ Placement: in the BFF, for the reasons in `design.md` §9. No endpoint, no backg
 | At most 4 mails at the same time | 8, as for the bells | Graph takes four requests at once per app and mailbox |
 | Address: `systemuser.internalemailaddress`, only when its domain is that of the sign-in name (`domainname`) | Use it without a condition; use the sign-in name as address | The product already uses this column as a user's address. The condition keeps an alert inside the organization's own mail domain. Otherwise: bell only and one log line (`no-address` or `other-domain`) |
 | Default sender mailbox (`FromMailbox` empty) | A mailbox of its own | Exists on every environment |
-| The `SystemMail` option, with the same text as stored body | A normal send | No AI indexing or triage, no copy in Sent Items, no message id lookup. The option was made for mails with a secret; there is none here |
-| `IsInternalOnly` | The default | An alert is for administrators only |
+| The `SystemMail` option without a stored body | A communication record per mail | The people who read communications are not the people who read the list (FR-18). `StoredBody` may now be null: then the send writes no record. Every other send is unchanged |
 | The link is `InquiryRecordFacts.AppLink` | A new helper | It gives the bell's path with `Dataverse:EnvironmentUrl` in front; a test compares the two. If that setting is not https, the mail has no link |
 | `CommunicationService` is taken from a scope when a mail is due | In the constructor | It is a singleton, so both work; this way it cannot join a cycle with the job scheduler |
 
 ## What a sent mail leaves behind
 
-One `sprk_communication`, one new `sprk_communicationthread` and up to two `sprk_communicationparticipant` rows. `SendAsync` has no option to leave them out. Nothing is archived to SharePoint Embedded. Each mail counts toward the sender mailbox's daily limit; at the limit the mail is refused and the bell still arrives.
+No record in Dataverse, no copy in Sent Items, nothing in SharePoint Embedded; only the log lines of the send. Each mail counts toward the sender mailbox's daily limit; mails sent at the same moment can be counted as fewer (the counter is best effort for every send). At the limit the mail is refused and the bell still arrives.
 
 ## Tests
 
@@ -28,5 +27,6 @@ One `sprk_communication`, one new `sprk_communicationthread` and up to two `sprk
 
 ## Deviations
 
+- `CommunicationService.cs` and `SystemMailOptions.cs` changed after the review: the send without a record.
 - `SystemAlertOptions.cs`: only a comment changed.
 - `SystemAlertBellTests`, `SystemAlertServiceTests`, `SystemAlertSweepJobTests`, `AlertingBackgroundJobStoreTests`: two new constructor arguments, no other change.

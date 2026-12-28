@@ -320,7 +320,7 @@ Alerts in the code today:
 | Code | Severity | Opens or counts one more when | Closes when |
 |---|---|---|---|
 | `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
-| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in one of the BFF's queues. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
+| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in the main jobs queue or in one of the two intake engine queues. Other queues, such as those for communications and Office uploads, are not checked. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
 
 This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
@@ -340,7 +340,7 @@ A bell is a notification in the app with the alert's title, what to do, and a bu
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.
-- **E-mail**: at the same moment and to the same people as the bell, one e-mail per person, from the BFF's default sender mailbox. The address is the primary e-mail address of the person's user record, and it must have the same domain as the sign-in name. Otherwise the person gets the bell only, with one log line. Each e-mail is recorded as a communication and counts toward the mailbox's daily send limit.
+- **E-mail**: at the same moment and to the same people as the bell, one e-mail per person, from the BFF's default sender mailbox. The address is the primary e-mail address of the person's user record, and it must have the same domain as the sign-in name. Otherwise the person gets the bell only, with one log line. No copy is kept in Spaarke or in Sent Items. It counts toward the mailbox's daily send limit.
 - **Not sent**: a bell or e-mail that could not be sent is not sent again in the same opening. The row stays, so the list is what to rely on.
 
 ### Switching It On

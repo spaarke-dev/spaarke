@@ -126,14 +126,12 @@ public sealed class SystemAlertEmailTests
     }
 
     [Fact]
-    public async Task RaiseAsync_CriticalOpening_LeavesOneInternalRecordPerMailAndNoOtherCopy()
+    public async Task RaiseAsync_CriticalOpening_LeavesNoCopyOfTheMail()
     {
         await Raise(Service(), Critical);
 
-        _records.Select(record => record.GetAttributeValue<string>("sprk_to")).Should().BeEquivalentTo(
-            [AddressOf(First), AddressOf(Second), AddressOf(Third)]);
-        _records.Should().OnlyContain(record => record.GetAttributeValue<bool>("sprk_isinternalonly"));
-        _graph.Mails.Should().OnlyContain(mail => !mail.SavedToSentItems);
+        _graph.Mails.Should().HaveCount(3).And.OnlyContain(mail => !mail.SavedToSentItems);
+        _records.Should().BeEmpty("who may read communications is not who may read the list");
         _enrichment.Invocations.Should().BeEmpty("an alert is not indexed or triaged");
     }
 

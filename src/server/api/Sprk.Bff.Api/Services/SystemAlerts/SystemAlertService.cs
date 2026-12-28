@@ -316,10 +316,9 @@ public sealed class SystemAlertService
             BodyFormat = BodyFormat.HTML,
             SendMode = SendMode.SharedMailbox,
             CorrelationId = correlationId,
-            IsInternalOnly = true,
 
-            // Keeps the mail out of AI indexing and triage, and leaves no copy in the sender's Sent Items. There is no secret to remove.
-            SystemMail = new SystemMailOptions { StoredBody = body },
+            // No copy anywhere: no communication record, whose readers are not those of the list, no Sent Items, no AI indexing or triage.
+            SystemMail = new SystemMailOptions { StoredBody = null },
         };
     }
 

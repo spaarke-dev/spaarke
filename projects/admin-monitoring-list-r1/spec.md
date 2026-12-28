@@ -224,7 +224,7 @@ Step 1 is done when:
 8. [ ] The bell for a held e-mail works as before - Verify by: its existing tests
 9. [ ] The publish-size change is reported, and there is no new HIGH vulnerability - Verify by: the procedure in `.claude/rules/bff-hygiene.md`
 
-Step 2 is done when FR-21 to FR-25 pass their tests; step 3 when FR-26 does.
+Step 2 is done when FR-21 to FR-25 and FR-27 pass their tests; step 3 when FR-26 does.
 
 ## Dependencies
 

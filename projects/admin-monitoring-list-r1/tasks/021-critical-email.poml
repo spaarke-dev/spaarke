@@ -92,7 +92,7 @@
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
   <notes>Choices in notes/021-critical-email.md. No alert code is Critical yet. uac-r2 reads the recipients and the address rule before the merge.
-rework: none task 021</notes>
+rework: fix-round-1 task 021</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
