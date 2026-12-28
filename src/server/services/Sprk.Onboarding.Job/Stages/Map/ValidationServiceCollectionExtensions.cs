@@ -1,7 +1,10 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Registry.QualityRules;
 using Sprk.Onboarding.Job.Stages.Validate;
+using Sprk.Onboarding.Job.Stages.Validate.Checks;
 
 namespace Sprk.Onboarding.Job.Stages.Map;
 
@@ -17,6 +20,7 @@ public static class ValidationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddOnboardingStage<MapStage>(StageNames.Map);
+        services.AddOnboardingStage<ValidateStage>(StageNames.Validate);
 
         services.AddSingleton<IValidateOptions<ValidationOptions>, ValidationOptionsValidator>();
         services.AddOptions<ValidationOptions>().Bind(configuration.GetSection(ValidationOptions.SectionName)).ValidateOnStart();
@@ -24,6 +28,12 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<DecisionLists>();
         services.AddSingleton<AcceptedRows>();
         services.AddSingleton<ValidationReportWriter>();
+        services.AddSingleton<MappingSummaryReader>();
+        services.AddSingleton<PolicyStep>();
+        services.AddSingleton<OwnerStep>();
+        services.AddSingleton<IValidationCheck, SchemaCheck>();
+        services.AddSingleton<IValidationCheck, VolumeCheck>();
+        services.AddSingleton<IQualityRule, RequiredRule>();
 
         return services;
     }

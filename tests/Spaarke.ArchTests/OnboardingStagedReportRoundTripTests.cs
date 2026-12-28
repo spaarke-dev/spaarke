@@ -46,6 +46,29 @@ public class OnboardingStagedReportRoundTripTests
         Assert.Equal((true, team, people), OnboardingApprovalService.FallbackTeamStatedBy(read.Content!));
     }
 
+    /// <summary>
+    /// The file is the report of a batch that the job extracted, mapped and validated; <c>ValidateStageTests</c> of the job's tests holds the
+    /// stage to these bytes.
+    /// </summary>
+    [Fact(DisplayName = "Task 034: the report of the job's validate stage is taken by the approval")]
+    public async Task TheReportOfTheValidateStage_IsTakenByTheApproval()
+    {
+        var bytes = await File.ReadAllBytesAsync(Path.Combine(
+            SourceScan.RepoRoot, "tests", "unit", "Sprk.Onboarding.Job.Tests", "Stages", "Validate", "Fixtures", "validation-report.json"));
+        var stated = JsonNode.Parse(bytes)!;
+        var staging = new Staging();
+        var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var batch = stated["batchId"]!.GetValue<Guid>();
+        staging.Blobs[StagingPaths.ValidationReport(batch, hash)] = bytes;
+
+        var read = await ReadAsync(staging, hash, batch);
+
+        Assert.Equal(OnboardingStagedReportStatus.Verified, read.Status);
+        Assert.False(stated["blocked"]!.GetValue<bool>());
+        Assert.Equal(stated["triggerPolicyHash"]!.GetValue<string>(), OnboardingApprovalService.PolicyHashStatedBy(read.Content!));
+        Assert.Equal((true, Team, 3), OnboardingApprovalService.FallbackTeamStatedBy(read.Content!));
+    }
+
     [Theory(DisplayName = "Task 034 (must fire): the approval does not take the job's report without one of the members it reads")]
     [InlineData("triggerPolicyHash")]
     [InlineData("fallbackTeam")]
@@ -103,9 +126,9 @@ public class OnboardingStagedReportRoundTripTests
             },
             Guid.NewGuid(), CancellationToken.None);
 
-    private static Task<OnboardingStagedReport> ReadAsync(Staging staging, string hash) =>
+    private static Task<OnboardingStagedReport> ReadAsync(Staging staging, string hash, Guid? batch = null) =>
         new OnboardingStagedReportReader(new Gateway(staging), Container, OnboardingAdminOptions.DefaultMaxReportBytes, NullLogger.Instance)
-            .ReadVerifiedAsync(Batch, hash, CancellationToken.None);
+            .ReadVerifiedAsync(batch ?? Batch, hash, CancellationToken.None);
 
     /// <summary>The staging container as the job writes the two reports to it.</summary>
     private sealed class Staging : IStagingStore

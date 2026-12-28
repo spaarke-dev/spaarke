@@ -23,7 +23,7 @@ public static class StageCodes
     /// <summary>The batch's customer and source system have no mapping version.</summary>
     public const string MappingMissing = "ONBOARDING_MAPPING_MISSING";
 
-    /// <summary>The newest mapping version does not load any more.</summary>
+    /// <summary>The mapping version does not load any more, or is not the one the map run applied.</summary>
     public const string MappingInvalid = "ONBOARDING_MAPPING_INVALID";
 
     /// <summary>The mapping names a source format that no adapter reads.</summary>
@@ -57,6 +57,36 @@ public static class StageCodes
     /// <summary>The mapping names a source set or a column the source does not have, and the extract used the same version: correct the
     /// mapping. The mapping summary names them.</summary>
     public const string MappingSourceUnknown = "ONBOARDING_MAPPING_SOURCE_UNKNOWN";
+
+    /// <summary>The batch has no map run, or its last one is not Completed and did not stop at a code list or an undecided user.</summary>
+    public const string MapNotFinished = "ONBOARDING_MAP_NOT_FINISHED";
+
+    /// <summary>The batch has no mapping summary, or none of its last map run over its last extract.</summary>
+    public const string MapSummaryMissing = "ONBOARDING_MAP_SUMMARY_MISSING";
+
+    /// <summary>The batch has no profile, or one of another extract than the last.</summary>
+    public const string ProfileOutdated = "ONBOARDING_PROFILE_OUTDATED";
+
+    /// <summary>A secured column of the batch came back empty, and the job's identity is not proven to read it.</summary>
+    public const string BatchColumnUnreadable = "ONBOARDING_BATCH_COLUMN_UNREADABLE";
+
+    /// <summary>The batch has more mapped rows than the limit; none was read.</summary>
+    public const string BatchTooLarge = "ONBOARDING_BATCH_TOO_LARGE";
+
+    /// <summary>The validation report is written, and it blocks: it says why.</summary>
+    public const string ValidationBlocked = "ONBOARDING_VALIDATION_BLOCKED";
+
+    /// <summary>In the report: the batch has no trigger policy request.</summary>
+    public const string TriggerPolicyMissing = "ONBOARDING_TRIGGER_POLICY_MISSING";
+
+    /// <summary>In the report: the trigger policy request does not make a policy.</summary>
+    public const string TriggerPolicyInvalid = "ONBOARDING_TRIGGER_POLICY_INVALID";
+
+    /// <summary>In the report: the batch's fallback team was not confirmed with somebody in it, or the owner route decided nothing.</summary>
+    public const string FallbackTeamUnchecked = "ONBOARDING_FALLBACK_TEAM_UNCHECKED";
+
+    /// <summary>In the report: the columns that give somebody access are not known for every table.</summary>
+    public const string ConferringColumnsUnknown = "ONBOARDING_CONFERRING_COLUMNS_UNKNOWN";
 
     /// <summary>A code list names a target that Dataverse does not have; the mapping summary names them.</summary>
     public const string CodeListsInvalid = "ONBOARDING_CODE_LISTS_INVALID";
