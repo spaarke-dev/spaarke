@@ -105,7 +105,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventRegardingLock.cs"] = (EventReading.OneById, 16, "the row an update names, and the rows made from an Action"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"] = (EventReading.EngineCheck, 14, "the row a write names"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineRowSeal.cs"] = (EventReading.NamesOnly, 1, "the check itself; it names a candidate's kind"),
-        ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateActionCheck.cs"] = (EventReading.CandidateStore, 2, "the one candidate whose Action is proven, by its id, checked by CandidateRow.Check"),
+        ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateActionCheck.cs"] = (EventReading.CandidateStore, 6, "the candidate of a proven Action, by its id, checked by CandidateRow.Check: one, or those of a recalculation, whose Actions are read by id and claim first"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateActionRecorder.cs"] = (EventReading.OwnCondition, 4, "the rows at the ids or the claim of a candidate's Action, which a candidate has none of; whether a row exists, by its id"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateEventCreator.cs"] = (EventReading.CandidateStore, 1, "creates the row"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRow.cs"] = (EventReading.CandidateStore, 1, "the column metadata: whether the payload is field-secured"),

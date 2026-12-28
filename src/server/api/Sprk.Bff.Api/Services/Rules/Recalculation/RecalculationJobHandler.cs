@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -222,6 +223,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
 
         // 4. The evaluator, and the release loaded ONCE (F1-1, F1-3): a passing fault ends the delivery with nothing stored.
         RecalculationEvaluator evaluate;
+        CandidateReader? candidates = null; // read at 4c, before the first evaluation
         if (Evaluator is { } seam)
         {
             evaluate = seam;
@@ -249,7 +251,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
                 return JobOutcome.Failure(job.JobId, JobType, loadCode, job.Attempt, stopwatch.Elapsed);
             }
 
-            evaluate = (actionId, _, token) => evaluator.EvaluateAsync(actionId, facts, FactCaller.ForBackgroundRun(), index, token);
+            evaluate = (actionId, _, token) => evaluator.EvaluateAsync(actionId, facts, FactCaller.ForBackgroundRun(), index, token, candidates);
         }
 
         // 4b. Task 405ad: which of them are corrected completion Actions, and which Action answers instead. A read that faults ends every delivery as a Failure, the
@@ -262,11 +264,16 @@ internal sealed class RecalculationJobHandler : IJobHandler
             return JobOutcome.Failure(job.JobId, JobType, ActionCorrectionCodes.NotRead, job.Attempt, stopwatch.Elapsed);
         }
 
+        // 4c. Task 500b: the docket candidates of those that are a candidate's Action, read once for the whole run. A fault is the evaluation's passing code.
+        var toEvaluate = corrections.ToEvaluate(actions);
+        if (Evaluator is null)
+            candidates = await CandidateActionCheck.ReadAllAsync(_services.GetRequiredService<IGenericEntityService>(), _logger, toEvaluate, ct).ConfigureAwait(false);
+
         // 5. Evaluate each Action. A final reason is counted, never listed; a read that throws propagates (ProcessAsync: Failure, nothing stored).
         var inputs = new List<RecalculationInput>();
         var unevaluated = new List<UnevaluatedAction>();
         var reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        foreach (var actionId in corrections.ToEvaluate(actions))
+        foreach (var actionId in toEvaluate)
         {
             var evaluation = await evaluate(actionId, releaseId, ct).ConfigureAwait(false);
             if (evaluation.Plan is { } plan && evaluation.RightId is { } actionRight)
