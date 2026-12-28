@@ -13,7 +13,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 
 - **Commit:** `4b9813e6560aacc104314a2a09da82d24a8a2e28`; asked by mcp-r3. The Console also carries #4745, IP's parts (#4702) and rules-engine's review screen (#4794, #4802), which nothing opens yet.
 - **Console** `sprk_spaarkeai`: run 52279135222, live 10:51:07Z, sha `b501ae3306a6`, equal to the run's artifact; loads, and its Create Matter wizard opens.
-- **Pages, 11:40:42Z**, from the checkout `C:\wtcon-4b9813e656`, four names given to `Deploy-WizardCodePages.ps1`: `sprk_creatematterwizard` `b415cbde4e7c`, `sprk_createprojectwizard` `e80e7496ee49`, `sprk_createworkassignmentwizard` `bf4b44cfc493`, `sprk_summarizefileswizard` `0dcb04eb2121`. Live bytes equal the builds; each page loads its first step. Nothing was saved in them; mcp-r3 does the full retest.
+- **Pages, 11:40:42Z**, from the checkout `C:\wtcon-4b9813e656`, four names given to `Deploy-WizardCodePages.ps1`: `sprk_creatematterwizard` `b415cbde4e7c`, `sprk_createprojectwizard` `e80e7496ee49`, `sprk_createworkassignmentwizard` `bf4b44cfc493`, `sprk_summarizefileswizard` `0dcb04eb2121`. Live bytes equal the builds; each page loads its first step. Nothing was saved in them. **mcp-r3's full retest PASSED** (~12:06Z, Console and all four pages; the failed-link warning only by tests).
 - **Rollback:** the five files of before in the restore points (`sprk_spaarkeai-20261226T033643Z.html`, the pages `-20261210T04320xZ.html`).
 - **Not updated:** the Copilot create form (ships in the BFF, build 107).
 

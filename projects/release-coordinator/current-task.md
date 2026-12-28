@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing running. Live on dev today: build 106, the portal, the Console with four wizard pages, FormWizardHost 1.0.2 |
-| **Next action** | Build 107 when #4804 is merged: name the commit, full tests, agreements (4); then the other PCFs (6) and removing the old checkouts, `C:/wtcon-4b9813e656` too |
+| **Active** | Build 107: full tests and agreements running. Live on dev today: build 106, the portal, the Console with four wizard pages, FormWizardHost 1.0.2 |
+| **Next action** | Build 107 gate (4): shard logs, status on the commit, schema verifies, snapshot of 106, local build, BEFORE notices, deploy; then the other PCFs (6) and removing the old checkouts, `C:/wtcon-4b9813e656` too |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
 | **Uncommitted** | None |
@@ -17,8 +17,8 @@
 
 1. **BFF build 106**: live; notices sent to uac-r2, intake, messaging, rules-engine, word-add-in, mcp-r3. Open: the end of the watch, intake's next inbound email.
 2. **External portal D-25**: LIVE 10:37:05Z (deploy log). Open: spa-r4's signed-in read-back with the owner.
-3. **Console round**: LIVE at `4b9813e656` (Console 10:51:07Z, four pages 11:40:42Z; deploy log). Open: mcp-r3's full retest.
-4. **BFF build 107**: #4775 (`36cd7eb08e`), #4785, #4793, #4794, #4796, #4790 (`6899aa1dbb`), #4797 (the Copilot create form ships inside the BFF), #4802, #4806 (`4b9813e656`; word-add-in: new setting in `CommunicationOptions`, read it at the gate). Also #4804 (uac-r2, the own level of every record on the way counts; not merged at 10:05Z, it sends the merge SHA): no setting, schema or role step; after the deploy uac-r2 checks one writing run of the access reconcile job, so do not close the watch as final before it reports. Best the ACME cut commit. All gates and agreements again; read what #4775 changes for the docket candidate conditions.
+3. **Console round**: LIVE at `4b9813e656`; mcp-r3's full retest PASSED (~12:06Z). Open: the Copilot create form, retest after 107.
+4. **BFF build 107** = `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`, checkout `C:\wtbffe-c439983a87`. Since 106: #4775, #4785, #4786, #4790, #4793, #4794, #4796, #4797, #4801, #4802, #4804, #4806, #4807; no setting, package or schema step; IP's stop condition not triggered (checked 12:02Z). Asked 12:05Z at this commit: uac-r2, rules-engine, intake (agreement, and whether going back to 106 is safe). Full tests: manual run started ~12:04Z. After it is live: SHA and time to uac-r2 (it checks one writing run of the access reconcile job; the watch is not final before that) and to mcp-r3 (Copilot create form); usual notices.
 5. **FormWizardHost 1.0.2**: LIVE 11:52:37Z, checked (deploy log).
 6. Remaining PCFs (`notes/conditions.md`, eight PCFs; checkout `C:\wtpcf-aee6f64718`), then the add-ins. Then remove `C:\wtpcf-aee6f64718`, `C:\wtbffe-2b99622153`, `C:\wtbffe-bd39b306fe` with the safe script (keep a checkout while it holds the current rollback snapshot).
 
@@ -30,7 +30,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 - Owner 2026-12-28: "One update" (03:23Z, provisioning's session): a new release from the latest master plus the matching API. Any time of day suits. NOT a go for the release, the rehearsal copy, the backup or anything at ACME: each is its own question. Start nothing there.
 - Window: `6dfc10772c`, then the final build, both rehearsed, with the step back (uac-r2 and rules-engine agree).
-- Before the cut: the candidate columns on dev (uac-r2 asks the owner; its passing `-Verify` and rre-408b's word end the hold, then I tell provisioning); data-onboarding's part three; the owner's answers on #4482 and #4636. Done: #4790, #4796, #4795, #4797, #4800, ebilling's #4798. Also open: #4801 (a console line in the shared sign-in, wanted in the cut) and mcp-r3's live retest on dev. #4688 (System alerts) stays out. #4799: a Matter form field points to a missing column (provisioning looks at it).
+- Before the cut: the candidate columns on dev (uac-r2 asks the owner; its passing `-Verify` and rre-408b's word end the hold, then I tell provisioning); data-onboarding's part three; the owner's answers on #4482 and #4636. Done: #4790, #4796, #4795, #4797, #4800, ebilling's #4798. Also done: #4801 and mcp-r3's live retest of the wizards (the Copilot create form after 107). #4688 (System alerts) stays out. #4799: a Matter form field points to a missing column (provisioning looks at it).
 - On dev from the cut commit first: a real inbound email (#4703, #4715, #4721), the portal lists (#4210), a slow sign-in (#4088). provisioning says when its items are on master; then I name the commit and announce the cut.
 - #4196 passed on build 106 (uac-r2, 2026-12-28; no scheduled run seen, all seven notification playbooks on dev are inactive). After the ACME update: if notification playbooks are active there, look at the first scheduled run (child runs Succeeded, no warning 46102 for every playbook).
 - Real ACME `https://spaarke-acme.crm.dynamics.com`, id starts `db2ccd38`, still 1.4.0.1.
