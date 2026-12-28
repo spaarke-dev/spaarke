@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design: `notes/172-filed-email-container-design.md`; section 8 = slice 1 as built, agreed with uac-r2. Private rulings: notes folder `filed-email-container-rulings-2026-12-26.md` |
-| **Step** | Parts 1 (#4780) and 2 (#4806, merge 4b9813e656) and the small fix (#4790) are merged. NOW: part 3 (slice 2, emails filed later) |
-| **Status** | Slice 2 is in PR #4847, head abedb4061b (worktree `C:\wt172d`, all pushed). Local: 5,955 related tests + 5,031 ArchTests pass; 16 load timeouts of the full run pass on re-run. uac-r2 has been asked to agree at that SHA. Auto-fix is on for the PR |
-| **Next Action** | When CI is green and uac-r2 agrees at the exact head: read every CI log for failures, merge by the standing rule (`--merge`, keep the branch), tell uac-r2 and the Release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`; the worker fixes apply with the setting unset, the setting stays unset). Then remove own merged worktrees and ask the owner about the count on dev |
+| **Step** | All built parts are merged: #4780, #4790, #4806, and part 3 (slice 2) #4847, merge ea08a26ec2 (2026-12-28). `Communication:FiledEmailContainerSince` is unset everywhere |
+| **Status** | Part 3 is not live yet: the Release coordinator was told, for build 109. uac-r2 has the landed SHA. Follow-up: ISS-058 / #4848 (a first save reports attachments that were not saved) |
+| **Next Action** | Wait for the owner: (1) read-only count on dev of attachment copies more open than their source, (2) #4848 next, yes or no, (3) later, once part 3 is live on dev: dry-run count, then the go to set the start date there |
 
 ### uac-r2's conditions before the setting is set anywhere (2026-12-28)
 (1) Slice 2 live there, above all the child document without own links and the re-file pass. (2) MoveAlong asks for the primary, or email files are shown never to share an item. (3) The owner's go for that environment.
