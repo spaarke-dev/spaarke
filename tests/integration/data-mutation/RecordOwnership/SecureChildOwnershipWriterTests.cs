@@ -554,6 +554,7 @@ public class SecureChildOwnershipWriterTests
             TestRoutingGate.Disabled(),
             ownership,
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
         return (service, created);
     }
