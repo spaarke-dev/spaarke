@@ -93,10 +93,9 @@ pac org who
 Read `config/environments.json` and validate that **every** `bffApiUrl` value is host-only:
 
 ```
-OK:    https://spe-api-dev-67e2xz.azurewebsites.net
-OK:    https://api.spaarke.com
-FAIL:  https://api.spaarke.com/api        <-- MUST NOT end with /api
-FAIL:  https://api.spaarke.com/           <-- MUST NOT have trailing slash
+OK:    https://spaarke-bff-dev.azurewebsites.net
+FAIL:  https://spaarke-bff-dev.azurewebsites.net/api   <-- MUST NOT end with /api
+FAIL:  https://spaarke-bff-dev.azurewebsites.net/      <-- MUST NOT have trailing slash
 ```
 
 #### Report to Operator

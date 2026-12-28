@@ -70,15 +70,16 @@
 
 .EXAMPLE
     .\Deploy-BffApi.ps1 -Environment production `
-        -ResourceGroupName "rg-spaarke-platform-prod" `
-        -AppServiceName "spaarke-bff-prod" `
+        -ResourceGroupName "rg-spaarke-<customerId>-prod" `
+        -AppServiceName "sprk-<customerId>-prod-api" `
         -UseSlotDeploy
-    # Production: build, deploy to staging slot, health check, swap, verify, rollback on failure
+    # A customer environment, emergencies only (docs/procedures/bff-deploy-emergency.md); normally provisioning step H9 deploys it.
+    # Build, deploy to staging slot, health check, swap, verify, rollback on failure
 
 .EXAMPLE
     .\Deploy-BffApi.ps1 -Environment production `
-        -ResourceGroupName "rg-spaarke-platform-prod" `
-        -AppServiceName "spaarke-bff-prod" `
+        -ResourceGroupName "rg-spaarke-<customerId>-prod" `
+        -AppServiceName "sprk-<customerId>-prod-api" `
         -UseSlotDeploy -SkipBuild
     # Production: deploy existing build to staging slot with zero-downtime swap
 #>
