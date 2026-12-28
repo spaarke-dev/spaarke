@@ -13,8 +13,8 @@ namespace Sprk.Onboarding.Job.Staging;
 /// numbers are <see cref="decimal"/>. Raw rows keep every source column, mapped or not (FR-26). Row order inside a part is kept.</para>
 /// <para><b>Overwrite rules.</b> A row part is written once; rewriting it is allowed only for a re-run of the same stage, by
 /// passing <c>overwrite: true</c>. A report and a ledger entry are create-only: writing the same content again is a no-op success,
-/// different content fails with a <see cref="StagingException"/> (<see cref="StagingErrorCodes"/>). Two reports may be replaced, with
-/// <c>overwrite: true</c>: the extract summary and the profile. Nothing is removed but a raw table of an extract run.</para>
+/// different content fails with a <see cref="StagingException"/> (<see cref="StagingErrorCodes"/>). Three reports may be replaced, with
+/// <c>overwrite: true</c>: the extract summary, the profile and the mapping summary. Nothing is removed but a raw table of an extract run.</para>
 /// <para><b>Failures and logs.</b> Every argument is validated before any I/O (<see cref="StagingPaths"/>). Exception messages and
 /// log lines carry batch id, area, table, part, counts, bytes and codes only, never a row value or a report or ledger content
 /// (ADR-015, NFR-07).</para>
@@ -49,7 +49,7 @@ public interface IStagingStore
 
     /// <summary>Stores a report. Create-only: the same content again is a no-op, different content fails with <see cref="StagingErrorCodes.ReportExists"/>.</summary>
     /// <param name="overwrite">True replaces the report. Refused with <see cref="ArgumentException"/> before any I/O for every report but
-    /// the extract summary and the profile (<see cref="StagingPaths.ValidateReplaceable"/>).</param>
+    /// the extract summary, the profile and the mapping summary (<see cref="StagingPaths.ValidateReplaceable"/>).</param>
     Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default);
 
     /// <summary>The report, or null when it has not been written.</summary>

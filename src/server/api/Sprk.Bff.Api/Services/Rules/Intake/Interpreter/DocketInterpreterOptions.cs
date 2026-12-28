@@ -14,7 +14,9 @@ namespace Sprk.Bff.Api.Services.Rules.Intake.Interpreter;
 /// other model is red: a deployment can get another model under the same name. Required with thresholds, and with its version's date: a name without
 /// one (an alias) stays the same when the version changes.</para>
 /// <para><b>CalibratedActionVersion</b>: the version of the DOCKET-INTERPRET Action the thresholds were measured with. An edited Action row is
-/// another version, and its answers are red. So are those of an Action with reference knowledge, which has no version. Required with thresholds.</para>
+/// another version, and its answers are red. So are those of an Action with reference knowledge or live choices, which has no version. Required with thresholds.</para>
+/// <para><b>Release rule:</b> a build goes to an environment with a threshold only when the workflow "Interpreter eval CI" is green on that exact
+/// commit; otherwise the threshold is taken out first (issue 4774, condition 8).</para>
 /// <para><b>PinnedModelTier</b>: an Action row with another tier does not run (NFR-08).</para>
 /// </remarks>
 internal sealed partial class DocketInterpreterOptions : IValidatableObject

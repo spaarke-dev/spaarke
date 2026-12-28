@@ -143,8 +143,10 @@ public sealed class ActionRunner : IActionRunner
             action, inputs, context,
             async (prompt, schema, name, deployment, temperature) =>
             {
+                // The prompt builder follows the operating system's line endings. A probability is compared with a threshold that was measured
+                // for one request, so this run sends the same text from every system. Line breaks inside the JSON input are escaped and stay.
                 var completion = await _openAi.GetStructuredCompletionWithProbabilitiesAsync(
-                    prompt,
+                    prompt.Replace("\r\n", "\n", StringComparison.Ordinal),
                     schema,
                     name,
                     model: deployment,
