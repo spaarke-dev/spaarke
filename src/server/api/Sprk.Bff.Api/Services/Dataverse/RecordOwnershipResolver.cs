@@ -2406,6 +2406,9 @@ public sealed record RecordOwnerResolution(
     /// spaarke-data-onboarding-r1 task 035: true on ONE refusal only, the one that says the record names no parent and there is no
     /// acting user. <see cref="RecordOwnerRefusal.NoOwnerSource"/> is the code of other refusals too, so the code does not tell. False on
     /// every other answer. Read by the owner answers of an import (<c>OwnerAnswersService</c>); no writer reads it.
+    /// <para><b>The mark alone does not mean that the caller named nothing.</b> The same answer is reached for a document whose only parent is
+    /// a communication filed under nothing, and for a row whose only parents are Secure-only ones
+    /// (<see cref="RecordOwnershipResolver.IsSecureOnlyParent"/>) that are not Secure. A reader checks its own question too.</para>
     /// </summary>
     internal bool NoParentAndNoActingUser { get; init; }
 

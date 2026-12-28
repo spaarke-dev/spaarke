@@ -532,11 +532,11 @@ internal sealed class OwnershipDirectory
 
     /// <summary>413a-2b (uac-r2 K1): the stored <c>applicationid</c> / <c>accessmode</c> of seeded systemusers (absent: a person, as
     /// Dataverse answers for one: no application id, access mode Read-Write).</summary>
-    private readonly Dictionary<Guid, (Guid? ApplicationId, int AccessMode)> _principalKinds = new();
+    private readonly Dictionary<Guid, (Guid? ApplicationId, int? AccessMode)> _principalKinds = new();
 
     /// <summary>413a-2b (uac-r2 K1): store <c>applicationid</c> and <c>accessmode</c> on a seeded systemuser (an application user has
-    /// an application id and access mode Non-interactive, 4).</summary>
-    public OwnershipDirectory WithPrincipalKind(Guid systemUserId, Guid? applicationId, int accessMode)
+    /// an application id and access mode Non-interactive, 4); an access mode of null is left out of the row.</summary>
+    public OwnershipDirectory WithPrincipalKind(Guid systemUserId, Guid? applicationId, int? accessMode)
     {
         _principalKinds[systemUserId] = (applicationId, accessMode);
         return this;
@@ -682,16 +682,7 @@ internal sealed class OwnershipDirectory
                             && Matches(conditions, "isdefault", t.IsDefault)
                             && Matches(conditions, "teamtype", t.TeamType)
                             && MatchesName(conditions, t.Name))
-                .Select(t => new Entity("team", t.TeamId)
-                {
-                    // Task 148 r2: a planned owner's business unit is read from its team row.
-                    ["businessunitid"] = new EntityReference("businessunit", t.BusinessUnit),
-                    // fm task 054 (F1): the shared Direct-team check reads a team's own kind first.
-                    ["isdefault"] = t.IsDefault,
-                    ["teamtype"] = new OptionSetValue(t.TeamType),
-                    // fm task 052g: the repair guard reads the answer team's name (the restricted-content owner team check).
-                    ["name"] = t.Name,
-                }),
+                .Select(t => TeamRow(t, query.ColumnSet)),
             // R4b-2c: by id too (the walk to the customer's top unit), with its parent.
             "businessunit" => _businessUnits
                 .Where(b => MatchesName(conditions, b.Name) && Matches(conditions, "businessunitid", b.BusinessUnitId)
@@ -724,6 +715,22 @@ internal sealed class OwnershipDirectory
         }
 
         return new EntityCollection(list);
+    }
+
+    private static Entity TeamRow((Guid TeamId, Guid BusinessUnit, bool IsDefault, int TeamType, string Name) team, ColumnSet columns)
+    {
+        var row = new Entity("team", team.TeamId)
+        {
+            // Task 148 r2: a planned owner's business unit is read from its team row.
+            ["businessunitid"] = new EntityReference("businessunit", team.BusinessUnit),
+            // fm task 054 (F1): the shared Direct-team check reads a team's own kind first.
+            ["isdefault"] = team.IsDefault,
+            ["teamtype"] = new OptionSetValue(team.TeamType),
+        };
+        // Only when asked for, as Dataverse answers it. fm task 052g: the repair guard reads the answer team's name.
+        if (columns.AllColumns || columns.Columns.Contains("name", StringComparer.OrdinalIgnoreCase))
+            row["name"] = team.Name;
+        return row;
     }
 
     private Entity BusinessUnitRow((Guid BusinessUnitId, string Name, Guid? Parent) unit, ColumnSet columns)
@@ -778,8 +785,8 @@ internal sealed class OwnershipDirectory
         var kind = _principalKinds.TryGetValue(u.SystemUserId, out var seeded) ? seeded : (null, 0);
         if ((columns.AllColumns || columns.Columns.Contains("applicationid", StringComparer.OrdinalIgnoreCase)) && kind.ApplicationId is { } app)
             row["applicationid"] = app;
-        if (columns.AllColumns || columns.Columns.Contains("accessmode", StringComparer.OrdinalIgnoreCase))
-            row["accessmode"] = new OptionSetValue(kind.AccessMode);
+        if ((columns.AllColumns || columns.Columns.Contains("accessmode", StringComparer.OrdinalIgnoreCase)) && kind.AccessMode is { } mode)
+            row["accessmode"] = new OptionSetValue(mode);
         return row;
     }
 

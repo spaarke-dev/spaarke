@@ -216,7 +216,8 @@ internal sealed class OwnerJudgment
         && FilingColumns.All(column => InheritedAccessPermissionJudgment.TryMerge(row, column, out var value) && value is null);
 
     /// <summary>What the operator does about a refusal. The refusals of a row that names nothing are told by the question, and by the code
-    /// only when it holds a creator: <c>record_owner_no_source</c> is the code of other refusals too.</summary>
+    /// only when it holds a creator: <c>record_owner_no_source</c> is the code of other refusals too. The same refusal is given without a
+    /// fallback team and with one that may not own rows, so the advice names both.</summary>
     private string WhatToDoAbout(string code, OwnerQuestion question)
     {
         var namesNobody = question.ActingUserId is null;
@@ -228,7 +229,8 @@ internal sealed class OwnerJudgment
         return $"It is filed under nothing and {(namesNobody ? "names no creator" : "its creator may not own it")}. Map its legacy creator to a "
                + "Spaarke user who may own it, "
                + (TakesFallbackTeam
-                   ? "name the record it is filed under, or choose a fallback team for the batch before it is approved,"
+                   ? "name the record it is filed under, choose a fallback team for the batch before it is approved, or check that the "
+                     + "chosen one may still own rows,"
                    : "or name the record it is filed under,");
     }
 

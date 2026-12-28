@@ -341,10 +341,15 @@ internal sealed partial class OwnerAnswersService
         query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, systemUserId);
         var user = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
 
-        var isEnabledPerson = user is not null
-                              && user.GetAttributeValue<bool?>("isdisabled") == false
-                              && !ApplicationUserCheck.IsApplicationUser(user);
-        var mayAct = isEnabledPerson
+        // A user who is not there may not act. One whose state was not returned is not told of.
+        var isDisabled = user is null ? true : user.GetAttributeValue<bool?>("isdisabled");
+        if (isDisabled is null)
+        {
+            _logger.LogWarning("Owner answers: whether an acting user is enabled was not returned, so a row he would decide is undecided");
+            return null;
+        }
+
+        var mayAct = isDisabled == false && !ApplicationUserCheck.IsApplicationUser(user!)
             ? await IsInCustomerUnitAsync(user!.GetAttributeValue<EntityReference>("businessunitid")?.Id, ct).ConfigureAwait(false)
             : false;
         if (mayAct is { } told)

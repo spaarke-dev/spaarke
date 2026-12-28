@@ -1,5 +1,7 @@
+using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
@@ -65,6 +67,8 @@ internal sealed class FallbackTeamCheck(
     /// Enforced by: <c>OntologyWriterUnitScriptGuardTests</c>, which holds every spelling of the name to one value.</summary>
     internal const string OntologyWriterBusinessUnitName = "Spaarke Ontology Writer";
 
+    private const string AccessModeColumn = "accessmode";
+
     private readonly Dictionary<Guid, FallbackTeamAnswer> _told = [];
     private readonly Dictionary<Guid, int> _people = [];
 
@@ -96,7 +100,8 @@ internal sealed class FallbackTeamCheck(
         return _told[teamId] = answer;
     }
 
-    /// <summary>How many enabled people are in the team; null when that could not be read. An application user is no person.</summary>
+    /// <summary>How many enabled people are in the team; null when that could not be read, or a member came back without his state or his
+    /// access mode. Who is a person is <see cref="InternalShareEndpoints.IsPerson"/>'s to say.</summary>
     internal async Task<int?> EnabledPeopleAsync(Guid teamId, CancellationToken ct)
     {
         if (_people.TryGetValue(teamId, out var known))
@@ -104,17 +109,19 @@ internal sealed class FallbackTeamCheck(
 
         try
         {
-            var query = SecureRecordIsolationCensus.Query("systemuser", "systemuserid", "isdisabled", ApplicationUserCheck.ApplicationIdAttribute);
+            var query = SecureRecordIsolationCensus.Query(
+                "systemuser", "systemuserid", "isdisabled", AccessModeColumn, ApplicationUserCheck.ApplicationIdAttribute);
             query.AddLink("teammembership", "systemuserid", "systemuserid", JoinOperator.Inner)
                 .LinkCriteria.AddCondition("teamid", ConditionOperator.Equal, teamId);
             var members = (await SecureRecordIsolationCensus.RetrieveAllAsync(dataverse, query, ct).ConfigureAwait(false)).DistinctBy(u => u.Id).ToList();
-            if (members.Any(u => u.GetAttributeValue<bool?>("isdisabled") is null))
+            if (members.Any(u => u.GetAttributeValue<bool?>("isdisabled") is null || AccessModeOf(u) is null))
             {
-                logger.LogWarning("Fallback team {TeamId}: whether a member is enabled was not returned, so its people are not counted", teamId);
+                logger.LogWarning("Fallback team {TeamId}: a member's state or access mode was not returned, so its people are not counted", teamId);
                 return null;
             }
 
-            return _people[teamId] = members.Count(u => u.GetAttributeValue<bool?>("isdisabled") == false && !ApplicationUserCheck.IsApplicationUser(u));
+            return _people[teamId] = members.Count(u => u.GetAttributeValue<bool?>("isdisabled") == false
+                && !ApplicationUserCheck.IsApplicationUser(u) && InternalShareEndpoints.IsPerson(AccessModeOf(u), applicationId: null));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -177,6 +184,8 @@ internal sealed class FallbackTeamCheck(
         query.Criteria.AddCondition("name", ConditionOperator.Equal, name);
         return [.. (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Select(u => u.Id)];
     }
+
+    private static int? AccessModeOf(Entity user) => user.GetAttributeValue<OptionSetValue>(AccessModeColumn)?.Value;
 
     private static FallbackTeamAnswer NotAllowed(Guid teamId, string reason) => new(FallbackTeamVerdict.NotAllowed, teamId, null, reason);
 

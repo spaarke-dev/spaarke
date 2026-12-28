@@ -675,7 +675,8 @@ public class OwnerRulesTests
                  })
         {
             var reason = await ReasonOf(code, creator);
-            reason.Contains("fallback team").Should().Be(takesFallback, reason);
+            reason.Contains("choose a fallback team for the batch before it is approved").Should().Be(takesFallback, reason);
+            reason.Contains("check that the chosen one may still own rows").Should().Be(takesFallback, "the team that was chosen may be the reason");
             reason.Should().Contain(code).And.Contain(table == Contact ? generic : says).And.EndWith("and load the row again.");
         }
 

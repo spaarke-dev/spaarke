@@ -211,15 +211,51 @@ public sealed class OwnerAnswersRouteAuthTests
     }
 
     [Theory]
-    [InlineData(ImportBatchStore.FallbackTeamColumn)]
-    [InlineData(ImportBatchStore.ApprovedFallbackTeamColumn)]
-    public async Task ATeamThatIsNoTeam_OnAStagedBatch_Is503(string column)
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.FallbackTeamColumn, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task ATeamThatIsNoTeam_Is503(ImportBatchStatus status, params string[] columns)
     {
-        _world.BatchRow = World.BatchIn(ImportBatchStatus.Staged, new EntityReference("systemuser", World.Loader));
-        _world.BatchRow[column] = new EntityReference("systemuser", World.Person);
+        _world.BatchRow = World.BatchIn(status, new EntityReference("systemuser", World.Loader));
+        foreach (var column in columns)
+            _world.BatchRow[column] = new EntityReference("systemuser", World.Person);
         await using var host = await _world.StartAsync();
 
         await ShouldBeUnavailable(await host.AskAsync());
+        _world.Log.Entries.Should().NotContain(e => e.Message.Contains("refused to", StringComparison.Ordinal), "nothing is told of the approval");
+    }
+
+    /// <summary>The batch holds one of the two teams. The other comes back empty, which it is only while the BFF may read its column.</summary>
+    [Theory]
+    [InlineData(ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task ALoadingBatch_WithOneTeam_Is404_OnlyWhileTheOtherIsProvenEmpty(string empty)
+    {
+        _world.HoldTeam(
+            chosen: empty == ImportBatchStore.FallbackTeamColumn ? null : World.FallbackTeam,
+            approved: empty == ImportBatchStore.ApprovedFallbackTeamColumn ? null : World.FallbackTeam);
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _world.Reads.Should().Equal("caller", "batch", "proof");
+
+        _world.ReadGrants.Remove((ImportBatchStore.EntityName, empty));
+        await ShouldBeUnavailable(await host.AskAsync());
+    }
+
+    /// <summary>What another identity is told does not turn on the teams.</summary>
+    [Fact]
+    public async Task ALoadingBatch_OfAnotherIdentity_Is404_WithoutAProofOfItsTeams()
+    {
+        _world.BatchRow = World.BatchIn(ImportBatchStatus.Loading, new EntityReference("systemuser", World.OtherLoader));
+        _world.HoldTeam(World.FallbackTeam, null);
+        _world.ReadGrants.Clear();
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _world.Reads.Should().Equal("caller", "batch");
     }
 
     /// <summary>The route needs no more than the chosen and the approved team; who chose it is the approval's and the operator route's.</summary>
@@ -259,7 +295,7 @@ public sealed class OwnerAnswersRouteAuthTests
         {
             "no such batch", "loading, nobody claimed it", "loading, another identity", "staged, another identity", "unknown status",
             "loading, no approval", "loading, another mapping version", "loading, another report", "loading, another policy",
-            "loading, another fallback team", "loading, a team that was not approved", "loading, a fallback team that is no team",
+            "loading, another fallback team", "loading, a team that was not approved",
         };
         foreach (var status in Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Loading, ImportBatchStatus.Staged]))
             data.Add(status.ToString());
@@ -276,7 +312,7 @@ public sealed class OwnerAnswersRouteAuthTests
         var response = await host.AskAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        // The proof of an empty loader logs its own line, about the column and not the batch.
+        // The proof of an empty column logs its own line, about the column and not the batch.
         var logged = _world.Log.Entries.Should().ContainSingle(e => !e.Message.StartsWith("[FLS-READ]", StringComparison.Ordinal)).Subject;
         logged.Level.Should().Be(LogLevel.Information);
         logged.Message.Should().Contain(World.Batch.ToString("D")).And.Contain(World.Loader.ToString("D"));
@@ -312,9 +348,6 @@ public sealed class OwnerAnswersRouteAuthTests
                 row[ImportBatchStore.ApprovedFallbackTeamColumn] = new EntityReference("team", World.Loader);
                 break;
             case "loading, a team that was not approved": row[ImportBatchStore.FallbackTeamColumn] = new EntityReference("team", World.Loader); break;
-            case "loading, a fallback team that is no team":
-                row[ImportBatchStore.FallbackTeamColumn] = row[ImportBatchStore.ApprovedFallbackTeamColumn] = new EntityReference("systemuser", World.Loader);
-                break;
             default: throw new ArgumentOutOfRangeException(nameof(batch), batch, null);
         }
 

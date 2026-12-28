@@ -22,6 +22,8 @@ namespace Sprk.Bff.Api.Api.Onboarding;
 /// it and not kept.</para>
 /// <para><b>The batch's fallback team</b> (task 035): the chosen one while Staged, the approved one while Loading. This route is unavailable
 /// too when a value of the two cannot be read, or one reads empty without that proof (<see cref="FallbackTeamColumns"/>).</para>
+/// <para><b>An approval that does not hold</b> is told of a Loading batch only while the two teams are known in the same sense; else the gate,
+/// and so <see cref="PersonAnswersEndpoints"/> too, is unavailable.</para>
 /// <para><b>In an own file, not in <c>OnboardingAdminEndpoints</c>:</b> that group is for people, each route behind the batch approver
 /// team; this one is for an application and accepts no person's token.</para>
 /// </remarks>
@@ -76,11 +78,17 @@ public static class OwnerAnswersEndpoints
     internal static bool DependsOnAnEmptyLoader(ImportBatchLoaderRead? read) =>
         read is { Batch.Status: ImportBatchStatus.Staged or ImportBatchStatus.Loading, LoaderIsReadable: true, LoaderId: null };
 
+    /// <summary>Whether the batch rule turns on the two teams: the caller claimed the Loading batch, and its approval does not hold as read.</summary>
+    internal static bool DependsOnTheFallbackTeams(ImportBatchLoaderRead? read, Guid caller) =>
+        read is { Batch: { Status: ImportBatchStatus.Loading, ApprovedFieldsMatch: false }, LoaderId: { } loader } && loader == caller;
+
     /// <summary>The batch rule. <c>Reason</c> is for the log only.</summary>
     /// <param name="read">The batch and its loader.</param>
     /// <param name="caller">The calling application's user.</param>
     /// <param name="emptyLoaderIsProven">True only when an empty loader is proven to be empty.</param>
-    internal static (Gate Gate, string Reason) Decide(ImportBatchLoaderRead? read, Guid caller, bool emptyLoaderIsProven) => read switch
+    /// <param name="teamsAreKnown">True only when the chosen and the approved team are known (<see cref="FallbackTeamColumns"/>); asked only
+    /// when <see cref="DependsOnTheFallbackTeams"/>.</param>
+    internal static (Gate Gate, string Reason) Decide(ImportBatchLoaderRead? read, Guid caller, bool emptyLoaderIsProven, bool teamsAreKnown) => read switch
     {
         null => (Gate.NotFound, "no_such_batch"),
         { Batch.Status: not (ImportBatchStatus.Staged or ImportBatchStatus.Loading) } => (Gate.NotFound, "wrong_status"),
@@ -89,6 +97,7 @@ public static class OwnerAnswersEndpoints
         { LoaderId: { } loader } when loader != caller => (Gate.NotFound, "another_loader"),
         { Batch.Status: ImportBatchStatus.Staged } => (Gate.Open, "staged"),
         { LoaderId: null } => (Gate.NotFound, "no_loader"),
+        { Batch.ApprovedFieldsMatch: false } when !teamsAreKnown => (Gate.Unavailable, "fallback_team_unknown"),
         { Batch.ApprovedFieldsMatch: false } => (Gate.NotFound, "approval_not_holding"),
         _ => (Gate.Open, "loading"),
     };
@@ -106,7 +115,8 @@ public static class OwnerAnswersEndpoints
 
     /// <summary>
     /// The gate of a call about a batch, behind <see cref="OwnerAnswersAuthorizationFilter"/>: the caller, the batch with its loader, the
-    /// proof an empty loader needs, and <see cref="Decide"/>. One code for this route and <see cref="PersonAnswersEndpoints"/>.
+    /// proof an empty loader needs, whether the teams are known when the approval does not hold, and <see cref="Decide"/>. One code for this
+    /// route and <see cref="PersonAnswersEndpoints"/>.
     /// </summary>
     /// <param name="answers">What the route answers, for the log.</param>
     /// <param name="extraColumns">Batch columns the route needs beside those of the gate, from the same read.</param>
@@ -121,13 +131,15 @@ public static class OwnerAnswersEndpoints
         }
 
         ImportBatchLoaderRead? read;
-        bool emptyLoaderIsProven;
+        bool emptyLoaderIsProven, teamsAreKnown;
         try
         {
             read = await batches.ReadWithLoaderAsync(batchId, extraColumns, ct).ConfigureAwait(false);
             emptyLoaderIsProven = DependsOnAnEmptyLoader(read)
                 && await new SecuredColumnReadProof(dataverse, ImportBatchStore.EntityName, ImportBatchStore.LoadedByColumn, logger)
                     .IsProvenAsync(ct).ConfigureAwait(false);
+            teamsAreKnown = DependsOnTheFallbackTeams(read, caller)
+                && await FallbackTeamColumns.AreKnownAsync(read!.Batch, TeamColumns, dataverse, logger, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -135,7 +147,7 @@ public static class OwnerAnswersEndpoints
             return Refused(OwnerAnswersAuthorizationFilter.Unavailable(http));
         }
 
-        var (gate, reason) = Decide(read, caller, emptyLoaderIsProven);
+        var (gate, reason) = Decide(read, caller, emptyLoaderIsProven, teamsAreKnown);
         if (gate == Gate.NotFound)
         {
             logger.LogInformation("{Answers} for batch {BatchId} refused to {CallerId} ({Reason})", answers, batchId, caller, reason);

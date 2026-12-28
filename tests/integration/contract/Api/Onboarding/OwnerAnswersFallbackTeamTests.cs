@@ -130,6 +130,22 @@ public sealed class OwnerAnswersFallbackTeamTests
         }
     }
 
+    /// <summary>The resolver gives such a document the answer of one that names nothing, mark included. The question names the message, so the
+    /// team is not even checked.</summary>
+    [Fact]
+    public async Task ADocumentUnderAnUnfiledCommunication_IsNeverTheTeams_AndTheTeamIsNotChecked()
+    {
+        var message = Guid.Parse("03540000-0000-4000-8000-0000000000c1");
+        _world.Directory.WithRecord(Communication, message, Directory.ChildBu);
+        var directory = new DirectMessageOwnerTeamDouble().WithDirectTeam(Guid.NewGuid());
+        _world.DirectTeam = directory.Lookup();
+        var column = OwnershipLookups.ByTable[Document].Single(l => l.Target == Communication).Column;
+
+        ShouldBeRefused(await _world.AnswerAsync(Ask(Document, new OwnerQuestionParent(column, Communication, message))), RecordOwnerRefusal.NoOwnerSource);
+        directory.Reads.Should().Be(0);
+        _world.Directory.QueriedEntities.Should().Contain(Communication).And.NotContain("team");
+    }
+
     /// <summary>The same code without the resolver's mark is another refusal.</summary>
     [Theory]
     [MemberData(nameof(TablesThatTakeATeam))]
@@ -185,6 +201,17 @@ public sealed class OwnerAnswersFallbackTeamTests
 
         ShouldBeRefused(await _world.AnswerAsync(Ask(table, actingUser: World.Person)), FaultCode);
         (await _world.AnswerAsync(Ask(table))).State.Should().Be("owned_by_fallback", "nobody is named here, so nobody is read");
+    }
+
+    /// <summary>A user who is there but whose state was not returned is not one who may not act; a user who is not there is.</summary>
+    [Theory]
+    [MemberData(nameof(TablesThatTakeATeam))]
+    public async Task AnActingUserWhoseStateWasNotReturned_IsAFault_AndNeverTheTeams(string table)
+    {
+        _world.Directory.WithUserState(World.Person, disabled: null);
+
+        ShouldBeRefused(await _world.AnswerAsync(Ask(table, actingUser: World.Person)), FaultCode);
+        (await _world.AnswerAsync(Ask(table, actingUser: Guid.NewGuid()))).Reason.Should().Be("acting_user_refused", "nobody has this id");
     }
 
     /// <summary>A resolver that answers without an owner and without a refusal: the create's own refusal, which carries no mark.</summary>

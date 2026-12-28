@@ -365,6 +365,31 @@ public sealed class FallbackTeamCheckTests
         (await Check().EnabledPeopleAsync(World.FallbackTeam, CancellationToken.None)).Should().BeNull();
     }
 
+    /// <summary>The team holds two enabled people; one of them is made another kind of user.</summary>
+    [Theory]
+    [InlineData(0, false, 2)]
+    [InlineData(1, false, 2)]
+    [InlineData(2, false, 2)]
+    [InlineData(3, false, 1)]
+    [InlineData(4, false, 1)]
+    [InlineData(5, false, 1)]
+    [InlineData(0, true, 1)]
+    public async Task ThePeople_AreCountedByTheirAccessModeAndApplicationId(int accessMode, bool isApplication, int people)
+    {
+        _world.Directory.WithPrincipalKind(World.Person, isApplication ? Guid.NewGuid() : null, accessMode);
+
+        (await Check().EnabledPeopleAsync(World.FallbackTeam, CancellationToken.None)).Should().Be(people);
+    }
+
+    [Fact]
+    public async Task AMemberWhoseAccessModeWasNotReturned_LeavesTheCountUnknown()
+    {
+        _world.Directory.WithPrincipalKind(World.Person, applicationId: null, accessMode: null);
+
+        (await Check().EnabledPeopleAsync(World.FallbackTeam, CancellationToken.None)).Should().BeNull();
+        _world.AnswersLog.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
+    }
+
     // ── What a log may hold ───────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
