@@ -110,6 +110,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateEventCreator.cs"] = (EventReading.CandidateStore, 1, "creates the row"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRow.cs"] = (EventReading.CandidateStore, 1, "the column metadata: whether the payload is field-secured"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRegisterCheck.cs"] = (EventReading.CandidateStore, 1, "whether a candidate's row exists, by its id"),
+        ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRegisterCheck.Actions.cs"] = (EventReading.OwnCondition, 2, "the Actions of confirmed candidates, by their derived ids; a candidate has no such id"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRowReplacer.cs"] = (EventReading.CandidateStore, 2, "replaces its payload, state and band"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/DataverseCandidateStore.cs"] = (EventReading.CandidateStore, 7, "reads candidates by type, key or id and checks each row; the look for another row at a key takes its id for the log and refuses the create"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs"] = (EventReading.OwnCondition, 8, "rows made from an Action; a candidate names none"),

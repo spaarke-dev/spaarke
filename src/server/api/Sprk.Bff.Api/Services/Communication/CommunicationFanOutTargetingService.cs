@@ -105,6 +105,9 @@ public sealed class CommunicationFanOutTargetingService
 
     private const int AddressLookupsAtOnce = 8;
 
+    /// <summary>The most users asked about in one read of who is disabled (#4678).</summary>
+    private const int UsersPerDisabledRead = 500;
+
     private const string ThreadPrivacyStateField = "sprk_privacystate";
     private const string MessageCreatedOnField = "createdon";
 
@@ -240,6 +243,7 @@ public sealed class CommunicationFanOutTargetingService
 
         if (sender is not null)
             users.Remove(sender.Id);
+        await RemoveDisabledUsersAsync(message.Id, users, ct);
 
         return await NarrowAsync(
             message, thread, users.Select(id => new Candidate(id, null)).ToList(),
@@ -388,6 +392,42 @@ public sealed class CommunicationFanOutTargetingService
         var rows = (await _entityService.RetrieveMultipleAsync(query, ct)).Entities;
         WarnAtLimit(rows.Count, threadId);
         return rows.Select(r => r.GetAttributeValue<EntityReference>(MessageSentByField)?.Id ?? Guid.Empty).Where(id => id != Guid.Empty).ToList();
+    }
+
+    /// <summary>
+    /// #4678: takes the users who are disabled out of <paramref name="users"/>; they cannot open what they would be told about. Asked once
+    /// for the whole set, because a writer is named by the messages and by the junction. Not a gate: when it cannot be read they stay,
+    /// and the checks each recipient passes still decide.
+    /// </summary>
+    private async Task RemoveDisabledUsersAsync(Guid messageId, HashSet<Guid> users, CancellationToken ct)
+    {
+        foreach (var ids in users.ToArray().Chunk(UsersPerDisabledRead))
+        {
+            var query = new QueryExpression("systemuser")
+            {
+                ColumnSet = new ColumnSet("systemuserid"),
+                Criteria =
+                {
+                    Conditions =
+                    {
+                        new ConditionExpression("systemuserid", ConditionOperator.In, ids),
+                        new ConditionExpression("isdisabled", ConditionOperator.Equal, true),
+                    },
+                },
+            };
+
+            try
+            {
+                foreach (var disabled in (await _entityService.RetrieveMultipleAsync(query, ct)).Entities)
+                    users.Remove(disabled.Id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    ex, "[FANOUT] message {MessageId}: could not read which of {Count} users are disabled; they are still considered.",
+                    messageId, ids.Length);
+            }
+        }
     }
 
     private void WarnAtLimit(int count, Guid threadId)

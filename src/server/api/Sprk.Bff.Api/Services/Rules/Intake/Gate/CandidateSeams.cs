@@ -90,6 +90,9 @@ internal static class CandidateCaseKind
 
     /// <summary>An office event joined the candidate after it was decided, and nobody could be told.</summary>
     internal const string EventNotTold = "eventNotTold";
+
+    /// <summary>The Action of a confirmed candidate is not what was confirmed, so no Tasks are made from it. The reason says whether it was moved.</summary>
+    internal const string ActionNotAsConfirmed = "actionNotAsConfirmed";
 }
 
 /// <summary>One case for a docketing administrator: ids and codes only.</summary>

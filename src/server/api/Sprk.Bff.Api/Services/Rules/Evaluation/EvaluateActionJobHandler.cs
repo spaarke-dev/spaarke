@@ -253,6 +253,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The Action's own type code.</summary>
+    internal const string TypeCodeColumn = "sprk_eventtypecode";
+
     /// <summary>
     /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.With"/>), which holds its type
     /// code, its base date and its right links.
@@ -544,7 +547,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 ActionColumns, Execution.Intake.CandidateActionCheck.ReaderOver(entities, _logger))
             .ConfigureAwait(false);
         if (baseDateCheck.Candidate is not null)
-            return await CandidateActionRefusedAsync(job, recorder, state, baseDateCheck, stopwatch, ct).ConfigureAwait(false);
+            return await CandidateActionRefusedAsync(job, recorder, state, action.Row, baseDateCheck, stopwatch, ct).ConfigureAwait(false);
 
         if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
         {
@@ -1354,7 +1357,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // A date-only column: its calendar date as stored, never converted through a time zone.
         var date = row.GetAttributeValue<DateTime?>("sprk_basedate");
         return new ActionRow(
-            row.GetAttributeValue<string>("sprk_eventtypecode")?.Trim(),
+            row.GetAttributeValue<string>(TypeCodeColumn)?.Trim(),
             date is { } d ? new LocalDate(d.Year, d.Month, d.Day) : null,
             row);
     }
