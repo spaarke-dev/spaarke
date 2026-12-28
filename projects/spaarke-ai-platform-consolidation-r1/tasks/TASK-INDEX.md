@@ -45,7 +45,7 @@
 | 066 | Remove the profile engine fallback; reconcile seed sets | 6 Durable | ✅ [done] | 020, 032 | Group E |
 | 067 | Measure the BFF runner's volume cap on dev | 6 Durable | 🔲 [open] | 063, 068 | — (deploy, main session for ADR edit) |
 | 068 | Deploy Phase 6 to dev and verify | 6 Durable | 🔲 [open] | 063, 064, 065, 066 | — (deploy, uac-r2) |
-| 070 | Coordination map and notice log refresh | Ongoing | 🔲 [open] | none | Group B |
+| 070 | Coordination map and notice log refresh | Ongoing | ✅ [done] | none | Group B |
 | 090 | Project Wrap-up | Wrap-up | 🔲 [open] | all tasks | — |
 
 Totals: 38 tasks (0b: 1 · Phase 1: 6 · Phase 2: 3 · Phase 2b: 3 · Phase 3: 5 · Phase 4: 5 · Phase 5: 4 · Phase 6: 9 · Ongoing: 1 · Wrap-up: 1). Task 014 was dropped: #3615 already shipped the failure category (FR-05 done).
