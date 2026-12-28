@@ -3673,3 +3673,8 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 onboarding 035 part 2 (PR 4809, fallback team): AGREE at 9695c3c216f013301ebf5d086c402817618172c1, on its repeated complete run and the Router. The three columns on DEV wait for task 042 and go with 049's step; dry run and owner question then.
 - 2026-12-28 rules 500b row 130: AGREE at a36d7ecfe3e4e1acfe68de491d927d04b173e90b, on clean full ArchTests and a known publish size. A confirmation without an Action on a closed right waits for a person again (right_closed).
 - 2026-12-28 IP base-date lock: one list covers the filing date and the entry date, field mapping included; the expiry, grant and registration dates join before a rule that anchors on them is switched on. Job type 10 on dev: the dry run lists the new option and one publish; owner asked.
+- 2026-12-28 dev build 107 (c439983a87) live since 12:53Z: access reconcile job PASS. Full sweep of 1,608 rows in write mode, failed 0, undetermined 0, nothing to change; a written row was not seen live.
+- 2026-12-28 rules 500b row 130: conditions met at a36d7ecfe3 (ArchTests 5,080 passed, size +0.01 MB); final AGREE.
+- 2026-12-28 onboarding PR 4809 merged as 32ccf61ab0053a8e030b98b8ac634ab9fa20ad1b, conditions met.
+- 2026-12-28 word-add-in slice 2: for an email file whose email is not Resolved, the document's own Access Permission decides while the setting is set: stricter than Standard = archive, Standard = stays, unreadable = asked again. Six conditions by message.
+- 2026-12-28 Compose copies: PR 4813 opened (publish size unchanged, 44.714 MB). A deleted source refuses the record too; message and repeated upload: issue 4814.
