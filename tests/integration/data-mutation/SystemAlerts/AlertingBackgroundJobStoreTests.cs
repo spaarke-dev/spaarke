@@ -47,6 +47,8 @@ public sealed class AlertingBackgroundJobStoreTests :
     private readonly CapturingLoggerProvider _logs = new();
     private readonly TestJob _job = new();
     private readonly TestLease _lease = new();
+    private readonly SystemAlertOptions _alertOptions = new() { Enabled = true };
+    private readonly ScheduledJobHostOptions _hostOptions = new();
 
     /// <summary>The scheduler's clock. The alert service has its own, so that moving this one never ends an alert write.</summary>
     private readonly FakeTimeProvider _hostTime = new(Start);
@@ -68,7 +70,7 @@ public sealed class AlertingBackgroundJobStoreTests :
         _store = new AlertingBackgroundJobStore(_inner, Alerts(), _logs.CreateLogger<AlertingBackgroundJobStore>());
         _observed = new ObservedStore(_store);
         _host = new ScheduledJobHost(
-            new ScheduledJobRegistry(registrations), _observed, new ScheduledJobHostOptions(), NullLogger<ScheduledJobHost>.Instance, _hostTime, _lease);
+            new ScheduledJobRegistry(registrations), _observed, _hostOptions, NullLogger<ScheduledJobHost>.Instance, _hostTime, _lease);
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -170,6 +172,31 @@ public sealed class AlertingBackgroundJobStoreTests :
         _rows.Mock.Invocations.Should().BeEmpty("Dataverse is not even read");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the job catches the cancellation and returns its own result
+    public async Task Run_LongerThanTheMaximum_CountsAsAFailedRun(bool jobReturnsItsOwnResult)
+    {
+        _hostOptions.MaxRunDuration = TimeSpan.FromMinutes(1);
+        _job.Run = async (_, ct) =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            catch (OperationCanceledException) when (jobReturnsItsOwnResult)
+            {
+            }
+
+            return Result(success: false);
+        };
+
+        await RunByHandAsync();
+
+        _inner.RunRecords.Should().ContainSingle().Which.Result!.Cancelled.Should().BeFalse();
+        StatusOf(_rows.Get(Table, RowId)).Should().Be(Open);
+    }
+
     // ── The run is never touched ────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -183,6 +210,20 @@ public sealed class AlertingBackgroundJobStoreTests :
 
         _inner.RunRecords.Should().ContainSingle().Which.Result.Should().BeSameAs(result);
         _logs.Entries.Should().ContainSingle().Which.Message.Should().Contain(Key).And.Contain("not raised");
+    }
+
+    [Fact]
+    public async Task Run_FailsWhileTheSettingIsOff_IsRecordedUnchangedWithoutADataverseCall()
+    {
+        _alertOptions.Enabled = false;
+        _alertOptions.AdministratorTeamId = Guid.NewGuid();
+        var result = Result(success: false);
+        _job.Run = (_, _) => Task.FromResult(result);
+
+        (await RunByHandAsync()).Should().BeNull();
+
+        _inner.RunRecords.Should().ContainSingle().Which.Result.Should().BeSameAs(result);
+        _rows.Mock.Invocations.Should().BeEmpty("no row and no bell");
     }
 
     [Fact]
@@ -359,7 +400,7 @@ public sealed class AlertingBackgroundJobStoreTests :
     /// <summary>The alert service over the in-memory table. No administrator group is set, so no bell is sent.</summary>
     private SystemAlertService Alerts()
     {
-        var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == new SystemAlertOptions { Enabled = true });
+        var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == _alertOptions);
         return new(
             _rows.Object,
             options,

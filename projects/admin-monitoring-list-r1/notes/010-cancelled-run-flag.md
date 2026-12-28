@@ -11,4 +11,6 @@ The task named the helper as the only place. Reading the jobs showed 14 that cat
 
 A job that succeeds although the run was being stopped is not marked: it is a success.
 
+Task 017 added: a run stopped because it passed `MaxRunDuration` is not marked. It is a failure of the job.
+
 Accepted limit: a real failure that ends in the same moment as a stop is marked as cancelled. The next run of the job reports it.

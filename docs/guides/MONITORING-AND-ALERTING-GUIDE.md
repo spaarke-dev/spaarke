@@ -321,7 +321,7 @@ Alerts in the code today:
 |---|---|---|---|
 | `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
 
-This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
+This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
 ### The Three Statuses
 
@@ -345,9 +345,10 @@ A bell is a notification in the app with the alert's title, what to do, and a bu
 
 The order matters: the table first, the setting last. Changes to a live environment go through the [release procedure](../procedures/release-coordination.md).
 
-1. Create the table, then the views, form and menu entry: [`scripts/Set-SystemAlertSchema.ps1`](../../scripts/Set-SystemAlertSchema.ps1) and [`scripts/Deploy-SystemAlertUi.ps1`](../../scripts/Deploy-SystemAlertUi.ps1). Both only report by default, and `-Verify` checks the result. `Deploy-SystemAlertUi.ps1` writes to dev only; other environments get these parts with the SpaarkeMaster solution.
-2. Choose the administrator group: a Dataverse Access team that grants nothing. Check it with [`scripts/Test-NoticeGroups.ps1`](../../scripts/Test-NoticeGroups.ps1) `-TeamId <id>`.
-3. Set the two App Service settings of the BFF ([Configuration Matrix](CONFIGURATION-MATRIX.md)):
+1. Create the table, then the views, form and menu entry: [`scripts/Set-SystemAlertSchema.ps1`](../../scripts/Set-SystemAlertSchema.ps1) and [`scripts/Deploy-SystemAlertUi.ps1`](../../scripts/Deploy-SystemAlertUi.ps1). Both only report by default, and `-Verify` checks the result. They write to dev only; other environments get these parts with the SpaarkeMaster solution.
+2. Set the rights: [`scripts/Set-SystemAlertRole.ps1`](../../scripts/Set-SystemAlertRole.ps1) (dev only; elsewhere the SpaarkeMaster solution brings them) creates the role "Spaarke System Alert Administrator" and gives the BFF its rights on the table. Then give the role to each administrator: only someone who can read the list gets a bell.
+3. Choose the administrator group: a Dataverse Access team that grants nothing. Check it with [`scripts/Test-NoticeGroups.ps1`](../../scripts/Test-NoticeGroups.ps1) `-TeamId <id>`.
+4. Set the two App Service settings of the BFF ([Configuration Matrix](CONFIGURATION-MATRIX.md)):
 
 | Setting | App Service name | Value |
 |---|---|---|

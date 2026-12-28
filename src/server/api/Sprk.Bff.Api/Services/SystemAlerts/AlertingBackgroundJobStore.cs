@@ -102,7 +102,9 @@ public sealed class AlertingBackgroundJobStore : IBackgroundJobStore
         catch (Exception ex)
         {
             // The run is recorded already: a fault here must not look like one of the recording.
-            _logger.LogWarning(ex, "Run {RunId} of job {JobId}: no system alert raised or resolved, the job definitions could not be read", runId, run.JobId);
+            _logger.LogWarning(
+                "Run {RunId} of job {JobId}: no system alert raised or resolved, the job definitions could not be read, fault {FaultType}",
+                runId, run.JobId, ex.GetType().Name);
             return;
         }
 

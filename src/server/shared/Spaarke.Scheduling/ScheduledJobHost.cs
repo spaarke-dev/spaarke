@@ -402,7 +402,7 @@ public sealed class ScheduledJobHost : BackgroundService
             // A lost lease or host shutdown cancels a manual run — never the admin's request (see TriggerNowAsync).
             using var runCts = CancellationTokenSource.CreateLinkedTokenSource(hold.LostToken, _stopping.Token);
             result = await ExecuteWithRetryAsync(
-                    handler, context, "manual-trigger job", runCts.Token,
+                    handler, context, "manual-trigger job", hold, runCts.Token,
                     () => hold.LostReason ?? (_stopping.IsCancellationRequested ? ShutdownCancelledMessage : ManualCancelledMessage))
                 .ConfigureAwait(false);
         }
@@ -801,7 +801,7 @@ public sealed class ScheduledJobHost : BackgroundService
 
             using var runCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, hold.LostToken);
             result = await ExecuteWithRetryAsync(
-                    entry.Handler, context, "scheduled job", runCts.Token,
+                    entry.Handler, context, "scheduled job", hold, runCts.Token,
                     () => hold.LostReason ?? ShutdownCancelledMessage)
                 .ConfigureAwait(false);
         }
@@ -840,6 +840,7 @@ public sealed class ScheduledJobHost : BackgroundService
         IScheduledJob handler,
         JobRunContext context,
         string jobKind,
+        ScheduledJobLeaseHold hold,
         CancellationToken runToken,
         Func<string> cancelledMessage)
     {
@@ -850,11 +851,14 @@ public sealed class ScheduledJobHost : BackgroundService
 
         Exception? lastException = null;
 
+        // A run stopped for running too long is a failed run, not a cancelled one: the job did not finish its work.
+        bool WasCancelled() => runToken.IsCancellationRequested && !hold.RanTooLong;
+
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             if (runToken.IsCancellationRequested)
             {
-                return Cancelled(overallSw, cancelledMessage());
+                return Stopped(overallSw, cancelledMessage(), WasCancelled());
             }
 
             // Inter-attempt delay (only attempts >= 2 sleep).
@@ -866,7 +870,7 @@ public sealed class ScheduledJobHost : BackgroundService
                 }
                 catch (OperationCanceledException) when (runToken.IsCancellationRequested)
                 {
-                    return Cancelled(overallSw, cancelledMessage());
+                    return Stopped(overallSw, cancelledMessage(), WasCancelled());
                 }
             }
 
@@ -885,7 +889,7 @@ public sealed class ScheduledJobHost : BackgroundService
                     jobKind, jobId, context.RunId, result.Success, result.ProcessedItems, (long)result.Duration.TotalMilliseconds, attempt);
 
                 // A job may catch the cancellation and return its own result: it keeps that result, marked as cancelled.
-                return !result.Success && runToken.IsCancellationRequested ? result with { Cancelled = true } : result;
+                return !result.Success && WasCancelled() ? result with { Cancelled = true } : result;
             }
             catch (OperationCanceledException) when (runToken.IsCancellationRequested)
             {
@@ -893,7 +897,7 @@ public sealed class ScheduledJobHost : BackgroundService
                 _logger.LogWarning(
                     "{JobKind} '{JobId}' runId={RunId} cancelled on attempt {Attempt} — {Reason}",
                     jobKind, jobId, context.RunId, attempt, message);
-                return Cancelled(overallSw, message);
+                return Stopped(overallSw, message, WasCancelled());
             }
             catch (Exception ex)
             {
@@ -922,13 +926,13 @@ public sealed class ScheduledJobHost : BackgroundService
             ProcessedItems: null,
             Duration: overallSw.Elapsed,
             // The last attempt can end in another exception because the run was stopped.
-            Cancelled: runToken.IsCancellationRequested);
+            Cancelled: WasCancelled());
     }
 
-    private static JobRunResult Cancelled(Stopwatch sw, string message)
+    private static JobRunResult Stopped(Stopwatch sw, string message, bool cancelled)
     {
         sw.Stop();
-        return new JobRunResult(Success: false, ErrorMessage: message, ProcessedItems: null, Duration: sw.Elapsed, Cancelled: true);
+        return new JobRunResult(Success: false, ErrorMessage: message, ProcessedItems: null, Duration: sw.Elapsed, Cancelled: cancelled);
     }
 
     /// <summary>

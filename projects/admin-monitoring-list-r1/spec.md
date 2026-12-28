@@ -85,7 +85,7 @@ Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical
 
 **Step 1: scheduled jobs**
 
-8. **FR-08**: Every completed run of a scheduled job goes through the wrapper: the run is recorded first, as today, then a failed run raises `jobs:failed:{jobId}` and a successful one resolves it. Skipped runs and cancelled runs do neither. A cancelled run is marked on the run result by a flag the host sets, as Skipped is; its message text is not parsed. - Acceptance: tests for success, failure after retries, a handler that returns "not successful", skipped, host shutdown, lost lease, and a scheduled run whose lease store stayed unreachable (counts as failed).
+8. **FR-08**: Every completed run of a scheduled job goes through the wrapper: the run is recorded first, as today, then a failed run raises `jobs:failed:{jobId}` and a successful one resolves it. Skipped runs and cancelled runs do neither. A run stopped because it passed the maximum run time counts as failed. A cancelled run is marked on the run result by a flag the host sets, as Skipped is; its message text is not parsed. - Acceptance: tests for success, failure after retries, a handler that returns "not successful", skipped, host shutdown, lost lease, and a scheduled run whose lease store stayed unreachable (counts as failed).
 9. **FR-09**: Manual runs count in the same way as scheduled ones. - Acceptance: a successful manual run closes the row.
 10. **FR-10**: No existing job class changes, and a job added later is covered without extra work. - Acceptance: the pull request changes no `IScheduledJob`; a test registers a new job through `AddScheduledJob` and sees its failure raised.
 

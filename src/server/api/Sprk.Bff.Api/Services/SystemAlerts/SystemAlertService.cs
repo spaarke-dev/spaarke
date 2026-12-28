@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.ServiceModel;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
@@ -148,7 +149,7 @@ public sealed class SystemAlertService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "System alert {AlertKey} not {Action}: the row could not be read or written", key, action);
+            _logger.LogWarning("System alert {AlertKey} not {Action}: the row could not be read or written, fault {Fault}", key, action, FaultOf(ex));
         }
 
         return null;
@@ -196,6 +197,20 @@ public sealed class SystemAlertService
         {
             _logger.LogWarning("System alert {AlertKey}: bells not sent, fault {FaultType}", problem.Key, ex.GetType().Name);
         }
+    }
+
+    /// <summary>What the log says about a fault: the Dataverse error code, else the exception's type. Never its message (NFR-01).</summary>
+    private static string FaultOf(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is FaultException<OrganizationServiceFault> { Detail: { } detail })
+            {
+                return $"0x{detail.ErrorCode:X8}";
+            }
+        }
+
+        return ex.GetBaseException().GetType().Name;
     }
 
     /// <summary>

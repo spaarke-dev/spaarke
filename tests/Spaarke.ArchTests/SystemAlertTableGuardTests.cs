@@ -7,7 +7,7 @@ namespace Spaarke.ArchTests;
 /// rows, so nothing in the product decides anything from them. This guard fails when a source file outside the alert service names the table.
 /// </summary>
 /// <remarks>
-/// <para><b>What is scanned.</b> Every <c>.cs</c>, <c>.ts</c> and <c>.tsx</c> file under <c>src/</c>, except build output and installed
+/// <para><b>What is scanned.</b> Every <c>.cs</c>, <c>.ts</c>, <c>.tsx</c> and <c>.js</c> file under <c>src/</c>, except build output and installed
 /// packages (<see cref="SkippedFolders"/>). Upper and lower case are the same, and a comment counts too. The unpacked solution source is
 /// XML and is not scanned: it declares the table, the roles and the form.</para>
 /// <para><b>When this guard fails.</b> Do not read the table. Take what you need from its origin: the run history of a job, a queue's own
@@ -28,7 +28,7 @@ public class SystemAlertTableGuardTests
             "The service that writes the rows. It reads a row only to update that same row (FR-02 to FR-05), in the BFF under ADR-052."),
     ];
 
-    private static readonly string[] Extensions = [".cs", ".ts", ".tsx"];
+    private static readonly string[] Extensions = [".cs", ".ts", ".tsx", ".js"];
 
     /// <summary>Build output and installed packages.</summary>
     private static readonly HashSet<string> SkippedFolders = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", "node_modules", "dist", "out", "build" };
@@ -54,6 +54,7 @@ public class SystemAlertTableGuardTests
     [InlineData("src/server/api/Sprk.Bff.Api/Services/Jobs/Sample.cs", "var privilege = \"prvReadSPRK_SystemAlert\";")]
     [InlineData("src/client/shared/Sample.ts", "await webApi.retrieveMultipleRecords('sprk_SystemAlert');")]
     [InlineData("src/solutions/Sample/src/App.tsx", "const url = `/api/data/v9.2/sprk_systemalerts`;")]
+    [InlineData("src/client/webresources/js/sprk_sample.js", "Xrm.WebApi.retrieveMultipleRecords(\"sprk_systemalert\");")]
     [InlineData("src/server/api/Sprk.Bff.Api/Services/SystemAlertsReport/Sample.cs", "const string Table = \"sprk_systemalert\";")]
     public void AFileOutsideTheService_Fires(string path, string source) => Assert.True(IsViolation(path, source));
 

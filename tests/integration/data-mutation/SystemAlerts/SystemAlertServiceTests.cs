@@ -192,21 +192,23 @@ public sealed class SystemAlertServiceTests :
     [InlineData("read")]
     [InlineData("create")]
     [InlineData("update")]
-    public async Task RaiseAsync_DataverseThrows_LogsTheKeyAndReturns(string failing)
+    public async Task RaiseAsync_DataverseThrows_LogsTheKeyAndTheErrorCodeAndReturns(string failing)
     {
         if (failing == "update")
         {
             _table.Seed(Open, timesSeen: 3);
         }
 
-        Task Fail(int _) => throw new InvalidOperationException("dataverse-fault");
+        // As the Dataverse client throws it: the fault inside another exception, each with a message that can hold record data.
+        Task Fail(int _) => throw new InvalidOperationException("dataverse-fault", new System.ServiceModel.FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040265), Message = "dataverse-fault" }, "dataverse-fault"));
         _table.AfterRead = failing == "read" ? Fail : null;
         _table.BeforeWrite = failing == "read" ? null : Fail;
 
         await Raise(Service());
 
         (_table.CreateAttempts + _table.UpdateAttempts).Should().Be(failing == "read" ? 0 : 1, "a fault is not tried again");
-        _logs.Entries.Should().ContainSingle().Which.Message.Should().Contain(Key).And.Contain("dataverse-fault");
+        _logs.Entries.Should().ContainSingle().Which.Message.Should().Contain(Key).And.Contain("0x80040265").And.NotContain("dataverse-fault");
     }
 
     [Theory]

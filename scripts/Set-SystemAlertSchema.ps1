@@ -20,7 +20,8 @@
     Solution (ADR-027): everything is created under -SolutionUniqueName (default SpaarkeMaster).
 
 .PARAMETER EnvironmentUrl
-    Dataverse environment URL. Default: $env:DATAVERSE_URL, else the dev environment. Another environment needs the owner's OK.
+    Dataverse environment URL. Default: $env:DATAVERSE_URL, else the dev environment. -Apply runs on dev only; other
+    environments get the table with the SpaarkeMaster package.
 
 .PARAMETER SolutionUniqueName
     Unmanaged solution the components are added to. Default SpaarkeMaster.
@@ -55,6 +56,9 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; pass at most one.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
+if ($Apply -and ([uri]$EnvironmentUrl).Host -ne 'spaarkedev1.crm.dynamics.com') {
+    throw "Refusing -Apply on $EnvironmentUrl : this script writes to the dev environment only. Other environments get the table through the SpaarkeMaster package."
+}
 $DryRun = -not $Apply
 $Table = 'sprk_systemalert'
 $PrimaryColumn = 'sprk_name'
