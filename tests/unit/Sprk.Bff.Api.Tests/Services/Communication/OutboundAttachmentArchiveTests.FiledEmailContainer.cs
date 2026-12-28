@@ -61,16 +61,16 @@ public partial class OutboundAttachmentArchiveTests
     private static void FiledToAMatterWithItsOwnUnit(TestRecordContainerResolver.DocumentPointerWorld world, Guid communicationId, bool on)
     {
         var unit = Guid.NewGuid();
-            world.FiledEmailContainerSince = on ? "2026-12-01T00:00:00Z" : null;
-            world.BusinessUnits[unit] = (TestRecordContainerResolver.PointerWorldRootBusinessUnit, "drive-bu-filed");
-            world.Rows[("sprk_matter", FiledMatterId)] = new Entity("sprk_matter", FiledMatterId)
-            {
-                ["sprk_issecure"] = false,
-                ["owningbusinessunit"] = new EntityReference("businessunit", unit),
-            };
-            var communication = FiledCommunication(Sprk.Bff.Api.Services.Communication.Models.CommunicationDirection.Outgoing);
-            communication.Id = communicationId;
-            communication["createdon"] = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc);
-            world.Rows[("sprk_communication", communicationId)] = communication;
+        world.FiledEmailContainerSince = on ? "2026-12-01T00:00:00Z" : null;
+        world.BusinessUnits[unit] = (TestRecordContainerResolver.PointerWorldRootBusinessUnit, "drive-bu-filed");
+        world.Rows[("sprk_matter", FiledMatterId)] = new Entity("sprk_matter", FiledMatterId)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", unit),
+        };
+        var communication = FiledCommunication(Sprk.Bff.Api.Services.Communication.Models.CommunicationDirection.Outgoing);
+        communication.Id = communicationId;
+        communication["createdon"] = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc);
+        world.Rows[("sprk_communication", communicationId)] = communication;
     }
 }

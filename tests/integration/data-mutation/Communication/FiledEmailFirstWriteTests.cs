@@ -54,6 +54,32 @@ public sealed class FiledEmailFirstWriteTests
         world.Documents.Should().HaveCount(4);
     }
 
+    [Theory]
+    [InlineData(null, ArchiveDrive)]
+    [InlineData("2026-12-25T00:00:00Z", RecordsContainer)]
+    public async Task AServiceRequestThatCannotBeRead_LosesNoFile_TheNextRunStoresThem(string? since, string container)
+    {
+        var request = Guid.Parse("17200000-0000-4000-8000-0000000000c1");
+        var world = new InboundMailWorld { MatchConfidence = 0.95 };
+        world.FurtherMatches.Add(new EntityReference("sprk_servicerequest", request));
+        world.Pointers.FiledEmailContainerSince = since;
+        var row = new Entity("sprk_servicerequest", request) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter) };
+        world.Seed(row);
+        world.Pointers.Rows[("sprk_servicerequest", request)] = row;
+        var faults = 0;
+        world.Pointers.RetrieveFault = (table, _) =>
+            table == "sprk_servicerequest" && ++faults > 0 ? new TimeoutException("Dataverse unavailable") : null;
+
+        (await world.DeliverAsync()).Status.Should().NotBe(JobStatus.Completed, "a failed read is no final refusal");
+        faults.Should().BePositive("the premise");
+        world.Files.Items.Should().BeEmpty();
+
+        world.Pointers.RetrieveFault = null;
+        world.Restart();
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+        world.Files.Items.Should().HaveCount(4).And.OnlyContain(f => f.Drive == container);
+    }
+
     [Fact]
     public async Task ASecureRecordsEmail_StillGoesToItsOwnContainer()
     {

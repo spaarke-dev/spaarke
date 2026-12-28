@@ -503,6 +503,23 @@ public partial class CommunicationPostSendTests
         h.Bells.Should().ContainSingle();
     }
 
+    /// <summary>Task 172: the container refusal that carries a failed read decided nothing; without one it is final.</summary>
+    [Theory]
+    [InlineData(true, JobStatus.Failed, 0)]
+    [InlineData(false, JobStatus.Poisoned, 1)]
+    public async Task TheJob_AContainerThatCannotBeVerified_IsRetried_OnlyWhenARecordCouldNotBeRead(bool readFailed, JobStatus status, int bells)
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext());
+        var job = h.PostSendJobs.Single();
+        h.UploadFault = new SdapProblemException("container_ancestor_unverifiable", "Cannot be verified", "its filing", 409,
+            innerException: readFailed ? new TimeoutException("Dataverse unavailable") : null);
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(status);
+
+        h.Bells.Should().HaveCount(bells);
+    }
+
     [Fact]
     public async Task TheJob_ASharedMailboxSendWithNoSender_RaisesNoBell()
     {

@@ -76,6 +76,10 @@ public sealed partial class RecordContainerResolver
     private static bool IsUnverifiable(SdapProblemException refusal) =>
         refusal is { StatusCode: 409, Code: AncestorUnverifiableCode, InnerException: null };
 
+    /// <summary>The same refusal after a failed read: nothing was decided, so a caller asks again later and never treats it as final.</summary>
+    internal static bool IsReadFault(SdapProblemException refusal) =>
+        refusal is { Code: AncestorUnverifiableCode, InnerException: not null };
+
     /// <summary>
     /// Whether <paramref name="driveId"/> is where Spaarke itself stores this email's files now: the archive, or the container of the
     /// record it is filed to when that is its primary one. An Office add of attachments may then join its <c>.eml</c> there, whatever
@@ -335,9 +339,19 @@ public sealed partial class RecordContainerResolver
         }
     }
 
-    /// <summary>Which lookups file a record under another, for the level: the one lineage map and the service request's own links.</summary>
+    /// <summary>
+    /// Which lookups file a record under another, for the level: the one lineage map, the service request each table can name (the map
+    /// leaves it out; the walk reads only columns a table has), and the service request's own links.
+    /// </summary>
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> LevelFiling =
-        new Dictionary<string, IReadOnlyDictionary<string, string>>(ParentLineage.ChildFiling, StringComparer.OrdinalIgnoreCase)
+        new Dictionary<string, IReadOnlyDictionary<string, string>>(
+            ParentLineage.ChildFiling.Select(table => KeyValuePair.Create(
+                table.Key,
+                (IReadOnlyDictionary<string, string>)new Dictionary<string, string>(table.Value, StringComparer.OrdinalIgnoreCase)
+                {
+                    ["sprk_regardingservicerequest"] = "sprk_servicerequest",
+                })),
+            StringComparer.OrdinalIgnoreCase)
         {
             ["sprk_servicerequest"] = ChildAncestorLinks.For("sprk_servicerequest")!.FollowedLinks
                 .ToDictionary(link => link.LinkColumn, link => link.Target, StringComparer.OrdinalIgnoreCase),

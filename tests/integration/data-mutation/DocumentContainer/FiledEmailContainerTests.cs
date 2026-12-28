@@ -70,7 +70,9 @@ public sealed class FiledEmailContainerTests
         "own Limited", "own Restricted", "matter Limited", "matter Restricted", "second record Limited", "unknown level",
         "invoice's matter Limited", "work assignment's matter Limited", "a pair no lookup repeats", "no column probe", "probe faults",
         "level read faults", "a file narrowed itself", "thread's matter Restricted", "event's matter Limited, named in its pair only",
-        "the thread does not exist", "event's pair has a type and no id");
+        "the thread does not exist", "event's pair has a type and no id",
+        "matter Restricted above the thread's service request",
+        "matter Restricted above a service request the thread names in its lookup only");
 
     [Theory]
     [MemberData(nameof(StaysInTheArchive))]
@@ -130,6 +132,17 @@ public sealed class FiledEmailContainerTests
                 FileToEvent(world, withLookup: false);
                 Level(matter, InheritedAccessPermission.Limited);
                 break;
+            case "matter Restricted above the thread's service request":
+                AddServiceRequest(world, MatterTwo);
+                AddThread(world, ServiceRequest, "sprk_servicerequest");
+                Level(world.Rows[("sprk_matter", MatterTwo)], InheritedAccessPermission.Restricted);
+                break;
+            case "matter Restricted above a service request the thread names in its lookup only":
+                AddServiceRequest(world, MatterTwo);
+                AddThread(world, ServiceRequest, "sprk_servicerequest");
+                world.Rows[("sprk_communicationthread", Thread)].Attributes.Remove("sprk_regardingrecordid");
+                Level(world.Rows[("sprk_matter", MatterTwo)], InheritedAccessPermission.Restricted);
+                break;
             case "event's pair has a type and no id":
                 FileToEvent(world, withLookup: true);
                 world.Rows[("sprk_event", Event)].Attributes.Remove("sprk_regardingrecordid");
@@ -160,6 +173,8 @@ public sealed class FiledEmailContainerTests
 
     [Theory]
     [InlineData("a thread of another matter")]
+    [InlineData("a thread of a service request")]
+    [InlineData("an event of a service request")]
     [InlineData("an event whose pair repeats its lookup")]
     [InlineData("an event whose pair names its contact")]
     [InlineData("created at the start time itself")]
@@ -169,6 +184,11 @@ public sealed class FiledEmailContainerTests
         switch (shape)
         {
             case "a thread of another matter": AddThread(world, MatterTwo); break;
+            case "a thread of a service request":
+                AddServiceRequest(world, MatterTwo);
+                AddThread(world, ServiceRequest, "sprk_servicerequest");
+                break;
+            case "an event of a service request": FileToEventOfServiceRequest(world); break;
             case "an event whose pair repeats its lookup": FileToEvent(world, withLookup: true); break;
             case "an event whose pair names its contact":
                 FileToEvent(world, withLookup: true);
@@ -670,11 +690,32 @@ public sealed class FiledEmailContainerTests
         }
     }
 
-    /// <summary>Puts the email in a thread filed to <paramref name="matter"/>.</summary>
-    private static void AddThread(World world, Guid matter)
+    /// <summary>Files the email to an event of its matter that names the matter's service request in its lookup and its pair.</summary>
+    private static void FileToEventOfServiceRequest(World world)
     {
-        world.Rows[("sprk_communicationthread", Thread)] =
-            new Entity("sprk_communicationthread", Thread) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter) };
+        FileToEvent(world, withLookup: true);
+        AddServiceRequest(world, Matter);
+        var row = world.Rows[("sprk_event", Event)];
+        row["sprk_regardingservicerequest"] = new EntityReference("sprk_servicerequest", ServiceRequest);
+        row["sprk_regardingrecordid"] = ServiceRequest.ToString();
+        world.Rows[("sprk_recordtype_ref", MatterType)]["sprk_recordlogicalname"] = "sprk_servicerequest";
+    }
+
+    private static void AddServiceRequest(World world, Guid matter) =>
+        world.Rows[("sprk_servicerequest", ServiceRequest)] = new Entity("sprk_servicerequest", ServiceRequest)
+        {
+            ["owningbusinessunit"] = new EntityReference("businessunit", One),
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter),
+        };
+
+    /// <summary>Puts the email in a thread filed to a record, in its lookup and its pair id, as ThreadResolver writes it.</summary>
+    private static void AddThread(World world, Guid record, string table = "sprk_matter")
+    {
+        world.Rows[("sprk_communicationthread", Thread)] = new Entity("sprk_communicationthread", Thread)
+        {
+            [RegardingFieldMap.All.Single(x => x.EntityLogicalName == table).RegardingField] = new EntityReference(table, record),
+            ["sprk_regardingrecordid"] = record.ToString(),
+        };
         world.Rows[("sprk_communication", Email)]["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", Thread);
     }
 

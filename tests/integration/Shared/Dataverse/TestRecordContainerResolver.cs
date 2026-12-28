@@ -688,6 +688,9 @@ internal static class TestRecordContainerResolver
             .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.FollowedLinks.Select(l => l.LinkColumn) ?? [])
             .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.PairColumns ?? [])
             .Concat(RecordContainerResolver.ChildAncestorLinks.For(table)?.PartyRegardingColumns ?? [])
+            // What the real tables also have: the service request an activity or a thread can name, and a thread's pair id (it has no type).
+            .Concat(table is "sprk_communicationthread" ? ["sprk_regardingservicerequest", "sprk_regardingrecordid"] : [])
+            .Concat(table is "sprk_event" or "sprk_todo" or "sprk_memo" or "sprk_communication" ? ["sprk_regardingservicerequest"] : [])
             .Append("sprk_accesspermission")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
