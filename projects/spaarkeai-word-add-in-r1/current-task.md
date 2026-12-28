@@ -1,21 +1,18 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-28 02:35 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-28 05:00 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design: `notes/172-filed-email-container-design.md`; section 8 = slice 1 as built, agreed with uac-r2. Private rulings: notes folder `filed-email-container-rulings-2026-12-26.md` |
-| **Step** | Part 1 merged (#4780, 348757fa17). Small fix merged (#4790, 6899aa1dbb; uac-r2, provisioning-r1 and the Release coordinator told). NOW: part 2 (slice 1), fix the second review's findings A, B, C. Then part 3 (slice 2, filed later) |
-| **Status** | Part 2: `C:\wt172b`, branch `work/word-add-in-172-first-write`, bb78fddfd8, master 6899aa1dbb merged in, clean, NOT pushed. At that SHA: full BFF suites 87,822 passed, 0 failed, 49 skipped; size 45.797 vs 45.787 MB. Complete ArchTests running (task `bmi1v1doy`, log scratchpad `b/full-arch.log`): do not edit `C:\wt172b` before it ends, it scans the sources |
-| **Next Action** | Fix A, B, C and the format error below in `C:\wt172b`; targeted tests; commit; affected suites plus ArchTests again; one scoped re-check of the fix diff (both full review passes are used); push, PR with known limits and component justification, uac-r2 at the full SHA; merge by the standing rule |
+| **Step** | Part 1 (#4780) and the small fix (#4790, 6899aa1dbb) merged. NOW: part 2 (slice 1) is in review as spaarke-dev/spaarke#4806. Then part 3 (slice 2, filed later) |
+| **Status** | #4806 at 41ad823a46 (`C:\wt172b`): both review passes, the three fixes and a scoped re-check done; BFF suites 87,832 passed, 0 failed; size 45.797 vs 45.787 MB. Complete local ArchTests waiting for their turn (task `brpoulx2p`, log scratchpad `b/full-arch.log`). uac-r2 asked to agree at the full SHA |
+| **Next Action** | ArchTests result to uac-r2; read every test-job log of #4806; merge by the standing rule once green and uac-r2 agrees at the SHA. If uac-r2's #4804 merges first: take master in, re-run, new SHA. Then tell uac-r2 and the Release coordinator the merge SHA; start slice 2 |
 
-### Findings of the second review (confirmed in the code, NOT fixed yet)
-- **A (F1).** `IncomingCommunicationProcessor.IsPermanentContainerRefusal` (~2476) and the 409 filter in `CommunicationPostSendJobHandler` (~432) read only the code `container_ancestor_unverifiable`. With an InnerException it is a failed read, so the file is dropped (capture) or the job poisoned (post-send) instead of retried. Fix: permanent only when `InnerException is null`; the handler excludes the same case so its general catch retries. One helper on `RecordContainerResolver` for both. Tests: processor-level (fault on the second service-request read: retried, file not refused) and handler-level (`CommunicationPostSendTests`, `h.UploadFault`). Also judge `NdaIntakeHarness` 321/376 and `RecordContainerResolver.DocumentPointer.cs` ~875, which read only the code.
-- **B (F1).** `DocumentContainerRelocator.RecheckBeforeRepointAsync` (~1100) only asks `Allows(target)`; a narrowing while the bytes are copied is not seen, because the record's container stays allowed. Fix: when the target came from the derivation's own primary (call ~994, no `expectedTargetContainer`), also require `now.PrimaryContainer` = target; null stops the move. The move-along call (~3370) has an explicit target. Test: narrowed between the two derivations.
-- **C (F2/F4).** `LevelFiling` (`RecordContainerResolver.FiledEmail.cs` ~338) lacks `sprk_regardingservicerequest`, so an event, thread, to-do or memo under a service request counts as narrowed although all is Standard, and a Restricted matter above a request named only in the lookup is not asked. Fix: add `sprk_regardingservicerequest -> sprk_servicerequest` to every table of `LevelFiling` (the walk selects only columns that exist). Tests: `AddThread` in `FiledEmailContainerTests` with the real shape (pair id as the writer stamps it); event and thread under a service request, Standard and with a Restricted matter above. State in design section 8: a per-user master thread's pair (a systemuser id) counts as narrowed, fail-safe.
-- **Format:** `tests/unit/Sprk.Bff.Api.Tests/Services/Communication/OutboundAttachmentArchiveTests.FiledEmailContainer.cs` lines 64-66, 4 spaces too many.
+### Known, outside slice 1
+`MoveAlongCoreAsync` only asks whether its target is allowed (two rows on one drive item; not shown for email files; listed in the PR). `NdaIntakeHarness` 321/376 reads only the code `container_ancestor_unverifiable`, so a failed read counts as the verdict (pre-existing; uac-r2 told).
 
 ## Open owner questions
 1. Go for a signed-in, READ-ONLY count on dev of attachment copies that are more open than their source document (uac-r2 asked for it). Asked 2026-12-28, no answer. Repairing them is a separate question.

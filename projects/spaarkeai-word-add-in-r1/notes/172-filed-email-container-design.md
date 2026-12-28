@@ -75,6 +75,9 @@ Where this differs from sections 4 to 7, this section wins.
 - **Level not known.** First write: the archive. Movers: the allowed containers are known but there is no primary, so the relocator reports `Undecidable` and moves nothing; the next run asks again.
 - **The regarding pair.** An id that one of the row's own lookups names is complete without a type (the email sender writes none). An id no lookup names, an id that is no GUID, or a type without an id counts as narrowed.
 - **A governing record whose filing cannot be verified** (`container_ancestor_unverifiable`, for example a work assignment made from the email itself): the archive. Its email files may be there too, within three limits: only the two email source types, only the email's own governing record, only when nothing on the document is secure. A refusal that carries a failed read is a fault and is thrown.
+- **A refusal that carries a failed read is retried, not final** (second review): the mail capture and the job after a send ask again later, so no file is dropped.
+- **A move asks for the primary again just before the re-point** (second review, brings condition C forward for the level): an email narrowed while its file is copied is not moved.
+- **Service requests count for the level** (second review): the walk also follows the service request that an event, a thread, a to-do or a memo names. A personal mail thread names a user in its pair, which counts as narrowed: the archive.
 - **A copy on the email that no longer fits its record** (stale, or it does not name the secure matter above its service request) is refused. It never falls back to the archive.
 - **Order for a file's primary container:** narrowed: the archive; else setting on, email new enough and record has a container: that one; else the answer before this task.
 - **Setting unreadable** (not a UTC time): unset, one error log at start. Files in the record's container stay openable after the setting is unset.
