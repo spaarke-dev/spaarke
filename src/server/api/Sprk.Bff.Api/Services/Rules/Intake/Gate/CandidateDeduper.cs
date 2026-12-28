@@ -100,7 +100,10 @@ internal static class CandidateDeduper
             reasons = existing.BandReasons.Concat(incoming.BandReasons).Distinct(StringComparer.Ordinal).ToList();
         }
 
-        var resolution = incoming.Resolution.Method < existing.Resolution.Method ? incoming.Resolution : existing.Resolution;
+        // The code stays as it was first written: the row's claim key and its seal are made of it.
+        var resolution = incoming.Resolution.Method < existing.Resolution.Method
+            ? incoming.Resolution with { ActionTypeCode = existing.Resolution.ActionTypeCode }
+            : existing.Resolution;
         var merged = existing with
         {
             Sources = sources,

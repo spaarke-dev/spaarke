@@ -139,7 +139,7 @@ sha=0123456789abcdef0123456789abcdef01234567
 out=$(bash "$SRC/benchmark.sh" "$sha" --dry-run 2>&1)
 rc=$?
 check "benchmark --dry-run succeeds" test "$rc" -eq 0
-check "and shows the filters of the workflow file" has "$out" "filter FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office."
+check "and shows the filters of the workflow file" has "$out" "filter FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai."
 check "and the estimated duration" has "$out" "Estimated duration: "
 refute "and leaves nothing behind" test -e /var/lib/spaarke-ci/benchmark -o -e /mnt/ci-benchmark
 refused() { out=$(bash "$SRC/benchmark.sh" "$sha" 2>&1) && return 1; has "$out" "$1"; }
@@ -346,12 +346,15 @@ check "job-started passes again when space is free" "${S1[@]}" bash "$OPT/hooks/
 # --- Instance metadata is blocked for slot users ---------------------------------------------------------------------
 for slot in ci-heavy-1 ci-light-1; do
     check "metadata firewall rule exists for $slot" iptables -C OUTPUT -d 169.254.169.254/32 -m owner \
-        --uid-owner "$(id -u "$slot")" -j DROP
+        --uid-owner "$(id -u "$slot")" -j REJECT
 done
 iptables -Z OUTPUT
-refute "a slot cannot connect to the metadata address" "${S1[@]}" timeout 3 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80'
-dropped=$(iptables -L OUTPUT -v -n -x | awk -v uid="$(id -u ci-heavy-1)" '$0 ~ ("owner UID match " uid "( |$)") { print $1 }')
-check "the slot's packets were dropped by the rule" test "${dropped:-0}" -gt 0
+out=$("${S1[@]}" timeout 3 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2>&1)
+rc=$?
+check "a slot cannot connect to the metadata address" test "$rc" -ne 0
+check "and is refused at once instead of waiting for a timeout" test "$rc" -ne 124
+rejected=$(iptables -L OUTPUT -v -n -x | awk -v uid="$(id -u ci-heavy-1)" '$0 ~ ("owner UID match " uid "( |$)") { print $1 }')
+check "the slot's packets were rejected by the rule" test "${rejected:-0}" -gt 0
 
 # --- register-runners.sh: the token ----------------------------------------------------------------------------------
 # Made at run time, so that it is in no file unless a script writes it there.

@@ -346,7 +346,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     {
         var response = await _dataverse.GetAsync(
             $"sprk_events?$select={string.Join(",", EventColumns)}" +
-            $"&$filter=_sprk_regardingmatter_value eq {matterId:D}&$orderby=createdon desc&$top={MaxEvents}", ct)
+            $"&$filter=_sprk_regardingmatter_value eq {matterId:D} and {Spaarke.Dataverse.DataverseWebApiService.NoDocketCandidates}&$orderby=createdon desc&$top={MaxEvents}", ct)
             .ConfigureAwait(false);
         FailClosedOnTokenExchange(response);
         if (!response.IsSuccess)

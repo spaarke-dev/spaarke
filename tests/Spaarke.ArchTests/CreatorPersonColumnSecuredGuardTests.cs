@@ -43,7 +43,8 @@ public class CreatorPersonColumnSecuredGuardTests
     /// Task 086: sprk_storedfile (no Entity.xml; Deploy-EbillingStoredFileSchema.ps1 created the column unsecured, 088), in the
     /// script's <c>$Tables</c>.
     /// sprk_processingjob (spaarke-intake-pipeline-r1 task 013) left this list when ISS-069 (#3753) put its secured column in the
-    /// SpaarkeMaster Entity.xml.
+    /// SpaarkeMaster Entity.xml. sprk_ipwizardrun (spaarke-ip-module-r1 task 037b) left it when SpaarkeMaster 1.4.0.0 shipped its
+    /// Entity.xml (merge of origin/master 2026-12-17; the column declared secured there, as Set-ChildRecordCreatorPersonSchema.ps1 makes it live). sprk_iprenewal (task 063) left it with SpaarkeMaster 1.6.0.0.
     /// </summary>
     internal static readonly DeployScriptSecured[] SecuredOnlyByDeployScript =
     [

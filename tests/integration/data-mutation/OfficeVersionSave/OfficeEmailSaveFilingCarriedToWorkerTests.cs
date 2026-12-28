@@ -266,7 +266,16 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
 /// </summary>
 internal sealed class CarriedFilingWorker
 {
-    public CarriedFilingWorker(Func<Guid, Entity?> communication)
+    /// <summary>Task 172: the plain double with the ordinary record <paramref name="payload"/> is filed to, which an add asks again.</summary>
+    public static Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver ContainersForThePickOf(JsonElement payload)
+    {
+        var message = payload.Deserialize<UploadFinalizationPayload>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        return TestRecordContainerResolver.ForOfficeAddFiledTo(message.AssociationType, message.AssociationId);
+    }
+
+    /// <param name="containers">Task 171: the container resolver the worker asks right before it stores; null = the plain double.</param>
+    public CarriedFilingWorker(
+        Func<Guid, Entity?> communication, Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver? containers = null)
     {
         var documents = new Mock<IDocumentDataverseService>();
         documents
@@ -293,6 +302,11 @@ internal sealed class CarriedFilingWorker
                 }
             });
 
+        var jobs = new Mock<IProcessingJobService>();
+        jobs.Setup(j => j.UpdateProcessingJobAsync(It.IsAny<Guid>(), It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .Callback((Guid _, object request, CancellationToken _) => JobUpdates.Enqueue(JsonSerializer.Serialize(request)))
+            .Returns(Task.CompletedTask);
+
         var graphClientFactory = Mock.Of<IGraphClientFactory>();
         var spe = new Mock<SpeFileStore>(
             MockBehavior.Loose,
@@ -304,6 +318,7 @@ internal sealed class CarriedFilingWorker
         spe.Setup(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new MemoryStream(new byte[] { 1, 2, 3 }));
         spe.Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Callback((string drive, string _, Stream _, CancellationToken _) => Uploads.Enqueue(drive))
             .ReturnsAsync((string _, string path, Stream _, CancellationToken _) => new FileHandleDto(
                 $"item-{Guid.NewGuid():N}", path, null, 10, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, false,
                 $"https://contoso.sharepoint.com/{path}"));
@@ -340,7 +355,7 @@ internal sealed class CarriedFilingWorker
         // Task 155e (F3): an attachments-only message's already-saved check, as UploadFinalizationAttachmentsOnlyTests composes it.
         services.AddScoped(_ => new Sprk.Bff.Api.Services.Office.OfficeStorageUploader(
             spe.Object, NullLogger<Sprk.Bff.Api.Services.Office.OfficeStorageUploader>.Instance));
-        services.AddScoped(_ => TestRecordContainerResolver.ForBusinessUnitContainers(_ => true));
+        services.AddScoped(_ => containers ?? TestRecordContainerResolver.ForBusinessUnitContainers(_ => true));
         services.AddScoped(_ => new EmailDocumentFilingMirror(
             new RecordOwnershipResolverDouble(),
             SecureChildShareWorld.RestamperOver(() => shareWorld),
@@ -366,7 +381,7 @@ internal sealed class CarriedFilingWorker
             Options.Create(new ServiceBusOptions()),
             Options.Create(new GraphOptions()),
             documents.Object,
-            Mock.Of<IProcessingJobService>(),
+            jobs.Object,
             jobSubmission.Object,
             new ConfigurationBuilder().Build(),
             new RecordOwnershipResolverDouble());
@@ -376,6 +391,12 @@ internal sealed class CarriedFilingWorker
 
     /// <summary>Every document create, with the id it was given, in order.</summary>
     public List<(CreateDocumentRequest Request, Guid Id)> Created { get; } = new();
+
+    /// <summary>Every update of the job's row, as JSON, in order.</summary>
+    public ConcurrentQueue<string> JobUpdates { get; } = new();
+
+    /// <summary>The drive of every file the worker stored.</summary>
+    public ConcurrentQueue<string> Uploads { get; } = new();
 
     /// <summary>Every app-only read of a communication (the create helper's look at C after a filed create).</summary>
     public ConcurrentQueue<Guid> CommunicationReads { get; } = new();

@@ -17,7 +17,7 @@
  * - ADR-021: Fluent UI v9 with dark mode support
  * - ADR-022: React 16 APIs (platform-provided React)
  *
- * @version 1.1.1
+ * @version 1.1.2
  */
 
 import * as React from 'react';

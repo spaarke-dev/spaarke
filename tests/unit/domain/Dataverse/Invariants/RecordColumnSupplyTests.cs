@@ -62,7 +62,9 @@ public class RecordColumnSupplyTests
             || (RecordColumnSets.R1CoreAncestorColumns.TryGetValue(table, out var core) && core.Contains(column))).ToList();
 
         governed.Should().NotBeEmpty("the scan reads the solution file");
-        governed.Where(column => RecordColumnSupply.For(table, column) is null).Should().BeEmpty("each says who may supply it");
+        var refusedByTheStampRule = RecordColumnSets.R1UnsupportedRegardingLookups.TryGetValue(table, out var unsupported) ? unsupported.ToArray() : [];
+        governed.Where(column => RecordColumnSupply.For(table, column) is null).Should().BeEquivalentTo(refusedByTheStampRule,
+            "each says who may supply it, but the lookups a load does not take: a row that holds one is refused by the stamp rule");
     }
 
     [Theory]
@@ -140,16 +142,20 @@ public class RecordColumnSupplyTests
     }
 
     [Fact]
-    public void ADocumentsIpLinks_AreRefused_WhileNoFilingDefinitionHoldsThem()
+    public void ADocumentsIpLinks_AreRefused_ThoughSpaarkeFilesADocumentUnderThem()
     {
         foreach (var column in new[] { "sprk_relatedipright", "sprk_relatedipfamily" })
-            RecordColumnSupply.For("sprk_document", column)!.FromSource.Should().Be(DocumentLinkFields.LogicalNames.Contains(column));
+        {
+            DocumentLinkFields.LogicalNames.Should().Contain(column, "Spaarke's own writers file under it");
+            RecordColumnSupply.For("sprk_document", column)!.FromSource.Should().BeFalse("what a loaded document gets from it is not decided");
+        }
+
         RecordColumnSupply.For("sprk_document", "sprk_relatedservicerequest")!.FromSource.Should().BeTrue();
 
         string Reason(string column) => new ColumnSupplyCheck("sprk_document").Check(
             new InvariantRow(new Entity("sprk_document") { [column] = "v" }, InvariantOperation.Create), Context, ReferenceSnapshot.Empty).Reason!;
-        Reason("sprk_relatedipright").Should().Contain("no rule yet").And.Contain("sprk_relatedipright");
-        Reason("sprk_relatedipfamily").Should().Contain("no rule yet");
+        Reason("sprk_relatedipright").Should().Contain("does not take a link to an IP right").And.Contain("sprk_relatedipright");
+        Reason("sprk_relatedipfamily").Should().Contain("does not take a link to an IP right");
         Reason("sprk_containerid").Should().NotContain("IP right").And.Contain("omit it");
     }
 

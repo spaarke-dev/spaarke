@@ -12,6 +12,15 @@
   ],
   "rows": [
     {
+      "sprk_gridconfigurationid": "00000000-0000-4000-8000-000000005020",
+      "sprk_configjson": "{\"_version\":\"1.0\",\"source\":{\"type\":\"inline\",\"fetchXml\":\"<fetch><entity name='sprk_ipright'><attribute name='sprk_iprightid' /><attribute name='sprk_name' /><attribute name='sprk_referencenumber' /><attribute name='sprk_iptype' /><attribute name='sprk_officeid' /><attribute name='sprk_filingtypeid' /><attribute name='sprk_stageid' /><attribute name='sprk_lifecycle' /><attribute name='sprk_filingdate' /><attribute name='modifiedon' /><order attribute='modifiedon' descending='true' /><filter type='and'><condition attribute='statecode' operator='eq' value='0' /></filter></entity></fetch>\",\"layoutXml\":\"<grid name=\\\"result\\\" object=\\\"1\\\" jump=\\\"sprk_name\\\" select=\\\"1\\\" icon=\\\"1\\\" preview=\\\"1\\\"><row name=\\\"result\\\" id=\\\"sprk_iprightid\\\"><cell name=\\\"sprk_referencenumber\\\" width=\\\"160\\\" /><cell name=\\\"sprk_name\\\" width=\\\"300\\\" /><cell name=\\\"sprk_iptype\\\" width=\\\"110\\\" /><cell name=\\\"sprk_officeid\\\" width=\\\"120\\\" /><cell name=\\\"sprk_filingtypeid\\\" width=\\\"200\\\" /><cell name=\\\"sprk_stageid\\\" width=\\\"150\\\" /><cell name=\\\"sprk_lifecycle\\\" width=\\\"110\\\" /><cell name=\\\"sprk_filingdate\\\" width=\\\"100\\\" /><cell name=\\\"modifiedon\\\" width=\\\"100\\\" /></row></grid>\"},\"display\":{\"title\":\"IP Rights\",\"emptyStateMessage\":\"No IP rights found among the records you can access.\"},\"filterChips\":{\"mode\":\"allowlist\",\"allowlist\":[\"sprk_iptype\"]},\"commandBar\":{\"showDefaultCommands\":{\"newRecord\":true,\"refresh\":true,\"exportExcel\":true,\"delete\":false,\"editColumns\":false,\"editFilters\":false}},\"rowOpen\":{\"type\":\"formDialog\"},\"columns\":{\"sprk_referencenumber\":{\"label\":\"Reference\",\"width\":160},\"sprk_name\":{\"label\":\"Title or Mark\",\"width\":300},\"sprk_iptype\":{\"renderer\":\"badge\",\"label\":\"Type\",\"width\":110},\"sprk_officeid\":{\"label\":\"Office\",\"width\":120},\"sprk_filingtypeid\":{\"label\":\"Filing Type\",\"width\":200},\"sprk_stageid\":{\"label\":\"Stage\",\"width\":150},\"sprk_lifecycle\":{\"renderer\":\"badge\",\"label\":\"Lifecycle\",\"width\":110},\"sprk_filingdate\":{\"renderer\":\"date\",\"label\":\"Filed\",\"width\":100},\"modifiedon\":{\"renderer\":\"date\",\"label\":\"Last Activity\",\"width\":100}},\"behavior\":{\"selectionMode\":\"none\",\"pageSize\":250,\"enableSorting\":true,\"enableColumnResize\":true}}",
+      "sprk_entitylogicalname": "sprk_ipright",
+      "sprk_gridid": null,
+      "sprk_isdefault": false,
+      "sprk_name": "IP Rights (Workspace)",
+      "sprk_sortorder": 100
+    },
+    {
       "sprk_gridconfigurationid": "113ad380-9e63-f111-ab0c-70a8a53ec687",
       "sprk_configjson": "{\"_version\":\"1.0\",\"source\":{\"type\":\"savedquery\",\"savedQueryId\":\"3ba2301f-692e-4a29-be2e-365c923b01dd\"},\"display\":{\"title\":\"Active Matters\"},\"behavior\":{\"pageSize\":5000}}",
       "sprk_entitylogicalname": "sprk_matter",

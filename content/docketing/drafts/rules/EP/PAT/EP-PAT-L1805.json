@@ -40,7 +40,7 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": ["EP-PAT-APP", "EP-PAT-DIV", "EP-PAT-EPCT"]
+        "values": ["EP-PAT-APP", "EP-PAT-DIV"]
       }
     ]
   },

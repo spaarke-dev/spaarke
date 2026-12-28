@@ -73,6 +73,25 @@ public sealed class NextStepTests
         Assert.Equal(BaseRows, projection.NextSteps.Select(StepRow));
     }
 
+    [Fact(DisplayName = "405ad: a notPayableAction is no branch of an open Task and no trigger of a projected next period: both read what an outcome records")]
+    public void ANotPayableAction_IsNotAnOutcomesAction()
+    {
+        // Every Task type of the catalog gets one, here the grant Action.
+        ProjectionContext Of(CatalogSet? catalog) => Context(Filed(), [NonFinal(), Maintenance()], openBlocks: [NonFinalBlock()], catalog: catalog);
+        var documents = Of(null).Catalog!.Documents
+            .Select(d => new KeyValuePair<string, CatalogDocument>(d.CatalogId, d with { TaskTypes = d.TaskTypes.Select(t => t with { NotPayableActionCode = GrantedCode }).ToList() }))
+            .ToList();
+        var settings = Settings("P12Y", 60, ExpectGrant());
+
+        var without = TimelineProjector.Project(Of(null), settings);
+        var with = TimelineProjector.Project(Of(CatalogSet.Create(documents).Value!), settings);
+
+        Assert.Equal(BaseRows, with.NextSteps.Select(StepRow));
+        var triggers = with.Items.Where(i => i.Trigger.Origin == ProjectedTriggerOrigin.PreviousPeriod).Select(i => i.Trigger.ActionTypeCode).Distinct().ToList();
+        Assert.Equal(["US.PAT.MAINT_FEE.PAID"], triggers);
+        Assert.Equal(without.Items.Select(i => (Row(i), i.Trigger.ActionTypeCode)), with.Items.Select(i => (Row(i), i.Trigger.ActionTypeCode)));
+    }
+
     [Fact(DisplayName = "A member the host reports completed is closed: it gives no step, and a listed member the host did not report is not open")]
     public void CompletedMember_IsNotAStep()
     {

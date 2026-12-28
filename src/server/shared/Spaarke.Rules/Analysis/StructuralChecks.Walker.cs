@@ -52,7 +52,7 @@ public static partial class StructuralChecks
             var uses = new RuleUses();
             if (rule.Match.Trigger is ActionTypeTrigger trigger)
             {
-                uses.Codes.Add(new CodeUse(CodeRole.TriggerAction, trigger.Code, "/match/trigger"));
+                uses.Codes.AddRange(trigger.Codes.Select((code, i) => new CodeUse(CodeRole.TriggerAction, code, trigger.PointerOf(i))));
             }
 
             if (rule.GoverningDate is { Kind: RuleGoverningDateKind.AssetDate, Fact: { } governing })
@@ -173,6 +173,7 @@ public static partial class StructuralChecks
                 AddFact(cycle.Base.OrElse, "/cycle/base/orElse");
             }
 
+            AddFact(cycle.FirstTermOnOrAfter, "/cycle/firstTermOnOrAfter");
             if (cycle.Until.Kind == ParametersCycleUntilKind.AssetDate)
             {
                 AddFact(cycle.Until.Fact, "/cycle/until/fact");

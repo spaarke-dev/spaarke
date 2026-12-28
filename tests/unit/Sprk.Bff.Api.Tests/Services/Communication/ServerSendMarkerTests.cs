@@ -360,11 +360,16 @@ public class ServerSendMarkerTests
         var (processor, scoped, dv, text) = Inbound(
             MessageJson(marker, carried), inboundSigner, attachmentsJson, failFirstAttachments: kind == "marked, the attachment re-fetch faults");
 
-        await processor.ProcessAsync(Mailbox, GraphMessageId, ct: CancellationToken.None);
+        // The recording provider composes no storage, so a run whose files are to be stored ends unfinished (#2625).
+        var run = () => processor.ProcessAsync(Mailbox, GraphMessageId, ct: CancellationToken.None);
+        if (skipped)
+            await run.Should().NotThrowAsync();
+        else
+            await run.Should().ThrowAsync<InboundEmailUnfinishedException>();
 
         dv.Verify(d => d.CreateCommunicationRaceProofAsync(It.IsAny<Entity>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once,
             "the communication row is captured either way");
-        var attachmentStepRan = scoped.Requested.Contains(typeof(Sprk.Bff.Api.Services.Dataverse.DocumentIndexParentResolver));
+        var attachmentStepRan = scoped.Requested.Contains(typeof(Sprk.Bff.Api.Services.Email.IEmailAttachmentProcessor));
         var archiveStepRan = scoped.Requested.Contains(typeof(Sprk.Bff.Api.Infrastructure.Graph.SpeFileStore));
         attachmentStepRan.Should().Be(!skipped, "attachment documents are filed unless this server sent exactly these files");
         archiveStepRan.Should().Be(!skipped, "the .eml is archived unless this server sent exactly these files");

@@ -213,6 +213,15 @@ public record UploadFinalizationPayload
     public bool AttachmentsOnly { get; init; }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 171: the save accepted this attachments-only add because Spaarke itself keeps the <c>.eml</c> in
+    /// the shared email archive, so the archive must still be allowed when the worker asks again right before it stores
+    /// (<c>RecordContainerResolver.MayStillStoreBesideEmlAsync</c>, asked for every add since task 172).
+    /// </summary>
+    /// <remarks>Omitted from the JSON when false, so every other message is byte-identical to before.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BesideArchivedEml { get; init; }
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 155c (#3879): the filing and Access Permission the Outlook email save decided for its
     /// <c>.eml</c> under the communication <see cref="RelatedCommunicationId"/> (task 155b-2), carried so every document the worker
     /// creates for the save — each attachment child, and the fallback create — takes EXACTLY that decision. The worker never

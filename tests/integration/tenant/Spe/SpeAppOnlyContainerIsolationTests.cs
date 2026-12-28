@@ -558,26 +558,49 @@ public class SpeAppOnlyContainerIsolationTests
     private const string OwnLivePath = "/v1.0/storage/fileStorage/containers/" + OwnContainer;
     private const string OwnPropertiesPath = OwnLivePath + "/customProperties";
 
+    /// <summary>Bounds a real hang only, and the limit of every step that is not meant to run out.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
+
+    /// <summary>The limit of the one step that hangs. It may run out at any point of that step: the outcome is the same.</summary>
+    private static readonly TimeSpan HungStepLimit = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>A request that ends only when its own token does.</summary>
+    private static Task NeverAnswers(CancellationToken token) => Task.Delay(Timeout.InfiniteTimeSpan, token);
+
     [Fact]
     public async Task SpeAdmin_Restore_WhenTheReMarkPatchHangs_ReturnsTheContainerToTheBin_WithARefreshedRecord()
     {
-        // The PATCH never answers in time; the caller gives up after 3 s. The restore must still end defined: back in
+        // The PATCH never answers; the caller gave up while the restore was sent. The restore must still end defined: back in
         // the bin, its record re-written (ttl restarted with SPE's retention), not live and unmarked.
+        // Only the re-mark step gets a short limit: every other step has minutes, so a slow machine cannot end it early (#4699).
+        using var caller = new CancellationTokenSource();
+        SpeAdminGraphService service = null!;
         var graph = DeletedList(OwnContainer)
             .Respond("POST", OwnRestorePath, $$"""{"id":"{{OwnContainer}}"}""")
+            .Before("POST", OwnRestorePath, _ =>
+            {
+                service.UncancellableStepTimeout = HungStepLimit;
+                caller.Cancel();
+                return Task.CompletedTask;
+            })
             .Respond("PATCH", OwnPropertiesPath, "{}")
-            .Before("PATCH", OwnPropertiesPath, token => Task.Delay(TimeSpan.FromSeconds(10), token))
+            .Before("PATCH", OwnPropertiesPath, NeverAnswers)
             .Respond("DELETE", OwnLivePath, "", HttpStatusCode.NoContent);
         var records = new FakeSpeDeletedContainerRecords();
         records.Seed(OwnContainer, Customer, OwnUnit, Config().ContainerTypeId);
         var seededAt = records.RecordOf(OwnContainer)!.DeletedAt;
-        var service = SpeAdmin(graph, records);
-        service.UncancellableStepTimeout = TimeSpan.FromMilliseconds(500);
-        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        service = SpeAdmin(graph, records);
+        service.UncancellableStepTimeout = HangGuard;
+        // The re-mark step is over once the record is re-written; the delete that follows has minutes again.
+        records.BeforeNext("Replace", () =>
+        {
+            service.UncancellableStepTimeout = HangGuard;
+            return Task.CompletedTask;
+        });
 
-        var act = () => service.RestoreContainerForConfigAsync(Config(), OwnContainer, caller.Token);
+        var act = () => service.RestoreContainerForConfigAsync(Config(), OwnContainer, caller.Token).WaitAsync(HangGuard);
 
-        await act.Should().ThrowAsync<Exception>();
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*moved back to the recycle bin*");
         graph.Requests.Should().Contain(r => r.Method == "DELETE" && r.Path == OwnLivePath,
             "a restored container that could not be re-marked goes back to the recycle bin");
         var record = records.RecordOf(OwnContainer);
@@ -605,10 +628,10 @@ public class SpeAppOnlyContainerIsolationTests
         using var caller = new CancellationTokenSource();
 
         var restore = SpeAdmin(graph, records).RestoreContainerForConfigAsync(Config(), OwnContainer, caller.Token);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await entered.Task.WaitAsync(HangGuard);
         caller.Cancel();                       // the client disconnects mid-PATCH
         release.TrySetResult();
-        var restored = await restore.WaitAsync(TimeSpan.FromSeconds(30));
+        var restored = await restore.WaitAsync(HangGuard);
 
         restored.Should().BeTrue("the restore Graph carried out is finished, whatever the caller did");
         graph.Requests.Should().Contain(r => r.Method == "GET" && r.Path == OwnLivePath, "the marker and stamp were read back");
@@ -620,18 +643,23 @@ public class SpeAppOnlyContainerIsolationTests
     public async Task SpeAdmin_CreateBind_WhenTheStampPatchHangs_TheCompensatingDeleteRuns()
     {
         // The container exists once the POST answers; a bind that never completes must remove it, even though the
-        // caller has given up — never leave it live and unbound.
-        var graph = new RoutedGraph()
-            .Respond("POST", "/v1.0/storage/fileStorage/containers", """{"id":"new-container","displayName":"New"}""")
-            .Respond("PATCH", "/v1.0/storage/fileStorage/containers/new-container/customProperties", "{}")
-            .Before("PATCH", "/v1.0/storage/fileStorage/containers/new-container/customProperties",
-                token => Task.Delay(TimeSpan.FromSeconds(10), token))
+        // caller has given up — never leave it live and unbound. The bind would succeed if the PATCH answered.
+        using var caller = new CancellationTokenSource();
+        SpeAdminGraphService service = null!;
+        var graph = NewContainerGraph("New", OwnUnit)
+            .Before("POST", "/v1.0/storage/fileStorage/containers", _ =>
+            {
+                service.UncancellableStepTimeout = HungStepLimit; // from here on only the bind step uses it
+                caller.Cancel();
+                return Task.CompletedTask;
+            })
+            .Before("PATCH", "/v1.0/storage/fileStorage/containers/new-container/customProperties", NeverAnswers)
             .Respond("DELETE", "/v1.0/storage/fileStorage/containers/new-container", "", HttpStatusCode.NoContent);
-        var service = SpeAdmin(graph);
-        service.UncancellableStepTimeout = TimeSpan.FromMilliseconds(500);
-        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        service = SpeAdmin(graph);
+        service.UncancellableStepTimeout = HangGuard;
 
-        var act = () => service.CreateContainerAsync(graph.Client, Config().ContainerTypeId, "New", null, OwnUnit, caller.Token);
+        var act = () => service.CreateContainerAsync(graph.Client, Config().ContainerTypeId, "New", null, OwnUnit, caller.Token)
+            .WaitAsync(HangGuard);
 
         await act.Should().ThrowAsync<SpeAdminGraphService.ContainerBindingException>();
         graph.Requests.Should().Contain(r => r.Method == "DELETE" && r.Path == "/v1.0/storage/fileStorage/containers/new-container",
@@ -652,10 +680,10 @@ public class SpeAppOnlyContainerIsolationTests
         using var caller = new CancellationTokenSource();
 
         var create = SpeAdmin(graph).CreateContainerAsync(graph.Client, Config().ContainerTypeId, "New", null, OwnUnit, caller.Token);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await entered.Task.WaitAsync(HangGuard);
         caller.Cancel();
         release.TrySetResult();
-        var created = await create.WaitAsync(TimeSpan.FromSeconds(30));
+        var created = await create.WaitAsync(HangGuard);
 
         created.Id.Should().Be("new-container");
         graph.Requests.Should().Contain(r => r.Method == "GET" && r.Path == "/v1.0/storage/fileStorage/containers/new-container",
@@ -1065,7 +1093,7 @@ public class SpeAppOnlyContainerIsolationTests
         private readonly List<Sent> _requests = new();
 
         public RoutedGraph()
-            => Client = new GraphServiceClient(new HttpClient(this), new AnonymousAuthenticationProvider(), Base);
+            => Client = new GraphServiceClient(new HttpClient(this) { Timeout = Timeout.InfiniteTimeSpan }, new AnonymousAuthenticationProvider(), Base);
 
         public GraphServiceClient Client { get; }
 
@@ -1098,6 +1126,7 @@ public class SpeAppOnlyContainerIsolationTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested(); // as the real transport: a cancelled call reaches no one
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
             var path = request.RequestUri!.AbsolutePath;
             _requests.Add(new Sent(request.Method.Method, path, request.RequestUri.Query, body));

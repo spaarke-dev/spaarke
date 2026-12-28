@@ -176,6 +176,7 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     internal Guid WriterDecisionReaderRoleId { get; private set; }
     internal Guid OntologyWriterFieldWritersProfileId { get; private set; }
     internal Guid OntologyWriterFirmReasonProfileId { get; private set; }
+    internal Guid OntologyWriterIpRightProfileId { get; private set; }
     internal static readonly string[] LockedTables = ["sprk_invoice", "sprk_matter", "sprk_project", "sprk_workassignment"];
 
     /// <summary>
@@ -293,6 +294,7 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         dv.UserUnit[dv.WriterAppUser] = dv.WriterUnitId;
         dv.OntologyWriterFieldWritersProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterFieldWritersProfileName);
         dv.OntologyWriterFirmReasonProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterFirmReasonProfileName);
+        dv.OntologyWriterIpRightProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterIpRightProfileName);
         dv.OntologyRoleId = dv.AddRole(dv.CustomerUnitId, SecureRecordSetupProcedure.OntologyServiceRoleName, parentRootRoleId: dv.RootOntologyRoleId);
         dv.WriterOntologyRoleId = dv.AddRole(dv.WriterUnitId, SecureRecordSetupProcedure.OntologyServiceRoleName, parentRootRoleId: dv.RootOntologyRoleId);
 

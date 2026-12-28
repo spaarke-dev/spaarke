@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>021 and 017 complete</gate>
+    <status>completed</status>
+<notes>Completed 2026-12-10 on branch ip-r1/task-023b (criterion 4 decided as owner option a, built in slices A/B/C; criteria 1-11 met in code). The writer role's live grant (scripts/Set-OntologyWriterIpCloseGrant.ps1) is a gated deploy step, not a criterion. See notes/task-023-notes.md "Criterion 4 (owner option a)". rework: none task 023</notes>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Rules fully stated in FR-06, FR-14 and design §5.5.5; DecisionRecordWriter is an existing reference.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W6</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>021, 017</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fill IpStatusRules: the BFF derives lifecycle and the ST.27 state and stage from the right's stage, refuses a direct lifecycle write, refuses a closing stage without a closed reason, and records a non-routine close (abandon, withdraw, surrender, stop prosecution) as a Decision Record entry. For a Closed right the ST.27 state comes from the closed-reason row, and moving a right to Approved to file stamps approved on and approved by (the acting user) when the caller gives neither (design §5.5.5, §8, v0.4.2).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF write path and the Decision Record.</role>
+  <goal>IpStatusRules sets lifecycle and ST.27 columns from the stage row on every stage change; refusals use ip_ errorCodes; a close with a non-routine closed reason writes a Decision Record entry through DecisionRecordWriter in the same operation.</goal>
+
+  <context>
+    <background>spec.md FR-06 (lifecycle derived from stage, never written directly), FR-14 (users and Confirm-gated rule outcomes set the stage; closing needs a closed reason; non-routine close is a Decision), spec Unresolved Questions (office status mapping content is out of scope; manual stage entry works without it); design.md §5.5.5. Stage rows (task 017) carry lifecycle and ST.27 values; closed-reason rows carry the non-routine flag, the ST.27 state and the continued-in-later-filings flag (design §5.5.5 v0.4.2, Helios review R-03); the filing-plan columns come from task 012 (Helios review R-04).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpStatusRules.cs</file>
+      <file role="output">tests/unit/domain/Ip/IpStatusRulesTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (~:576)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (PreWriteRule shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">Seam and error codes.</dependency>
+      <dependency task="017" status="pending">Stage and closed-reason rows.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: lifecycle. One owner (this rule); fail closed if the stage row cannot be read.</constraint>
+    <constraint source="ADR-019">Scope: refusals. ProblemDetails with ip_lifecycle_written_directly and ip_close_without_reason.</constraint>
+    <constraint source="ADR-015">Scope: Decision Record and logs. The Decision Record entry carries identifiers, codes and the closed reason, not the right's title.</constraint>
+    <constraint source="ADR-038">Scope: tests at the path above.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Implement lifecycle and ST.27 derivation from the stage row on create and on stage change.</step>
+    <step order="2">Implement the two refusals and the Decision Record write for non-routine closes.</step>
+    <step order="3">Unit tests; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If DecisionRecordWriter cannot write an entry inside the same write operation as the right update, STOP and escalate rather than writing it afterwards.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpStatusRules.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpStatusRulesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Setting stage Filed on a patent right sets lifecycle Pending and its ST.27 state and stage from the stage row.</criterion>
+    <criterion testable="true">Negative: a payload that writes lifecycle directly, or lifecycle inconsistent with stage, is refused with ip_lifecycle_written_directly.</criterion>
+    <criterion testable="true">Negative: moving to a Closed stage without a closed reason is refused with ip_close_without_reason.</criterion>
+    <criterion testable="true">Closing with reason Abandoned or Stop prosecution writes one Decision Record entry; closing with Expired or Not filed writes none.</criterion>
+    <criterion testable="true">Closing a Planned right with Not filed sets lifecycle Closed and ST.27 state Unspecified; closing a WO-PAT-PCT right with National phase filed sets ST.27 state Terminated (state from the closed-reason row); setting stage National phase on a WO-PAT-PCT right sets lifecycle Pending.</criterion>
+    <criterion testable="true">Moving a right to Approved to file with no approver stamps the acting user and today; an approver contact and date given by the caller are kept.</criterion>
+    <criterion testable="true">Negative: if the stage row cannot be read, the write is refused (fail closed).</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives above; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Key-field change (task 021 notes): status checks on the typed key-field change read the stored stage and lifecycle (select them in IpKeyFieldChange); a generic update still cannot write lifecycle.</criterion>
+    <criterion testable="true">Classification after create (task 022 DEF-8, decided 2026-12-08 following the owner's E1 pattern: lock on generic update, change through a typed operation; no generic update hook): the stage moves only through a typed writer-only stage change that builds the right as it will be (as IpKeyFieldChange does: stage, parent, fact columns, links) and runs IpClassificationRules.CheckAsync, so a move out of Planned is refused when a required link or fact is missing; sprk_parentrightid and the fact columns sprk_entitysize, sprk_markform, sprk_kindofmark, sprk_register join the IP key-field set (refused on generic updates, changed through PATCH /api/ip/{table}/{id}/key-fields, which runs the classification); a key-field change to a right's filing type or office reads the rights that name it as parent (_sprk_parentrightid_value) and evaluates each, refusing the change with the first child's code. Test each, including a WO-TM-IR moved Planned to Pending with no MADRID_BASIC link (refused) and a continuation re-parented to a provisional (refused).</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

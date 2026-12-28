@@ -622,13 +622,15 @@ public partial class ChildRecordContainerResolutionTests
     };
 
     [Theory(DisplayName = "Task 155 f3: the ONE record read requests EXACTLY every column whose target is or can hang off a root, plus the polymorphic pair — pinned against the live lookup sweep")]
+    // spaarke-ip-module-r1 task 030: todo, event, memo, communication and analysis also carry task 015's IP regarding lookups
+    // (sprk_regardingipfamily > sprk_ipfamily, a root; sprk_regardingipright > sprk_ipright, an intermediate; live spaarkedev1 2026-12-08).
     [InlineData("sprk_todo", "both",
         "createdby>systemuser;createdonbehalfby>systemuser;modifiedby>systemuser;modifiedonbehalfby>systemuser;"
         + "ownerid>systemuser|team;owningbusinessunit>businessunit;owningteam>team;owninguser>systemuser;"
         + "sprk_assignedto>contact;sprk_regardingagreement>sprk_agreement;sprk_regardinganalysis>sprk_analysis;"
         + "sprk_regardingbudget>sprk_budget;sprk_regardingcommunication>sprk_communication;"
         + "sprk_regardingcontact>contact;sprk_regardingdocument>sprk_document;sprk_regardingevent>sprk_event;"
-        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingproject>sprk_project;"
         + "sprk_regardingrecordtype>sprk_recordtype_ref;sprk_regardingreportcard>sprk_reportcard;"
         + "sprk_regardingservicerequest>sprk_servicerequest;sprk_regardingworkassignment>sprk_workassignment;"
@@ -645,7 +647,7 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_regardingaccount>account;sprk_regardingagreement>sprk_agreement;"
         + "sprk_regardinganalysis>sprk_analysis;sprk_regardingbudget>sprk_budget;"
         + "sprk_regardingcommunication>sprk_communication;sprk_regardingcontact>contact;"
-        + "sprk_regardingevent>sprk_event;sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardingevent>sprk_event;sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingproject>sprk_project;"
         + "sprk_regardingrecordtype>sprk_recordtype_ref;sprk_regardingreportcard>sprk_reportcard;"
         + "sprk_regardingservicerequest>sprk_servicerequest;sprk_regardingworkassignment>sprk_workassignment;"
@@ -710,7 +712,7 @@ public partial class ChildRecordContainerResolutionTests
         + "ownerid>systemuser|team;owningbusinessunit>businessunit;owningteam>team;owninguser>systemuser;"
         + "sprk_communicationthread>sprk_communicationthread;sprk_regardingaccount>account;"
         + "sprk_regardinganalysis>sprk_analysis;sprk_regardingbudget>sprk_budget;sprk_regardingevent>sprk_event;"
-        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingperson>contact;"
         + "sprk_regardingproject>sprk_project;sprk_regardingrecordtype>sprk_recordtype_ref;"
         + "sprk_regardingreportcard>sprk_reportcard;sprk_regardingservicerequest>sprk_servicerequest;"
@@ -725,11 +727,14 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_assignedattorney2>contact;sprk_assignedparalegal1>contact;sprk_assignedparalegal2>contact;"
         + "sprk_documentid>sprk_document;sprk_outputfileid>sprk_document;sprk_playbook>sprk_analysisplaybook;"
         + "sprk_regardingbudget>sprk_budget;sprk_regardingcommunication>sprk_communication;"
-        + "sprk_regardingdocument>sprk_document;sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardingdocument>sprk_document;sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingproject>sprk_project;sprk_regardingrecordtype>sprk_recordtype_ref;"
         + "sprk_regardingservicerequest>sprk_servicerequest;sprk_regardingworkassignment>sprk_workassignment;"
         + "sprk_reviewerby>systemuser")]
     // sprk_document: a sprk_regardingrecordid STRING but NO sprk_regardingrecordtype column (live) — the pair is id-only.
+    // Task 030 (uac-r2 C1): sprk_relatedipfamily > sprk_ipfamily and sprk_relatedipright > sprk_ipright come from
+    // scripts/Set-IpRegardingSchema.ps1 (created and -Verify PASS on dev, task 015, 2026-12-08); not re-swept here (the
+    // Dataverse MCP describe was refused 2026-12-09).
     [InlineData("sprk_document", "id",
         "createdby>systemuser;createdonbehalfby>systemuser;modifiedby>systemuser;modifiedonbehalfby>systemuser;"
         + "ownerid>systemuser|team;owningbusinessunit>businessunit;owningteam>team;owninguser>systemuser;"
@@ -738,7 +743,8 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_email>email;sprk_invoice>sprk_invoice;sprk_invoicereviewedby>systemuser;sprk_matter>sprk_matter;"
         + "sprk_parentdocument>sprk_document;sprk_project>sprk_project;sprk_relatedagreement>sprk_agreement;"
         + "sprk_relatedcommunication>sprk_communication;sprk_relatedcontact>contact;sprk_relatedevent>sprk_event;"
-        + "sprk_relatedinvoice>sprk_invoice;sprk_relatedmatter>sprk_matter;sprk_relatedorganization>sprk_organization;"
+        + "sprk_relatedinvoice>sprk_invoice;sprk_relatedipfamily>sprk_ipfamily;sprk_relatedipright>sprk_ipright;"
+        + "sprk_relatedmatter>sprk_matter;sprk_relatedorganization>sprk_organization;"
         + "sprk_relatedproject>sprk_project;sprk_relatedservicerequest>sprk_servicerequest;sprk_relatedtodo>sprk_todo;"
         + "sprk_relatedvendororg>sprk_organization;sprk_relatedworkassignment>sprk_workassignment;"
         + "sprk_workassignment>sprk_workassignment;transactioncurrencyid>transactioncurrency")]
@@ -762,7 +768,7 @@ public partial class ChildRecordContainerResolutionTests
         + "sprk_regardingagreement>sprk_agreement;sprk_regardinganalysis>sprk_analysis;"
         + "sprk_regardingbudget>sprk_budget;sprk_regardingcommunication>sprk_communication;"
         + "sprk_regardingcontact>contact;sprk_regardingdocument>sprk_document;sprk_regardingevent>sprk_event;"
-        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingmatter>sprk_matter;"
+        + "sprk_regardinginvoice>sprk_invoice;sprk_regardingipfamily>sprk_ipfamily;sprk_regardingipright>sprk_ipright;sprk_regardingmatter>sprk_matter;"
         + "sprk_regardingorganization>sprk_organization;sprk_regardingproject>sprk_project;"
         + "sprk_regardingrecordtype>sprk_recordtype_ref;sprk_regardingservicerequest>sprk_servicerequest;"
         + "sprk_regardingtimekeeper>sprk_timekeeper;sprk_regardingworkassignment>sprk_workassignment;"
@@ -2904,6 +2910,10 @@ public partial class ChildRecordContainerResolutionTests
             "sprk_recordtype_ref", "sprk_memo", "sprk_timekeeper",
             // ebilling-r1 task 026: the Invoice Line (live; no sprk_issecure column).
             "sprk_billingevent",
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F3): the IP tables (live; the family and the right carry
+            // sprk_issecure but no sprk_containerid).
+            "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+            "sprk_iptrademarkclass", "sprk_ipdesignitem", // task 051
         };
 
         private readonly Dictionary<string, EntitySecurability> _classificationOverrides = new(StringComparer.Ordinal);
@@ -2916,9 +2926,9 @@ public partial class ChildRecordContainerResolutionTests
         /// Naming the column on one faults, as Dataverse does.</param>
         public World(string[]? securable = null, string[]? unknown = null, string[]? noContainerColumn = null)
         {
-            _noContainerColumn.UnionWith(noContainerColumn ?? []);
+            _noContainerColumn.UnionWith(noContainerColumn ?? ["sprk_ipfamily", "sprk_ipright"]);
             _securable = new HashSet<string>(
-                securable ?? ["sprk_project", "sprk_matter", "sprk_workassignment"], StringComparer.Ordinal);
+                securable ?? ["sprk_project", "sprk_matter", "sprk_workassignment", "sprk_ipfamily", "sprk_ipright"], StringComparer.Ordinal);
             _known.ExceptWith(unknown ?? []);
 
             _service
@@ -3178,12 +3188,15 @@ public partial class ChildRecordContainerResolutionTests
             return this;
         }
 
-        public World WithBusinessUnit(string? container)
+        public World WithBusinessUnit(string? container) => WithBusinessUnit(BusinessUnitId, container);
+
+        /// <summary>spaarke-ip-module-r1 task 032c: another business unit, so a row owned there resolves ITS container.</summary>
+        public World WithBusinessUnit(Guid businessUnitId, string? container)
         {
-            var bu = new Entity("businessunit", BusinessUnitId);
+            var bu = new Entity("businessunit", businessUnitId);
             if (container is not null) bu["sprk_containerid"] = container;
 
-            _rows[("businessunit", BusinessUnitId)] = () => bu;
+            _rows[("businessunit", businessUnitId)] = () => bu;
             return this;
         }
 
@@ -3199,12 +3212,14 @@ public partial class ChildRecordContainerResolutionTests
             string? pairId = null,
             Guid? pairType = null,
             bool? isSecure = null,
-            string? container = null)
+            string? container = null,
+            Guid? businessUnit = null)
         {
-            var row = new Entity(entity, id)
-            {
-                ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId)
-            };
+            // spaarke-ip-module-r1 task 032c: businessUnit names the owning business unit (default: the world's one); Guid.Empty
+            // leaves owningbusinessunit ABSENT on the row.
+            var row = new Entity(entity, id);
+            if ((businessUnit ?? BusinessUnitId) is var owningUnit && owningUnit != Guid.Empty)
+                row["owningbusinessunit"] = new EntityReference("businessunit", owningUnit);
             foreach (var (column, target, targetId) in lookups ?? [])
             {
                 row[column] = new EntityReference(target, targetId);

@@ -71,7 +71,7 @@ public class CommunicationParticipantIndexerTests
         var contactId = Guid.NewGuid();
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync("counsel@firm.com", It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync("counsel@firm.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new Entity("contact", contactId));
 
         var created = new List<Entity>();
@@ -119,7 +119,7 @@ public class CommunicationParticipantIndexerTests
         row["sprk_isresolved"].Should().Be(true);
         ((OptionSetValue)row["sprk_role"]).Value.Should().Be(RoleFrom);
         // A pre-resolved sender is NOT looked up via the email→contact resolver.
-        resolver.Verify(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        resolver.Verify(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()), Times.Never);
     }
 
     // ── (2/Q-D) unresolved external address — row with both lookups null, isresolved=false, addresstext set ──
@@ -128,7 +128,7 @@ public class CommunicationParticipantIndexerTests
     {
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -154,10 +154,10 @@ public class CommunicationParticipantIndexerTests
         var contactId = Guid.NewGuid();
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync("known@firm.com", It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync("known@firm.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new Entity("contact", contactId));
         resolver
-            .Setup(r => r.QueryContactByEmailAsync("unknown@external.com", It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync("unknown@external.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -185,7 +185,7 @@ public class CommunicationParticipantIndexerTests
         var communicationId = Guid.NewGuid();
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -241,7 +241,7 @@ public class CommunicationParticipantIndexerTests
 
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -263,7 +263,7 @@ public class CommunicationParticipantIndexerTests
     {
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();

@@ -204,10 +204,20 @@ public class SecureChildNewCommandAgreementTests
             "adapters", "bffChildWriteAdapter.ts"));
         var client = Quoted(Regex.Match(adapter, @"OWNERSHIP_CHILD_TABLES[^=]*=\s*new Set\(\[(?<list>[^\]]*)\]\)").Groups["list"].Value);
 
-        var roots = new[] { "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_servicerequest" };
-        var server = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.OwnershipParentEntities
-            .Where(t => !roots.Contains(t, StringComparer.OrdinalIgnoreCase))
+        // The roots the client list leaves out, written out by hand on purpose (uac-r2 gate review): the three secure-flagged roots and
+        // the non-secure cores (the service request; spaarke-data-onboarding-r1 task 036a, the import batch;
+        // spaarke-ip-module-r1 task 030, the IP family). Never derived from the
+        // resolver, so the code is checked against this list, not against itself: a root added to (or dropped from) the code without
+        // this list fails below.
+        string[] roots = ["sprk_importbatch", "sprk_ipfamily", "sprk_matter", "sprk_project", "sprk_servicerequest", "sprk_workassignment"];
+
+        var parents = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.OwnershipParentEntities;
+        var codeRoots = parents
+            .Where(t => !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsReparentableChild(t))
             .OrderBy(t => t, StringComparer.Ordinal).ToArray();
+        Assert.Equal(roots, codeRoots);
+
+        var server = parents.Where(t => !roots.Contains(t, StringComparer.Ordinal)).OrderBy(t => t, StringComparer.Ordinal).ToArray();
 
         Assert.NotEmpty(client);
         Assert.Equal(server, client);

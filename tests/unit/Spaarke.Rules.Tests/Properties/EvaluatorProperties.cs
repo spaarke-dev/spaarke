@@ -26,9 +26,9 @@ public sealed class EvaluatorProperties
         .Where(f => f.TryGet("asset.office.st3Code", out var office) && office.Text == "US" && f.TryGet("asset.ipType", out var type) && type.Text == "PATENT")
         .ToList());
 
-    internal static EvaluationContext DraftContext(CompiledRule rule, LocalDate baseDate, FactSnapshot facts, IReadOnlyList<CompiledRule>? rules = null) => new()
+    private static EvaluationContext DraftContext(string trigger, LocalDate baseDate, FactSnapshot facts, IReadOnlyList<CompiledRule>? rules = null) => new()
     {
-        Action = Action(((ActionTypeTrigger)rule.Document.Match.Trigger).Code, baseDate),
+        Action = Action(trigger, baseDate),
         Facts = facts,
         Rules = rules ?? Drafts.Value,
         Calendars = SuiteInputs.ProductionCalendars,
@@ -37,12 +37,20 @@ public sealed class EvaluatorProperties
         CalendarKnownAt = SuiteInputs.KnownAtNow,
     };
 
-    private static DraftSample Pick(Gen g) => new(g.Pick(Drafts.Value), g.Pick(UsPatentFixtures.Value));
+    /// <summary>Each draft with each Action type it answers.</summary>
+    private static readonly Lazy<IReadOnlyList<(CompiledRule Rule, string Trigger)>> Triggered = new(() => Drafts.Value
+        .SelectMany(rule => ((ActionTypeTrigger)rule.Document.Match.Trigger).Codes.Select(trigger => (rule, trigger))).ToList());
 
-    /// <summary>A draft and a fixture; shown by rule key in a falsification message.</summary>
-    private sealed record DraftSample(CompiledRule Rule, FactSnapshot Facts)
+    private static DraftSample Pick(Gen g)
     {
-        public override string ToString() => Rule.Document.RuleKey + " on fixture facts of " + (Facts.TryGet("asset.filingTypeCode", out var type) ? type.Text : "?");
+        var (rule, trigger) = g.Pick(Triggered.Value);
+        return new DraftSample(rule, trigger, g.Pick(UsPatentFixtures.Value));
+    }
+
+    /// <summary>A draft, one of its triggers and a fixture; shown by rule key and trigger in a falsification message.</summary>
+    private sealed record DraftSample(CompiledRule Rule, string Trigger, FactSnapshot Facts)
+    {
+        public override string ToString() => Rule.Document.RuleKey + " on " + Trigger + " and fixture facts of " + (Facts.TryGet("asset.filingTypeCode", out var type) ? type.Text : "?");
     }
 
     private static IReadOnlyList<CreateTaskIntent> Tasks(OutcomePlan plan, CompiledRule rule) =>
@@ -53,26 +61,26 @@ public sealed class EvaluatorProperties
     {
         Assert.Equal(5, Drafts.Value.Count);
         Assert.True(UsPatentFixtures.Value.Count >= 2);
-        foreach (var rule in Drafts.Value)
+        foreach (var (rule, trigger) in Triggered.Value)
         {
-            Assert.NotEmpty(Tasks(Evaluator.Evaluate(DraftContext(rule, new LocalDate(2026, 11, 30), UsPatentFixtures.Value[0])), rule));
+            Assert.NotEmpty(Tasks(Evaluator.Evaluate(DraftContext(trigger, new LocalDate(2026, 11, 30), UsPatentFixtures.Value[0])), rule));
         }
     }
 
     [Fact(DisplayName = "Property: evaluation is deterministic (the same inputs give byte-identical canonical plans) and every plan validates")]
     public void Evaluation_IsDeterministic() => Property.ForAll(301, Samples, g => (P: Pick(g), D: g.Date(Min, Max)), s =>
     {
-        var first = Evaluator.Evaluate(DraftContext(s.P.Rule, s.D, s.P.Facts));
+        var first = Evaluator.Evaluate(DraftContext(s.P.Trigger, s.D, s.P.Facts));
         first.Validate();
-        Assert.Equal(PlanJson.Canonical(first), PlanJson.Canonical(Evaluator.Evaluate(DraftContext(s.P.Rule, s.D, s.P.Facts))));
+        Assert.Equal(PlanJson.Canonical(first), PlanJson.Canonical(Evaluator.Evaluate(DraftContext(s.P.Trigger, s.D, s.P.Facts))));
     });
 
     [Fact(DisplayName = "Property: anchor monotonicity: a later trigger base date never gives an earlier computed or due date for any member")]
     public void LaterBaseDate_NeverGivesAnEarlierDate() => Property.ForAll(302, Samples, g => (P: Pick(g), Dates: g.DatePair(Min, Max)), s =>
     {
         var (early, late) = s.Dates;
-        var earlyTasks = Tasks(Evaluator.Evaluate(DraftContext(s.P.Rule, early, s.P.Facts)), s.P.Rule);
-        var lateTasks = Tasks(Evaluator.Evaluate(DraftContext(s.P.Rule, late, s.P.Facts)), s.P.Rule).ToDictionary(t => t.MemberKey!, StringComparer.Ordinal);
+        var earlyTasks = Tasks(Evaluator.Evaluate(DraftContext(s.P.Trigger, early, s.P.Facts)), s.P.Rule);
+        var lateTasks = Tasks(Evaluator.Evaluate(DraftContext(s.P.Trigger, late, s.P.Facts)), s.P.Rule).ToDictionary(t => t.MemberKey!, StringComparer.Ordinal);
         Assert.NotEmpty(earlyTasks);
         foreach (var task in earlyTasks)
         {
@@ -86,7 +94,7 @@ public sealed class EvaluatorProperties
     public void DueDate_IsTheRolledComputedDate() => Property.ForAll(303, Samples, g => (P: Pick(g), D: g.Date(Min, Max)), s =>
     {
         var view = SuiteInputs.ProductionCalendars.AsOf(SuiteInputs.Uspto, SuiteInputs.KnownAtNow);
-        foreach (var task in Tasks(Evaluator.Evaluate(DraftContext(s.P.Rule, s.D, s.P.Facts)), s.P.Rule))
+        foreach (var task in Tasks(Evaluator.Evaluate(DraftContext(s.P.Trigger, s.D, s.P.Facts)), s.P.Rule))
         {
             Assert.True(task.ComputedDate <= task.DueDate, task.MemberKey);
             Assert.False(view.IsClosed(task.DueDate!.Value), task.MemberKey + " is due on a closed day");
@@ -129,7 +137,7 @@ public sealed class EvaluatorProperties
     [Fact(DisplayName = "Property: the bar holds: a member with a final due date is computed and due on or before it, and the bar is a member planned in the same block")]
     public void FinalDueDate_IsAPlannedBarNoMemberPasses() => Property.ForAll(304, Samples, g => (P: Pick(g), D: g.Date(Min, Max)), s =>
     {
-        var tasks = Tasks(Evaluator.Evaluate(DraftContext(s.P.Rule, s.D, s.P.Facts)), s.P.Rule);
+        var tasks = Tasks(Evaluator.Evaluate(DraftContext(s.P.Trigger, s.D, s.P.Facts)), s.P.Rule);
         Assert.Equal(tasks.Count, tasks.Select(t => t.MemberKey).Distinct(StringComparer.Ordinal).Count());
         foreach (var task in tasks)
         {

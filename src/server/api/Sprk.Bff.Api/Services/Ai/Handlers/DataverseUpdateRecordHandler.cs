@@ -112,6 +112,9 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
     /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
     /// (<see cref="CallerMetadataReadMemo"/>, read by <see cref="RecordUpdateService"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
     /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
+    /// <param name="renewals">rules-engine task 405b: the renewals switch, for the renewal Task check
+    /// (<see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>), which <see cref="RecordUpdateService"/> runs in its re-file.
+    /// Registered by the host; absent, the check runs as if it were on.</param>
     public DataverseUpdateRecordHandler(
         IDataverseUserClient dataverse,
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp restamp,
@@ -121,7 +124,8 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         IServiceScopeFactory? scopes = null,
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
-        IHttpContextAccessor? requests = null)
+        IHttpContextAccessor? requests = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(restamp);
@@ -133,7 +137,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         // resolver and the secure-root gate are registered unconditionally beside it — §10 F.1) and logging to this handler's
         // category, so the chat tool's log lines are unchanged. The Copilot update tools resolve the same service from DI.
         _updates = new RecordUpdateService(
-            dataverse, restamp, logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests);
+            dataverse, restamp, logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests, renewals);
     }
 
     /// <inheritdoc />

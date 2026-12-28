@@ -5,7 +5,7 @@
     "synthetic": true,
     "description": "SYNTHETIC - NOT A REAL RIGHT. DEV smoke-test portfolio (Rules:Facts:SyntheticPortfolio). European patent application filed directly at the EPO (not Euro-PCT), pending and published, claiming the priority of an outside US application. Every id, number and date is invented.",
     "nullCases": [
-      "dates.grant, registration, designation, expiry and nextRenewal are null: a pending, ungranted application.",
+      "dates.grant, registration, designation, nationalPhaseEntry, expiry and nextRenewal are null: a pending, ungranted application.",
       "renewal is null: no renewal row (no renewal history, not a missing fact).",
       "parent is null and parentChain is empty: an original filing with no procedural parent; its priority is an outside link.",
       "markForm, kindOfMark are null: not applicable to patents."
@@ -46,6 +46,7 @@
     "grant": null,
     "registration": null,
     "designation": null,
+    "nationalPhaseEntry": null,
     "expiry": null,
     "nextRenewal": null
   },
@@ -121,7 +122,12 @@
     "code": "ASK",
     "source": "DEFAULT",
     "fromPeriod": null,
-    "serviceStartDate": null
+    "serviceStartDate": null,
+    "belowFromPeriod": null
+  },
+  "renewalScope": {
+    "code": "ENGINE_MANAGED",
+    "source": "DEFAULT"
   },
   "renewal": null
 }

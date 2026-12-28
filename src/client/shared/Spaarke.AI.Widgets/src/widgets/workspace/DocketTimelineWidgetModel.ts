@@ -257,6 +257,11 @@ export function diagnosticTitle(kind: string | null): string {
     case 'ExpectedMilestoneRecorded':
       // Wave 4b fix A: the milestone's date is already recorded, so what it derives is computed from that date, not estimated.
       return 'An expected milestone is already recorded; items from it use the recorded date';
+    case 'FirstApplicationTypeNotCounted':
+      return 'First application of a type the rule does not count from';
+    case 'RenewalPeriodPassedOver':
+      // Beside the projected periods: the message says which period, and until when it can or could be paid.
+      return 'Renewal period without a record';
     case 'NotStarted':
       // R4c-7: information only. Never a review item, never blocking.
       return 'A rule has not started for this right yet';

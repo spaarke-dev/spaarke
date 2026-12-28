@@ -10,6 +10,13 @@
   ],
   "rows": [
     {
+      "sprk_triagecategoryid": "2772dec9-b6a2-4103-bc16-a522dc70095c",
+      "sprk_classifierguidance": "Someone asks the legal team to look at something new before it is signed, accepted, published or used: to review, redline, approve or advise on an NDA, contract, lease, statement of work, online terms, policy, notice, public claim or proposed deal, with no existing matter named as its home. A question counts as a request: whether they may sign, accept, publish or say something, or what they would be agreeing to. This is about STARTING a piece of legal work. Client instruction is only for direction on work already under way on a matter. If the document comes from the opposing party's counsel in a negotiation or dispute, use Opposing counsel. If the message only sends a signed or final copy, or asks for a signature, use Administrative. If it asks to approve a change to rates or billing terms, use Fee / rate change; if it changes the amount of work or the budget on existing work, use Scope / budget change.",
+      "sprk_enabled": true,
+      "sprk_name": "Request for legal review",
+      "sprk_priorityweight": 78
+    },
+    {
       "sprk_triagecategoryid": "5ac90050-598b-f111-8077-7ced8ddc4cc6",
       "sprk_classifierguidance": "The client directs, authorises, or changes the mandate: instructions to proceed, hold, settle, escalate, or change strategy. Use this for direction the firm is expected to act on. If the direction is specifically about the cost or quantity of work, prefer Scope / budget change; if about rates or billing terms, prefer Fee / rate change.",
       "sprk_enabled": true,

@@ -232,7 +232,7 @@ public sealed class NotificationOwnerRefusalTests
                 : Task.FromResult(external?.Contains(id) == true));
         var fanOutLog = new CapturingLogger<CommunicationFanOutTargetingService>();
         var fanOut = new CommunicationFanOutTargetingService(entities.Object, new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance),
-            new DenyAllThreadPrivateGrantProvider(), identity.Object, fanOutLog);
+            new DenyAllThreadPrivateGrantProvider(), identity.Object, new InMemoryContactIdentityStore(), fanOutLog);
         var checks = new List<(Guid Recipient, string? Table, Guid RecordId)>();
         var accessCheck = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
         accessCheck.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -1175,7 +1175,7 @@ public sealed class NotificationOwnerRefusalTests
                     return accessByRecipient is not null && accessByRecipient.TryGetValue(recipient, out var decision) ? decision : access;
                 });
             var fanOut = new CommunicationFanOutTargetingService(Entities.Object, new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance),
-                grantedUsers is null ? new DenyAllThreadPrivateGrantProvider() : new GrantingProvider(grantedUsers), identities.Object, FanOutLog);
+                grantedUsers is null ? new DenyAllThreadPrivateGrantProvider() : new GrantingProvider(grantedUsers), identities.Object, Identities, FanOutLog);
             // The scope the singleton resolves its two scoped collaborators from: the recipient access check and the contact -> user rule.
             var scoped = new ServiceCollection();
             scoped.AddScoped(_ => accessCheck.Object);

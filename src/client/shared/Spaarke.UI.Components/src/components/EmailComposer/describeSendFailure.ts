@@ -15,7 +15,7 @@
  *     threw without a response is `NETWORK` (task 220). {@link mayHaveBeenSent} — whether a failure may still have
  *     delivered the email (the composer then deletes nothing the attempt carried).
  */
-import { SendCommunicationError } from '../../services/communicationApi';
+import { SEND_OUTCOME_UNKNOWN, SendCommunicationError } from '../../services/communicationApi';
 import { isApiError, isAuthFailure, problemOf } from '../../utils/thrownFetchError';
 
 /** What the failure dialog shows. */
@@ -155,8 +155,9 @@ export function toSendRequestError(err: unknown): SendCommunicationError {
 
 /**
  * Whether a failed send may still have delivered the email, so nothing it carried may be deleted: no response
- * (`NETWORK` — a connection that drops after the send looks the same), a 2xx without an id (`SENT_UNCONFIRMED`), or a
- * 5xx (the BFF turns any failure after the Graph send into a 500). Every 4xx is refused before the send, and
+ * (`NETWORK` — a connection that drops after the send looks the same), a 2xx without an id (`SENT_UNCONFIRMED`), a
+ * 5xx (the BFF turns any failure after the Graph send into a 500), or an outcome the server calls unknown (a mail-service
+ * 408). Every other 4xx is refused before the send, and
  * `CLIENT_ERROR` never left the client.
  */
 export function mayHaveBeenSent(err: SendCommunicationError): boolean {
@@ -166,6 +167,7 @@ export function mayHaveBeenSent(err: SendCommunicationError): boolean {
     // A 409 that says the same send is running, or was already attempted: the first email may well have gone out.
     err.code === MCP_SEND_IN_PROGRESS_CODE ||
     err.code === MCP_SEND_KEY_REUSED_CODE ||
+    err.sendOutcome === SEND_OUTCOME_UNKNOWN ||
     err.status >= 500
   );
 }
@@ -248,6 +250,14 @@ export function describeSendFailure(err: unknown): ISendFailureDescription {
     title = 'Email may have been sent';
     message = join(
       "Spaarke accepted the email but didn't confirm it, so it may not appear on the record.",
+      'Check your Sent Items before sending it again.',
+      'Your draft is still here.'
+    );
+  } else if (e.sendOutcome === SEND_OUTCOME_UNKNOWN) {
+    // The mail service never confirmed or refused it: never "not sent" or "try again", which sends it twice.
+    title = 'Email may have been sent';
+    message = join(
+      'The mail service did not confirm that the email was sent.',
       'Check your Sent Items before sending it again.',
       'Your draft is still here.'
     );

@@ -18,9 +18,11 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// Cc, Bcc, From, subject, body, In-Reply-To) is read from the <c>sprk_communication</c> row by id.
 /// </summary>
 /// <param name="CommunicationId">The sent, persisted communication.</param>
-/// <param name="RequestedByObjectId">The sender's Entra object id: the archive document's requester (task 146 c1-r1). Null when unknown.</param>
+/// <param name="RequestedByObjectId">The sender's Entra object id: the archive document's requester (task 146 c1-r1). For a saved
+/// email, the person who saved it (#4448). Null when unknown.</param>
 /// <param name="Archive">True when the send decided to archive the .eml (D-217 or <c>ArchiveToSpe</c>, and the sender's opt-in).</param>
-/// <param name="Enrich">True when the send would have enriched the email inline.</param>
+/// <param name="Enrich">True when the send would have enriched the email inline. False with a <paramref name="Message"/> is a post from
+/// the external site or the Front Door, which is only announced (#4678).</param>
 /// <param name="CreateThreadPrivate">The one fact not on the row: a thread this email creates is created Private (task 176, D-216).</param>
 /// <param name="SenderSystemUserId">The sending systemuser the request resolved (the row's <c>sprk_sentby</c> as written). The archive
 /// bell goes to it when the row names no sender (ontology-r1 condition b). Null when the send resolved none.</param>
@@ -103,7 +105,8 @@ public static class CommunicationPostSendEvents
 /// (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>), and nothing else for it: the save threads the email itself, and has
 /// never archived it, indexed its participants or announced its arrival here.</para>
 /// <para>#4504: for a sent Message (<see cref="CommunicationPostSendPayload.Message"/>) it runs the enrichment, the Direct grant of the
-/// rows enrichment wrote and communication-arrived. Whether the message could be stored and read was settled before the answer.</para>
+/// rows enrichment wrote and communication-arrived. Whether the message could be stored and read was settled before the answer.
+/// #4678: for a post from the external site or the Front Door it runs communication-arrived alone.</para>
 /// </summary>
 /// <remarks>
 /// <para><b>Once per communication.</b> A completion entry under <c>comm-postsend:{id:N}</c> (set after a successful run) and a processing
@@ -361,8 +364,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
             var announced = "withdrawn";
             if (!IsWithdrawn(row))
             {
-                enriched = await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, CancellationToken.None))
-                    .ConfigureAwait(false);
+                enriched = payload.Enrich
+                    ? await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, CancellationToken.None))
+                        .ConfigureAwait(false)
+                    : "not-requested";
                 await _communication.GrantSentMessageAfterEnrichmentAsync(id, sentMessage, job.CorrelationId, CancellationToken.None)
                     .ConfigureAwait(false);
 
@@ -567,7 +572,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         {
             if (payload.CapturedIncoming
                 && (await _idempotency.IsEventProcessedAsync(EnrichStartedKeyFor(id), ct).ConfigureAwait(false)
-                    || await HasReviewRowsAsync(id, ct).ConfigureAwait(false)))
+                    || await HasReviewRowsAsync(_entities, id, ct).ConfigureAwait(false)))
             {
                 _logger.LogWarning(CommunicationPostSendEvents.EnrichmentMayBeIncomplete,
                     "[COMM-POSTSEND] job {JobId}: enrichment of saved email {CommunicationId} was started before and is not known to have " +
@@ -576,7 +581,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             }
 
             // Run 3 (review F1): the review-row read is part of a send's best-effort enrichment; its fault never fails that job.
-            if (!payload.CapturedIncoming && await HasReviewRowsAsync(id, ct).ConfigureAwait(false))
+            if (!payload.CapturedIncoming && await HasReviewRowsAsync(_entities, id, ct).ConfigureAwait(false))
             {
                 await _idempotency.MarkEventAsProcessedAsync(enrichedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
                 return "already-enriched";
@@ -586,6 +591,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             if (payload.CapturedIncoming)
             {
                 message = AsCaptured(message);
+                message = message with { MayBeSentBySaver = await MayBeSentBySaverAsync(message.From, payload, ct).ConfigureAwait(false) };
 
                 // Task 167: the save left the AI labels to this job. Before the start marker (a host that stops here is redelivered, and
                 // stored labels are not asked for again) and before the steps, which read them from the row.
@@ -614,15 +620,41 @@ public class CommunicationPostSendJobHandler : IJobHandler
         return "enriched";
     }
 
-    /// <summary>The rebuilt message as the save's own envelope had it: the row rebuild leaves <see cref="NormalizedMessage.BodyText"/>
-    /// null for an HTML body, while the save reduced the HTML to text, which every AI step reads; and the row holds a placeholder where
-    /// the email had no subject or sender. An email whose real subject is exactly the placeholder is read as having none.</summary>
+    /// <summary>The rebuilt message as the save's own envelope had it: the row holds a placeholder where the email had no subject or
+    /// sender. An email whose real subject is exactly the placeholder is read as having none.</summary>
     private static NormalizedMessage AsCaptured(NormalizedMessage message) => message with
     {
         Subject = message.Subject == EmailUploadCaptureService.MissingSubject ? null : message.Subject,
         From = message.From == EmailUploadCaptureService.MissingSender ? null : message.From,
-        BodyText = message.BodyHtml is null ? message.BodyText : GraphMessageNormalizer.HtmlToPlainText(message.BodyHtml),
     };
+
+    /// <summary>
+    /// #4448: whether a saved email may be one the person who saved it sent: its sender is their own mail address or sign-in name. An
+    /// unknown person or a failed read answers true, because the only effect is that a task found in it waits for approval.
+    /// </summary>
+    private async Task<bool> MayBeSentBySaverAsync(string? from, CommunicationPostSendPayload payload, CancellationToken ct)
+    {
+        if (payload.RequestedByObjectId is not { } savedBy)
+            return true;
+
+        try
+        {
+            if (await _communication.FindEnabledSystemUserAsync(savedBy, ct).ConfigureAwait(false) is not { } userId)
+                return true;
+
+            var user = await _entities.RetrieveAsync("systemuser", userId, ["internalemailaddress", "domainname"], ct).ConfigureAwait(false);
+            string?[] own = [user?.GetAttributeValue<string>("internalemailaddress"), user?.GetAttributeValue<string>("domainname")];
+            return own.All(string.IsNullOrWhiteSpace)
+                || own.Any(address => string.Equals(address?.Trim(), from?.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(CommunicationPostSendEvents.PostSendRetry,
+                "[COMM-POSTSEND] saved email {CommunicationId}: who sent it could not be checked ({ExceptionType}); its tasks wait for approval.",
+                payload.CommunicationId, ex.GetType().Name);
+            return true;
+        }
+    }
 
     /// <summary>#4504: the rebuilt Message as the send's own envelope had it: the row holds a placeholder where it had no subject, and the
     /// envelope never named the message it answers.</summary>
@@ -632,8 +664,9 @@ public class CommunicationPostSendJobHandler : IJobHandler
         InReplyTo = null,
     };
 
-    /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do).</summary>
-    private async Task<bool> HasReviewRowsAsync(Guid id, CancellationToken ct)
+    /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do). Static,
+    /// so a resumed mailbox capture asks the same question (#2625).</summary>
+    internal static async Task<bool> HasReviewRowsAsync(IGenericEntityService entities, Guid id, CancellationToken ct)
     {
         var query = new QueryExpression("sprk_emailreviewlog")
         {
@@ -641,7 +674,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             TopCount = 1,
         };
         query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, id);
-        var result = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var result = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
         return result?.Entities.Count > 0;
     }
 

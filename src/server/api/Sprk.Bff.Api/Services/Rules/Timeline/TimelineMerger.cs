@@ -14,6 +14,8 @@ namespace Sprk.Bff.Api.Services.Rules.Timeline;
 /// hand-off: "a real Task for a member the projection also lists must win"). The number left out is reported, so nothing vanishes silently.
 /// Known limit (K): the key is the rule and the member, not the occurrence, so a recorded Task of an earlier occurrence of the same member
 /// hides a projected later one; cycle members carry the period in their key, so they are not affected.</para>
+/// <para><b>Two alternatives (task 405c).</b> A period the client does not renew projects the closed record and the open Tasks
+/// (<see cref="ProjectedItem.Alternative"/>). Once a Task of one side is recorded, the other side is left out too: one side is created at a time.</para>
 /// <para><b>Order.</b> By date (an entry with no date last), then recorded before projected, then rule key, member key, type code, event id, all
 /// ordinal. The same order is used for a family (<see cref="FamilyTimelineMerger"/>), with the right id after the type code.</para>
 /// </remarks>
@@ -65,7 +67,7 @@ public static class TimelineMerger
             for (var i = 0; i < projection.Items.Count; i++)
             {
                 var item = projection.Items[i];
-                if (real.Contains((item.Rule.RuleKey, item.MemberKey)))
+                if (real.Contains((item.Rule.RuleKey, item.MemberKey)) || OtherSideIsReal(item, projection.Items, real))
                 {
                     suppressedProjected++;
                     continue;
@@ -77,6 +79,14 @@ public static class TimelineMerger
 
         return entries.OrderBy(e => e, Comparer<TimelineEntry>.Create(Compare)).ToList();
     }
+
+    /// <summary>Whether a Task of the other alternative of <paramref name="item"/>'s renewal period is already recorded (task 405c).</summary>
+    private static bool OtherSideIsReal(ProjectedItem item, IReadOnlyList<ProjectedItem> items, HashSet<(string RuleKey, string MemberKey)> real) =>
+        item.Alternative is { } side
+        && items.Any(other => other.Alternative is { } otherSide && otherSide != side
+                              && other.PeriodNumber == item.PeriodNumber
+                              && string.Equals(other.Rule.RuleKey, item.Rule.RuleKey, StringComparison.Ordinal)
+                              && real.Contains((other.Rule.RuleKey, other.MemberKey)));
 
     internal static int Compare(TimelineEntry a, TimelineEntry b)
     {

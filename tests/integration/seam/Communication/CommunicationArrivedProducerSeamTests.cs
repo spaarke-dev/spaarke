@@ -200,6 +200,7 @@ public sealed class CommunicationArrivedProducerSeamTests
             new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance), // REAL filter
             new DenyAllThreadPrivateGrantProvider(),                                        // REAL fail-closed default
             resolver.Object,
+            new Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.InMemoryContactIdentityStore(),
             NullLogger<CommunicationFanOutTargetingService>.Instance);
 
         var outbox = new OutboxService(entity.Object, NullLogger<OutboxService>.Instance); // REAL outbox

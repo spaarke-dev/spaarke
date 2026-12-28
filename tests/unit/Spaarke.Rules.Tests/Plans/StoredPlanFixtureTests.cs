@@ -6,7 +6,7 @@ using Xunit;
 namespace Spaarke.Rules.Tests.Plans;
 
 /// <summary>
-/// spaarke-rules-engine-r1: plans written by the builds of tasks 405c, 405k, 405f and 405d are read here, one build before those writers ship, with the hash
+/// spaarke-rules-engine-r1: plans written by the builds of tasks 405c, 405k, 405f, 405d and 405al are read here, with the hash
 /// the writing build computed. An unknown kind or member is still refused.
 /// </summary>
 public sealed class StoredPlanFixtureTests
@@ -45,7 +45,7 @@ public sealed class StoredPlanFixtureTests
     public void TheFixturesShowEachStandingDecision(string name, string value) =>
         Assert.Equal(value, Assert.Single(PlanFixtures.Plan(name).Intents.OfType<RaiseRenewalIntent>()).StandingDecision);
 
-    [Fact(DisplayName = "Together the fixtures show the seven kinds, both alternatives and a Task created closed")]
+    [Fact(DisplayName = "Together the fixtures show the nine kinds, both alternatives and a Task created closed")]
     public void TheFixturesShowTheNewContent()
     {
         var plans = PlanFixtures.Names().Select(PlanFixtures.Plan).ToList();
@@ -53,7 +53,8 @@ public sealed class StoredPlanFixtureTests
 
         Assert.Equal(
             [PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned, PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched,
-                PlanDiagnosticKind.ReinstatementNotTrusted, PlanDiagnosticKind.ReinstatementDesignItems],
+                PlanDiagnosticKind.ReinstatementNotTrusted, PlanDiagnosticKind.ReinstatementDesignItems, PlanDiagnosticKind.FirstApplicationTypeNotCounted,
+                PlanDiagnosticKind.RenewalPeriodPassedOver],
             plans.SelectMany(p => p.Diagnostics).Select(d => d.Kind).Distinct().Order());
         Assert.Contains(tasks, t => t.Alternative == PlanAlternative.DoNotPayRecord && t.ClosedOutcome == ContentCompletionOutcome.Abandoned);
         Assert.Contains(tasks, t => t.Alternative == PlanAlternative.OpenTasks && t.ClosedOutcome is null);

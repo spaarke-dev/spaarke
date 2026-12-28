@@ -2,8 +2,11 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 
@@ -35,7 +38,16 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// <see cref="RecalculationCodes.RollbackEmptyBefore"/> and counted, never cleared and never skipped silently.</para>
 /// <para><b>Stamp.</b> The Task's earlier stamp (<see cref="ChangeSetItem.BeforeStamp"/>) is written back with the before-value (FR-14), under
 /// the rollback's own run id. <b>Claims.</b> The new-version claim-only rows apply wrote are kept (D7), so a re-evaluation stays AlreadyApplied
-/// and creates no duplicate; a ClaimOnly item (D10) is left alone for the same reason.</para>
+/// and creates no duplicate; a ClaimOnly item (D10) is left alone for the same reason. A renewal period's Task has neither (task 405n, slice 2g): the executor
+/// finds the Task itself, whatever version its stamp is put back to.</para>
+/// <para><b>Renewal dates (task 405n).</b> An item of a renewal period's Task is restored only with a pass through the renewal guard for each try and each
+/// column (<see cref="RenewalTaskWrites"/>), and only when, in this order: the change set was made for a release (a corrected date is changed back by
+/// correcting it again); the release in force is the one the earlier date came from; the facts of now, under the release the apply ran under, are the ones the
+/// apply was compared with; the period has no outcome (its row is read last, under the lease); and the Task still holds the value and the run id of the apply.
+/// Otherwise it is left as it is and shown with its code, and no held change is raised for it. All but the comparison of the facts hold also while the renewal
+/// switch is off. Items of other rules are not concerned.</para>
+/// <para><b>Preview (<see cref="PreviewAsync"/>).</b> The same method runs with nothing written, so the two answers come from the same checks. The rollback
+/// decides again, under the lease: an item whose answer has changed since is left and shown.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="UpdateFieldHandler.WriteFieldAsync"/> (reused as-is),
 /// the undo of a completion (<c>UndoService</c>, which decides what to cancel, not what to restore). (2) Extension: undo cancels rows and
 /// restores no field, so it cannot hold rollback's per-field expected value. (3) Cost of doing nothing: an approved recalculation could not be
@@ -45,24 +57,54 @@ internal sealed class RollbackService
 {
     private readonly IGenericEntityService _dataverse;
     private readonly UpdateFieldHandler _fields;
+    private readonly RenewalRightGuard _renewals;
+    private readonly RuleStore _releases;
     private readonly ILogger<RollbackService> _logger;
 
-    public RollbackService(IGenericEntityService dataverse, UpdateFieldHandler fields, ILogger<RollbackService> logger)
+    public RollbackService(
+        IGenericEntityService dataverse, UpdateFieldHandler fields, RenewalRightGuard renewals, RuleStore releases, ILogger<RollbackService> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _fields = fields ?? throw new ArgumentNullException(nameof(fields));
+        _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
+        _releases = releases ?? throw new ArgumentNullException(nameof(releases));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <summary>Rolls <paramref name="changeSet"/> back under the run <paramref name="rollbackRunId"/> (see the class remarks).</summary>
-    internal async Task<RecalculationWriteResult> RollbackAsync(
-        RecalculationChangeSet changeSet, Guid rollbackRunId, string? correlationId, CancellationToken ct)
+    /// <param name="changeSet">The stored change set.</param>
+    /// <param name="rollbackRunId">The rollback's own run.</param>
+    /// <param name="caller">The background run the facts of a renewal date are read as (task 405n), from the job that rolls the set back.</param>
+    /// <param name="correlationId">The correlation id of the run.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    internal Task<RecalculationWriteResult> RollbackAsync(
+        RecalculationChangeSet changeSet, Guid rollbackRunId, FactCaller caller, string? correlationId, CancellationToken ct) =>
+        RestoreAsync(changeSet, rollbackRunId, caller, correlationId, lookOnly: false, ct);
+
+    /// <summary>
+    /// What a rollback of <paramref name="changeSet"/> would do now (task 405n): every item it would restore
+    /// (<see cref="RecalculationItemState.WouldBeWritten"/>) and every item it would not, each with its reason. Writes nothing, takes no lease and raises no held
+    /// change. An item that cannot be decided now is <see cref="RecalculationItemState.Unavailable"/>.
+    /// </summary>
+    /// <param name="changeSet">The stored change set.</param>
+    /// <param name="caller">The background run the facts of a renewal date are read as, from the job that asks.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    internal Task<RecalculationWriteResult> PreviewAsync(RecalculationChangeSet changeSet, FactCaller caller, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(changeSet);
+        return RestoreAsync(changeSet, changeSet.RunId, caller, correlationId: null, lookOnly: true, ct); // no rollback has run, so only the apply's own run counts
+    }
+
+    /// <summary>The rollback, or with <paramref name="lookOnly"/> its preview: one method, so the two cannot differ in what they decide.</summary>
+    private async Task<RecalculationWriteResult> RestoreAsync(
+        RecalculationChangeSet changeSet, Guid rollbackRunId, FactCaller caller, string? correlationId, bool lookOnly, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(changeSet);
+        ArgumentNullException.ThrowIfNull(caller);
         if (rollbackRunId == Guid.Empty)
             return RecalculationWriteResult.Refused(EngineEventWriter.RouteUnknownCode);
         if (changeSet.Problem() is not null)
-            return RecalculationWriteResult.Refused(ChangeSetStoreCodes.Invalid);
+            return RecalculationWriteResult.Refused(RecalculationCodes.CalculateAgain);
         if (changeSet.IsTooLarge)
             return RecalculationWriteResult.Refused(ChangeSetStoreCodes.TooLarge);
 
@@ -102,6 +144,8 @@ internal sealed class RollbackService
                 continue;
             }
 
+            await using var renewal = RenewalTaskWrites.Begin(
+                _renewals, changeSet, route, task.First(), right.RightId, caller, correlationId, new RenewalRollback(_releases, lookOnly), _logger);
             var secureNow = false;
             foreach (var item in task)
             {
@@ -123,7 +167,7 @@ internal sealed class RollbackService
 
                 // F1-1 / F1-2 in the writer's read; F1-3: only a row this change set's run last wrote (or this rollback, a repeat) is restored.
                 var outcome = await RecalculationService.WriteAsync(_fields, route, item, value: before, expected: item.After, item.EarlierStamp(),
-                    derivation, correlationId, expectedRunId: changeSet.RunId, right.RightId, ct).ConfigureAwait(false);
+                    derivation, correlationId, expectedRunId: changeSet.RunId, right.RightId, renewal, lookOnly, ct).ConfigureAwait(false);
                 if (outcome.Code == EngineEventWriter.RunSupersededCode)
                 {
                     // The run never wrote this column when its apply held it: "not applied", not "superseded" (coordinator 2026-12-11).
@@ -151,11 +195,13 @@ internal sealed class RollbackService
 
         var result = new RecalculationWriteResult(null, outcomes, []) { OpenHeldChangeIds = open };
         _logger.LogInformation(
-            "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded or not applied, {Other} not written, {OpenHeld} held changes of the run still open.",
-            rollbackRunId, changeSet.RunId, result.Count(RecalculationItemState.Written), result.Count(RecalculationItemState.Held),
+            "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}{Look}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded or not applied, {Other} not written, {OpenHeld} held changes of the run still open.",
+            rollbackRunId, changeSet.RunId, lookOnly ? " (preview)" : string.Empty,
+            result.Count(RecalculationItemState.Written) + result.Count(RecalculationItemState.WouldBeWritten), result.Count(RecalculationItemState.Held),
             result.Count(RecalculationItemState.HeldSecureWaiting), result.Count(RecalculationItemState.EmptyBefore),
             result.Items.Count(i => i.Code is RecalculationCodes.RollbackSuperseded or RecalculationCodes.RollbackNotApplied),
-            result.Count(RecalculationItemState.NotFound) + result.Count(RecalculationItemState.Refused) + result.Count(RecalculationItemState.Conflict),
+            result.Count(RecalculationItemState.NotFound) + result.Count(RecalculationItemState.Refused) + result.Count(RecalculationItemState.Conflict)
+                + result.Count(RecalculationItemState.Unavailable) + result.Count(RecalculationItemState.HeldChangeClosed),
             result.OpenHeldChangeIds.Count);
         return result;
     }
@@ -165,15 +211,17 @@ internal sealed class RollbackService
 
     /// <summary>
     /// The held changes the change set's run <paramref name="runId"/> raised under <paramref name="sourceActionId"/>, parsed from their keys
-    /// (<see cref="HeldFieldChange.TryParseKey"/>). Only rows the app itself created (<paramref name="app"/>; K3). App-only; ids and keys only.
+    /// (<see cref="HeldFieldChange.TryParseKey"/>). Only verified rows (task 405h; <paramref name="app"/> is this application's identity). App-only; ids and keys only.
+    /// Open is the status's own meaning (<see cref="EventStatusCode.IsOpenWork"/>), never the row being active; a row without a status is listed as open.
     /// A held change an EARLIER run raised and this run's apply found already open (<c>AlreadyRaised</c>) carries that run's id and is not
-    /// found here (a known limit: the item is then reported superseded).
+    /// found here (a known limit: the item is then reported superseded). A renewal Task's held change does not have this limit: the later apply gives it its own
+    /// id (<see cref="EngineEventWriter.ReplaceHeldChangesAsync"/>, task 405n).
     /// </summary>
     private async Task<IReadOnlyList<HeldByTheRun>> HeldChangesOfRunAsync(Guid sourceActionId, Guid runId, Guid app, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet([EngineEventColumns.IntentKey, EventStateColumns.StateCode, .. EngineTaskRow.CreatorColumns]),
+            ColumnSet = new ColumnSet(EngineRowSeal.With(EventStateColumns.StatusCode)),
             TopCount = RecalculationChangeSet.MaxItems,
         };
         // uac-r2 pass 2 K2: the creator filter is in the query, before TopCount, so rows a person made cannot crowd the app's out of the page;
@@ -186,11 +234,15 @@ internal sealed class RollbackService
         query.Criteria.AddCondition(CreateTaskHandler.TypeCodeColumn, ConditionOperator.Equal, HeldFieldChange.TypeCode);
         var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
         var held = new List<HeldByTheRun>();
-        foreach (var row in rows.Where(r => EngineTaskRow.IsAppCreated(r, app)))
+        foreach (var row in rows)
         {
-            if (HeldFieldChange.TryParseKey(row.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is { } key)
+            // The event of a refused row only after the K3 answer, as compute gives it.
+            var verdict = EngineRowSeal.Verify(row, app);
+            if (verdict.IsSealReason && (await _fields.HeldSecureAsync(row.Id, ct).ConfigureAwait(false)).Reason is null)
+                EngineRowSeal.LogRefused(_logger, row.Id, verdict.Reason, "rollback");
+            if (verdict.Verified is { } own && HeldFieldChange.TryParseKey(own.IntentKey) is { } key)
                 held.Add(new HeldByTheRun(row.Id, key.TargetId, key.Column, key.ProposedValue,
-                    row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode) is null or { Value: EventStatusCode.StateActive }));
+                    row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is not { } status || EventStatusCode.IsOpenWork(status.Value)));
         }
 
         return held;

@@ -75,7 +75,11 @@ function bffFetch(filingResponse: Response) {
       calls.push(`link ${init?.method ?? 'GET'} ${url.replace(BFF, '')}`);
       return nnStatus < 300
         ? noContent
-        : ({ ok: false, status: nnStatus, json: async () => ({ title: 'Forbidden', detail: 'nope' }) } as unknown as Response);
+        : ({
+            ok: false,
+            status: nnStatus,
+            json: async () => ({ title: 'Forbidden', detail: 'nope' }),
+          } as unknown as Response);
     }
     calls.push(`bff ${init?.method ?? 'GET'} ${url.replace(BFF, '')} ${init?.body ?? ''}`);
     return filingResponse;
@@ -186,13 +190,30 @@ describe('CreateProjectWizard — the linked matter becomes the filing root (tas
     );
   });
 
-  it('a failed N:N write files nothing and keeps its own warning', async () => {
+  const NOT_LINKED = (name: string) =>
+    `Association with "${name}" could not be created: nope — You can link the record manually from the project form.`;
+
+  // #4588: with no link there is no filing either, and the warning says so.
+  it('a failed N:N write files nothing, and the warning says the project is not filed under the matter', async () => {
     nnStatus = 403;
 
     const success = await render(bffFetch(noContent)).onFinish(contextWith(matter));
 
     expect(calls.filter(c => c.startsWith('bff '))).toEqual([]);
-    expect((success.warnings ?? []).join('\n')).toMatch(/Association with "MAT-1" could not be created/);
+    expect(success.warnings).toEqual([
+      `${NOT_LINKED('MAT-1')} The project is also not filed under this matter. ` +
+        'Its access does not follow the matter until it is filed.',
+    ]);
+  });
+
+  it('a failed account association keeps the link warning only', async () => {
+    (dataService.updateRecord as jest.Mock).mockRejectedValueOnce(new Error('nope'));
+
+    const success = await render(bffFetch(noContent)).onFinish(
+      contextWith({ entityType: 'account', recordId: '11111111-1111-1111-1111-111111111111', recordName: 'Acme Corp' })
+    );
+
+    expect(success.warnings).toEqual([NOT_LINKED('Acme Corp')]);
   });
 
   it('an account association files nothing', async () => {
@@ -221,6 +242,23 @@ describe('CreateProjectWizard — the linked matter becomes the filing root (tas
       `link PUT /api/v1/child-records/sprk_project/${PROJECT_ID}/matters/${MATTER_ID}`,
     ]);
     expect(success.warnings).toContain(describeHeldBackForSecure(['filing it under the matter']));
+  });
+
+  it('secure requested, securing refused AND the link fails: the filing is named in the held-back warning', async () => {
+    nnStatus = 403;
+    const refusedProvision = {
+      ok: false,
+      status: 500,
+      json: async () => ({ reasonCode: 'sdap.provision.secure_bu_not_found', detail: 'operator text' }),
+    } as unknown as Response;
+
+    const success = await render(bffFetch(refusedProvision), {
+      initialFormValues: { projectName: 'Acme', isSecure: true },
+    }).onFinish(contextWith(matter));
+
+    expect(success.warnings).toContain(describeHeldBackForSecure(['filing it under the matter']));
+    // The link warning keeps its own text: the filing is said once, by the held-back warning.
+    expect(success.warnings).toContain(NOT_LINKED('MAT-1'));
   });
 
   it('a launch-context association (subgrid "New Project") reaches the Associate-To step, locked', () => {

@@ -41,8 +41,9 @@ class WorkflowFiles(unittest.TestCase):
 
     def test_commands_are_the_ones_with_a_hosted_median(self):
         lib.check_names(self.commands, HOSTED)
-        self.assertEqual(sum(name.startswith("shard-") for name in self.commands), 6)
+        self.assertEqual(sum(name.startswith("shard-") for name in self.commands), 3)
         self.assertEqual(sum(name.startswith("office-") for name in self.commands), 5)
+        self.assertEqual(sum(name.startswith("arch-") for name in self.commands), 3)
 
     def test_shard_filter_and_checkout_are_the_workflows(self):
         rows = workflow("ci-tier2-advisory.yml")["jobs"]["full-unit-tests-shard"]["strategy"]["matrix"]["include"]
@@ -90,11 +91,11 @@ class WorkflowFiles(unittest.TestCase):
         def read(change):
             changed = copy.deepcopy(original)
             change(changed["jobs"]["arch-tests"]["steps"])
-            return lib.read_job(spec("arch-tests"), changed, {})
+            return lib.read_job(spec("arch-"), changed, {"shard": "i", "filter": "x"})
 
         self.assertEqual(len(read(lambda steps: None)["steps"]), 3)
         for change, message in (
-                (lambda steps: steps[-2].update(name="Renamed"), "missing: .*FULL arch-test.*Renamed"),
+                (lambda steps: steps[-2].update(name="Renamed"), "missing: .*this part of the arch-test.*Renamed"),
                 (lambda steps: steps.append({"name": "Added", "run": "true"}), "not known.*Added"),
                 (lambda steps: steps.append({"uses": "actions/download-artifact@v6"}), "download-artifact"),
                 (lambda steps: steps[-2].update(run="echo ${{ github.sha }}"), "cannot evaluate")):

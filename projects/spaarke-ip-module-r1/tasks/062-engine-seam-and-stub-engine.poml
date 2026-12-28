@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="062" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Rules engine seam: gateway, creating-Action raise, no-engine default, stub engine (FR-23)</title>
+    <phase>3 Renewals (engine seam)</phase>
+    <gate>061 and 037 complete</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF interface, DI registration and a test stub; integration contract with another project.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-project seam whose raise mechanism is an open contract question; judgment on where the raise sits.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W14</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>061, 037</deps>
+    <tags>bff-api, backend, unit-test, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the rules engine seam: an IIpRulesEngineGateway that the BFF calls to raise a right's creating Action (single create, and a wizard member when its right gets a filing or entry date) and a renewal task's completion Action; a no-engine default registered when no engine is configured, under which records work and nothing errors; and a stub engine in the test project that returns canned outcomes, including CycleSchedule output for the next renewal period only.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF seams and test doubles.</role>
+  <goal>Creating a right raises its creating Action through the gateway; with the no-engine default a right is created, no tasks appear and nothing errors; the stub engine answers a creating Action with canned tasks and one CycleSchedule renewal (the next period only), and answers a renewal completion Action (e.g. TM.RENEWAL → TM.RENEWAL.FILED) with the next period anchored on the asset date (term expiry).</goal>
+
+  <context>
+    <background>spec.md FR-23 (raise each new or confirmed right's creating Action; accept engine writes only through the BFF; tested end to end against a stub engine; records work with no engine), FR-21 bullet "only the next period exists as a row" (rules engine §8.8, D-DK-27 revised, 2026-12-07); design.md v0.4.1 §8 step 6, §9.3, §11 Unchanged line, §14 D-IP-04; notes/ip-fact-contract-v1.md (task 003: creating Action, completion Action and asset-date anchor). Task 037 left NO creating-Action call point in IpFamilyWizardService (an earlier version of this sentence said otherwise; wrong). Task 037 slice b4 was reduced by owner decision (2026-12-15): the wizard creates every member Planned with only sprk_targetfilingdate, the rules engine ruled that a Planned member gets no creating Action, so a completed run writes no sprk_event and submits no rules.evaluate job (pinned by tests in IpWizardRunCompletionJobTests). This task therefore owns the wizard-member creating Action, raised through the single-right path when the right gets its filing or entry date (moved from 037 b4, owner 2026-12-15). Inputs: notes/task-037b4-prereqs.md and notes/task-037b4-notes.md. The gateway call happens after the write commits and must not fail the create: a failed raise is logged with an outcome code and retried later (state the mechanism in the PR). The stub engine lives in the test project only; it writes back through the BFF endpoints, never directly to Dataverse.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/Engine/IIpRulesEngineGateway.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/Engine/NoEngineGateway.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyWizardService.cs (no call point exists; the wizard raises nothing. Touch only if a member that the wizard creates already filed or entered needs the single-right path)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpFamilyInvariant.cs (after-write raise for single creates, if that is where the create completes)</file>
+      <file role="new">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/StubRulesEngine.cs</file>
+      <file role="new">tests/unit/domain/Ip/IpRulesEngineGatewayTests.cs</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/design.md (v0.4.1 §9.3, §11 Unchanged line, §14 D-IP-04)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="061" status="pending">Fact read model.</dependency>
+      <dependency task="037" status="pending">Wizard commit: members are created Planned; no creating-Action call point (037 b4 reduced, owner 2026-12-15).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-23">Scope: the no-engine default. A right is created, no tasks appear, and no error or warning reaches the user.</constraint>
+    <constraint source="FR-21">Scope: the stub engine. Its CycleSchedule answer to a creating Action contains only the next period; its answer to a renewal completion Action contains the following period anchored on the asset date (term expiry), never the completion date.</constraint>
+    <constraint source="owner 2026-12-15 (moved from 037 b4)">Scope: the wizard-member creating Action. 062 owns it. The wizard creates every member Planned (only sprk_targetfilingdate), and the completion job raises no Action and no rules.evaluate trigger. The Action and its rules.evaluate trigger are raised by the single-right path when the right gets its filing or entry date. Contract wording to keep: rules-engine a4ed923b40 applies only to members that get a creating Action at completion (created already filed or entered, with the base date set); in R1 the wizard creates none, so completion raises no trigger; Planned members are triggered later by 062 when their base date is set.</constraint>
+    <constraint source="uac-r2 rulings 2026-12-15 (037b b4 Q1), carried over from 037 b4">Scope: the creating-Action writer. (1) A fixed-body writer, IpCreatingActionWriter, while #4107 is open; it writes the fixed server-built body only. (2) Never-write list: origin 5, the four engine stamps, sprk_engineright, sprk_eventtype_ref, and any assignee, owner, access or landing column. Test: an Action it writes fails the engine K3 check. (3) The right is read by the job or caller from the server (the right row), never from a payload; at write time re-check the right is still the one the caller authorized. (4) Ownership goes through RecordOwnershipResolver, with a must-fire test for a secure family; add a RecordOwnerAssignmentCensusTests Routed entry and a caller pin (the one caller only). (5) uac-r2 reviews in two passes.</constraint>
+    <constraint source="uac-r2 ruling 2026-12-15 (037b b4 Q2), carried over from 037 b4">Scope: idempotency, option (b), no schema. A deterministic Action id derived from the right (and the raise's key), plus an existence check under the writer's identity filter. If a row sits at that id but the writer did not create it, the right ends with its own stable failure code (ids only), is never counted as created and is never enqueued. No second Action and no second enqueue on a duplicate delivery. Tests: that case, and a duplicate delivery.</constraint>
+    <constraint source="rules-engine-r1 answers 2026-12-15 (037b b4 Q1-Q3)">Scope: when and how an Action is raised. (1) No creating Action for a Planned right; never set sprk_basedate from sprk_targetfilingdate; no rule triggers on a planned or target date (Helios R-22, OQ-4). (2) The base date comes only from sprk_filingdate or sprk_nationalphaseentrydate (Set-IpRecordSchema.ps1:183,193; read by IpFactSource.cs). (3) PassKey "ipmember" for wizard members. (4) Since R3 (#4358), EvaluateActionJobHandler.CreateJob, the EvaluateActionPayload constructor and the "rules.evaluate" literal are IL-pinned to CompletionActionEnqueuer (EvaluateActionProducerGuardTests; on origin/master, not yet on this branch). A new producer needs a rules-engine-owned entry point, which rules-engine proposes and uac-r2 reviews. This differs from uac-r2's suggestion to add the b4 job to the "S2 allow-list": settle which one applies at the START of 062, with rules-engine and uac-r2, before writing the trigger. (5) uac-r2 ruling A: the right is authorized as the user (AppendTo check on the right) before the enqueue; enqueue only for a right that passed it. (6) ipmember runs stay untrusted for recalculation until the 037b run row is on master (#4340).</constraint>
+    <constraint source="rules-engine-r1 Q4 + prereqs 2026-12-15">Scope: the type code. sprk_ipfilingtype_ref has no creating-event-type-code column (Set-IpReferenceSchema.ps1:92-105; seed scripts/seed-data/reference/sprk_ipfilingtype_ref.json). Add one. Propose codes from sprk_route: a PCT national-phase or regional-phase type gives NATIONAL_PHASE_ENTRY, any other filing type gives FILING, a non-filing type is left empty (no Action; log a reason code). Send the full list to rules-engine-r1 for confirmation before seeding. Applying the column and the seed to DEV needs the owner's OK at that time.</constraint>
+    <constraint source="uac-r2 resolution 2026-12-15 (after 037b b4 AGREE at 62d275bb1c)">Scope: the trigger producer; settles item (4) of the rules-engine constraint above. The rules-engine-owned entry point applies: uac-r2 withdraws its S2 allow-list suggestion, and the EvaluateActionProducerGuardTests IL pin stays untouched. Ruling A's as-the-user check uses the user who acted on the right (for example the one who set sprk_filingdate or sprk_nationalphaseentrydate), never a stored wizard run or its creator. The IP Action must fail the engine K3 check; the Q1/Q2 writer, idempotency and pin rulings above still apply. uac-r2 reviews 062 in two full passes. At 062 start send rules-engine-r1 the call shape (per member: ActionEventId, RightId, FamilyId, PassKey "ipmember") and the filing-type code list.</constraint>
+    <constraint source="ADR-002">Scope: engine writes. The stub writes back only through BFF endpoints.</constraint>
+    <constraint source="ADR-010">Scope: DI. One interface with the no-engine default; register in IpModule; justify the interface (it is the seam the real engine will implement).</constraint>
+    <constraint source="ADR-015">Scope: logs. Identifiers and outcome codes only.</constraint>
+    <constraint source="project">Scope: the rules engine worktree. Do not edit C:\code_files\spaarke-wt-spaarke-rules-engine-r1.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-ip-module-r1/design.md</file>
+      <file>projects/spaarke-ip-module-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the contract note and design §9.3; check the rules engine session's shared notes for any change to how Actions are raised.</step>
+    <step order="2">Define the gateway and the no-engine default; register in IpModule.</step>
+    <step order="3">Raise creating Actions after single creates and when a right gets its filing or entry date (wizard members are Planned until then); handle a failed raise without failing the create. Settle the rules.evaluate entry point (rules-engine-owned, or the S2 allow-list) first, per the rules-engine constraint above.</step>
+    <step order="4">Write the stub engine in the integration test project with the canned next-period-only behaviour.</step>
+    <step order="5">Unit tests; build; publish size.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>The raise mechanism (in-process call, queue message, or Decision Record event) is an open contract question. If the rules engine session has not named it, STOP and ask the owner before choosing; any queue follows ADR-004 and ADR-052.</trigger>
+    <trigger>If the retry of a failed raise needs new background work, STOP and ask before adding it (root CLAUDE.md §17).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No notes/reuse-scan.md row covers an engine seam; the rules engine is not live (owner, 2026-12-07). Verdict: none found.</existing>
+    <extension>No existing interface raises IP Actions; the seam is the point the real engine implements later.</extension>
+    <cost-of-doing-nothing>Without it the BFF cannot raise creating Actions and FR-23's no-engine behaviour cannot be tested.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/Engine/</output>
+    <output type="test">tests/integration/Sprk.Bff.Api.IntegrationTests/Ip/StubRulesEngine.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpRulesEngineGatewayTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A single create, and a wizard member once its right has a filing or entry date (never while Planned), raise exactly one creating Action through the gateway; a duplicate delivery raises no second Action and no second rules.evaluate.</criterion>
+    <criterion testable="true">With the no-engine default, a right is created, no task appears and no error is returned or logged as an error.</criterion>
+    <criterion testable="true">The stub answers a creating Action with canned tasks and a CycleSchedule output for the next renewal period only.</criterion>
+    <criterion testable="true">The stub answers a renewal completion Action (TM.RENEWAL → TM.RENEWAL.FILED) with the following period, whose basis is the asset date (term expiry), not the completion date.</criterion>
+    <criterion testable="true">Negative: a gateway failure does not fail the create; the right exists and the failure is logged with an outcome code.</criterion>
+    <criterion testable="true">Negative: the stub never writes to Dataverse directly.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Engine identity (OQ-2, owner 2026-12-08): the seam is in-process with no public endpoint for engine writes; in a user request IP writes and fact reads are authorized as the signed-in user; in background jobs they run as the BFF managed identity and record the system actor "Rules engine". Agree the wiring with unified-access-control-r2 (run /conflict-check) before the PR.</criterion>
+    <criterion testable="true">Background identity (uac-r2 conditions §2a–e, notes/engine-identity-uac-r2-conditions-2026-12.md): background jobs copy SignalReevaluationJob / TodoGenerationService; each creating path has a PersonLessWriters census entry with its reason; owners come from RecordOwnershipResolver as a Routed census entry (the engine never sets an owner); "Rules engine" is recorded as an actor code plus the engine stamps, never as a systemuser, app user, contact, team or person row (sprk_createdbyperson stays null); queue messages carry ids only and the job reloads the record; no new Dataverse privilege or app user. The census entries go to uac-r2 for review before merge.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

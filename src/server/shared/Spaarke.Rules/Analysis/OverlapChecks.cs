@@ -3,8 +3,8 @@ using Spaarke.Rules.Model;
 namespace Spaarke.Rules.Analysis;
 
 // SA201..SA205: rules that compete for one output slot and can match the same Action, and versions of one rule key that are in force
-// together. Both are exact on the normal form (RuleCondition): two rules overlap when their triggers are equal and, fact by fact, some
-// value of the shared value space passes the tests of both.
+// together. Both are exact on the normal form (RuleCondition): two rules overlap when they share a trigger and, fact by fact, some value
+// of the shared value space passes the tests of both. Rules that share two triggers are judged, and reported, under each.
 public static partial class DeepChecks
 {
     /// <summary>SA204 and SA205 (and SA212, the gaps between versions): the versions of each rule key, judged by their governing date.</summary>
@@ -126,51 +126,61 @@ public static partial class DeepChecks
                     continue;
                 }
 
-                var overlap = Overlaps(a, b, out var witness);
-                if (overlap is null)
+                foreach (var (left, right) in SharedTriggers(a, b))
                 {
-                    AddOverlapIncomplete(context, a, b, witness);
-                    continue;
-                }
+                    var overlap = Overlaps(left, right, out var witness);
+                    if (overlap is null)
+                    {
+                        AddOverlapIncomplete(context, a, b, witness);
+                        continue;
+                    }
 
-                if (overlap == false)
-                {
-                    continue;
-                }
+                    if (overlap == false)
+                    {
+                        continue;
+                    }
 
-                var (check, pointer) = policies[0] == RuleHitPolicy.Unique ? (UniqueOverlap, "/match") : (PriorityTie, "/priority");
-                var what = policies[0] == RuleHitPolicy.Unique ? "the Unique slot '" : "the Priority slot '";
-                foreach (var (self, other) in new[] { (a, b), (b, a) })
-                {
-                    context.Add(
-                        self,
-                        check,
-                        pointer,
-                        self.Name + " and " + other.Name + " both match an Action " + self.Trigger + " when " + witness + "; " + what + slot.Key + "' then plans nothing",
-                        other.Rule.RuleKey);
+                    var (check, pointer) = policies[0] == RuleHitPolicy.Unique ? (UniqueOverlap, "/match") : (PriorityTie, "/priority");
+                    var what = policies[0] == RuleHitPolicy.Unique ? "the Unique slot '" : "the Priority slot '";
+                    foreach (var (self, other) in new[] { (a, b), (b, a) })
+                    {
+                        context.Add(
+                            self,
+                            check,
+                            pointer,
+                            self.Name + " and " + other.Name + " both match an Action " + left.Trigger + " when " + witness + "; " + what + slot.Key + "' then plans nothing",
+                            other.Rule.RuleKey);
+                    }
                 }
             }
         }
     }
 
+    /// <summary>The normal forms of the two rules under each trigger they share, in the order <paramref name="a"/> names the triggers.</summary>
+    private static List<(RuleCondition A, RuleCondition B)> SharedTriggers(DeepRule a, DeepRule b) =>
+        a.Conditions
+            .Where(left => left.Trigger is not null)
+            .SelectMany(left => b.Conditions.Where(right => string.Equals(left.Trigger, right.Trigger, StringComparison.Ordinal)).Select(right => (A: left, B: right)))
+            .ToList();
+
     /// <summary>
-    /// True when one Action can match both rules: equal triggers and, for every fact either reads, a value both accept. <paramref name="witness"/>
+    /// True when one Action of the trigger both normal forms are under (<see cref="SharedTriggers"/>) can match both rules: for every fact either reads, a value both accept. <paramref name="witness"/>
     /// names one such value per fact the rules test (invariant text; for messages only). Null when no enumerated fact separates the rules
     /// but a code-list fact was not enumerated (<see cref="ConditionSpace.IncompleteFacts"/>): then <paramref name="witness"/> names that fact.
     /// Also null, with no such fact, when the rules read cycle dates computed from different cycle parameters (<see cref="ConditionSpace.CycleDatesDiffer"/>):
     /// each reads its own date of the right, so the two windows say nothing about each other, and no other fact separates the rules.
     /// </summary>
-    private static bool? Overlaps(DeepRule a, DeepRule b, out string witness)
+    private static bool? Overlaps(RuleCondition a, RuleCondition b, out string witness)
     {
         witness = string.Empty;
-        if (a.Condition.NeverApplies || b.Condition.NeverApplies || a.Trigger is null || !string.Equals(a.Trigger, b.Trigger, StringComparison.Ordinal))
+        if (a.NeverApplies || b.NeverApplies)
         {
             return false;
         }
 
-        var space = new ConditionSpace([a.Condition, b.Condition]);
-        var left = space.Accepts(a.Condition);
-        var right = space.Accepts(b.Condition);
+        var space = new ConditionSpace([a, b]);
+        var left = space.Accepts(a);
+        var right = space.Accepts(b);
         var parts = new List<string>();
         for (var d = 0; d < space.Facts.Count; d++)
         {
@@ -211,7 +221,7 @@ public static partial class DeepChecks
             reasons.Add("test the code-list fact " + facts + " with more than " + Number(ConditionSpace.MaxListCodes) + " codes between them");
         }
 
-        if (a.Condition.CycleDate is { } left && b.Condition.CycleDate is { } right && !string.Equals(left, right, StringComparison.Ordinal))
+        if (a.CycleDate is { } left && b.CycleDate is { } right && !string.Equals(left, right, StringComparison.Ordinal))
         {
             reasons.Add("read cycle dates computed from different cycle parameters, which are different dates of one right");
         }

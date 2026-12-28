@@ -123,6 +123,26 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         timeline.Entries.Should().Contain(e => e.Source == TimelineSources.Projected && e.MemberKey == "period:2/due");
     }
 
+    [Theory(DisplayName = "405c: a do-not-renew period projects both alternatives; once a Task of one side is recorded, the other side is left out too")]
+    [InlineData(null, "period:1/do-not-pay,period:1/due", 0)]
+    [InlineData("period:1/due", "", 2)]
+    [InlineData("period:1/do-not-pay", "", 2)]
+    public async Task Right_DoNotRenew_ShowsBothAlternatives_UntilOneIsRecorded(string? recorded, string projected, int suppressed)
+    {
+        using var fixtures = new GrantedPatentFixtures(document => document["renewalInstruction"]!["code"] = "DO_NOT_RENEW", (RightA, "2026-06-01"));
+        var action = TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01");
+        var h = recorded is null
+            ? await GrantedAsync(fixtures, RightA, action)
+            : await GrantedAsync(fixtures, RightA, action,
+                TimelineHarness.EngineTask(RightA, Guid.NewGuid(), "PAT.MAINT.FEE", "US-PAT-MAINT-FEE", 1, recorded, "block-1", "2029-12-04", sourceAction: GrantAction));
+
+        var timeline = (await h.Service().GetRightAsync(RightA, true, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        string.Join(',', timeline.Entries.Where(e => e.Source == TimelineSources.Projected && e.MemberKey!.Contains('/')).Select(e => e.MemberKey).Order(StringComparer.Ordinal))
+            .Should().Be(projected);
+        timeline.SuppressedProjected.Should().Be(suppressed);
+    }
+
     [Fact(DisplayName = "420: a Task that is not stamped by the engine suppresses nothing, and shows no rule or member")]
     public async Task Right_ManualTask_SuppressesNothing()
     {
@@ -503,6 +523,17 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
     private static ActualEventReader ReaderOver(TimelineHarness h) =>
         new(h.User, Microsoft.Extensions.Logging.Abstractions.NullLogger<ActualEventReader>.Instance);
 
+    [Fact(DisplayName = "500b: the timeline's read leaves docket candidates out, and keeps an event with no type code")]
+    public void FetchXml_LeavesDocketCandidatesOut()
+    {
+        var filters = System.Xml.Linq.XElement.Parse(ActualEventReader.FetchXmlOf([RightA])).Element("entity")!.Elements("filter").ToList();
+
+        filters.Should().HaveCount(2, "the filters of an entity are all required");
+        ((string?)filters[1].Attribute("type")).Should().Be("or");
+        filters[1].Elements("condition").Select(c => ((string?)c.Attribute("attribute"), (string?)c.Attribute("operator"), (string?)c.Attribute("value")))
+            .Should().Equal(("sprk_eventtypecode", "null", null), ("sprk_eventtypecode", "ne", "SYS.DOCKET_CANDIDATE"));
+    }
+
     [Fact(DisplayName = "4333 (uac-r2): the query declares the type links, the type-code link and the Action link as OUTER links on the exact columns, each selecting its one column")]
     public void FetchXml_DeclaresEachLink_AsOuter_OnTheExactColumns_WithItsOneAttribute()
     {
@@ -652,7 +683,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
 
         h.User.Gets.Should().ContainSingle("a family is one events read, not one per member");
         var fetch = System.Xml.Linq.XElement.Parse(Uri.UnescapeDataString(h.User.Gets[0][(h.User.Gets[0].IndexOf("fetchXml=", StringComparison.Ordinal) + 9)..]));
-        var filter = fetch.Element("entity")!.Elements("filter").Should().ContainSingle().Subject;
+        var filter = fetch.Element("entity")!.Elements("filter").First();
         ((string?)filter.Attribute("type")).Should().Be("or");
         var own = filter.Elements("condition").Should().ContainSingle().Subject;
         var viaAction = filter.Element("filter")!.Elements("condition").Single(c => (string?)c.Attribute("entityname") == "act");

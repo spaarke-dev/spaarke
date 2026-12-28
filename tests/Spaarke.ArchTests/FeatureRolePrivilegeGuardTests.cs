@@ -614,17 +614,23 @@ public class FeatureRolePrivilegeGuardTests
         // ebilling-r1 DEF-059: held by the BFF application identity only, never by people. Not AppUsers on purpose: AppUsers leaves a
         // role out of the person-role set, and so out of the writer-only must-not-hold rules, which must keep binding this role (the
         // server writer alone creates Decision Records). Its whole privilege set is pinned by ExactPrivilegeSets.
+        // spaarke-data-onboarding-r1 036c, owner D-ON-24 (2026-12-09): held by the configured batch approver team.
+        new("Spaarke Onboarding Approver", RoleKind.AddOn, [], [],
+            NoBffFeature + "the batch approve route admits a caller by approver-team membership (ImportBatchAuthorizationFilter) and then asks "
+            + "only the caller's own Read on the batch (OnboardingApprovalService); every write is app-only. The role adds Read at Basic (User; uac-r2 agreed Basic on the stored file, 2026-12-09) on "
+            + "the import batch, its stage runs and its stored report, and no write (scripts/onboarding/Deploy-OnboardingApproverRole.ps1)."),
         new(DecisionRecordReader, RoleKind.AddOn, [], [],
             NoBffFeature + "the BFF reads Decision Records app-only as its own application identity (counted spend, firm findings), "
             + "not as a caller; this role gives that identity the one read, and ExactPrivilegeSets pins it."),
-        // spaarke-ip-module-r1 (SpaarkeMaster IP source sync): the two IP roles join the SpaarkeMaster source with the IP tables. Their
-        // privileges are the IP tables' record rights (task 014), which scripts/Set-IpPartySchema.ps1 -Verify checks on the live roles.
+        // spaarke-ip-module-r1 task 046: the two IP roles join SpaarkeMaster. Both are held with Spaarke Core User; their privileges are
+        // the IP tables' record rights (task 014), which scripts/Set-IpPartySchema.ps1 -Verify checks on the live roles.
         new("Spaarke IP User", RoleKind.AddOn, [], [],
             NoBffFeature + "the role is the record rights on the IP tables (Create, Read, Write, Append and AppendTo at Deep on the record "
             + "tables, Read at Global on the reference tables, owner decision DEF-3, 2026-12-08); the matrix declares no IP feature yet."),
         new("Spaarke IP Administrator", RoleKind.AddOn, [], [],
-            NoBffFeature + "the IP administration routes (spaarke-ip-module-r1, not yet on master) admit a caller by holding this role "
-            + "itself, not by a privilege asked of the caller; its rights are the IP User set plus Write at Global on sprk_ipfilingtype_ref."),
+            NoBffFeature + "the IP administration routes admit a caller by holding this role itself "
+            + "(src/server/api/Sprk.Bff.Api/Api/Filters/IpAdministratorAuthorizationFilter.cs), not by a privilege asked of the caller; "
+            + "its rights are the IP User set plus Write at Global on sprk_ipfilingtype_ref."),
     ];
 
     private const string ReportingByRole =

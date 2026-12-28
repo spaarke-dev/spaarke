@@ -1,0 +1,336 @@
+using System.Text.RegularExpressions;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 064a (063 uac-r2 condition (d); uac-r2 U5): the eight W5-only columns of <c>sprk_iprenewal</c> (decision, actor,
+/// decided by, decided on, reason, outcome, pipeline, paid on) are named only where the table says. A source scan of every server file that
+/// deals with the renewal table (names <c>sprk_iprenewal</c>, <c>IpRenewalPeriodWriter.Table</c>, <c>IpRenewalDecisionRules</c>, or lives in
+/// <c>Services/Ip/Renewals</c>): any of the eight as a literal (plain, <c>@odata.bind</c> or <c>_x_value</c>) or as an
+/// <c>IpRenewalDecisionRules</c> column constant, outside <see cref="Allowed"/>, fails.
+/// </summary>
+/// <remarks>
+/// <para><b>Who may name them</b> (task-064-notes.md §7):</para>
+/// <list type="bullet">
+/// <item><c>IpRenewalDecisionRules</c> and <c>IpRenewalDecisionWriter</c> (W5): write.</item>
+/// <item><c>IpRenewalPeriodWriter</c> (W3): <c>sprk_outcome</c> only, at create (paid by another channel).</item>
+/// <item><c>IpRenewalRules</c>: classification (refused on every generic update).</item>
+/// <item><c>IpFactSource</c>: reads.</item>
+/// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
+/// <item><c>IpRenewalRowReader.cs</c> (rules-engine task 405b): reads <c>sprk_outcome</c>, <c>sprk_paidon</c> and <c>sprk_decidedon</c> of one period's own row, never writes them.
+/// Task 405n: also <c>sprk_decision</c>, <c>sprk_decisionactor</c> and <c>sprk_pipeline</c>, to tell which outcome a row holds and who decided it (a
+/// standing abandonment, a person's, a lapse) when a renewal plan is compared with what it was made from and just before a Task of the period is created.
+/// Task 405ad: also <c>sprk_decidedbyid</c>, beside <c>sprk_decidedon</c>, to tell a period a person closed as paid by another channel from one created that way.
+/// Held to that (<see cref="ReadOnlyFiles"/>): a column may stand only in a <c>ColumnSet</c> or a <c>GetAttributeValue</c>. Who may call the reader, and who
+/// may take more than the state and the outcome from it, is pinned below from the compiled IL.</item>
+/// </list>
+/// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
+/// W5 column; the engine's reader naming an eighth column, or one of its seven in anything but a read; a type outside its listed callers that reads the row, or takes
+/// one of its dates or its zone) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
+/// are in the renewal's <c>WriterOnlyColumns</c> and <c>MappingProtectedColumns</c> (uac-r2 U5).
+/// </remarks>
+public sealed class IpRenewalW5ColumnGuardTests
+{
+    private const string AllColumns = "*";
+
+    /// <summary>File (repo-relative, forward slashes) → the W5 columns it may name (<see cref="AllColumns"/>: all eight).</summary>
+    internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> Allowed = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
+    {
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionRules.cs"] = All(),
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = All(),
+        // W3 names sprk_outcome at create; task 064g: it READS sprk_decision (after_abandon on the current decision) and never writes it
+        // (IpRenewalPeriodWriterCallerGuardTests pins what W3 writes).
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome", "sprk_decision" },
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = All(),
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
+        ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),
+        // Rules-engine task 405b (uac-r2 rulings of 2026-12-22, items 3 and 6): how one period ended and when it was paid or decided, from IP's own row of that right
+        // and period, for the close of a renewal Task, for IP's completion raise and for a period the plan says is paid by another channel. A read; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
+        // Task 405n: the decision, its actor and the pipeline too, read only, for the comparison before a renewal write and the last look before a Task.
+        // Task 405ad: who decided it, for the same comparison, which now reads the day of the decision too.
+        ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs"] = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "sprk_outcome", "sprk_paidon", "sprk_decidedon", "sprk_decision", "sprk_decisionactor", "sprk_pipeline", "sprk_decidedbyid",
+        },
+        // Close a renewal period by hand, slice S4: asks the metadata whether each of the eight is field-secured and readable, and reads and writes no row
+        // (TheAvailabilityCheck_TouchesNoRow).
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = All(),
+    };
+
+    [Fact(DisplayName = "IP renewal W5 columns: the availability check names the columns and calls no Dataverse member itself")]
+    public void TheAvailabilityCheck_TouchesNoRow()
+    {
+        var called = IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(IpRenewalCloseAvailability)))
+            .Where(r => r.Target.DeclaringType == typeof(IGenericEntityService) || r.Target.DeclaringType == typeof(DataverseWebApiClient))
+            .Select(r => r.Target.Name).ToList();
+
+        Assert.True(called.Count == 0, "IpRenewalCloseAvailability asks through the metadata read and the read proof only: " + string.Join(", ", called));
+        // Must fire: the W5 writer, whose calls the same scan sees.
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(IpRenewalDecisionWriter))),
+            r => r.Target.DeclaringType == typeof(IGenericEntityService));
+    }
+
+    /// <summary>The allowed files that only read: each may name its column in a <see cref="ReadForm"/> and nowhere else (uac-r2, 2026-12-22).</summary>
+    internal static readonly IReadOnlySet<string> ReadOnlyFiles = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs",
+    };
+
+    /// <summary>The two forms a read takes: a column asked for, and its value taken from a row.</summary>
+    private static readonly Regex ReadForm = new(@"new ColumnSet\([^()]*\)|\.GetAttributeValue<[^()>]*>\([^()]*\)", RegexOptions.CultureInvariant);
+
+    private static IReadOnlySet<string> All() => new HashSet<string>(StringComparer.Ordinal) { AllColumns };
+
+    private static readonly Regex Literal = new(
+        "\"(?:_)?(?<c>" + string.Join("|", IpRenewalDecisionRules.W5Columns.Select(Regex.Escape)) + ")(?:_value|@odata\\.bind)?\"",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex Constant = new(
+        @"IpRenewalDecisionRules\.(?<n>DecisionColumn|DecisionActorColumn|DecidedByColumn|DecidedOnColumn|DecisionReasonColumn|OutcomeColumn|PipelineColumn|PaidOnColumn|W5Columns)\b",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex RenewalScope = new(
+        @"sprk_iprenewal\b|IpRenewalPeriodWriter\.Table\b|IpRenewalDecisionRules\b", RegexOptions.CultureInvariant);
+
+    private static readonly IReadOnlyDictionary<string, string> ColumnOfConstant = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["DecisionColumn"] = "sprk_decision",
+        ["DecisionActorColumn"] = "sprk_decisionactor",
+        ["DecidedByColumn"] = "sprk_decidedbyid",
+        ["DecidedOnColumn"] = "sprk_decidedon",
+        ["DecisionReasonColumn"] = "sprk_decisionreason",
+        ["OutcomeColumn"] = "sprk_outcome",
+        ["PipelineColumn"] = "sprk_pipeline",
+        ["PaidOnColumn"] = "sprk_paidon",
+        ["W5Columns"] = AllColumns,
+    };
+
+    /// <summary>The W5 column names each in-scope file of <paramref name="code"/> (path → comment-free code) names outside <see cref="Allowed"/>.</summary>
+    internal static List<string> Violations(IReadOnlyDictionary<string, string> code)
+    {
+        var problems = new List<string>();
+        foreach (var (path, text) in code)
+        {
+            var relative = path.Replace('\\', '/');
+            var inScope = relative.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
+            if (!inScope)
+                continue;
+
+            var allowed = Allowed.FirstOrDefault(a => relative.EndsWith(a.Key, StringComparison.Ordinal)).Value ?? new HashSet<string>();
+            foreach (var column in ColumnsNamed(text))
+            {
+                if (!allowed.Contains(AllColumns) && !allowed.Contains(column))
+                    problems.Add($"{relative} names the W5-only column {column}");
+            }
+
+            if (ReadOnlyFiles.Any(f => relative.EndsWith(f, StringComparison.Ordinal)))
+            {
+                problems.AddRange(ColumnsNamed(ReadForm.Replace(text, string.Empty)).Where(allowed.Contains)
+                    .Select(column => $"{relative} may only read the W5-only column {column}"));
+            }
+        }
+
+        return problems;
+    }
+
+    private static IEnumerable<string> ColumnsNamed(string text) =>
+        Literal.Matches(text).Select(m => m.Groups["c"].Value)
+            .Concat(Constant.Matches(text).Select(m => ColumnOfConstant[m.Groups["n"].Value]))
+            .Distinct(StringComparer.Ordinal);
+
+    [Fact(DisplayName = "IP renewal W5 (uac-r2 U5): the W5-only columns are named only by W5, W3 (outcome at create), the rules, the fact source and the registry")]
+    public void TheW5ColumnsAreNamedOnlyWhereAllowed()
+    {
+        var code = SourceScan.ServerSourceFiles().ToDictionary(f => f, f => SourceScan.CodeText(File.ReadAllLines(f)), StringComparer.Ordinal);
+        Assert.True(code.Count > 500, $"Only {code.Count} server files scanned; the scan is looking at the wrong folder.");
+
+        var problems = Violations(code);
+        Assert.True(problems.Count == 0, "Only W5 writes a renewal's decision, outcome, pipeline and paid-on (contract §3.6):\n  " + string.Join("\n  ", problems));
+
+        // The files that only read name every column of their list: a column nobody reads any more leaves the list (uac-r2, 2026-12-22).
+        foreach (var file in ReadOnlyFiles)
+            Assert.Equal(Allowed[file].Order(StringComparer.Ordinal), ColumnsNamed(code.Single(c => c.Key.Replace('\\', '/').EndsWith(file, StringComparison.Ordinal)).Value).Order(StringComparer.Ordinal));
+
+        // No stale allow entry: each allowed file exists.
+        Assert.Empty(ReadOnlyFiles.Except(Allowed.Keys, StringComparer.Ordinal));
+        foreach (var file in Allowed.Keys)
+            Assert.True(File.Exists(Path.Combine(SourceScan.RepoRoot, file)), $"{file} is allowed but does not exist (renamed? update Allowed)");
+    }
+
+    [Fact(DisplayName = "IP renewal W5 guard controls: a new file naming a column (each form) and W3 naming a second column fire; another table and a comment do not")]
+    public void Controls()
+    {
+        var problems = Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/NewPath.cs"] = "row[\"sprk_decision\"] = 1;",
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs"] = "var t = \"sprk_iprenewal\"; body[\"sprk_decidedbyid@odata.bind\"] = x; var v = \"_sprk_decidedbyid_value\";",
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs"] = "var t = IpRenewalPeriodWriter.Table; row[IpRenewalDecisionRules.PipelineColumn] = p;",
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "row[\"sprk_outcome\"] = o; row[\"sprk_paidon\"] = d;",
+            ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs"] =
+                "var t = IpRenewalPeriodWriter.Table; q = new ColumnSet(IpRenewalDecisionRules.OutcomeColumn, IpRenewalDecisionRules.DecisionReasonColumn);",
+            // The close goes through the reader; it names no column itself, not even to read.
+            ["src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs"] =
+                "var t = IpRenewalPeriodWriter.Table; q = new ColumnSet(IpRenewalDecisionRules.OutcomeColumn);",
+            // Must not fire: another table's columns of the same name (no renewal in the file); W3's own outcome.
+            ["src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs"] = "e[\"sprk_decidedon\"] = now; e[\"sprk_outcome\"] = 1;",
+        });
+
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/NewPath.cs names the W5-only column sprk_decision", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs names the W5-only column sprk_decidedbyid", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs names the W5-only column sprk_pipeline", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs names the W5-only column sprk_paidon", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs names the W5-only column sprk_decisionreason", problems);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs names the W5-only column sprk_outcome", problems);
+        Assert.Equal(6, problems.Count);
+
+        // A comment is not code (SourceScan.CodeText strips it).
+        Assert.Empty(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/Doc.cs"] = SourceScan.CodeText(["// row[\"sprk_decision\"] is W5's"]),
+        }));
+    }
+
+    [Theory(DisplayName = "IP renewal W5 guard controls, the columns of the engine's reader (uac-r2, 2026-12-22): a write in any form, or a name kept for later, fires; the two read forms do not")]
+    [InlineData("row[IpRenewalDecisionRules.OutcomeColumn] = paid;", true)]
+    [InlineData("row[IpRenewalDecisionRules.PaidOnColumn] = paid;", true, "sprk_paidon")]
+    [InlineData("row[IpRenewalDecisionRules.DecidedOnColumn] = now;", true, "sprk_decidedon")]
+    [InlineData("row[IpRenewalDecisionRules.DecisionColumn] = abandon;", true, "sprk_decision")]
+    [InlineData("row[IpRenewalDecisionRules.DecisionActorColumn] = standing;", true, "sprk_decisionactor")]
+    [InlineData("row[IpRenewalDecisionRules.PipelineColumn] = lapsed;", true, "sprk_pipeline")]
+    [InlineData("row[IpRenewalDecisionRules.DecidedByColumn] = person;", true, "sprk_decidedbyid")]
+    [InlineData("var person = row.GetAttributeValue<EntityReference>(IpRenewalDecisionRules.DecidedByColumn)?.Id;", false)]
+    [InlineData("var who = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionActorColumn)?.Value;", false)]
+    [InlineData("var day = row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.PaidOnColumn);", false)]
+    [InlineData("var moment = row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.DecidedOnColumn);", false)]
+    [InlineData("row[\"sprk_outcome\"] = paid;", true)]
+    [InlineData("row.Attributes.Add(IpRenewalDecisionRules.OutcomeColumn, paid);", true)]
+    [InlineData("row.SetAttributeValue(\"sprk_outcome\", paid);", true)]
+    [InlineData("var column = IpRenewalDecisionRules.OutcomeColumn;", true)]
+    [InlineData("var set = new ColumnSet(IpRenewalDecisionRules.OutcomeColumn); row[IpRenewalDecisionRules.OutcomeColumn] = paid;", true)]
+    [InlineData("var set = new ColumnSet(\n    IpRenewalPeriodWriter.RightColumn, IpRenewalDecisionRules.OutcomeColumn);", false)]
+    [InlineData("var paid = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.OutcomeColumn)?.Value;", false)]
+    public void TheReaderOnlyReadsItsColumns(string code, bool fires, string column = "sprk_outcome")
+    {
+        const string Reader = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs";
+
+        var problems = Violations(new Dictionary<string, string>(StringComparer.Ordinal) { [Reader] = "var t = IpRenewalPeriodWriter.Table; " + code });
+
+        Assert.Equal(fires ? [$"{Reader} may only read the W5-only column {column}"] : [], problems);
+    }
+
+    /// <summary>The types that may read a period's row (task 405n: the renewal comparison and its guard), and the ones among them that may take more of it than
+    /// <see cref="ForEveryReader"/>.</summary>
+    private static readonly Type[] RowReaders =
+            [typeof(ClosureService), typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler), typeof(RenewalInputsReader), typeof(RenewalRightGuard)],
+        DateReaders = [typeof(IpRenewalCompletionIntake)];
+
+    /// <summary>What each reader may take from the row: never a date or the zone.</summary>
+    private static readonly string[] ForEveryReader = ["get_State", "get_Outcome", "get_FaultType"];
+
+    /// <summary>The outermost types that use the engine's row reader, or a date or the zone it answers, without being on its list.</summary>
+    private static List<string> ReaderUsesOutside(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Select(r => (Caller: IlCallScan.Outermost(r.Caller), r.Target))
+            .Where(r => r.Caller != typeof(IpRenewalRowRead) && r.Caller != typeof(IpRenewalRowReader))
+            .Select(r => r.Target.DeclaringType == typeof(IpRenewalRowReader) && !RowReaders.Contains(r.Caller) ? $"{r.Caller.Name}: the row"
+                : r.Target.DeclaringType == typeof(IpRenewalRowRead) && !ForEveryReader.Contains(r.Target.Name) && !DateReaders.Contains(r.Caller) ? $"{r.Caller.Name}: {r.Target.Name}"
+                : null)
+            .OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "Rules-engine tasks 405b and 405n: only the close, IP's completion intake, the RaiseRenewal handler and the renewal comparison read a period's row through the engine's reader, and only the intake takes a date or the office zone from it")]
+    public void OnlyTheListedCallers_ReadThePeriodsRow()
+    {
+        var types = typeof(Program).Assembly.GetTypes();
+
+        Assert.Empty(ReaderUsesOutside(types));
+
+        // The scan sees every allowed caller, so an empty answer is not a blind one.
+        var callers = IlCallScan.MethodReferences(types).Where(r => r.Target.DeclaringType == typeof(IpRenewalRowReader)).Select(r => IlCallScan.Outermost(r.Caller))
+            .Where(c => c != typeof(IpRenewalRowReader)).ToHashSet();
+        Assert.True(callers.SetEquals(RowReaders), "Callers found: " + string.Join(", ", callers.Select(c => c.Name)));
+    }
+
+    [Fact(DisplayName = "Rules-engine task 405b controls: another reader of the row, in an async method or as a delegate, and a taker of each date, of the zone or of every value fire; a reader of the state and the outcome does not")]
+    public void TheReaderPin_MustFireAndMustNotFire()
+    {
+        Assert.Equal(new[] { "RenewalRowControlAsync: the row" }, ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlAsync))));
+        Assert.Equal(new[] { "RenewalRowControlDelegate: the row" }, ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlDelegate))));
+        Assert.Equal(
+            new[] { "RenewalRowControlDates: get_DecidedOn", "RenewalRowControlDates: get_DueDate", "RenewalRowControlDates: get_OfficeZone",
+                "RenewalRowControlDates: get_OfficeZoneInvalid", "RenewalRowControlDates: get_PaidOn" },
+            ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlDates))));
+        Assert.Equal(new[] { "RenewalRowControlEveryValue: Deconstruct" }, ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlEveryValue))));
+        Assert.Empty(ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlState))));
+    }
+
+    [Fact(DisplayName = "IP renewal W5 (uac-r2 U5): all eight W5 columns are writer-only and mapping-protected on sprk_iprenewal")]
+    public void TheW5ColumnsAreWriterOnlyAndMappingProtected()
+    {
+        var rule = RecordTableRules.All.Single(r => r.Table == "sprk_iprenewal");
+
+        Assert.Empty(IpRenewalDecisionRules.W5Columns.Where(c => !rule.WriterOnlyColumns.Contains(c)));
+        Assert.Empty(IpRenewalDecisionRules.W5Columns.Where(c => !rule.MappingProtectedColumns.Contains(c)));
+    }
+
+    [Fact(DisplayName = "IP renewal W5 (uac-r2 review 1, F4): the standing instruction columns are writer-only and mapping-protected on the family and the right")]
+    public void TheInstructionColumnsAreWriterOnlyAndMappingProtected()
+    {
+        Assert.Equal(
+            new[]
+            {
+                "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalscope",
+                "sprk_renewalservicestartdate", "sprk_renewalinstructionsetby", "sprk_renewalinstructionseton",
+            },
+            IpRenewalDecisionWriter.InstructionColumns);
+        foreach (var table in new[] { "sprk_ipfamily", "sprk_ipright" })
+        {
+            var rule = RecordTableRules.All.Single(r => r.Table == table);
+
+            Assert.Empty(IpRenewalDecisionWriter.InstructionColumns.Where(c => !rule.WriterOnlyColumns.Contains(c)));
+            Assert.Empty(IpRenewalDecisionWriter.InstructionColumns.Where(c => !rule.MappingProtectedColumns.Contains(c)));
+        }
+    }
+}
+
+/// <summary>MUST FIRE: an awaited read of the row in an async method.</summary>
+internal static class RenewalRowControlAsync
+{
+    internal static async Task<bool> Run(IGenericEntityService dataverse, Guid right, CancellationToken ct) =>
+        (await IpRenewalRowReader.ReadAsync(dataverse, right, 1, right, ct).ConfigureAwait(false)).State == IpRenewalRowState.Found;
+}
+
+/// <summary>MUST FIRE: the read kept as a delegate.</summary>
+internal static class RenewalRowControlDelegate
+{
+    internal static Func<IGenericEntityService, Guid, int, Guid, CancellationToken, Task<IpRenewalRowRead>> Run() => IpRenewalRowReader.ReadAsync;
+}
+
+/// <summary>MUST FIRE: each date and the zone of a row it was handed.</summary>
+internal static class RenewalRowControlDates
+{
+    internal static object?[] Run(IpRenewalRowRead row) => [row.PaidOn, row.DecidedOn, row.DueDate, row.OfficeZone, row.OfficeZoneInvalid];
+}
+
+/// <summary>MUST FIRE: every value of a row it was handed, by deconstruction.</summary>
+internal static class RenewalRowControlEveryValue
+{
+    internal static long? Run(IpRenewalRowRead row)
+    {
+        var (_, outcome, _, _, _, _, _, _) = row;
+        return outcome;
+    }
+}
+
+/// <summary>MUST NOT FIRE: the state and the outcome of a row it was handed.</summary>
+internal static class RenewalRowControlState
+{
+    internal static bool Run(IpRenewalRowRead row) => row.State == IpRenewalRowState.Found && row.Outcome is null;
+}

@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -8,6 +9,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -123,10 +125,10 @@ public sealed class ClosureServiceTests
 
     // ── Decision B2: the right source ──
 
-    [Fact(DisplayName = "409a B2: with the production right source every close is 503 rules.closure.unavailable, and nothing is written or enqueued")]
-    public async Task ProductionRightSource_Is503_BeforeAnyWrite()
+    [Fact(DisplayName = "409a B2: with no right source every close is 503 rules.closure.unavailable, and nothing is written or enqueued")]
+    public async Task NoRightSource_Is503_BeforeAnyWrite()
     {
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.ProductionService());
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.UnwiredService());
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         result.Refusal.ErrorCode.Should().Be(ClosureCodes.Unavailable);
@@ -138,10 +140,10 @@ public sealed class ClosureServiceTests
     public async Task MismatchedRight_IsTheUniformNotFound()
     {
         var asked = new List<(Guid Action, Guid Right)>();
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((action, right, _) =>
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, action, right, _, _) =>
         {
             asked.Add((action, right));
-            return Task.FromResult(ActionRightCheck.Mismatch);
+            return Task.FromResult(ClosureRightCheck.RequestMismatch);
         }));
 
         result.Refusal!.UniformNotFound.Should().BeTrue();
@@ -209,7 +211,7 @@ public sealed class ClosureServiceTests
         else
             _rig.NotWritable.Add(ClosureTestRig.SourceAction);
         var asked = 0;
-        var service = _rig.Service((_, _, _) => { asked++; return Task.FromResult(ActionRightCheck.Matches); });
+        var service = _rig.Service((_, _, _, _, _) => { asked++; return Task.FromResult(ClosureRightCheck.Matches); });
 
         var result = await CloseAsync(ClosureTestRig.TaskA, service: service);
 
@@ -259,10 +261,10 @@ public sealed class ClosureServiceTests
         (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
         _rig.FailJobs = false;
         var claims = _rig.Claims.Rows.Count;
-        var service = _rig.Service((_, _, _) =>
+        var service = _rig.Service((_, _, _, _, _) =>
         {
             _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         });
 
         var again = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
@@ -285,18 +287,64 @@ public sealed class ClosureServiceTests
 
         refused.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         refused.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        refused.Refusal.ReasonCode.Should().Be("record_number_unavailable");
         again.Value!.Repeated.Should().BeTrue();
         _rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "409c must-not-fire: a completion claim held by a row that is not verified keeps the 503 retry answer: it is the one refusal of the enqueuer an administrator can correct while the Task stays closed")]
+    public async Task UnverifiedCompletionHolder_KeepsTheRetryAnswer()
+    {
+        _rig.Claims.HoldersUnverified = true;
+        _rig.FailJobs = true;
+        await CloseAsync(ClosureTestRig.TaskA); // the claim is there now
+        _rig.FailJobs = false;
+
+        var refusal = (await CloseAsync(ClosureTestRig.TaskA)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((503, ClosureCodes.CompletionNotEnqueued, "rules.exec.claim_holder_unverified"));
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    // ── uac-r2 (2026-12-23): a write that ended without an answer ──
+
+    [Theory(DisplayName = "405b must-fire (uac-r2, 2026-12-23): a write that ends without an answer is 503 close_unconfirmed, which never says the Task was not closed; the same close again closes it once and records its completion once, whether or not the write went through")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWriteWithNoAnswer_IsUnconfirmed_AndTheRepeatFinishesOnce(bool wentThrough)
+    {
+        Action noAnswer = () => throw new TimeoutException("the write timed out");
+        (_rig.OnWritten, _rig.OnWriting) = (wentThrough ? noAnswer : null, wentThrough ? null : noAnswer);
+        var request = ClosureTestRig.Request(completedDate: new DateOnly(2027, 1, 15));
+
+        var refusal = (await CloseAsync(ClosureTestRig.TaskA, request)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.Detail).Should().Be(
+            (503, "rules.closure.close_unconfirmed", "We couldn't confirm that the task was closed. Try again; it won't be closed twice."));
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(wentThrough ? EventStatusCode.Completed : EventStatusCode.Open);
+        _rig.Claims.Rows.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        (_rig.OnWritten, _rig.OnWriting) = (null, null);
+
+        var again = (await CloseAsync(ClosureTestRig.TaskA, request)).Value!;
+        var third = (await CloseAsync(ClosureTestRig.TaskA, request)).Value!;
+
+        (again.Repeated, again.Completion).Should().Be((wentThrough, nameof(CompletionRecordState.Enqueued)));
+        third.Repeated.Should().BeTrue();
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Completed);
+        _rig.Writes.Should().ContainSingle("it is closed once");
+        _rig.Claims.Rows.Should().ContainSingle("its completion is recorded once");
+        _rig.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("and evaluated once");
     }
 
     [Fact(DisplayName = "409c must-fire: a Task re-pointed between the caller's check and the write is 409 row_changed and stays open")]
     public async Task TaskRepointedBeforeTheWrite_Is409_AndStaysOpen()
     {
         var other = _rig.AddOtherAction();
-        var service = _rig.Service((_, _, _) =>
+        var service = _rig.Service((_, _, _, _, _) =>
         {
             _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         });
 
         var result = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
@@ -543,6 +591,7 @@ public sealed class ClosureServiceTests
     public async Task HalfMarkedBlockMember_IsRefused(bool dropMember, string code)
     {
         _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(dropMember ? EngineEventColumns.MemberKey : EngineEventColumns.BlockId);
+        _rig.Rows[ClosureTestRig.TaskA].Sealed();
 
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
@@ -561,10 +610,10 @@ public sealed class ClosureServiceTests
         _rig.Rows[ClosureTestRig.TaskA][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, other);
         var asked = 0;
 
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _, _, _) =>
         {
             asked++;
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         }));
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
@@ -574,24 +623,130 @@ public sealed class ClosureServiceTests
         NothingWritten();
     }
 
-    [Fact(DisplayName = "409a K3 must-fire: a Task whose source Action does not exist (or cannot be read app-only) is 422 stamp_mismatch; nothing written")]
+    // ── Task 405b: the source Action was deleted ──
+
+    private void EmptyTheSourceAction() => _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.SourceAction);
+
+    private void SourceActionDeleted(ClosureResult result)
+    {
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
+        result.Refusal.Detail.Should().Be("This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.");
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K3, 405b must-fire: a Task whose source Action does not exist any more after the caller's check is 422 source_action_deleted; nothing written")]
     public async Task TaskWhoseSourceActionIsGone_Is422()
     {
         _rig.Rows.TryRemove(ClosureTestRig.SourceAction, out _);
 
-        var result = await CloseAsync(ClosureTestRig.TaskA);
+        SourceActionDeleted(await CloseAsync(ClosureTestRig.TaskA));
+    }
 
-        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+    [Theory(DisplayName = "405b must-fire: a Task whose source Action is empty and whose other stamps are the engine's is 422 source_action_deleted, from its own row alone; nothing written")]
+    [InlineData("open")]
+    [InlineData("filed under another Action since")]
+    [InlineData("already closed")]
+    public async Task EmptySourceAction_OnTheEnginesOwnTask_IsDeleted(string how)
+    {
+        if (how == "already closed")
+            (await CloseAsync(ClosureTestRig.TaskA)).Refusal.Should().BeNull();
+        if (how == "filed under another Action since")
+            _rig.Rows[ClosureTestRig.TaskA][EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, _rig.AddOtherAction());
+        EmptyTheSourceAction();
+        var (writes, submitted, asked) = (_rig.Writes.Count, _rig.Submitted.Count, 0);
+        _rig.WriteChecks.Clear();
+
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _, _, _) =>
+        {
+            asked++;
+            return Task.FromResult(ClosureRightCheck.Matches);
+        }));
+
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
+        asked.Should().Be(0);
+        _rig.WriteChecks.Should().BeEmpty("no other row is asked about");
+        (_rig.Writes.Count, _rig.Submitted.Count).Should().Be((writes, submitted));
+    }
+
+    [Theory(DisplayName = "405b must-NOT-fire: an empty source Action on a row that does not carry the engine's other stamps keeps no_source_action; nothing written")]
+    [InlineData("person-created")]
+    [InlineData("created-for-a-person")]
+    [InlineData("on-behalf")]
+    [InlineData("no-member-key")]
+    [InlineData("no-intent-key")]
+    [InlineData("rule-version")]
+    [InlineData("no-application-identity")]
+    public async Task EmptySourceAction_OnAnotherRow_IsNotDeleted(string how)
+    {
+        EmptyTheSourceAction();
+        var row = _rig.Rows[ClosureTestRig.TaskA];
+        switch (how)
+        {
+            case "person-created":
+                row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "created-for-a-person":
+                row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "on-behalf":
+                row[EngineTaskOrigin.CreatedOnBehalfByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "no-member-key":
+                row.Attributes.Remove(EngineEventColumns.MemberKey);
+                break;
+            case "no-intent-key":
+                row.Attributes.Remove(EngineEventColumns.IntentKey);
+                break;
+            case "rule-version":
+                row[EngineEventColumns.RuleVersion] = "v3";
+                break;
+            default:
+                _rig.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.Empty);
+                break;
+        }
+
+        (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.NoSourceAction);
         NothingWritten();
     }
 
-    [Theory(DisplayName = "409a K3 must-NOT-fire (coordinator correction): a Task under a person-recorded source Action (a person's create, on someone's behalf, not engine-stamped) still closes with its block")]
+    [Fact(DisplayName = "405b must-NOT-fire: a wrong stamp keeps stamp_mismatch, also when the Action it names does not exist")]
+    public async Task WrongStamp_WithTheActionGone_StaysAMismatch()
+    {
+        _rig.Rows.TryRemove(ClosureTestRig.SourceAction, out _);
+        _rig.Rows[ClosureTestRig.TaskA][EngineEventColumns.MemberKey] = ClosureTestRig.MemberB;
+
+        (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "405b must-NOT-fire: a read that faults, of the Action or of the application's own identity, is the retryable 503, never source_action_deleted")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FaultedRead_IsRetryable(bool ofTheAction)
+    {
+        if (ofTheAction)
+        {
+            _rig.FaultingReads.Add(ClosureTestRig.SourceAction);
+        }
+        else
+        {
+            EmptyTheSourceAction();
+            _rig.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("the read timed out"));
+        }
+
+        var refusal = (await CloseAsync(ClosureTestRig.TaskA)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((503, ClosureCodes.Unavailable));
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "409a K3 must-NOT-fire (coordinator correction): a Task under a person-recorded source Action (a person's create, on someone's behalf, or the application's own; no engine stamp, its right the link people set) still closes with its block")]
     [InlineData("person")]
     [InlineData("on-behalf")]
-    [InlineData("not-engine")]
+    [InlineData("application")]
     public async Task TaskUnderAPersonRecordedAction_StillCloses(string how)
     {
-        var action = _rig.Rows[ClosureTestRig.SourceAction];
+        var action = _rig.PersonsAction();
         switch (how)
         {
             case "person":
@@ -601,7 +756,6 @@ public sealed class ClosureServiceTests
                 action[EngineTaskOrigin.CreatedOnBehalfByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
                 break;
             default:
-                action.Attributes.Remove(EngineEventColumns.Source);
                 break;
         }
 
@@ -746,7 +900,13 @@ public sealed class ClosureServiceTests
                 _rig.PlanHashOverride = "sha256:" + new string('b', 64);
                 break;
             default:
-                request = request with { RightId = Guid.Parse("40900000-0000-4000-8000-0000000000f9") };
+                // The Task, its sibling, its Action and the request agree on another right than the run's (task 408b B1: any disagreement is refused earlier).
+                var other = Guid.Parse("40900000-0000-4000-8000-0000000000f9");
+                request = request with { RightId = other };
+                foreach (var id in new[] { ClosureTestRig.TaskA, ClosureTestRig.SiblingB, ClosureTestRig.SourceAction })
+                    _rig.Rows[id][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, other);
+                foreach (var id in new[] { ClosureTestRig.TaskA, ClosureTestRig.SiblingB, ClosureTestRig.SourceAction })
+                    _rig.Rows[id].Sealed();
                 break;
         }
 
@@ -769,8 +929,8 @@ public sealed class ClosureServiceTests
         _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Closed);
     }
 
-    [Fact(DisplayName = "409a K3 must-not-fire: a Task that closes alone (its own group) reads no run and closes")]
-    public async Task LoneTask_ClosesWithoutARunRead()
+    [Fact(DisplayName = "409a K3 must-not-fire: a Task that closes alone (its own group) closes and reports nothing left open; task 405h: the stored plan is read once, to see that it names no other member")]
+    public async Task LoneTask_Closes()
     {
         var lone = Guid.Parse("40900000-0000-4000-8000-0000000000a9");
         _rig.Rows[lone] = _rig.LoneTask(lone);
@@ -779,7 +939,7 @@ public sealed class ClosureServiceTests
 
         result.Value!.SiblingsClosed.Should().Be(0);
         result.Value.SiblingsNotClosed.Should().Be(0);
-        _rig.RunReads.Should().Be(0);
+        _rig.RunReads.Should().Be(1);
         _rig.Status(lone).Should().Be(EventStatusCode.Completed);
     }
 
@@ -789,6 +949,7 @@ public sealed class ClosureServiceTests
     public async Task BlockMemberWithItsBlockIdBlanked_Is422BlockMismatch()
     {
         _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.BlockId);
+        _rig.Rows[ClosureTestRig.TaskA].Sealed();
 
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
@@ -891,6 +1052,7 @@ public sealed class ClosureServiceTests
         // Created at version 3 (its intent key), restamped to 4 by a recalculation; the release holds both, v3 Quick and v4 Decision.
         _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
         _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.Rows[Renewal].Sealed();
         _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
         _rig.LoneRules[(EventOutcomeTestData.RuleKey, 4, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Decision, ContentTaskClass.Recommended);
 
@@ -905,6 +1067,7 @@ public sealed class ClosureServiceTests
     {
         _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
         _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.Rows[Renewal].Sealed();
         _rig.RulesHeld.Clear();
         _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
         _rig.LoneRules.Clear();
@@ -981,6 +1144,7 @@ public sealed class ClosureServiceTests
         var other = await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(2027, 1, 10)));
         other.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
         other.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletedDateMismatch);
+        other.Refusal.Detail.Should().Be("This Task is already closed, with another completion date. This attempt changed nothing.");
         _rig.Claims.Rows.Should().BeEmpty("a retry naming another date records nothing");
 
         var retry = await CloseAsync(ClosureTestRig.TaskA);
@@ -1018,7 +1182,7 @@ public sealed class ClosureServiceTests
 
     // ── uac-r2 pass 2, K2: the source Action is sprk_sourceaction only ──
 
-    [Fact(DisplayName = "409a pass 2 K2: a Task filed under an Action only by its regarding lookup is 422 no_source_action; nothing read past it, nothing written")]
+    [Fact(DisplayName = "409a pass 2 K2: a Task filed under its own Action only by its regarding lookup is 422 no_source_action (405b: that Action exists, so it is never source_action_deleted); nothing read past it, nothing written")]
     public async Task OnlyARegardingAction_Is422()
     {
         var row = _rig.Rows[ClosureTestRig.TaskA];
@@ -1026,10 +1190,10 @@ public sealed class ClosureServiceTests
         row[EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, ClosureTestRig.SourceAction);
         var asked = 0;
 
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _, _, _) =>
         {
             asked++;
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         }));
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);

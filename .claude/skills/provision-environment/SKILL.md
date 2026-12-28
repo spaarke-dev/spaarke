@@ -2580,6 +2580,11 @@ record each item's result in `runs/{runId}.md`. Any item not passing → report 
 creates each secure record's container when the record is made secure, and H7 has already linked the root business unit
 to H8's container.
 
+**Deleted records are kept (PRQ-C-15).** Run the `PRQ-C-15` recipe again now that the Spaarke tables exist (Step 1e-ter ran it
+before the import, when only the standard tables were there), and record its output in `runs/{runId}.md`. Expected:
+`ok: organization contact sprk_matter`. `SKIP: NOT CHECKED` (an environment created before 2026-12-25) is recorded as not
+checked, not as passed. On a failure follow the entry's `remediation` before customer data goes in.
+
 #### 6f. Per-customer Copilot agent — Retired 2026-11-25 (do not run)
 
 > **Retired 2026-11-25.** The per-customer "Spaarke AI" Copilot agent was removed by spaarkeai-mcp-bff-api-r2 (tasks 001–002): the template workflow, the scripts/copilot-agent folder and the package are deleted, so step 5 cannot run. Skip this gate and record "6f retired" in the run. Copilot access is now the "Spaarke MCP" connector (`docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`). Removing the T257 control-plane plumbing (client pre-authorization, `sprk_copilotauthconfigid`) is tracked in #3173. The steps below are kept as history until #3173 closes.

@@ -459,7 +459,7 @@ public class CoreAncestorStampTests
     [MemberData(nameof(UnsupportedLookups))]
     public async Task ARowHoldingAnUnsupportedRegardingLookup_IsRefused_NeverReadAsFiledNowhere(string table, string column)
     {
-        var lookup = (column, (object?)Ref("sprk_ipright", PartyId));
+        var lookup = (column, (object?)Ref(column == "sprk_regardingipfamily" ? "sprk_ipfamily" : "sprk_ipright", PartyId));
         var code = CoreAncestorStampCheck.UnsupportedRegardingTableCode;
         var matter = (MatterColumn, (object?)Ref("sprk_matter", MatterA));
 
@@ -715,7 +715,9 @@ public class CoreAncestorStampTests
         var data = new TheoryData<string, string, string>();
         foreach (var table in new[] { Event, Communication })
         {
-            foreach (var (column, intermediate) in CoreAncestorTaxonomy.StampSourceColumns[table])
+            // Not the lookups a load does not take: a row that holds one is refused (tested on its own).
+            foreach (var (column, intermediate) in CoreAncestorTaxonomy.StampSourceColumns[table]
+                         .Where(s => !RecordColumnSets.R1UnsupportedRegardingLookups[table].Contains(s.Column)))
                 data.Add(table, column, intermediate);
         }
 

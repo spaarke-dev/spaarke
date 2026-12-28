@@ -26,7 +26,7 @@ public sealed class CandidateStorageContractTests
         foreach (var column in new[]
                  {
                      "sprk_intakechannel", "sprk_confidenceband", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
-                     "sprk_candidatepayload",
+                     "sprk_candidatepayload", "sprk_candidatefinished",
                  })
         {
             data.Add(column);
@@ -76,6 +76,13 @@ public sealed class CandidateStorageContractTests
         spec.Success.Should().BeTrue("the schema script declares sprk_candidatepayload in its column list");
         spec.Groups["kind"].Value.Should().Be("Memo");
         int.Parse(spec.Groups["max"].Value, System.Globalization.CultureInfo.InvariantCulture).Should().Be(CandidatePayload.MaxLength);
+    }
+
+    [Fact(DisplayName = "500b: the finished column the schema script adds is Yes/No")]
+    public void TheFinishedColumn_IsYesNo()
+    {
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "rules", "Deploy-RulesEventSchema.ps1"));
+        Regex.Match(script, @"@\{[^\r\n]*Kind = '(?<kind>\w+)'; Column = 'sprk_candidatefinished';").Groups["kind"].Value.Should().Be("Boolean");
     }
 
     [Fact(DisplayName = "500b-1: the shared catalog carries the candidate's type code as a review Task type")]

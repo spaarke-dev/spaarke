@@ -108,6 +108,11 @@ public sealed class MembershipResolverService : IMembershipResolverService
     /// pre-deploy entry would be served for up to <see cref="CacheTtl"/> without those invoices.
     /// </para>
     /// <para>
+    /// <b>Bumped 8 → 9 by GitHub #2152</b> — the "bump REQUIRED" case below: the options hash is unchanged, but the
+    /// related-records back-reference set no longer includes the four MUST audit lookups, so a pre-deploy entry would
+    /// be served for up to <see cref="CacheTtl"/> with touch-history rows under <c>createdBy</c>/<c>modifiedBy</c> roles.
+    /// </para>
+    /// <para>
     /// ⚠️ <b>When a bump IS required, and when it is not</b> (stated 2026-09-17, task 043, because the
     /// question came up and the answer was non-obvious). This constant and
     /// <see cref="HashOptions"/> defend against two DIFFERENT failure modes, and only one of them needs
@@ -130,7 +135,7 @@ public sealed class MembershipResolverService : IMembershipResolverService
     /// authorization decision.
     /// </para>
     /// </summary>
-    internal const int CacheVersion = 8;
+    internal const int CacheVersion = 9;
 
     /// <summary>
     /// Per-user cache TTL: 2 minutes (was 5) — task 132, owner rounds 3 R3/R4 (access changes take effect in
@@ -926,12 +931,13 @@ public sealed class MembershipResolverService : IMembershipResolverService
 
             if (string.Equals(field, CreatorPersonAttribute, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(d.IdentityType, "SystemUser", StringComparison.OrdinalIgnoreCase)
-                && Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.IsStamped(entityType))
+                && Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.IsTrustedForAccess(entityType))
             {
                 // Task 147 r1: discovered only where the column exists (the schema scripts put it on the roots and the
                 // stamped child tables), so a table without it never names it in the query. Bound under the human rule
                 // below, with Created By. #2273: and only on a table the BFF stamps — elsewhere the column may be
-                // unsecured, so any Write holder could name anyone as its creator.
+                // unsecured, so any Write holder could name anyone as its creator. Never on a provenance-only table
+                // (spaarke-ip-module-r1 037b, uac-r2 condition c: an IP right link).
                 creatorPerson = d;
             }
 

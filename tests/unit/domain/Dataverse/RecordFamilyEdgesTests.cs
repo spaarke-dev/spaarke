@@ -61,8 +61,12 @@ public class RecordFamilyEdgesTests
     [Fact]
     public void InSecureFamily_IsFalseOnlyForAServiceRequestParent()
     {
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): false exactly for a non-secure core's parent — the service
+        // request and the import batch (RecordOwnershipResolver.NonSecureCoreRoots), read from the resolver, not a second list.
+        RecordOwnershipResolver.NonSecureCoreRoots.Should().Contain("sprk_servicerequest");
         RecordFamilyEdges.All.Should().OnlyContain(e =>
-            e.InSecureFamily != string.Equals(e.ParentTable, "sprk_servicerequest", StringComparison.OrdinalIgnoreCase));
+            e.InSecureFamily != RecordOwnershipResolver.NonSecureCoreRoots.Contains(e.ParentTable));
+        RecordFamilyEdges.All.Should().Contain(e => e.ParentTable == "sprk_importbatch" && !e.InSecureFamily);
     }
 
     [Fact]
@@ -165,6 +169,13 @@ public class RecordFamilyEdgesTests
 
     // #2513: the number columns are checked against the solution source, so a table that has a record number cannot be left
     // out of the family view, and a mapped column cannot name a column the table does not have.
+    /// <summary>spaarke-ip-module-r1 task 030 (DEF-7): the IP tables live in spaarkedev1 but reach SpaarkeMaster only with task 046.</summary>
+    private static readonly HashSet<string> AwaitingSpaarkeMaster = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Task 046 shipped the family, right, link, inventor link, ownership, class and design item tables (their entries are gone).
+        // The renewal and wizard-run tables ship in SpaarkeMaster now too (uac-r2 2026-12-17), so nothing awaits it.
+    };
+
     [Fact]
     public void RecordNumberColumnOf_EveryFamilyTable_AgreesWithItsEntityXml()
     {
@@ -180,6 +191,28 @@ public class RecordFamilyEdgesTests
         {
             var folder = Directory.EnumerateDirectories(entities).FirstOrDefault(d =>
                 string.Equals(Path.GetFileName(d), table, StringComparison.OrdinalIgnoreCase));
+            if (folder is null && ScriptCreatedTables.TryGetValue(table, out var script))
+            {
+                // Checked against the script that creates the table instead: it exists, declares no autonumber column, and the
+                // table maps no record-number column.
+                var text = File.Exists(Path.Combine(RepoRoot(), script)) ? File.ReadAllText(Path.Combine(RepoRoot(), script)) : null;
+                if (text is null)
+                    problems.Add($"{table}: no Entity.xml folder, and its schema script {script} is missing");
+                else if (text.Contains("AutoNumberFormat", StringComparison.OrdinalIgnoreCase))
+                    problems.Add($"{table}: {script} declares an autonumber column; map it as the record number");
+                else if (RecordFamilyEdges.RecordNumberColumnOf(table) is { } mappedFromScript)
+                    problems.Add($"{table}: maps {mappedFromScript}, which {script} does not create");
+                continue;
+            }
+
+            if (AwaitingSpaarkeMaster.Contains(table))
+            {
+                // Ratchet: once task 046 ships the table, its folder exists and the exemption must go.
+                if (folder is not null)
+                    problems.Add($"{table}: now in SpaarkeMaster; remove it from AwaitingSpaarkeMaster");
+                continue;
+            }
+
             if (folder is null)
             {
                 problems.Add($"{table}: no Entity.xml folder");
@@ -198,6 +231,97 @@ public class RecordFamilyEdgesTests
         }
 
         problems.Should().BeEmpty("every family table with a record-number column returns it, and no table maps a missing column");
+    }
+
+    /// <summary>
+    /// Family tables not yet exported into the solution source, each with the repo script that creates it (checked in its place).
+    /// spaarke-data-onboarding-r1 task 036a: sprk_importbatch, created by task 011's schema script; it leaves this list when the
+    /// table is exported into <c>SpaarkeMaster/Entities</c> (then the Entity.xml check applies).
+    /// </summary>
+    private static readonly System.Collections.Generic.IReadOnlyDictionary<string, string> ScriptCreatedTables =
+        new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_importbatch"] = Path.Combine("scripts", "dataverse", "Setup-OnboardingBatchSchema.ps1"),
+        };
+
+    // ── spaarke-ip-module-r1 task 023 criterion 4: the ledger tables' stamp edges against their Entity.xml, with a pending-source ratchet ──
+
+    /// <summary>
+    /// Stamp edges on a ledger table that are live but not yet in the unpacked solution source, each with its reason. A ratchet: once the
+    /// table's <c>Entity.xml</c> has the column, the entry is STALE and fails (so task 046 cannot forget to remove it).
+    /// </summary>
+    internal static readonly System.Collections.Generic.IReadOnlyDictionary<string, string> PendingSourceSync =
+        new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Empty: task 046 synced sprk_decisionrecord.sprk_regardingipfamily into the source (2026-12-11).
+        };
+
+    private static readonly string[] LedgerTables = ["sprk_decisionrecord", "sprk_signal"];
+
+    [Fact]
+    public void LedgerStampEdges_AreInTheirEntityXml_OrPendingSourceSync_AndNoPendingEntryIsStale()
+    {
+        var entities = Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities");
+        var declared = LedgerTables.ToDictionary(
+            t => t,
+            t => (System.Collections.Generic.IReadOnlySet<string>)XDocument
+                .Load(Path.Combine(Directory.EnumerateDirectories(entities)
+                    .First(d => string.Equals(Path.GetFileName(d), t, StringComparison.OrdinalIgnoreCase)), "Entity.xml"))
+                .Descendants("attribute").Select(a => ((string?)a.Element("LogicalName") ?? "").Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase);
+
+        SourceSyncProblems(RecordFamilyEdges.All, declared, PendingSourceSync)
+            .Should().BeEmpty("every stamp edge on a ledger table is a column its Entity.xml has, or is listed (with its reason) as pending");
+    }
+
+    [Fact]
+    public void SourceSyncProblems_MustFire_OnAnUndeclaredStamp_AndOnAStalePendingEntry_AndNotOnADeclaredOrPendingOne()
+    {
+        var edges = RecordFamilyEdges.All.Where(e => e.ChildTable == "sprk_decisionrecord" && e.EdgeKind == EdgeKind.Stamp).ToList();
+        edges.Should().Contain(e => e.LookupColumn == "sprk_regardingipfamily");
+        var withoutIp = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlySet<string>>
+        {
+            ["sprk_decisionrecord"] = edges.Select(e => e.LookupColumn).Where(c => c != "sprk_regardingipfamily").ToHashSet(),
+        };
+        var withIp = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlySet<string>>
+        {
+            ["sprk_decisionrecord"] = edges.Select(e => e.LookupColumn).ToHashSet(),
+        };
+        var none = new System.Collections.Generic.Dictionary<string, string>();
+        // A pending entry as the guard saw one before task 046 (the live list is empty now).
+        var pending = new System.Collections.Generic.Dictionary<string, string> { ["sprk_decisionrecord.sprk_regardingipfamily"] = "fixture" };
+
+        // Must fire: undeclared and not pending; pending but now declared (stale).
+        SourceSyncProblems(edges, withoutIp, none).Should().ContainSingle(p => p.Contains("sprk_regardingipfamily") && p.Contains("not in"));
+        SourceSyncProblems(edges, withIp, pending).Should().ContainSingle(p => p.StartsWith("STALE"));
+        // Must not fire: pending and undeclared; declared and not pending.
+        SourceSyncProblems(edges, withoutIp, pending).Should().BeEmpty();
+        SourceSyncProblems(edges, withIp, none).Should().BeEmpty();
+    }
+
+    internal static System.Collections.Generic.IReadOnlyList<string> SourceSyncProblems(
+        System.Collections.Generic.IEnumerable<RecordFamilyEdges.Edge> edges,
+        System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlySet<string>> declaredByTable,
+        System.Collections.Generic.IReadOnlyDictionary<string, string> pending)
+    {
+        var problems = new System.Collections.Generic.List<string>();
+        foreach (var edge in edges.Where(e => e.EdgeKind == EdgeKind.Stamp && declaredByTable.ContainsKey(e.ChildTable)))
+        {
+            var key = $"{edge.ChildTable}.{edge.LookupColumn}";
+            var isDeclared = declaredByTable[edge.ChildTable].Contains(edge.LookupColumn);
+            if (pending.ContainsKey(key))
+            {
+                if (isDeclared)
+                    problems.Add($"STALE: {key} is now in Entity.xml; remove its PendingSourceSync entry ({pending[key]})");
+            }
+            else if (!isDeclared)
+            {
+                problems.Add($"{key}: a stamp edge whose column is not in Entity.xml");
+            }
+        }
+
+        return problems;
     }
 
     private static string RepoRoot()

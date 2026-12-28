@@ -32,7 +32,7 @@ public sealed partial class DecisionRecordWriterTests
     internal static Harness WithBillingLookups(Harness h)
     {
         h.Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Returns(async (QueryExpression query, CancellationToken _) =>
+            .Returns(async (QueryExpression query, CancellationToken queryToken) =>
             {
                 // Task 084h-5: the harness's lock (creates may run concurrently), then its barrier: answered, then held, so concurrent
                 // attempts have all read before any of them creates.
@@ -43,6 +43,12 @@ public sealed partial class DecisionRecordWriterTests
                     if (h.LookupFault is { } fault)
                     {
                         throw fault;
+                    }
+
+                    // Task 037b b3b pass 2: the per-query fault, as the base harness honours it (a fault of one lookup, not every read).
+                    if (h.QueryFault?.Invoke(query, queryToken) is { } queryFault)
+                    {
+                        throw queryFault;
                     }
 
                     stored = h.Created.Select(c => StoredByTheWriter(c, c.Id == Guid.Empty ? h.NewId : c.Id))

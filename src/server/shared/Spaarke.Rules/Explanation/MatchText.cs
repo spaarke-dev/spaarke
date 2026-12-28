@@ -8,13 +8,19 @@ namespace Spaarke.Rules.Explanation;
 /// </summary>
 internal static class MatchText
 {
-    /// <summary>The trigger as a clause: <c>the Action X is recorded</c>.</summary>
+    /// <summary>The trigger as a clause: <c>the Action X is recorded</c>; for a list, <c>the Action X or the Action Y is recorded</c>.</summary>
     internal static string Trigger(RuleTrigger trigger) => trigger switch
     {
-        ActionTypeTrigger action => "the Action " + action.Code + " is recorded",
+        ActionTypeTrigger action => Actions(action.Codes) + " is recorded",
         UnrecognizedTrigger unknown => "a trigger this build does not know (" + ExplanationFormat.Text(unknown.UnknownDiagnostic) + ")",
         _ => throw new ExplanationException("There is no template for the trigger type " + trigger.GetType().Name + "."),
     };
+
+    private static string Actions(IReadOnlyList<string> codes)
+    {
+        var last = "the Action " + codes[^1];
+        return codes.Count == 1 ? last : string.Join(", ", codes.Take(codes.Count - 1).Select(code => "the Action " + code)) + " or " + last;
+    }
 
     /// <summary>One test as a clause: <c>asset.ipType is one of PATENT</c>.</summary>
     internal static string Test(RuleTest test)

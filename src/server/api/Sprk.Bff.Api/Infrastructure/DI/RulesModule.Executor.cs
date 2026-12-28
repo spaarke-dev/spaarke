@@ -22,6 +22,11 @@ public static partial class RulesModule
         services.TryAddScoped<IEngineEventCreator>(sp => sp.GetRequiredService<EngineEventCreator>());
         services.TryAddScoped<OutcomeHandlerRegistry>();
         services.TryAddSingleton(GateSettings.None);
+
+        // Task 405n: the guards of a renewal period. The lease is SchedulingModule's IScheduledJobLease; the period writer is IP's (IpModule).
+        services.TryAddScoped<RenewalInputsReader>();
+        services.TryAddScoped<RenewalRightGuard>();
+        services.TryAddScoped<RenewalPeriodTaskGuard>();
         services.AddScoped<IPlanExecutor, PlanExecutor>();
     }
 }

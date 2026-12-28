@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -74,6 +75,42 @@ public class RecalculationJobHandlerTests
         });
         loaded.ChangeSet.Items.Should().OnlyContain(i => i.ActionRightId == W.Right, "task 411c S2: the stored set carries the Action's trusted run right");
         rig.World.Updates.Should().BeEmpty("the job computes only: no Task is written");
+    }
+
+    [Fact(DisplayName = "405n: the job stores the set as a release's, with what the evaluation recorded of its renewal dates")]
+    public async Task TheJob_StoresTheOriginAndTheRenewalInputs()
+    {
+        var rig = await JobRig.CreateAsync();
+        (await rig.World.EvaluateAsync(W.Plan(W.Release1, W.TaskIntent("period:4/due", 1, Due, Final)), Guid.Parse("413a4000-0000-4000-8000-0000000e0002"), W.Release1))
+            .State.Should().Be(Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionState.Executed);
+        var plan = W.Plan(RulesReleaseFiles.ReleaseId, W.TaskIntent("period:4/due", 1, NewDue, NewFinal));
+        rig.Plans = id => id == W.Action ? plan : null;
+
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+
+        var set = (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!;
+        set.Origin.Should().Be(ChangeSetOrigin.Release);
+        set.RenewalOf(set.Items[0]).Should().BeEquivalentTo(rig.World.RenewalOf(plan));
+    }
+
+    [Fact(DisplayName = "405n must-fire: a stored report with a member this build does not know (what an earlier build meets in a report of a later one) is poisoned with its code, and nothing is written")]
+    public async Task AStoredReportWithAnUnknownMember_IsPoisoned_AndNothingIsWritten()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        rig.Plans = id => id == W.Action ? W.Plan(RulesReleaseFiles.ReleaseId, W.TaskIntent("m1", 1, NewDue, NewFinal)) : null;
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+        var (container, name) = rig.Store.Files.Gateway.Names.Single();
+        var blob = rig.Store.Files.Gateway.Get(container, name)!;
+        blob.Content = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(blob.Content).Replace("\"origin\":", "\"ofALaterBuild\":1,\"origin\":", StringComparison.Ordinal));
+        rig.Store.Files.Dataverse.Rows.Values.Single(r => r.Contains(StoredFileSchema.Sha256))[StoredFileSchema.Sha256] =
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(blob.Content));
+
+        var outcome = await rig.RunAsync();
+
+        (outcome.Status, outcome.ErrorMessage).Should().Be((JobStatus.Poisoned, RecalculationJobHandler.StoredUnreadableCode));
+        (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.Invalid);
+        rig.World.Updates.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Ruling (b) (must-fire): the production evaluator is the shared ActionPlanEvaluator; Actions with no evaluate run are counted unevaluated, by reason, never listed")]
@@ -164,20 +201,48 @@ public class RecalculationJobHandlerTests
         rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
     }
 
-    [Fact(DisplayName = "F1-1 (must-fire): a passing code from the evaluator is a Failure, never a stored count")]
-    public async Task APassingCodeFromTheEvaluator_IsAFailure()
+    [Theory(DisplayName = "F1-1 (must-fire): a passing code from the evaluator is a Failure, never a stored count (task 405n: renewal inputs that cannot be read now among them)")]
+    [InlineData(ActionEvaluationCodes.ReleaseUnavailable)]
+    [InlineData(Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.RenewalInputsUnavailable)]
+    public async Task APassingCodeFromTheEvaluator_IsAFailure(string code)
     {
         var rig = await JobRig.CreateAsync();
         await rig.DocketAsync();
         var handler = new RecalculationJobHandler(rig.Provider(), rig.World.Log.For<RecalculationJobHandler>())
         {
-            Evaluator = (_, _, _) => Task.FromResult(ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.ReleaseUnavailable)),
+            Evaluator = (_, _, _) => Task.FromResult(ActionPlanEvaluation.Unevaluated(code)),
         };
 
         var outcome = await handler.ProcessAsync(RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr"), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Failed);
         rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "405ag: a recalculation that meets a right whose family stays unreadable is retried, the last delivery fails with the family's own code, and nothing is stored; once the family is read it stores")]
+    public async Task AFamilyThatStaysUnreadable_FailsWithItsOwnCode_NothingStored()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        await rig.EvaluatedForAsync(W.Action, W.Right);
+        var readable = rig.Facts;
+        var reads = 0;
+        rig.Facts = () => new StubFactResolver(_ => { reads++; throw new IpFamilyUnreadException(); });
+
+        for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount; delivery++)
+        {
+            var job = RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr-405ag");
+            job.DeliveryCount = delivery;
+
+            var outcome = await rig.Handler(production: true).ProcessAsync(job, CancellationToken.None);
+
+            (outcome.Status, outcome.ErrorMessage, reads).Should().Be((JobStatus.Failed, "rules.facts.family_unreadable", delivery));
+            rig.Store.NothingStored.Should().BeTrue();
+        }
+
+        rig.Facts = readable;
+        (await rig.RunAsync(production: true)).Status.Should().Be(JobStatus.Completed);
+        rig.Store.NothingStored.Should().BeFalse();
     }
 
     [Fact(DisplayName = "F1-3 (must-fire): a fact resolver that cannot be built here is Poisoned rules.facts.not_configured, with nothing stored")]
@@ -538,7 +603,7 @@ public class RecalculationJobHandlerTests
                     {
                         Evaluated.Add(id);
                         return Task.FromResult(Plans(id) is { } plan
-                            ? ActionPlanEvaluation.Evaluated(plan, release, RecalculationWorld.Right)
+                            ? ActionPlanEvaluation.Evaluated(plan, release, RecalculationWorld.Right) with { Renewal = World.RenewalOf(plan) }
                             : ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.RightNoRun));
                     },
                 };
@@ -550,7 +615,7 @@ public class RecalculationJobHandlerTests
                 .AddSingleton(Store.Store)
                 .AddSingleton(World.Service())
                 .AddSingleton(Rules.Store)
-                .AddSingleton(new ActionPlanEvaluator(Runs.Service, Recorder, Rules.Store, Rules.Time, NullLogger<ActionPlanEvaluator>.Instance, Settings))
+                .AddSingleton(new ActionPlanEvaluator(Runs.Service, Recorder, Rules.Store, Rules.Time, new RenewalInputsDouble(Runs.Service), NullLogger<ActionPlanEvaluator>.Instance, Settings))
                 .AddScoped(_ => Facts())
                 .BuildServiceProvider();
 

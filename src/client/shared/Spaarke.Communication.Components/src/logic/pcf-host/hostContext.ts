@@ -32,8 +32,8 @@ export interface IHostContextDeps {
  * What each Communication* PCF renders is decided from the host form (entity name + record id) by the resolvers
  * below (#3096; before this they were copied between the PCFs' own `hostContext.ts` files). They are pure, so the
  * placement logic is testable without Xrm, auth or webAPI. The thread-id controls (`CommunicationTimeline`,
- * `CommunicationMessageActions`) use `resolveThreadId` / `resolveThreadIsPrivate`; the regarding-mode controls
- * (`CommunicationTimelineRegarding`, `CommunicationConversationPanel`) use `resolveRegardingContext`.
+ * `CommunicationMessageActions`) use `resolveThreadId` / `resolveThreadIsPrivate`; the record-scoped control
+ * (`CommunicationConversationPanel`) uses `resolveRegardingContext`.
  */
 
 /**

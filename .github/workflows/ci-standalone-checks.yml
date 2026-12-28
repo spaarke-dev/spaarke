@@ -46,6 +46,8 @@ name: CI Standalone Checks
 #                                                                 ThemeSwitch ribbon and solution-publish scripts.
 #   rules-script-tests      (new)                                  Pester controls for the rules engine scripts in
 #                                                                 scripts/rules/ (#4508).
+#   onboarding-script-tests (new)                                  Pester controls for the data onboarding schema,
+#                                                                 field-security and role scripts (Pester 3.4).
 #   agent-guard-tests       (new)                                  Must-fire/must-not-fire controls for the agent
 #                                                                 hooks (scripts/quality/*.py) and
 #                                                                 Remove-WorktreeSafe.ps1. Windows: junctions.
@@ -61,6 +63,14 @@ name: CI Standalone Checks
 # carries `continue-on-error`: a job that fails must SHOW as failed (on a PR, in the run's
 # summary table; on master, as a quality alert). continue-on-error would also make
 # `needs.<job>.result` read `success`, which would hide the failure from the alerts job.
+#
+# RUN ONLY WHEN A DEPENDENCY CHANGED (2026-12-25, owner-approved CI cut). On a pull request,
+# agent-guard-tests, accelerator-tests, ontology-script-tests and owner-teams-script-tests run their tests
+# only when the pull request changes a path listed in the job's `changes` step (the git diff of the merge
+# commit against its base, as the CI runner scripts step does). The job itself still runs and reports
+# success; its step summary says the tests were not run. On push to master and on every other event, and
+# when the diff cannot be worked out, the tests run. A new dependency goes into that list: enforced by
+# tests/Spaarke.ArchTests/WorkflowPathGateGuardTests.cs.
 #
 # FAILURES ARE NEVER SILENT (owner requirement 2026-10-14):
 #   - Pull requests: each job's result is in the `Summary` job's step summary.
@@ -522,7 +532,8 @@ jobs:
 
   # --------------------------------------------------------------------------
   # verdict-script-tests: the Pester must-fire controls for scripts/ci/master-ci-verdict.ps1
-  # (the decision logic behind the router-master and tier2 alerts), and the unittest controls for
+  # (the decision logic behind the router-master and tier2 alerts) and master-full-tests.ps1 (what the
+  # hourly and manual unit-test runs on master test and record), and the unittest controls for
   # scripts/ci/summarize-mutation-report.py (the mutation-nightly verdict). Fake gh, no network.
   # --------------------------------------------------------------------------
   verdict-script-tests:
@@ -550,7 +561,7 @@ jobs:
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Master-Full-Tests.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
@@ -640,7 +651,34 @@ jobs:
             src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml                                          # this job
+            .gitattributes                                                                      # line endings and LFS of the checked-out files
+            scripts                                                                             # the scripts under test and the modules they load
+            config                                                                              # policy, grid and role definitions they read
+            tests/scripts                                                                       # the suites, harnesses and fixtures
+            tests/Spaarke.ArchTests/SignalWriterRoleGuardTests.cs                               # the allow-list Test-SignalWriterRoles reads
+            src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse                                # owner-team classes, Apply-DoLanePolicies.Tests
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup  # privilege list, Set-BffDecisionRecordReaderRole.Tests
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pester
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
@@ -670,6 +708,9 @@ jobs:
   # tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 and tests/scripts/Publish-SolutionComponents.Tests.ps1 (theme and record-modal r3).
   # All three read checked-in files only and talk to nothing: fixtures under infrastructure/dataverse/ribbon, the SpaarkeMaster
   # ribbons and Solution.xml, the web resource scripts, RecordTableRules.cs and theme r3's command-bar standard (hence those sparse paths).
+  # Also six IP module suites (spaarke-ip-module-r1, 2026-12-12): Set-IpPartySchema, IpOwnerTeamPlacement, Set-IpRenewalSchema, Set-IpWizardRunSchema, Deploy-IpMatterManagementUi and Merge-IpCreateRibbon; they read checked-in scripts, config, the ribbon fixtures, docs/data-model, IpWizardRunWriter.cs and IpRenewalRowId.cs (hence those sparse paths).
+  # Also tests/scripts/Set-IpImportBatchDelete.Tests.ps1 (notes/import-batch-restrict.md): the five IP schema scripts and the solution source keep sprk_importbatchid Delete = Restrict.
+  # Also tests/scripts/Set-IpFieldSecurity.Tests.ps1 (spaarke-ip-module-r1 DEF-40) and tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1 (#2799): two more targets of the field-security engine, over the same kind of mock.
   # --------------------------------------------------------------------------
   owner-teams-script-tests:
     needs: start-delay
@@ -691,14 +732,51 @@ jobs:
             src/dataverse/solutions/SpaarkeMaster/Other
             src/client/webresources/js
             src/server/api/Sprk.Bff.Api/Services/RecordCreation
+            src/server/api/Sprk.Bff.Api/Services/Ip
+            src/server/shared/Spaarke.Dataverse/Ip
+            docs/data-model
             projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml                  # this job
+            .gitattributes                                              # line endings and LFS of the checked-out files
+            scripts                                                     # the scripts under test, their modules, the publish lint
+            config                                                      # owner and collaborator role definitions
+            tests/scripts                                               # the suites and the publish-lint allow-list
+            infrastructure/dataverse/ribbon                             # ribbon scripts, surface configs, fixtures
+            src/dataverse/solutions/SpaarkeMaster/Entities              # ribbons checked by the ribbon suites
+            src/dataverse/solutions/SpaarkeMaster/WebResources          # web resources the ThemeSwitch suite reads
+            src/dataverse/solutions/SpaarkeMaster/Other                 # Solution.xml
+            src/client/webresources/js                                  # ribbon web resource scripts
+            src/server/api/Sprk.Bff.Api/Services/RecordCreation         # RecordTableRules.cs
+            src/server/api/Sprk.Bff.Api/Services/Ip                     # IP code the IP script suites read
+            src/server/shared/Spaarke.Dataverse/Ip                      # IP column names the IP script suites read
+            docs/data-model                                             # IP table documents the IP script suites read
+            projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review  # the approved command-bar review
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pester
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1, tests/scripts/Set-IpImportBatchDelete.Tests.ps1, tests/scripts/Set-IpFieldSecurity.Tests.ps1, tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -728,7 +806,7 @@ jobs:
             tests/scripts
             content/docketing/releases
             projects/spaarke-rules-engine-r1/notes
-            src/dataverse/solutions/SpaarkeMaster/environmentvariabledefinitions
+            src/dataverse/solutions/SpaarkeMaster
             src/server
 
       - name: Pester
@@ -738,6 +816,90 @@ jobs:
           Import-Module Pester -RequiredVersion 5.7.1
           $r = Invoke-Pester -Path tests/scripts/Deploy-RulesEventSchema.Tests.ps1, tests/scripts/Deploy-RulesEventTypeSchema.Tests.ps1, tests/scripts/Deploy-RulesPolicyStoreSchema.Tests.ps1, tests/scripts/Deploy-RulesProcessingJobType.Tests.ps1, tests/scripts/Deploy-RulesProductContentOwnerTeam.Tests.ps1, tests/scripts/Deploy-RulesReminderTable.Tests.ps1, tests/scripts/Deploy-RulesSimulationTable.Tests.ps1, tests/scripts/Import-RulesRelease.Tests.ps1, tests/scripts/Invoke-RulesSmokeTest.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+      # ebilling-r1: the billing form scripts, and the SpaarkeMaster source that must keep the shape they build (forms, RecordSection
+      # control, Procedures menu entry). Here because this job already has the checkout and the Pester version they need.
+      - name: Pester (eBilling forms and package source)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1
+          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+  # --------------------------------------------------------------------------
+  # onboarding-script-tests: the Pester controls for the data onboarding scripts (spaarke-data-onboarding-r1): the batch
+  # schema, the batch field security, the landing schema, and the migration and approver roles. Each suite runs its script
+  # against a fake Dataverse (tests/scripts/fixtures) with az and Invoke-RestMethod replaced: no login, no secret, and no
+  # network but the module install.
+  # Pester 3.4.0, not the 5.7.1 of the other jobs: the suites use the 3.4 syntax (`Should Be`). Windows, because Pester 3.4
+  # takes its temp folder from $env:TEMP, which Linux does not set. A suite that does not load counts as a failed test.
+  # The suites take about 14 minutes, so a pull request runs them only when a file they depend on changed, or when the
+  # change cannot be determined. A push to master always runs them: a skipped run would read as a pass and close the
+  # quality alert of a real failure. A new file they read or import goes into that list and, when its folder is not there yet, into the checkout.
+  # A change to projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md alone starts no run: this workflow ignores .md.
+  # --------------------------------------------------------------------------
+  onboarding-script-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
+    name: Onboarding script tests (Pester)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        # Beside scripts and tests/scripts: what OnboardingMigrationRole.Tests.ps1 compares the role module with (the
+        # reserved unit names in config and in the provisioning handlers, the privilege table, the Basic User role).
+        with:
+          sparse-checkout: |
+            scripts
+            config
+            tests/scripts
+            projects/spaarke-data-onboarding-r1/notes
+            src/dataverse/solutions/SpaarkeMaster/Roles
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers
+
+      # A pull request is compared with its base. A base that cannot be fetched or compared, a push or a manual run: the
+      # suites run.
+      - name: Did a file the suites depend on change?
+        id: onboarding_scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=''
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            base='HEAD^1'
+            git fetch -q --depth=2 origin "$GITHUB_SHA" || base=''
+          fi
+          paths=(
+            'scripts/dataverse/*Onboarding*' scripts/onboarding
+            scripts/ebilling/EbillingSchema.psm1 scripts/common/DataverseSolutionMembership.ps1
+            'tests/scripts/*Onboarding*'
+            projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md
+            src/dataverse/solutions/SpaarkeMaster/Roles
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/CustomerOwnerTeams/CustomerOwnerTeamsProcedure.cs
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/DataverseWebApiAppUserCreator.cs
+            config/secure-record-owner-role.json config/external-collaborator-role.json
+            .github/workflows/ci-standalone-checks.yml
+          )
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- "${paths[@]}"; then
+            echo "No file the onboarding script suites depend on changed: the suites were not run." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "A file the onboarding script suites depend on changed, the change could not be determined, or this is not a pull request: the suites run."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pester
+        if: steps.onboarding_scripts.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 3.4.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 3.4.0
+          $r = Invoke-Pester -Script tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1, tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1, tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1, tests/scripts/OnboardingMigrationRole.Tests.ps1, tests/scripts/OnboardingApproverRole.Tests.ps1 -PassThru
+          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          # The step otherwise ends with the exit code of the suites' last child process, and some tests expect a child to exit 2.
+          exit 0
 
   # --------------------------------------------------------------------------
   # agent-guard-tests: the controls for the Claude Code hooks in scripts/quality/ (unittest) and
@@ -762,24 +924,60 @@ jobs:
             .github/workflows
             tests/scripts
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows                                                # deploy and router workflows the suites read; this job
+            .gitattributes                                                   # line endings and LFS of the checked-out files
+            scripts/quality                                                  # the hooks and their unittests
+            scripts/worktree                                                 # worktree removal and clean-up scripts
+            scripts/ai-cost                                                  # spend-report.py, loaded by test_require_agent_model
+            scripts/deploy                                                   # Open-ProdDeployWindow.ps1
+            tests/scripts/Remove-WorktreeSafe.Tests.ps1                      # Pester suite
+            tests/scripts/Clean-AgentWorktrees.Tests.ps1                     # Pester suite
+            tests/scripts/Clean-DevMachine.Tests.ps1                         # Pester suite
+            tests/scripts/Assert-SpaDeployRef.Tests.ps1                      # Pester suite
+            tests/scripts/Open-ProdDeployWindow.Tests.ps1                    # Pester suite
+            .gitleaks.toml                                                   # test_secret_scan
+            .husky                                                           # test_secret_scan names the hooks
+            tests/Spaarke.ArchTests/ProjectFolderArchivePrefix.baseline.txt  # test_secret_scan names it
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
+        if: steps.changes.outputs.changed != 'false'
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
       - name: Git identity for the temp repos the tests create
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           git config --global user.name "ci"
           git config --global user.email "ci@users.noreply.github.com"
 
       - name: Hook tests (unittest)
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: python -m unittest discover -s scripts/quality/tests -v
 
       # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25), Clean-DevMachine, the external SPA deploy-ref guard (G-28)
       # and the production deploy window (az mocked).
       - name: Script guards (Pester)
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           # Pinned like the other Pester jobs, so a new Pester major cannot silently change this job. (-MinimumVersion
@@ -813,7 +1011,31 @@ jobs:
             scripts/quality
             tests/fixtures/check-quote-parity
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml  # this job
+            .gitattributes                              # line endings and LFS of the checked-out files
+            src/accelerators                            # the suites, engines, build scripts and corpus
+            scripts/quality                             # check-copilot-packages.py, run by the build gates
+            tests/fixtures/check-quote-parity           # quote-check cases shared with the BFF
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pull the accelerator LFS files
+        if: steps.changes.outputs.changed != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -825,20 +1047,24 @@ jobs:
           fi
 
       - name: Set up Python
+        if: steps.changes.outputs.changed != 'false'
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
       - name: Install test dependencies
+        if: steps.changes.outputs.changed != 'false'
         # Pinned to the versions the suites are run with locally; python-docx 1.2+ is required by
         # build_contract_corpus.py (Document.add_comment).
         run: python -m pip install --quiet "lxml==6.1.3" "python-docx==1.2.0" "PyYAML==6.0.3" "jsonschema==4.26.0"
 
       - name: Build tests
+        if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/build/tests
         run: python -B -m unittest discover -s . -v
 
       - name: Engine tests
+        if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/core/engines
         run: python -B -m unittest discover -s tests -v
 
@@ -898,7 +1124,7 @@ jobs:
   # --------------------------------------------------------------------------
   summary:
     name: Summary
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, onboarding-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: (always()) && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -914,7 +1140,7 @@ jobs:
             echo
             echo "| Check | Result |"
             echo "|---|---|"
-            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests rules-script-tests agent-guard-tests accelerator-tests trivy-fs; do
+            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests rules-script-tests onboarding-script-tests agent-guard-tests accelerator-tests trivy-fs; do
               r="$(jq -r --arg j "$j" '.[$j].result' <<<"$NEEDS_JSON")"
               case "$r" in success) icon="✅" ;; *) icon="❌" ;; esac
               echo "| \`${j}\` | ${icon} ${r} |"
@@ -932,7 +1158,7 @@ jobs:
   # --------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, onboarding-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -967,6 +1193,8 @@ jobs:
             job: owner-teams-script-tests
           - check: ci-standalone/rules-script-tests
             job: rules-script-tests
+          - check: ci-standalone/onboarding-script-tests
+            job: onboarding-script-tests
           - check: ci-standalone/agent-guard-tests
             job: agent-guard-tests
           - check: ci-standalone/accelerator-tests

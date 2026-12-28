@@ -44,6 +44,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Rules;
 public sealed class NotifyOutcomeSeamTests
 {
     private static readonly Guid Action = Guid.Parse("40700000-0000-4000-8000-0000000051a1");
+    private static readonly Guid Right = Guid.Parse("40700000-0000-4000-8000-0000000051b1");
     private static readonly Guid Matter = Guid.Parse("40700000-0000-4000-8000-0000000051d1");
     private static readonly Guid Run = Guid.Parse("40700000-0000-4000-8000-0000000051f1");
     private static readonly Guid OtherRun = Guid.Parse("40700000-0000-4000-8000-0000000051f2");
@@ -189,7 +190,22 @@ public sealed class NotifyOutcomeSeamTests
         world.CreateAttempts.Should().Be(2);
         world.Outbox.Should().HaveCount(2);
         world.Pings.Should().HaveCount(2);
-        world.Reads.Should().HaveCount(reads, "the handler is not called for a claim another run holds");
+        world.Reads.Skip(reads).Should().Equal(["sprk_event", "sprk_event"],
+            "the handler is not called for a claim another run holds: the Action alone is read, once before each claim (task 405ag)");
+    }
+
+    [Fact(DisplayName = "405ag seam (must fire): the run's Action is about another right just before a notice is claimed: no claim, no row and no ping, and the run fails with that code")]
+    public async Task AnActionOfAnotherRight_GetsNoNotice()
+    {
+        using var world = new World { ActionRight = Guid.Parse("40700000-0000-4000-8000-0000000051b2") };
+
+        var result = await world.Executor().ExecuteAsync(Request(Run, Notify("attorney", "assignedAttorney1")), CancellationToken.None);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, "rules.evaluate.right_mismatch"));
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == "Failed" && i.Code == "rules.evaluate.right_mismatch");
+        world.CreateAttempts.Should().Be(0);
+        world.Outbox.Should().BeEmpty();
+        world.Pings.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "407a seam: a refused role is recorded with its code on the intent; no row, no ping, its claim released; the plan goes on")]
@@ -370,7 +386,7 @@ public sealed class NotifyOutcomeSeamTests
     private static PlanExecutionRequest Request(Guid run, params PlanIntent[] intents) => Request(run, finalDelivery: false, intents);
 
     private static PlanExecutionRequest Request(Guid run, bool finalDelivery, params PlanIntent[] intents) =>
-        new(run, Action, Guid.Parse("40700000-0000-4000-8000-0000000051b1"), null, "2027.Q1-full-draft", "settings-1", "corr-407a-seam", new OutcomePlan
+        new(run, Action, Right, null, "2027.Q1-full-draft", "settings-1", "corr-407a-seam", new OutcomePlan
         {
             SchemaVersion = OutcomePlan.SupportedSchemaVersion,
             Source = new PlanSource { ActionId = Action.ToString("D"), ActionTypeCode = "US.PAT.OA.FINAL.MAILED" },
@@ -403,6 +419,9 @@ public sealed class NotifyOutcomeSeamTests
         public List<Guid> ExternalAsked { get; } = [];
         public List<Guid> AccessAsked { get; } = [];
         public List<string> Reads { get; } = [];
+
+        /// <summary>The right the run's Action is about: the run's, unless a test says another (task 405ag).</summary>
+        public Guid ActionRight { get; init; } = Right;
         public List<(Guid Row, Guid User, bool RowWasWritten)> Pings { get; } = [];
         public ClaimStore Claims { get; } = new();
 
@@ -425,6 +444,8 @@ public sealed class NotifyOutcomeSeamTests
                     var row = new Entity(table, id);
                     if (table == "sprk_event")
                         row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter);
+                    if (id == Action)
+                        row["sprk_regardingipright"] = new EntityReference("sprk_ipright", ActionRight);
                     if (table == "sprk_matter")
                     {
                         if (FailMatterRead && columns.Contains("sprk_assignedattorney1"))
@@ -477,6 +498,8 @@ public sealed class NotifyOutcomeSeamTests
             var services = new ServiceCollection().AddLogging();
             services.AddSingleton(dataverse.Object);
             services.AddSingleton<IEngineEventCreator>(Claims);
+            // The run recorder's create door resolves the owner (AddDataverseMetadataServices in the host).
+            services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble());
             services.AddSingleton(identities.Object);
             services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             services.AddSingleton(sp => new OutboxService(sp.GetRequiredService<IGenericEntityService>(), NullLogger<OutboxService>.Instance));
@@ -485,6 +508,17 @@ public sealed class NotifyOutcomeSeamTests
             services.AddScoped(_ => AssignedAccessTestDoubles.Representation(links));
             // Task 407b: the EmailDraft handler takes the one server create (OfficeModule in the host); no plan here has an EmailDraft intent.
             services.AddScoped(_ => (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)));
+            // Task 405a: the RaiseRenewal handler takes IP's W3 writer (IpModule in the host); no plan here has a RaiseRenewal intent.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)));
+            // Task 405d: the executor's renewal guard takes IP's reader of a right's reinstatement (IpModule in the host); no plan here asks it.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.IpReinstatementReader)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader)));
+            // Tasks 405b and 405n: that handler also records a completion Action, and the executor's renewal guard takes the scheduling lease
+            // (SchedulingModule in the host); no plan here uses either.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionEnqueuer)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionEnqueuer)));
+            services.AddSingleton<Spaarke.Scheduling.IScheduledJobLease>(new Spaarke.Scheduling.ProcessLocalScheduledJobLease());
             services.AddRulesModule();
             _provider = services.BuildServiceProvider();
         }
@@ -574,7 +608,7 @@ public sealed class NotifyOutcomeSeamTests
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) : null);
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = true, Resumable = true } : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct)
         {

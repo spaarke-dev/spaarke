@@ -1,0 +1,551 @@
+using Mono.Cecil;
+using Sprk.Bff.Api.Services.Ip.Engine;
+using Xunit;
+using static Spaarke.ArchTests.IpCloseWriterCallSiteGuardTests;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 062 (uac-r2 rulings 2026-12-15 Q1-4 and 2026-12-16 1a/1d): the fixed-body, app-only creating-Action writer is
+/// pinned. Two rules, IL scan of <c>Sprk.Bff.Api</c> (task 023's scan reused, as <see cref="IpWizardRunJobWriterGuardTests"/>).
+/// <list type="number">
+/// <item><b>One caller.</b> <c>IpCreatingActionWriter.WriteAsync</c> is referenced only by <c>IpCreatingActionRaiser.RaiseAsync</c>, which
+/// calls it after the acting user's AppendTo check on the right passed and with a spec built from its own app-only read of the right; no
+/// endpoint, job or other service writes a creating Action as the application through it.</item>
+/// <item><b>The raiser's entry points are pinned.</b> CREATED (<c>AfterCreateHookAsync</c> → <c>AfterCreateAsync</c>) is entered only from
+/// <c>RecordCreationService.CreateAsync</c>, after the commit, for a caller's right on every create path (uac-r2 pass 1 on the dateless active
+/// create: the chat create tool never raised it while the hook sat on the child-record route), CONFIRMED (<c>AfterStageMoveHookAsync</c> → <c>AfterConfirmAsync</c>) only from
+/// <c>IpStageChange.ApplyAsync</c>, after a committed move out of Planned (contract §2.1), and from <c>IpStageChange.ReinstateAsync</c>, after a
+/// recorded reinstatement of a lapsed right (task 064).</item>
+/// <item><b>The reinstatement's raise has one caller.</b> The gateway's <c>RaiseReinstatementAsync</c> is called only by
+/// <c>IpReinstatementRaise.AfterReinstatementAsync</c>, and that only by <c>IpStageChange.ReinstateAsync</c>, after the commit (task 064 slice R1a).</item>
+/// <item><b>The reopen's raise has one caller.</b> The gateway's <c>RaiseReopenedAsync</c> is called only by <c>IpReopenRaise.AfterReopenAsync</c>, and that
+/// only by <c>IpStageChange.ApplyAsync</c>, after the write of a routine move (rules-engine task 405d): never by the reinstatement.</item>
+/// <item><b>Its Dataverse members are pinned.</b> The writer references only <c>RetrieveMultipleAsync</c>, <c>CreateAsync</c> and
+/// <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (it reads the row at the Action's id, creates the Action, and asks who it
+/// is for the identity filter; never an update, upsert or delete), and the raiser only <c>RetrieveMultipleAsync</c> (it reads the right and
+/// the filing type's code; its one write is the writer's).</item>
+/// <item><b>B4 engine base-date sync: one writer of an existing Action's base date.</b> The one update of an existing creating Action
+/// (<c>IpCreatingActionWriter.BaseDateUpdate</c>, <c>sprk_basedate</c> only) is built only by <c>IpBaseDateChange.ApplyAsync</c>, which sends it
+/// in the right's transaction; the Action's deterministic ids (<c>ActionIdOf</c>) are computed only by the writer's <c>WriteAsync</c> and the base-date
+/// change's <c>ActionsToSyncAsync</c>, so no other code addresses an IP creating Action by id; and the base-date change references only
+/// <c>UpdateIfRowVersionMatchesAsync</c>, <c>ExecuteTransactionAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (its read of
+/// the Action is the writer's <c>ReadAtAsync</c>).</item>
+/// </list>
+/// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Not covered: reflection and <c>dynamic</c> (code review).
+/// </summary>
+/// <remarks>
+/// <b>Maintenance.</b> A new caller of the writer, or a new Dataverse member for either type, needs uac-r2's sign-off and the reason in a comment
+/// here. The engine-backed gateway (<c>RulesEngineIpGateway</c>, IP task 062) calls the engine, never this writer.
+/// </remarks>
+public class IpCreatingActionWriterGuardTests
+{
+    private const string Ct = "System.Threading.CancellationToken";
+    private const string Entities = "Spaarke.Dataverse.IGenericEntityService";
+    internal const string Writer = "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter";
+    internal const string Raiser = "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser";
+
+    internal static readonly MemberSig WriteAsync = Sig(Writer, "WriteAsync", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionSpec", Ct);
+
+    /// <summary>The raiser's one method that checks, writes and raises.</summary>
+    internal static readonly MemberSig RaiserRaise = Sig(Raiser, "RaiseAsync",
+        "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger", "System.Nullable`1<System.Guid>", "System.String", Ct,
+        "System.Nullable`1<System.Guid>");
+
+    private const string HttpContext = "Microsoft.AspNetCore.Http.HttpContext";
+    private const string UserClient = "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient";
+    private const string StageChange = "Sprk.Bff.Api.Services.Ip.IpStageChange";
+
+    // The raiser's entry points (task 062 follow-up, contract §2.1): CREATED from the create service's tail (every create path), CONFIRMED from the stage
+    // change that moves a right out of Planned and the reinstatement of a lapsed right (task 064), the two moves into an active stage.
+    internal static readonly MemberSig AfterCreateAsync = Sig(Raiser, "AfterCreateAsync", "System.Guid", "System.String", "System.Nullable`1<System.Guid>", Ct);
+    internal static readonly MemberSig AfterConfirmAsync = Sig(Raiser, "AfterConfirmAsync", "System.Guid", "System.Guid", "System.String", Ct);
+    internal static readonly MemberSig AfterCreateHook = Sig(Raiser, "AfterCreateHookAsync",
+        HttpContext, "System.String", "System.Guid", "Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller", "Microsoft.Extensions.Logging.ILogger");
+    internal static readonly MemberSig AfterStageMoveHook = Sig(Raiser, "AfterStageMoveHookAsync",
+        "System.Func`1<" + Raiser + ">", "System.Guid", "System.Guid", UserClient, "System.String", "Microsoft.Extensions.Logging.ILogger");
+
+    // The gateway seam (uac-r2 pass 1 F3): the engine is reached only through the raiser's RaiseAsync, after the acting user's AppendTo check
+    // and the Action write. The interface method and each implementation's own method are pinned (a call through a concrete type would not
+    // reference the interface's).
+    internal const string Gateway = "Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway";
+    internal const string EngineGateway = "Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway";
+    internal const string NoEngine = "Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway";
+    private const string Trigger = "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingTrigger";
+
+    private static MemberSig RaiseCreatingAction(string type) =>
+        Sig(type, "RaiseCreatingActionAsync", "System.Guid", "System.Guid", "System.Nullable`1<System.Guid>", Trigger, "System.Guid", Ct);
+
+    /// <summary>The gateway's interface method and its two implementations' methods; each has the raiser's <c>RaiseAsync</c> as its ONE caller.</summary>
+    internal static readonly IReadOnlyList<MemberSig> GatewayRaiseMembers =
+        [RaiseCreatingAction(Gateway), RaiseCreatingAction(EngineGateway), RaiseCreatingAction(NoEngine)];
+
+    /// <summary>The ONE server create (<c>RecordCreationService.CreateAsync</c>), whose tail raises a caller's right's CREATED after the commit.</summary>
+    internal static readonly MemberSig RecordCreate = Sig("Sprk.Bff.Api.Services.RecordCreation.RecordCreationService", "CreateAsync",
+        "Sprk.Bff.Api.Services.RecordCreation.RecordCreationRequest", "Sprk.Bff.Api.Services.RecordCreation.RecordCreationPrincipal", Ct);
+
+    /// <summary>The typed stage change (<c>PATCH /api/ip/rights/{id}/stage</c>).</summary>
+    internal static readonly MemberSig StageChangeApply = Sig(StageChange, "ApplyAsync",
+        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, "Sprk.Bff.Api.Services.Ip.IpBaseDateChange/WriteAccess",
+        "Microsoft.Extensions.Logging.ILogger", "System.String", Ct,
+        "System.TimeProvider", "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter", StageChange + "/ConfirmedRaise",
+        "System.Func`1<" + Gateway + ">");
+
+    /// <summary>Each entry point and its allowed callers.</summary>
+    internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> EntryPoints =
+    [
+        (AfterCreateHook, new HashSet<MemberSig> { RecordCreate }),
+        (AfterStageMoveHook, new HashSet<MemberSig> { StageChangeApply, Reinstate }),
+        (AfterCreateAsync, new HashSet<MemberSig> { AfterCreateHook }),
+        (AfterConfirmAsync, new HashSet<MemberSig> { AfterStageMoveHook }),
+    ];
+
+    // Task 064 slice R1a: the reinstatement's raise seam.
+    private static MemberSig RaiseReinstatement(string type) =>
+        Sig(type, "RaiseReinstatementAsync", "System.Guid", "System.Guid", "System.Guid", Ct);
+
+    internal static readonly MemberSig AfterReinstatement = Sig("Sprk.Bff.Api.Services.Ip.Engine.IpReinstatementRaise", "AfterReinstatementAsync",
+        "System.Func`1<" + Gateway + ">", "System.Guid", "System.Guid", "System.Guid", "Microsoft.Extensions.Logging.ILogger");
+
+    // Rules-engine task 405d: the reopen's raise seam.
+    private static MemberSig RaiseReopened(string type) => Sig(type, "RaiseReopenedAsync", "System.Guid", "System.Int64", "System.Guid", Ct);
+
+    internal static readonly MemberSig AfterReopen = Sig("Sprk.Bff.Api.Services.Ip.Engine.IpReopenRaise", "AfterReopenAsync",
+        "System.Func`1<" + Gateway + ">", "System.Guid", "System.Int64", "System.Guid", "Microsoft.Extensions.Logging.ILogger");
+
+    // B4 engine base-date sync (uac-r2 constraint 3: writer-only): the one update of an existing Action and the Action's ids are pinned.
+    internal const string BaseDateChange = "Sprk.Bff.Api.Services.Ip.IpBaseDateChange";
+    private const string Logger = "Microsoft.Extensions.Logging.ILogger";
+
+    /// <summary>The one update of an existing creating Action: <c>sprk_basedate</c> only.</summary>
+    internal static readonly MemberSig BaseDateUpdate = Sig(Writer, "BaseDateUpdate", "System.Guid", "System.DateTime", "System.String");
+
+    /// <summary>The Action's deterministic id from (right, trigger).</summary>
+    internal static readonly MemberSig ActionIdOf = Sig(Writer, "ActionIdOf", "System.Guid", Trigger);
+
+    /// <summary>The typed base-date change (<c>PATCH /api/ip/rights/{id}/base-date</c>), which sends the Action's update in the right's transaction.</summary>
+    internal static readonly MemberSig BaseDateChangeApply = Sig(BaseDateChange, "ApplyAsync",
+        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, BaseDateChange + "/WriteAccess", Logger, "System.String", Ct);
+
+    /// <summary>The base-date change's lookup of the right's creating Action at 062's ids.</summary>
+    internal static readonly MemberSig BaseDateChangeFindActions = Sig(BaseDateChange, "ActionsToSyncAsync",
+        "System.Guid", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange/StoredRow", BaseDateChange + "/Change",
+        "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Entities, Logger, "System.String", Ct);
+
+    /// <summary>The one caller of <see cref="BaseDateUpdate"/>.</summary>
+    internal static readonly IReadOnlySet<MemberSig> BaseDateUpdateCallers = new HashSet<MemberSig> { BaseDateChangeApply };
+
+    /// <summary>Whether an Action was made for a right (rules-engine task 405ag): compares its id with the two ids of the right. It writes nothing.</summary>
+    internal static readonly MemberSig IsActionOfRight = Sig(Writer, "IsActionOfRight", "System.Guid", "System.Guid");
+
+    /// <summary>
+    /// The callers of <see cref="ActionIdOf"/>: the writer's create, the base-date change's lookup and <see cref="IsActionOfRight"/>, which calls it only to
+    /// compare an id and writes nothing.
+    /// </summary>
+    internal static readonly IReadOnlySet<MemberSig> ActionIdCallers = new HashSet<MemberSig> { WriteAsync, BaseDateChangeFindActions, IsActionOfRight };
+
+    /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
+    internal static readonly IReadOnlySet<MemberSig> WriterCallers = new HashSet<MemberSig> { RaiserRaise };
+
+    /// <summary>uac-r2 pass 1 F3: the gateway's only caller is the same method.</summary>
+    internal static readonly IReadOnlySet<MemberSig> GatewayCallers = new HashSet<MemberSig> { RaiserRaise };
+
+    /// <summary>The <c>IGenericEntityService</c> members each type may reference (by name).</summary>
+    internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> DataverseMembers = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
+    {
+        [Writer] = new HashSet<string>(StringComparer.Ordinal) { "RetrieveMultipleAsync", "CreateAsync", "GetCurrentIdentityIdAsync" },
+        [Raiser] = new HashSet<string>(StringComparer.Ordinal) { "RetrieveMultipleAsync" },
+        [BaseDateChange] = new HashSet<string>(StringComparer.Ordinal) { "UpdateIfRowVersionMatchesAsync", "ExecuteTransactionAsync", "GetCurrentIdentityIdAsync" },
+    };
+
+    private static ModuleDefinition Bff() => ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+
+    private static ModuleDefinition Controls() => ModuleDefinition.ReadModule(typeof(IpCreatingActionWriterGuardControlFixtures).Assembly.Location);
+
+    private const string Fixtures = "Spaarke.ArchTests.IpCreatingActionWriterGuardControlFixtures";
+
+    // =====================================================================================
+    // The real assembly (must not fire)
+    // =====================================================================================
+
+    [Fact(DisplayName = "IP creating Action: the app-only writer is called only by the raiser")]
+    public void TheWriterIsCalledOnlyByTheRaiser()
+    {
+        using var module = Bff();
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), WriteAsync, WriterCallers, callers: module);
+        problems.AddRange(DeclarationProblems(module, WriteAsync, "pinned target"));
+        problems.AddRange(DeclarationProblems(module, RaiserRaise, "pinned caller"));
+
+        Assert.True(problems.Count == 0, "uac-r2 ruling Q1-4: a right's creating Action is written as the application only by the raiser:\n  "
+                                         + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action: the rules engine gateway is called only by the raiser's RaiseAsync")]
+    public void TheGatewayIsCalledOnlyByTheRaiser()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = new List<string>();
+        foreach (var member in GatewayRaiseMembers)
+        {
+            problems.AddRange(DeclarationProblems(module, member, "pinned target"));
+            // Only the interface method is called by the raiser (callvirt through the interface); a call through a concrete type must not exist.
+            problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+                references, member, GatewayCallers, callers: member.Type == Gateway ? module : null));
+        }
+
+        problems.AddRange(DeclarationProblems(module, RaiserRaise, "pinned caller"));
+        Assert.True(problems.Count == 0,
+            "uac-r2 pass 1 F3: the gateway hands an Action to the rules engine, so it is called only after the acting user's AppendTo check and the "
+            + "Action write, that is, only by IpCreatingActionRaiser.RaiseAsync:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): a gateway call outside the raiser, through the interface and through a concrete type")]
+    public void FiresOnAGatewayCallOutsideTheRaiser()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        var viaInterface = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(Gateway), GatewayCallers);
+        var viaConcrete = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(EngineGateway), GatewayCallers);
+
+        Assert.Contains(viaInterface, p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignGatewayCall)}(", StringComparison.Ordinal));
+        Assert.Contains(viaConcrete, p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignConcreteGatewayCall)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): the allowed gateway caller passes; a method that only names the gateway does not fire")]
+    public void AnAllowedGatewayCallerPasses_AndANameOnlyDoesNotFire()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignGatewayCall), Gateway, "System.Guid"),
+        };
+
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(Gateway), allowed, callers: module));
+        Assert.DoesNotContain(
+            IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseCreatingAction(Gateway), new HashSet<MemberSig>()),
+            p => p.Contains(nameof(IpCreatingActionWriterGuardControlFixtures.NameOnly), StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action: the writer and the raiser use only their pinned Dataverse members")]
+    public void TheWriterAndTheRaiserUseOnlyTheirPinnedDataverseMembers()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = IpWizardRunJobWriterGuardTests.DataverseProblems(references, DataverseMembers);
+        foreach (var type in DataverseMembers.Keys)
+        {
+            if (module.GetType(type) is null)
+                problems.Add($"{type} is gone (renamed? update the guard)");
+        }
+
+        // Must-fire sanity on the real assembly: the writer does create, and the raiser does read, so the scan sees them.
+        if (!references.Any(r => r.Outer == Writer && r.TargetType == Entities && r.TargetName == "CreateAsync"))
+            problems.Add($"{Writer} never references {Entities}.CreateAsync (the scan no longer sees the writer? update the guard)");
+        if (!references.Any(r => r.Outer == Raiser && r.TargetType == Entities && r.TargetName == "RetrieveMultipleAsync"))
+            problems.Add($"{Raiser} never references {Entities}.RetrieveMultipleAsync (the scan no longer sees the raiser? update the guard)");
+        if (!references.Any(r => r.Outer == BaseDateChange && r.TargetType == Entities && r.TargetName == "ExecuteTransactionAsync"))
+            problems.Add($"{BaseDateChange} never references {Entities}.ExecuteTransactionAsync (the scan no longer sees the base-date change? update the guard)");
+
+        Assert.True(problems.Count == 0, "uac-r2 ruling Q1: the creating-Action writer is fixed-body:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action: an existing Action's base date is updated only by the typed base-date change, and only it and the writer address the Action's ids")]
+    public void AnExistingActionsBaseDate_IsWrittenOnlyByTheBaseDateChange()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, BaseDateUpdate, BaseDateUpdateCallers, callers: module);
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ActionIdOf, ActionIdCallers, callers: module));
+        problems.AddRange(DeclarationProblems(module, BaseDateUpdate, "pinned target"));
+        problems.AddRange(DeclarationProblems(module, ActionIdOf, "pinned target"));
+
+        Assert.True(problems.Count == 0, "B4 engine base-date sync (uac-r2): only IpBaseDateChange writes sprk_basedate on an existing creating Action, "
+                                         + "in the right's transaction, and only it and the writer address an Action by its deterministic id:\n  "
+                                         + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): the Action's base-date update or its id used outside the pinned callers")]
+    public void FiresOnABaseDateUpdateOrAnActionIdOutsideThePinnedCallers()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, BaseDateUpdate, BaseDateUpdateCallers),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignBaseDateUpdate)}(", StringComparison.Ordinal));
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ActionIdOf, ActionIdCallers),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignBaseDateUpdate)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): an allowed caller of the base-date update and of the id passes")]
+    public void AnAllowedBaseDateUpdateCallerPasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignBaseDateUpdate), "System.Guid"),
+        };
+
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, BaseDateUpdate, allowed, callers: module));
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ActionIdOf, allowed, callers: module));
+    }
+
+    [Fact(DisplayName = "IP creating Action: the raiser is entered only from the right's create and the move out of Planned")]
+    public void TheRaiserIsEnteredOnlyFromItsTwoHooks()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = new List<string>();
+        foreach (var (target, callers) in EntryPoints)
+        {
+            problems.AddRange(DeclarationProblems(module, target, "pinned entry point"));
+            problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, target, callers, callers: module));
+        }
+
+        Assert.True(problems.Count == 0, "Task 062 (contract §2.1): CREATED is raised from the child-record create of a right and CONFIRMED from "
+                                         + "the stage change that leaves Planned or the reinstatement, nowhere else:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP reinstatement: the raise to the rules engine is called only by the reinstatement route's step after its commit")]
+    public void TheReinstatementRaiseIsCalledOnlyByTheReinstatement()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = new List<string>();
+        foreach (var type in new[] { Gateway, EngineGateway, NoEngine })
+        {
+            problems.AddRange(DeclarationProblems(module, RaiseReinstatement(type), "pinned target"));
+            problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+                references, RaiseReinstatement(type), new HashSet<MemberSig> { AfterReinstatement }, callers: type == Gateway ? module : null));
+        }
+
+        problems.AddRange(DeclarationProblems(module, AfterReinstatement, "pinned target"));
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+            references, AfterReinstatement, new HashSet<MemberSig> { Reinstate }, callers: module));
+
+        Assert.True(problems.Count == 0, "Task 064 slice R1a: a reinstatement is raised only after its Decision Record is written, by the route that wrote it:\n  "
+                                         + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP reinstatement guard control (must fire): the raise called from elsewhere, through the interface, a concrete type and the step")]
+    public void FiresOnAReinstatementRaiseFromElsewhere()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var foreign = $"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignReinstatementRaise)}(";
+
+        foreach (var type in new[] { Gateway, EngineGateway })
+        {
+            Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseReinstatement(type), new HashSet<MemberSig> { AfterReinstatement }),
+                p => p.StartsWith(foreign, StringComparison.Ordinal));
+        }
+
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AfterReinstatement, new HashSet<MemberSig> { Reinstate }),
+            p => p.StartsWith(foreign, StringComparison.Ordinal));
+    }
+
+    // =====================================================================================
+    // Controls
+    // =====================================================================================
+
+    [Fact(DisplayName = "IP reopen: the raise to the rules engine is called only by the stage change's step after its write")]
+    public void TheReopenRaiseIsCalledOnlyByTheStageChange()
+    {
+        using var module = Bff();
+        var references = References(module);
+
+        var problems = new List<string>();
+        foreach (var type in new[] { Gateway, EngineGateway, NoEngine })
+        {
+            problems.AddRange(DeclarationProblems(module, RaiseReopened(type), "pinned target"));
+            // Only the interface's method is called; a call through a concrete type must not exist.
+            problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+                references, RaiseReopened(type), new HashSet<MemberSig> { AfterReopen }, callers: type == Gateway ? module : null));
+        }
+
+        problems.AddRange(DeclarationProblems(module, AfterReopen, "pinned target"));
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+            references, AfterReopen, new HashSet<MemberSig> { StageChangeApply }, callers: module));
+
+        Assert.True(problems.Count == 0, "Rules-engine task 405d: a reopen is raised only after the write of a routine stage change, by that stage change:\n  "
+                                         + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP reopen guard control (must fire): the raise called from elsewhere, through the interface, a concrete type and the step")]
+    public void FiresOnAReopenRaiseFromElsewhere()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var foreign = $"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignReopenRaise)}(";
+
+        foreach (var type in new[] { Gateway, EngineGateway })
+        {
+            Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseReopened(type), new HashSet<MemberSig> { AfterReopen }),
+                p => p.StartsWith(foreign, StringComparison.Ordinal));
+        }
+
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AfterReopen, new HashSet<MemberSig> { StageChangeApply }),
+            p => p.StartsWith(foreign, StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP reopen guard control (must not fire): an allowed caller, and a method that only names the raise")]
+    public void DoesNotFireOnAnAllowedReopenRaise()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignReopenRaise), Gateway, EngineGateway, "System.Guid"),
+        };
+
+        foreach (var target in new[] { RaiseReopened(Gateway), RaiseReopened(EngineGateway), AfterReopen })
+            Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, target, allowed, callers: module));
+        Assert.DoesNotContain(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RaiseReopened(Gateway), new HashSet<MemberSig>()),
+            p => p.Contains(nameof(IpCreatingActionWriterGuardControlFixtures.NamesTheReopenOnly), StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): a raiser entry point called from elsewhere")]
+    public void FiresOnAnEntryPointCalledFromElsewhere()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        foreach (var (target, callers) in EntryPoints.Where(e => e.Target == AfterConfirmAsync || e.Target == AfterStageMoveHook))
+        {
+            Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, target, callers),
+                p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRaise)}(", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): an entry point's allowed caller passes")]
+    public void AnEntryPointsAllowedCallerPasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRaise), Raiser, UserClient),
+        };
+
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AfterConfirmAsync, allowed, callers: module));
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AfterStageMoveHook, allowed, callers: module));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): a writer call outside the raiser")]
+    public void FiresOnAWriterCallOutsideTheRaiser()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, WriteAsync, WriterCallers);
+
+        Assert.Contains(problems, p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ForeignWrite)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): the allowed caller passes")]
+    public void AnAllowedWriterCallerPasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new HashSet<MemberSig>
+        {
+            Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignWrite), Writer, "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionSpec"),
+        };
+
+        Assert.Empty(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, WriteAsync, allowed, callers: module));
+    }
+
+    [Theory(DisplayName = "IP creating Action guard control (must fire): a Dataverse member outside the pinned set")]
+    [InlineData(nameof(IpCreatingActionWriterGuardControlFixtures.Update), "UpdateAsync")]
+    [InlineData(nameof(IpCreatingActionWriterGuardControlFixtures.Upsert), "UpsertAsync")]
+    [InlineData(nameof(IpCreatingActionWriterGuardControlFixtures.Delete), "DeleteAsync")]
+    public void FiresOnAnUnpinnedDataverseMember(string fixture, string member)
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal) { [Fixtures] = DataverseMembers[Writer] };
+
+        Assert.Contains(IpWizardRunJobWriterGuardTests.DataverseProblems(references, allowed),
+            p => p.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal) && p.Contains($"::{member}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): the pinned Dataverse members pass")]
+    public void ThePinnedDataverseMembersPass()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var allowed = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal) { [Fixtures] = DataverseMembers[Writer] };
+        Assert.Contains(references, r => r.Source.Contains("::" + nameof(IpCreatingActionWriterGuardControlFixtures.ReadAndCreate) + "(", StringComparison.Ordinal)
+                                         && r.TargetType == Entities);
+
+        Assert.DoesNotContain(IpWizardRunJobWriterGuardTests.DataverseProblems(references, allowed),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpCreatingActionWriterGuardControlFixtures.ReadAndCreate)}(", StringComparison.Ordinal));
+    }
+}
+
+/// <summary>NEGATIVE CONTROLS for <see cref="IpCreatingActionWriterGuardTests"/>: never called. They live in the test assembly, so they are not
+/// violations (the rules scan <c>Sprk.Bff.Api</c>).</summary>
+internal static class IpCreatingActionWriterGuardControlFixtures
+{
+    internal static Task<IpCreatingActionWriteResult> ForeignWrite(IpCreatingActionWriter writer, IpCreatingActionSpec spec) =>
+        writer.WriteAsync(spec, CancellationToken.None);
+
+    internal static async Task ForeignRaise(IpCreatingActionRaiser raiser, Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient user)
+    {
+        await raiser.AfterConfirmAsync(System.Guid.Empty, System.Guid.Empty, null, CancellationToken.None);
+        await IpCreatingActionRaiser.AfterStageMoveHookAsync(() => raiser, System.Guid.Empty, System.Guid.Empty, user, null,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+    }
+
+    internal static Task<IpRaiseOutcome> ForeignGatewayCall(IIpRulesEngineGateway gateway, System.Guid right) =>
+        gateway.RaiseCreatingActionAsync(right, right, null, IpCreatingTrigger.Created, right, CancellationToken.None);
+
+    internal static Task<IpRaiseOutcome> ForeignConcreteGatewayCall(RulesEngineIpGateway gateway, System.Guid right) =>
+        gateway.RaiseCreatingActionAsync(right, right, null, IpCreatingTrigger.Confirmed, right, CancellationToken.None);
+
+    internal static async Task ForeignReinstatementRaise(IIpRulesEngineGateway gateway, RulesEngineIpGateway concrete, System.Guid right)
+    {
+        await gateway.RaiseReinstatementAsync(right, right, right, CancellationToken.None);
+        await concrete.RaiseReinstatementAsync(right, right, right, CancellationToken.None);
+        await IpReinstatementRaise.AfterReinstatementAsync(() => gateway, right, right, right, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+    }
+
+    internal static async Task ForeignReopenRaise(IIpRulesEngineGateway gateway, RulesEngineIpGateway concrete, System.Guid right)
+    {
+        await gateway.RaiseReopenedAsync(right, 7, right, CancellationToken.None);
+        await concrete.RaiseReopenedAsync(right, 7, right, CancellationToken.None);
+        await IpReopenRaise.AfterReopenAsync(() => gateway, right, 7, right, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+    }
+
+    internal static string NamesTheReopenOnly() => nameof(IIpRulesEngineGateway.RaiseReopenedAsync);
+
+    internal static string NameOnly() => nameof(IIpRulesEngineGateway.RaiseCreatingActionAsync);
+
+    internal static Microsoft.Xrm.Sdk.Messages.UpdateRequest ForeignBaseDateUpdate(System.Guid right) =>
+        IpCreatingActionWriter.BaseDateUpdate(IpCreatingActionWriter.ActionIdOf(right, IpCreatingTrigger.Created), System.DateTime.MinValue, "1");
+
+    internal static Task Update(Spaarke.Dataverse.IGenericEntityService entities) =>
+        entities.UpdateAsync("sprk_event", System.Guid.Empty, [], CancellationToken.None);
+
+    internal static Task Upsert(Spaarke.Dataverse.IGenericEntityService entities) =>
+        entities.UpsertAsync(new Microsoft.Xrm.Sdk.Entity("sprk_event"), CancellationToken.None);
+
+    internal static Task Delete(Spaarke.Dataverse.IGenericEntityService entities) =>
+        entities.DeleteAsync("sprk_event", System.Guid.Empty, CancellationToken.None);
+
+    internal static async Task ReadAndCreate(Spaarke.Dataverse.IGenericEntityService entities)
+    {
+        await entities.RetrieveMultipleAsync(new Microsoft.Xrm.Sdk.Query.QueryExpression("sprk_event"), CancellationToken.None);
+        await entities.CreateAsync(new Microsoft.Xrm.Sdk.Entity("sprk_event"), CancellationToken.None);
+        await entities.GetCurrentIdentityIdAsync(CancellationToken.None);
+    }
+}

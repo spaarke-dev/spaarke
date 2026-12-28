@@ -14,13 +14,18 @@ public static class QueueFeedItemKinds
     /// row with no later terminal row for the same (communication, target entity, target field)).</summary>
     public const string PendingProposal = "pending-proposal";
 
-    /// <summary>An OPEN pending Job C create-task proposal (task 040's deadline-bearing <c>sprk_emailreviewlog</c>
+    /// <summary>An OPEN pending Job C create-task proposal (task 040's <c>sprk_emailreviewlog</c>
     /// <c>Proposed</c> row, keyed by the <c>__create_task__:</c> sentinel <c>sprk_targetfield</c>, with no later
     /// terminal row). The task the reconcile tab (task 056 / FR-E5) will create on Approve — POSTed to the create-task
     /// apply endpoint (task 034). The <see cref="QueueFeedItem"/> Task* group carries the extracted
     /// name/description/due-date; base-date/final-due-date/assigned-to/status/completed-date are null in the feed and
     /// supplied by the human at apply time.</summary>
     public const string CreateTask = "create-task";
+
+    /// <summary>An OPEN "Submit as request" suggestion (spaarke-intake-pipeline-r1 task 041, FR-18): the email asks for a legal review and
+    /// came to an ordinary mailbox. At most one per email. The item carries no field, value or citation: only the email, the
+    /// <see cref="QueueFeedItem.ReviewLogId"/> and <see cref="QueueFeedItem.TargetEntity"/> (<c>sprk_servicerequest</c>, no record yet).</summary>
+    public const string SubmitAsRequest = "submit-as-request";
 }
 
 /// <summary>
@@ -34,6 +39,8 @@ public static class QueueFeedItemKinds
 ///   <item><b><c>pending-proposal</c></b> — the proposal fields (target entity/field, old→new value, citation,
 ///   confidence, allow-list confirm flag) are populated from task 030's stored <c>sprk_emailreviewlog</c>
 ///   <c>Proposed</c> row; <see cref="AssociationStatus"/> is null.</item>
+///   <item><b><c>submit-as-request</c></b> — <see cref="ReviewLogId"/>, <see cref="TargetEntity"/> and <see cref="RequireConfirm"/> are
+///   populated; every other proposal field is null.</item>
 /// </list>
 /// <para>
 /// <b>Ranking (D-08 — no second scoring scheme):</b> <see cref="TriagePriority"/> and <see cref="RiConfidence"/>
@@ -66,7 +73,7 @@ public static class QueueFeedItemKinds
 /// <param name="TargetRecordId">Proposal target record id (<c>sprk_targetrecordid</c>); null for an
 /// association-exception item.</param>
 /// <param name="TargetField">Proposal target field logical name (<c>sprk_targetfield</c>, allow-listed per
-/// <c>sprk_emailupdatefield</c>); null for an association-exception item.</param>
+/// <c>sprk_emailupdatefield</c>); null for an association-exception, create-task or submit-as-request item.</param>
 /// <param name="FieldType">Proposal field type hint (e.g. DateTime/Text/Number) from the stored suggestion JSON;
 /// null otherwise.</param>
 /// <param name="OldValue">Proposal current (old) value at proposal time; null otherwise.</param>
@@ -91,7 +98,7 @@ public static class QueueFeedItemKinds
 /// <param name="TaskBaseDate">Create-task FR-E5 field. NOT extracted by Job C — null in the feed; the human supplies
 /// it at apply time (task 056). Exposed here so the reconcile tab binds the full FR-E5 field set on one shape.</param>
 /// <param name="TaskDueDate">Populated for <see cref="QueueFeedItemKinds.CreateTask"/> — the extracted deadline
-/// (Job C candidate <c>dueDate</c>, the field that made this candidate deadline-bearing and thus human-confirm); null
+/// (Job C candidate <c>dueDate</c>); null when the task has none (one found in a sent message, #4448) and
 /// for other kinds.</param>
 /// <param name="TaskFinalDueDate">Create-task FR-E5 field. NOT extracted — null in the feed; human-supplied at apply.</param>
 /// <param name="TaskAssignedTo">Create-task FR-E5 field (the task Owner / <c>ownerid</c> systemuser). NOT extracted —

@@ -1,6 +1,6 @@
 # Matters and Projects in Microsoft 365 Copilot: User Guide
 
-> **Last Updated**: December 25, 2026
+> **Last Updated**: December 28, 2026
 > **Purpose**: How to create, view and update matters and projects with Spaarke for Microsoft 365 Copilot.
 > **Audience**: Legal staff who use Copilot Chat or Cowork
 
@@ -53,7 +53,7 @@ To add or remove a file, tell Copilot. You cannot change the files inside the wi
 ## Change a matter or project
 
 1. Tell Copilot which record and what to change.
-2. The card opens with the old and new values. Untick any change you do not want.
+2. The card opens with the old and new values. Untick any change you do not want. With a file attached, the card can also hold changes Copilot found in the file, such as a new title; they are already ticked.
 3. If a name has more than one match, choose the right one.
 4. If you attached a file, answer whether to save it to the record.
 5. Press **Save**.

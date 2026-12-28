@@ -274,11 +274,22 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 | Setting | Default | Location | Required | Description |
 |---------|---------|----------|----------|-------------|
 | `Communication:DefaultMailbox` | -- | Env Var | No | Default sender mailbox |
-| `Communication:ArchiveContainerId` | -- | Env Var | No | SPE container for .eml archives |
+| `Communication:ArchiveContainerId` | -- | Env Var | Yes, for inbound mail | SPE container for the files and .eml archive of emails without a container of their own. Without it such an inbound email is filed but its job ends dead-lettered as unfinished |
+| `Communication:OwnershipHoldAlertUserIds` | `[]` | Env Var | Recommended for inbound mail | Dataverse user ids of the administrators who are told when an inbound email is held, has missing files, or is not in Spaarke. When empty, the Error in the log and the dead-lettered message are the only signs |
 | `Communication:WebhookNotificationUrl` | -- | Env Var | Yes | Public HTTPS callback URL for Graph webhooks |
 | `Communication:WebhookClientState` | -- | Key Vault | Yes | Graph-native subscription validation secret (returned during Graph subscription challenge — separate from HMAC signing) |
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
 | `Communication:ApprovedSenders` | `[]` | appsettings | Yes (min 1) | Approved sender configurations |
+
+### Repair pass (`RecordRepair:Pass`)
+
+Read by `RecordRepairPassJob` (`Services/RecordCreation/RecordRepairPassJob.cs`). Steps: [deployment guide §6.5.6](SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#656-repair-pass-start-recordrepair__pass__golive--off-until-the-owner-decides).
+
+| Setting | Default | Location | Required | Description |
+|---------|---------|----------|----------|-------------|
+| `RecordRepair:Pass:GoLive` | -- (off) | Env Var | No; the owner's go | The moment the pass is switched on (ISO 8601 with 7 decimals and an offset). The pass completes records created outside Spaarke at or after it. Unset: it reads and writes nothing. Never set an earlier moment |
+| `RecordRepair:Pass:ProductPrincipalIds` | -- | Env Var | Only after a change of BFF identity | Comma-separated Dataverse `systemuser` ids of earlier BFF identities; the pass never writes the records they created |
+| `RecordRepair:Pass:MaxRowsPerTable` | `200` | Env Var | No | Records per table in one run |
 
 ### Retired agent settings (`AgentToken:*`)
 

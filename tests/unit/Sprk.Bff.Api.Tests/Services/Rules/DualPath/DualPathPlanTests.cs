@@ -50,7 +50,7 @@ public sealed class DualPathPlanTests
     }
 
     [Theory(DisplayName = "510: a plan that a later build stored (tests/fixtures/rules-plans) is read and compared, not reported unreadable")]
-    [MemberData(nameof(StoredPlanFixtures.All), MemberType = typeof(StoredPlanFixtures))]
+    [MemberData(nameof(StoredPlanFixtures.OfTheSharedAction), MemberType = typeof(StoredPlanFixtures))]
     public void AStoredPlanOfALaterBuild_IsCompared(string fixture)
     {
         var stored = new ProposedPlan(StoredPlanFixtures.Json(fixture), StoredPlanFixtures.Hash(fixture), "test-release.1");

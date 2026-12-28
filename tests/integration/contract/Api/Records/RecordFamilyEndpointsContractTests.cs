@@ -609,7 +609,8 @@ public class RecordFamilyEndpointsContractTests
             builder.Services.AddSingleton<TimeProvider>(Time);
             builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
             builder.Services.AddSingleton<IImpersonatedCommunicationQuery>(Dataverse);
-            builder.Services.AddSingleton(new RecordFamilyReader(Dataverse, Keys, NullLogger<RecordFamilyReader>.Instance));
+            builder.Services.AddSingleton(new RecordFamilyReader(
+                Dataverse, Keys, Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(), NullLogger<RecordFamilyReader>.Instance));
             builder.Services.AddSingleton(new MetadataService(
                 new Mock<IDataverseService>().Object, _metadataCache, NullLogger<MetadataService>.Instance));
 

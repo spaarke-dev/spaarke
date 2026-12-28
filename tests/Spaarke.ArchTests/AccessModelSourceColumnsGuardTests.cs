@@ -27,7 +27,8 @@ public class AccessModelSourceColumnsGuardTests
     /// <summary>
     /// The field-secured columns on the scoped tables that are BUSINESS data, copied from the filing parent (task 067), keyed
     /// <c>"{table}.{column}"</c> (lower case), each with its reason. Every entry must still be field-secured in the solution XML
-    /// (<see cref="StaleBusinessColumns"/>) and must not be on the access-model list.
+    /// (<see cref="StaleBusinessColumns"/>) and must not be on the access-model list. An IP right's are in
+    /// <see cref="IpRightSourceColumnsGuardTests.CopiedToFiledRecords"/>.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> BusinessColumns = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -151,7 +152,7 @@ public class AccessModelSourceColumnsGuardTests
             .ToList();
     }
 
-    private static IEnumerable<(string File, string Xml)> RepoEntityFiles() =>
+    internal static IEnumerable<(string File, string Xml)> RepoEntityFiles() =>
         Directory.EnumerateFiles(Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions"), "Entity.xml", SearchOption.AllDirectories)
             .Select(f => (SourceScan.Relative(f).Replace('\\', '/'), File.ReadAllText(f)));
 
@@ -165,7 +166,7 @@ public class AccessModelSourceColumnsGuardTests
         Assert.True(secured.Count > 0, "The scan found no field-secured column at all; it no longer reads IsSecured.");
         Assert.Contains(secured, c => c.Table == "contact" && c.Column == "sprk_externalinvitecodehash");
 
-        var unclassified = Unclassified(secured, BusinessColumns);
+        var unclassified = Unclassified(secured, BusinessColumns.Concat(IpRightSourceColumnsGuardTests.BusinessColumns).ToDictionary());
         Assert.True(unclassified.Count == 0,
             "A field-secured column is neither an access-model column (AccessModelSourceColumns) nor a pinned business column " +
             "(AccessModelSourceColumnsGuardTests.BusinessColumns). Decide which: an access-model column is never copied past the " +

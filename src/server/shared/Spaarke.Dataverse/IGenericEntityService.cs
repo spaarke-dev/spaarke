@@ -137,6 +137,69 @@ public interface IGenericEntityService
         throw new NotSupportedException(
             "ExecuteTransactionAsync is implemented by DataverseServiceClientImpl only; a substitute must model the transaction.");
 
+    /// <summary>
+    /// Creates <paramref name="targets"/> (rows of ONE table) in ONE <c>CreateMultipleRequest</c> and returns one outcome per row,
+    /// in input order. On a standard table the request is all-or-nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Limits.</b> 1 to 1,000 rows, all of one table. An empty payload, a null row, more than 1,000 rows or rows of two
+    /// tables throws <see cref="ArgumentException"/> before any I/O. One request per call: no chunking, no retry of its own beyond
+    /// the SDK's built-in throttle retry, no parallelism. No bypass parameter (<c>BypassBusinessLogicExecution</c>,
+    /// <c>BypassCustomPluginExecution</c>, <c>SuppressDuplicateDetection</c>) is sent (ADR-002).</para>
+    /// <para><b>Outcome.</b> Success: every row <see cref="BulkRowOutcomeKind.Created"/> with the id Dataverse returned. A Dataverse
+    /// fault: every row <see cref="BulkRowOutcomeKind.Failed"/> and <see cref="BulkMessageResult.RequestRolledBack"/> true — code
+    /// <see cref="BulkFaultCodes.MessageNotSupported"/> when the table lacks the message (fall back to
+    /// <see cref="ExecuteMultipleContinueOnErrorAsync"/>), otherwise <see cref="BulkFaultCodes.BulkRequestFaulted"/>. A service
+    /// protection refusal: every row <see cref="BulkRowOutcomeKind.NotSent"/> with <see cref="BulkFaultCodes.Throttled"/> and the
+    /// <c>Retry-After</c> in <see cref="BulkMessageResult.RetryAfterWaits"/>. No fault at all (a timeout):
+    /// <see cref="BulkMessageResult.OutcomeUnknown"/>. The outcome is returned, not thrown; cancellation surfaces as
+    /// <see cref="OperationCanceledException"/>.</para>
+    /// <para>Added for spaarke-data-onboarding-r1 task 013 (FR-14, NFR-09). The default body throws, as
+    /// <see cref="ExecuteTransactionAsync"/>'s does: only <c>DataverseServiceClientImpl</c> sends it, so a substitute that does not
+    /// model bulk messages fails loudly instead of writing row by row.</para>
+    /// </remarks>
+    Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default) =>
+        throw new NotSupportedException(
+            "CreateMultipleAsync is implemented by DataverseServiceClientImpl only; a substitute must model bulk messages.");
+
+    /// <summary>
+    /// Creates or updates <paramref name="targets"/> (rows of ONE table, each keyed by an alternate key:
+    /// <c>new Entity(logicalName, KeyAttributeCollection)</c>) in ONE <c>UpsertMultipleRequest</c> and returns one outcome per row,
+    /// in input order: <see cref="BulkRowOutcomeKind.Created"/> or <see cref="BulkRowOutcomeKind.Updated"/> as Dataverse reports it.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Limits.</b> <see cref="CreateMultipleAsync"/>'s, plus: every row carries at least one key attribute, and no two rows
+    /// share a key (Dataverse faults the whole payload when they do); a row without keys or a duplicate key throws
+    /// <see cref="ArgumentException"/> naming the row indexes, before any I/O. String key values are compared case-insensitively.</para>
+    /// <para><b>Outcome.</b> As <see cref="CreateMultipleAsync"/>; a success maps each row from Dataverse's per-row
+    /// <c>UpsertResponse.RecordCreated</c>.</para>
+    /// <para>The default body throws, as <see cref="CreateMultipleAsync"/>'s does.</para>
+    /// </remarks>
+    Task<BulkMessageResult> UpsertMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default) =>
+        throw new NotSupportedException(
+            "UpsertMultipleAsync is implemented by DataverseServiceClientImpl only; a substitute must model bulk messages.");
+
+    /// <summary>
+    /// Sends <paramref name="requests"/> (<c>CreateRequest</c>, <c>UpsertRequest</c> or <c>UpdateRequest</c>, all for ONE table) as
+    /// ONE <c>ExecuteMultipleRequest</c> with <c>ContinueOnError = true</c>, and returns one outcome per request in input order: a
+    /// faulted request does not stop the others, and is reported <see cref="BulkRowOutcomeKind.Failed"/> with
+    /// <see cref="BulkFaultCodes.RowFaulted"/> and Dataverse's error code and message.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Limits.</b> 1 to 1,000 requests of one table; any other request type, a null entry or a request without a target throws
+    /// <see cref="ArgumentException"/> before any I/O. NOT transactional: rows that succeeded stay applied. Microsoft positions it as
+    /// the fallback when a table lacks the bulk messages, and for naming the bad rows of a failed bulk chunk.</para>
+    /// <para><b>Outcome.</b> Per row from Dataverse's responses (a created row carries its new id, an updated row its target id); a
+    /// row Dataverse returned no response for is <see cref="BulkRowOutcomeKind.NotSent"/> with <see cref="BulkFaultCodes.NoResponse"/>.
+    /// A service protection refusal of the whole request: every row <see cref="BulkRowOutcomeKind.NotSent"/> with
+    /// <see cref="BulkFaultCodes.Throttled"/>. Any other failure of the whole request: <see cref="BulkMessageResult.OutcomeUnknown"/>,
+    /// because a non-transactional batch may have applied some rows.</para>
+    /// <para>The default body throws, as <see cref="CreateMultipleAsync"/>'s does.</para>
+    /// </remarks>
+    Task<BulkMessageResult> ExecuteMultipleContinueOnErrorAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct = default) =>
+        throw new NotSupportedException(
+            "ExecuteMultipleContinueOnErrorAsync is implemented by DataverseServiceClientImpl only; a substitute must model bulk messages.");
+
     Task<Entity> RetrieveByAlternateKeyAsync(string entityLogicalName, KeyAttributeCollection alternateKeyValues, string[]? columns = null, CancellationToken ct = default);
     Task<string> GetEntitySetNameAsync(string entityLogicalName, CancellationToken ct = default);
     Task<LookupNavigationMetadata> GetLookupNavigationAsync(string childEntityLogicalName, string relationshipSchemaName, CancellationToken ct = default);

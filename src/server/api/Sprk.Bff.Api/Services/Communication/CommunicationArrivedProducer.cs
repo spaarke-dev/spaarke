@@ -199,7 +199,12 @@ public sealed class CommunicationArrivedProducer
 
             // 3) Fan-out recipients (task 023) — fail-closed; composes the existing access primitives, no new logic.
             //    #4177: external users are not notified this release; fan-out drops them (coded and counted) and reports how many.
-            var fanOut = await _targeting.GetEligibleRecipientsAsync(message, thread, ct);
+            //    #4644 (owner, 2026-12-25): a Message notifies everyone in its conversation except its sender; every other channel
+            //    notifies the people on the communication itself.
+            var isMessage = message.GetAttributeValue<OptionSetValue>(CommunicationTypeField)?.Value == (int)CommunicationType.Message;
+            var fanOut = isMessage
+                ? await _targeting.GetConversationRecipientsAsync(message, thread, ct)
+                : await _targeting.GetEligibleRecipientsAsync(message, thread, ct);
             var recipients = fanOut.Recipients;
             if (recipients.Count == 0)
             {
@@ -270,6 +275,14 @@ public sealed class CommunicationArrivedProducer
                 var access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(
                     recipientAccess, _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
                     ThreadEntity, threadRef.Id, ct);
+                // #4644: someone in the conversation need not be able to read this message, so a Message's recipient must read it too.
+                if (isMessage && access == NotificationRecipientDecision.Allowed)
+                {
+                    access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(
+                        recipientAccess, _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                        CommunicationEntity, communicationId, ct);
+                }
+
                 if (access != NotificationRecipientDecision.Allowed)
                 {
                     if (NotificationOwnerRefusal.ReportAccessWithheld(

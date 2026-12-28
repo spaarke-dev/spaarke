@@ -45,6 +45,8 @@ public class WriterOnlyTablesDeleteGuardTests
     {
         ["sprk_policy"] = "task 418 (uac-r2 A.1): a policy decides which rule is in force; its rule columns are writer-only, its rows are removed only on its administration page.",
         ["sprk_policyversion"] = "task 418 (uac-r2 A.1): removing a version changes which rule is in force as surely as rewriting its columns.",
+        ["sprk_iprightlink"] = "spaarke-ip-module-r1 task 025 (coordinator 2026-12-09): a link is removed only by DELETE /api/ip/iprightlinks/{id}, which keeps the links a filing type requires.",
+        ["sprk_iprenewal"] = "spaarke-ip-module-r1 task 063b (uac-r2 ruling 2026-12-17 (2)): a renewal period is written only by the BFF's app-only writers (W3, the import); no person deletes one, and the IP roles hold no Delete.",
     };
 
     /// <summary>Members that send a delete through a scanned API without the check, each with the reason its table is fixed in code.</summary>
@@ -57,6 +59,12 @@ public class WriterOnlyTablesDeleteGuardTests
             + "when the start did not end Started and nothing will ever fill it (spaarkeai-mcp-bff-api-r2 task 037d, D-037-cleanup)."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "CreateReport",
             "Rolls back the sprk_report row this create just wrote; a fixed table."),
+        (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "RemoveOneMemberFamilyAsync",
+            "Compensates a family-less IP right create (spaarke-ip-module-r1 task 021; owner 2026-12-08, E2): removes the sprk_ipfamily row "
+            + "(IpFamilyInvariant.FamilyTable) THIS request just created when the right was not created; a fixed table."),
+        (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "RunPostCreateRulesAsync",
+            "Post-create refusal: deletes only the row this create just wrote, in the same table (uac-r2 2026-12-11: keep this wording; widening the delete must change this pin), when a post-create rule refused it (spaarke-ip-module-r1 task 051, FR-12: the second of two "
+            + "concurrent class rows or design items); the table is the one the create wrote, which the create path has already checked is not a writer-only table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "DeleteReport",
             "Removes a sprk_report row by its own route; the path is built from the fixed set name sprk_reports."),
         (typeof(Sprk.Bff.Api.Api.SpeAdmin.ConfigEndpoints), "DeleteConfigAsync",
@@ -105,6 +113,9 @@ public class WriterOnlyTablesDeleteGuardTests
             "Rolls back the invoice submission row it just created (SubmissionEntity)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "DeleteIfPresentAsync",
             "Private helper whose callers pass the approval, line and invoice entities of the submission."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpLinkChange), "DeleteAsync",
+            "Task 025: the ONE typed delete of an IP link (sprk_iprightlink, a fixed table; every generic delete refuses it through "
+            + "RecordTableRule.GenericDeleteOnlyRefused), run as the caller after IpLinkRules.CheckLinkChangeAsync keeps the required links."),
         // spaarke-rules-engine-r1 task 402: the executor's compensation releases the claim row THIS run created (re-read first: it must still hold
         // the intent key and this run id). sprk_event is not a writer-only table; the table is the constant EngineEventColumns.Table.
         (typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventCreator), "ReleaseClaimAsync",
@@ -184,7 +195,7 @@ public class WriterOnlyTablesDeleteGuardTests
             // tables besides (RecordTableRule.GenericCreateRefused; an invoice line's delete is not refused).
             var createRefused = Sprk.Bff.Api.Services.Ai.Handlers.DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(rule.Table);
             Assert.True(createRefused == rule.GenericCreateRefused, $"{rule.Table}: the chat create tool's refusal disagrees with the registry.");
-            Assert.True(refused is null || createRefused,
+            Assert.True(refused is null || createRefused || rule.GenericDeleteOnlyRefused,
                 $"{rule.Table}: the delete refusal is not matched by the chat create tool's refusal.");
             if (refused is not null)
             {
@@ -207,6 +218,8 @@ public class WriterOnlyTablesDeleteGuardTests
         Assert.True(WriterOnlyTablesUpdateGuardTests.ReadsTheWriterOnlyFlag(typeof(RecordTableRule).GetProperty(
                 nameof(RecordTableRule.GenericDeleteRefused))!.GetMethod!),
             "RecordTableRule.GenericDeleteRefused must include CreatedOnlyByItsWriter, so every table refused on update is refused on delete.");
+        Assert.True(RecordTableRules.Get("sprk_iprightlink").GenericDeleteOnlyRefused && !RecordTableRules.Get("sprk_iprightlink").CreatedOnlyByItsWriter,
+            "sprk_iprightlink refuses the generic delete only (task 025): its create (child-records) and update paths stay open.");
     }
 
     [Fact(DisplayName = "ISS-083 (uac-r2): every BFF member that builds a DeleteRequest is listed with its fixed table; the control is found")]

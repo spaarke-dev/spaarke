@@ -366,6 +366,28 @@ public sealed class BuildBundleCommandTests
         Directory.Exists(target).Should().BeFalse();
     }
 
+    [Theory(DisplayName = "405i: a release with a rule that sets the service-start flag exits 1 with RV069 and writes no bundle, also with --allow-uncited-drafts; without the flag it builds")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ServiceStartFlag_BuildsNothing(bool allowUncitedDrafts)
+    {
+        string[] extra = allowUncitedDrafts ? [UncitedDraftPolicy.Flag] : [];
+        using var flagged = TempContent.WithValidRule();
+        flagged.AddCycleRule(serviceStartFlag: true);
+        using var control = TempContent.WithValidRule();
+        control.AddCycleRule(serviceStartFlag: false);
+        using var folder = new TempFolder();
+        var target = Path.Combine(folder.Path, "refused");
+
+        var refused = Build(flagged.Root, target, extra);
+        var built = Build(control.Root, Path.Combine(folder.Path, "built"), extra);
+
+        built.Exit.Should().Be(ExitCodes.Ok, built.Out + built.Err);
+        refused.Exit.Should().Be(ExitCodes.Errors, refused.Out);
+        refused.Out.Should().Contain("error RV069 rules/US/PAT/US-PAT-MAINTENANCE.json#/cycle/paidOtherChannelBeforeServiceStart").And.Contain("No bundle was built.");
+        Directory.Exists(target).Should().BeFalse();
+    }
+
     [Theory(DisplayName = "build-bundle (negative): each invalid rule example of task 001 exits 1 and an earlier bundle in the folder is left as it was")]
     [InlineData("rule.invalid.missing-roll.json")]
     [InlineData("rule.invalid.two-offsets.json")]

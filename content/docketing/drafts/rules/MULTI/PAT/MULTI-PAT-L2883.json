@@ -19,30 +19,7 @@
     "fact": "asset.dates.nationalPhaseEntry"
   },
   "scope": {
-    "offices": [
-      "AL",
-      "AZ",
-      "BN",
-      "BY",
-      "CZ",
-      "EA",
-      "ES",
-      "FR",
-      "GE",
-      "HN",
-      "IS",
-      "IT",
-      "JP",
-      "KZ",
-      "MN",
-      "MX",
-      "PA",
-      "RO",
-      "TN",
-      "TR",
-      "UA",
-      "UZ"
-    ],
+    "offices": ["BY", "EA", "GE", "IT", "JP", "KZ", "MX", "TR"],
     "ipTypes": ["PATENT"]
   },
   "match": {

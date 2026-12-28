@@ -10,6 +10,9 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -73,6 +76,9 @@ internal sealed record InteractiveResult<T>(T? Value, InteractiveRefusal? Refusa
 /// service is reached (the route filter: Write on the Action) and the facts are read as the caller (<see cref="FactCaller.ForUser"/>: an
 /// unreadable right is not found). The rows are written by the executor as the system principal on the engine route (uac-r2 C3: the
 /// engine's stamps and atomic claim exist only on that route), exactly as the background path writes them.</para>
+/// <para><b>Renewal parts (task 405n).</b> A commit reads its facts as the signed-in person, and a renewal part is applied only from facts a background
+/// run read (uac-r2 ruling 2b). So a plan with a renewal part is refused whole (<see cref="InteractiveCodes.RenewalNotCommitted"/>), before anything is
+/// recorded and whichever way the renewal switch stands; the preview still shows it, and the background evaluation applies it.</para>
 /// <para><b>Absent records (uac-r2).</b> A right the caller cannot read, a right that does not exist and a family that does not hold the right
 /// are one answer, <see cref="InteractiveRefusal.NotFound"/>, identical to the route filter's. Logs carry ids, codes and exception type names
 /// only (ADR-015, ADR-044).</para>
@@ -87,7 +93,8 @@ internal sealed class InteractiveRulesService
     /// <summary>The pass key of an interactive evaluation of an Action (the run id of a commit).</summary>
     public const string PassKey = "interactive";
 
-    private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate"];
+    /// <summary>The check's own list (task 405h), which holds the Action's type code and base date.</summary>
+    private static readonly string[] ActionColumns = Execution.EngineRowSeal.ReadColumns;
 
     /// <summary>
     /// The only right source today (review F1, option 2): every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>). The
@@ -111,6 +118,7 @@ internal sealed class InteractiveRulesService
     private readonly TimeProvider _time;
     private readonly ILogger<InteractiveRulesService> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
+    private readonly UpdateFieldHandler? _fields;
 
     public InteractiveRulesService(
         IGenericEntityService entities,
@@ -120,7 +128,8 @@ internal sealed class InteractiveRulesService
         RunRecorder runs,
         TimeProvider time,
         ILogger<InteractiveRulesService> logger,
-        DocketingRunSettingsLoader? settings = null)
+        DocketingRunSettingsLoader? settings = null,
+        UpdateFieldHandler? fields = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _facts = facts ?? throw new ArgumentNullException(nameof(facts));
@@ -130,6 +139,7 @@ internal sealed class InteractiveRulesService
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
+        _fields = fields;
     }
 
     /// <summary>Evaluates the Action and explains every intent. Writes nothing.</summary>
@@ -156,7 +166,8 @@ internal sealed class InteractiveRulesService
                     string.IsNullOrEmpty(intent.MemberKey) ? null : intent.MemberKey,
                     RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release),
                     IsoDate(DueDateOf(intent)),
-                    IsoDate((intent as CreateTaskIntent)?.FinalDueDate)));
+                    IsoDate((intent as CreateTaskIntent)?.FinalDueDate),
+                    (intent as CreateTaskIntent)?.Alternative?.ToString()));
             }
         }
         catch (ExplanationException)
@@ -191,6 +202,10 @@ internal sealed class InteractiveRulesService
                 StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId (and, if given, a familyId)."));
         }
 
+        // Task 405h: the rows this commit meets and does not use, counted in its run.
+        using var refusals = EngineSealRefusals.Begin((row, token) =>
+            (_fields ?? throw new InvalidOperationException("No field-write path is registered here.")).HeldSecureAsync(row, token));
+
         // Review F1: the right named in the body drives the facts read and the run id, so it must be the Action's own right. Asked before anything
         // is read, evaluated or written; the route filter (the caller's Write on the Action) has already answered 403 or the uniform 404.
         if (await CheckActionRightAsync(actionId, request.RightId, ct).ConfigureAwait(false) is { } rightRefusal)
@@ -223,6 +238,15 @@ internal sealed class InteractiveRulesService
         var plan = current.Plan;
         if (plan.Intents.Count == 0)
             return InteractiveResult<InteractiveCommitResponse>.Ok(new InteractiveCommitResponse(current.Hash, []));
+
+        // Task 405n (uac-r2 ruling 2b): refused whole and before the run is recorded, so no part of the plan is left half applied.
+        if (RenewalInputsReader.HasRenewalPart(plan))
+        {
+            _logger.LogInformation("[RULES-INTERACTIVE] action {ActionId}: the plan has a renewal part; nothing was committed.", actionId);
+            return InteractiveResult<InteractiveCommitResponse>.Refused(Refusal(
+                StatusCodes.Status422UnprocessableEntity, InteractiveCodes.RenewalNotCommitted,
+                "This plan has a renewal part, which only the background evaluation can apply. Nothing was applied."));
+        }
 
         var executed = await RecordAndExecuteAsync(actionId, request, current, correlationId, ct).ConfigureAwait(false);
         if (executed.Refusal is { } runRefusal)
@@ -351,7 +375,8 @@ internal sealed class InteractiveRulesService
         var runSettingsVersion = state.Execution is not null && !string.IsNullOrEmpty(state.SettingsVersion) ? state.SettingsVersion : settingsVersion;
         var request0 = new PlanExecutionRequest(
             runId, actionId, right, request.FamilyId, current.ReleaseId, runSettingsVersion, correlationId, current.Plan,
-            OfficeZones: current.OfficeZones); // task 411-pre: the calendars of the release this plan was evaluated under
+            OfficeZones: current.OfficeZones, // task 411-pre: the calendars of the release this plan was evaluated under
+            Caller: null); // task 405n: this plan's facts were read as the user, so the executor writes no renewal part from it (uac-r2 ruling 2b)
 
         if (RunRecorder.IsComplete(start.PriorStatus))
         {
@@ -392,6 +417,7 @@ internal sealed class InteractiveRulesService
 
             state.ErrorCode = null;
             state.Execution = new RunExecution(EvaluateActionJobHandler.ExecutionStarted);
+            await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
             _ = state.Serialize();
             if (!state.PlanStored)
             {
@@ -410,6 +436,8 @@ internal sealed class InteractiveRulesService
 
             var result = await ExecuteAsync(request0, ct).ConfigureAwait(false);
             state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
+            state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs, result.Reviews, out var leftOut);
+            state.DiagnosticsTruncated |= leftOut;
             if (result.State == PlanExecutionState.Executed)
             {
                 state.Status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
@@ -488,12 +516,18 @@ internal sealed class InteractiveRulesService
             asOf = parsed.Value;
         }
 
-        // 1. The Action's type and base date. The route filter already established the caller's Write on it; the two columns are read app-only.
+        // 1. The Action's type and base date. The route filter already established the caller's Write on it; the columns are read app-only. Task 405h:
+        // an engine Action is evaluated only when it is verified.
         LocalDate? baseDate = null;
         string? typeCode = null;
         try
         {
             var row = await _entities.RetrieveAsync(RunRecorder.ActionEntity, actionId, ActionColumns, ct).ConfigureAwait(false);
+            if (await EvaluateActionJobHandler.EngineActionRefusalAsync(_entities, row, _logger, "interactive evaluation", ct).ConfigureAwait(false) is { } unverified)
+            {
+                return (null, Refusal(StatusCodes.Status422UnprocessableEntity, unverified, "The Action's rules marking could not be verified, so it cannot be evaluated here."));
+            }
+
             typeCode = row.GetAttributeValue<string>("sprk_eventtypecode")?.Trim();
             var date = row.GetAttributeValue<DateTime?>("sprk_basedate");
 
@@ -528,6 +562,11 @@ internal sealed class InteractiveRulesService
         {
             return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.FactsContractVersion, "The fact source cannot be read by this build."));
         }
+        catch (IpFamilyUnreadException)
+        {
+            // Only for a caller who may read the right and its family; anyone else was answered "not found" before the family was read.
+            return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.FamilyUnreadable, "The right's family cannot be read now. Try again."));
+        }
 
         if (facts.Snapshot is not { } snapshot)
             return (null, InteractiveRefusal.NotFound);
@@ -541,7 +580,7 @@ internal sealed class InteractiveRulesService
                 {
                     RuleStoreLoadState.NoRelease => "rules.release.none",
                     RuleStoreLoadState.Pending => "rules.release.pending",
-                    _ => "rules.release.unavailable",
+                    _ => load.ErrorCode ?? "rules.release.unavailable",
                 }));
         }
 

@@ -33,7 +33,7 @@ public sealed class IlCallScanSourceMethodCacheTests
     private static readonly MethodBase AnyMethod = typeof(IlCallScanSourceMethodCacheTests).GetMethod(nameof(AnyMethodTarget), Declared)!;
 
     /// <summary>
-    /// Every nested type of the assemblies the IL guards scan: the BFF, <c>Spaarke.Core</c>, <c>Spaarke.Dataverse</c>
+    /// Every nested type of the assemblies the IL guards scan: the BFF, <c>Spaarke.Core</c>, <c>Spaarke.Dataverse</c>, the onboarding job
     /// and this test assembly (its seeded-violation types are scanned by the guards' negative controls).
     /// </summary>
     private static readonly Lazy<IReadOnlyList<Type>> NestedBffTypes = new(() =>
@@ -42,6 +42,7 @@ public sealed class IlCallScanSourceMethodCacheTests
             typeof(Program).Assembly,
             typeof(Spaarke.Core.Auth.AuthorizationService).Assembly,
             typeof(Spaarke.Dataverse.IGenericEntityService).Assembly,
+            OnboardingJobHostAssembly.Value,
             typeof(IlCallScanSourceMethodCacheTests).Assembly,
         }
         .Distinct()

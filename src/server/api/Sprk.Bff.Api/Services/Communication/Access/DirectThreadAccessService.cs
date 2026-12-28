@@ -154,43 +154,26 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
     /// <inheritdoc />
     public async Task<IReadOnlyList<Guid>> GetParticipantSystemUserIdsAsync(Guid threadId, CancellationToken ct = default)
     {
-        var thread = await _entityService.RetrieveAsync(
-            ThreadEntity, threadId, new[] { "sprk_threadtype", "ownerid" }, ct);
-
-        if (thread is null || thread.Id == Guid.Empty)
-            return Array.Empty<Guid>();
-
-        var topology = thread.GetAttributeValue<OptionSetValue>("sprk_threadtype")?.Value;
-        if (topology != ThreadTypeDirect)
-            return Array.Empty<Guid>(); // topology gate — Open/record-anchored threads are unaffected
-
         // uac-r2 198 pass 2 item 7: a share-read fault THROWS here; never answer "the owner alone" on a fault. The live
         // caller, NotificationRecipientAccess, relies on the throw to fail closed (Unverified), where a silent "owner only"
         // would answer "not a participant" for the other party. (The ACS reconcile that also used it was removed, ADR-046
         // A1, r4 task 023; DirectThreadExplicitParticipantReader still calls it, on a path with no production caller.)
-        return await ReadOwnerAndSharesAsync(threadId, thread, shareFaultIsNoShares: false, ct);
+        return await DirectMessageRecipient.ReadParticipantsAsync(_entityService, _accessGrant, threadId, ct);
     }
 
     /// <summary>
     /// A Direct thread's two-party list: its user owner ∪ the systemusers holding Read on it through a POA share. No
     /// topology check: the caller has decided the thread is Direct (the gate above, or the join for a grant, #1629).
-    /// <paramref name="shareFaultIsNoShares"/>: true only for the grant of a message the Direct team does not own, where a fault
-    /// grants fewer (fail closed); false makes a fault throw.
+    /// The rule is the recipient stamp's (<see cref="DirectMessageRecipient.ParticipantsOfAsync"/>, DI-025), so the stamp and the
+    /// grant follow one rule. <paramref name="shareFaultIsNoShares"/>: true only for the grant of a
+    /// message the Direct team does not own, where a fault grants fewer (fail closed); false makes a fault throw.
     /// </summary>
     private async Task<IReadOnlyList<Guid>> ReadOwnerAndSharesAsync(
         Guid threadId, Entity thread, bool shareFaultIsNoShares, CancellationToken ct)
     {
-        var participants = new List<Guid>();
-        if (thread.GetAttributeValue<EntityReference>("ownerid") is { } owner
-            && string.Equals(owner.LogicalName, SystemUserEntity, StringComparison.OrdinalIgnoreCase))
-        {
-            participants.Add(owner.Id);
-        }
-
-        IReadOnlyList<Guid> shared;
         try
         {
-            shared = await GetSharedSystemUserIdsAsync(threadId, ct);
+            return await DirectMessageRecipient.ParticipantsOfAsync(_accessGrant, thread, threadId, ct);
         }
         catch (Exception ex) when (shareFaultIsNoShares)
         {
@@ -198,16 +181,8 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
                 ex,
                 "Failed to read Direct thread {ThreadId} POA shares (non-fatal; treating as no shares).",
                 threadId);
-            shared = Array.Empty<Guid>();
+            return DirectMessageRecipient.UserOwnerOf(thread) is { } owner ? [owner] : [];
         }
-
-        foreach (var id in shared)
-        {
-            if (!participants.Contains(id))
-                participants.Add(id);
-        }
-
-        return participants;
     }
 
     /// <inheritdoc />
@@ -1428,29 +1403,5 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// The <c>systemuser</c> principals holding a POA share on a thread.
-    /// </summary>
-    /// <remarks>
-    /// Task 060: the seam's read is principal-KIND-typed (it must be — teams now share through the same
-    /// client), so the Direct-thread caller projects it back to the systemuser ids this service reasons
-    /// about. That filter is what the pre-060 <c>GetSharedSystemUserIdsAsync</c> primitive merely
-    /// ASSUMED, so this tightens the no-leak property rather than relaxing it: a team share on a thread
-    /// can no longer be mistaken for a participating user.
-    /// <para>uac-r2 198 pass 2 item 7: only rows holding the Read bit count (a zero-mask row is inherited access, not a
-    /// share of the thread), and the read is strict: a fault throws, never an empty list.</para>
-    /// </remarks>
-    private async Task<IReadOnlyList<Guid>> GetSharedSystemUserIdsAsync(Guid threadId, CancellationToken ct)
-    {
-        var shares = await _accessGrant.GetPrincipalAccessOrThrowAsync(ThreadEntity, threadId, ct);
-
-        return shares
-            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser
-                        && (s.AccessRightsMask & ReadAccessMask) == ReadAccessMask)
-            .Select(s => s.Principal.Id)
-            .Distinct()
-            .ToList();
     }
 }

@@ -111,9 +111,30 @@ internal sealed class TempContent : IDisposable
         content.Copy(RepoContent.Example("parameters.valid.treaty-periods.json"), "parameters/treaty-periods.json");
         content.Copy(RepoContent.Example("rule.valid.deadline-family.json"), "rules/US/PAT/US-PAT-OA-NONFINAL.json");
 
+        // The example rule is a migrated draft, and a release with those needs the list of open questions (task 203b); it has none here.
+        content.Write("migration/phase-date-classes.json", """{ "rules": [] }""");
+
         // Every rule of a release needs a per-rule golden case (task 205): the example rule's, so golden passes on this tree.
         content.Write("golden/US/PAT/US-PAT-OA-NONFINAL.json", RuleGoldenCases.ExampleRuleCases);
         return content;
+    }
+
+    /// <summary>
+    /// Adds the example CycleSchedule rule to a <see cref="WithValidRule"/> tree as <c>rules/US/PAT/US-PAT-MAINTENANCE.json</c>, with the
+    /// service-start flag when <paramref name="serviceStartFlag"/> is true (task 405i). Without it the tree stays valid.
+    /// </summary>
+    internal void AddCycleRule(bool serviceStartFlag)
+    {
+        const string Path = "rules/US/PAT/US-PAT-MAINTENANCE.json";
+        Copy(RepoContent.Example("rule.valid.cycle-schedule.json"), Path);
+        Edit(Path, rule =>
+        {
+            rule["ruleKey"] = "US-PAT-MAINTENANCE";
+            if (serviceStartFlag)
+            {
+                rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+            }
+        });
     }
 
     /// <summary>Adds an Action type (office kind, US patent scope, a <c>mailDate</c> fact) to <c>catalog/US-PAT.json</c> of a <see cref="WithValidRule"/> tree.</summary>
@@ -152,7 +173,8 @@ internal sealed class TempContent : IDisposable
         }
     }
 
-    private static void CopyFolder(string from, string to)
+    /// <summary>Copies a folder and everything in it; files that are already there are not overwritten but refused.</summary>
+    internal static void CopyFolder(string from, string to)
     {
         Directory.CreateDirectory(to);
         foreach (var file in Directory.EnumerateFiles(from))

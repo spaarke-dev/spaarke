@@ -13,6 +13,7 @@
     <RolePrivilege name="prvAppendsprk_iprightlink" level="Deep" />
     <RolePrivilege name="prvAppendsprk_iptrademarkclass" level="Deep" />
     <RolePrivilege name="prvAppendTosprk_CountryRegion_Ref" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_ipclosedreason_ref" level="Global" />
     <RolePrivilege name="prvAppendTosprk_ipdesignitem" level="Deep" />
     <RolePrivilege name="prvAppendTosprk_ipfamily" level="Deep" />
     <RolePrivilege name="prvAppendTosprk_ipfilingtype_ref" level="Global" />

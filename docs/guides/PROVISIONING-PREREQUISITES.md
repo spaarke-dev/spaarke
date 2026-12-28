@@ -1,9 +1,14 @@
 # PROVISIONING-PREREQUISITES — canonical prerequisite reference
 
-> **Version**: 14 · **Last Updated**: 2026-12-23
-> **Machine-parseable source of truth**: [`scripts/provisioning-prereqs/prereqs.yaml`](../../scripts/provisioning-prereqs/prereqs.yaml) (manifest_version 19)
+> **Version**: 15 · **Last Updated**: 2026-12-25
+> **Machine-parseable source of truth**: [`scripts/provisioning-prereqs/prereqs.yaml`](../../scripts/provisioning-prereqs/prereqs.yaml) (manifest_version 20)
 > **Owner**: `customer-provisioning-orchestration-r1` task 202
 > **Consumers**: `/provision-environment` skill Step 0.5 (via task 203 wiring); human operators reading this file.
+>
+> **v15 (2026-12-25, `customer-provisioning-orchestration-r1`; owner decision 2026-12-25; manifest_version 20)**: `PRQ-C-15`
+> **added** — "Keep deleted Dataverse records" is on, at 30 days, in every new customer environment before customer data goes
+> in. An environment created before 2026-12-25 is reported as not checked, never refused: turning it on there needs its own
+> owner go. How to restore a record: [deployment guide §7.4](./SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#74-phase-4--dataverse-environment-h5-h6-h7).
 >
 > **v14 (2026-12-23, `customer-provisioning-orchestration-r1`; owner directive 2026-12-23; manifest_version 19)**: `PRQ-E-09`
 > requires only `Sidecar-Shared-Secret`, the one secret `Seed-PlatformKeyVault.ps1` creates. It still demanded the two retired
@@ -151,14 +156,14 @@ Prereqs are grouped by **scope**:
 
 ---
 
-## Summary — 43 prereqs across 3 scopes (32 active)
+## Summary — 44 prereqs across 3 scopes (33 active)
 
 | Scope | Count | IDs |
 |---|---|---|
 | `once_per_tenant` | 0 active (+2 retired) | ~~`PRQ-T-06`~~ **retired 2026-10-09** (BI out of scope for r1); ~~`PRQ-T-07`~~ **retired 2026-09-28 per D-12 + D-13** (`PRQ-T-01` … `PRQ-T-05` are `once_per_env` since 2026-10-08) |
 | `once_per_env` | 15 active (+3 retired) | `PRQ-T-01` … `PRQ-T-03` (rescoped 2026-10-08), `PRQ-E-01` … `PRQ-E-12` except `PRQ-E-05` and `PRQ-E-06`, plus `PRQ-E-14` (T225b) and `PRQ-E-15` (T251); ~~`PRQ-T-04`~~ **retired 2026-10-14** (T186: one shared client app serves Outlook and Word — `PRQ-T-03`), ~~`PRQ-T-05`~~ **retired 2026-10-09** (T257: no bot), ~~`PRQ-E-06`~~ **retired 2026-09-30 (T226)** |
-| `once_per_customer` | 17 active (+6 retired) | `PRQ-S-00` … `PRQ-S-05` (T228: one subscription per customer), `PRQ-S-06` (T262: the subscription is in the `spaarke-customers` management group), `PRQ-C-01` … `PRQ-C-14` (~~`PRQ-C-04`~~, ~~`PRQ-C-05`~~, ~~`PRQ-C-06`~~, ~~`PRQ-C-07`~~ retired; C-10 … C-12 T232; C-13 T255; C-14 customer attestation, 2026-10-09); ~~`PRQ-E-05`~~ **retired 2026-10-14** (T186: H2a creates the grant) and ~~`PRQ-E-13`~~ **retired 2026-10-14** (T186: skill Step 1f creates the row) |
-| **Total** | **43** (32 active) | Authoritative count: `validate.ps1` over the YAML |
+| `once_per_customer` | 18 active (+6 retired) | `PRQ-S-00` … `PRQ-S-05` (T228: one subscription per customer), `PRQ-S-06` (T262: the subscription is in the `spaarke-customers` management group), `PRQ-C-01` … `PRQ-C-15` (~~`PRQ-C-04`~~, ~~`PRQ-C-05`~~, ~~`PRQ-C-06`~~, ~~`PRQ-C-07`~~ retired; C-10 … C-12 T232; C-13 T255; C-14 customer attestation, 2026-10-09; C-15 deleted records kept, 2026-12-25); ~~`PRQ-E-05`~~ **retired 2026-10-14** (T186: H2a creates the grant) and ~~`PRQ-E-13`~~ **retired 2026-10-14** (T186: skill Step 1f creates the row) |
+| **Total** | **44** (33 active) | Authoritative count: `validate.ps1` over the YAML |
 
 ### Prereqs the owner explicitly named (SESSION 5 verbatim directive)
 
@@ -257,6 +262,7 @@ Grouped by scope. Programmatic check recipes in the YAML.
 | PRQ-C-12 | Guest access allowed in the environment (`organization.restrictGuestUserAccess = false`; new environments default to restricted) (T232) | Spaarke admin (System Administrator of the environment) | H11 `userprov-guest-access-restricted` before any invitation |
 | PRQ-C-13 | The customer's workforce tenant id(s) — the tenant(s) its staff sign in from (Model 1: their HOME tenant, never Spaarke's) — intake `customerWorkforceTenantIds`, every run (T255, INCOMING-141) | Spaarke admin, with the customer's IT | POST /api/runs 400 `workforce-tenants-required` / `-invalid` / `-ciam-tenant` / `-spaarke-tenant`; a wrong but valid tenant → the stamp denies every customer employee's first sign-in (`workforce_tenant_not_customer`) |
 | PRQ-C-14 | **Customer attestation.** The CUSTOMER tenant's cross-tenant access settings (outbound B2B collaboration — default settings, or an organizational setting for Spaarke's tenant id) allow its users to become B2B guests in Spaarke's tenant. Model 1 / every B2BGuest run; the customer's Entra admin does it ([Microsoft Learn: cross-tenant access settings, B2B collaboration](https://learn.microsoft.com/entra/external-id/cross-tenant-access-settings-b2b-collaboration)). Recorded as intake `customerOutboundB2BAttested: true`; the check fails on false/absent and SKIPs (exit 0) for a non-B2BGuest run | The customer's Entra admin (the Spaarke operator records the attestation) | Licence-free staff who self-register via the join link (sign in at the home tenant → auto-approved when that tenant is in `customerWorkforceTenantIds` → invited as guests into Spaarke's tenant) and licensed staff invited by H11 both fail; Spaarke cannot read another tenant's policy, so nothing detects it before the run |
+| PRQ-C-15 | "Keep deleted Dataverse records" is on, at 30 days, before customer data goes in (table `recyclebinconfig`: organization and contact before the run, `sprk_matter` too after it). Environments created before 2026-12-25 are reported as not checked | Spaarke admin (Power Platform admin) | Nothing fails; a record deleted by mistake before it is on cannot be restored |
 | PRQ-C-08 | Exchange mail-enabled security group **`Spaarke-AppAccess-{customerId}`** scoping the stamp identity's Exchange mailbox roles (direct members only) — its id is the intake value `exchangePolicyScopeGroupId` (T245c; RBAC for Applications since T251). H14m adds the customer's shared mailbox to it (T263). The check reads the group through Microsoft Graph (operator token, non-interactive; email address via `$filter=mail eq`, or object id): exactly one group, `mailEnabled` and `securityEnabled` true, no `Unified` in `groupTypes` (a Microsoft 365 group is refused) | Exchange admin of the stamp's tenant | `POST /api/runs` 400 `h14a-missing-policy-scope-group-id`; a wrong id → H14a fails, Mail.* calls 403 (T4); another name → H14m Drift `h14m-mailbox-drift` (quarantine, nothing changed) |
 | ~~PRQ-E-05~~ | **Retired 2026-10-14 (T186).** L2 UAMI Website Contributor on the customer stamp's BFF App Service — an H2a postcondition (`customer.bicep` → `modules/customer-l2-bff-rbac.bicep`, from `controlPlaneUamiPrincipalId`), so it cannot hold before the run; H4b (Kudu log fetch) and H9 fail visibly without it — re-run H2a | — | — |
 | ~~PRQ-E-13~~ | **Retired 2026-10-14 (T186).** `sprk_dataverseenvironment` placeholder record — the skill's Step 1f creates it AFTER the customer prerequisite pass and verifies it by an alternate-key round trip, so as a prerequisite it always failed | — | — |

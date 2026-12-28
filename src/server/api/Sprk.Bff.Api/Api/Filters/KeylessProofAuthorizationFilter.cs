@@ -46,9 +46,6 @@ public sealed class KeylessProofAuthorizationFilter : IEndpointFilter
     internal const string DenyCode = "sdap.access.deny.keyless_proof_role";
     internal const string UnauthenticatedCode = "sdap.access.deny.unauthenticated";
 
-    private const string ScopeClaim = "scp";
-    private const string ScopeClaimLong = "http://schemas.microsoft.com/identity/claims/scope";
-
     private readonly ILogger<KeylessProofAuthorizationFilter>? _logger;
 
     public KeylessProofAuthorizationFilter(ILogger<KeylessProofAuthorizationFilter>? logger = null)
@@ -99,27 +96,6 @@ public sealed class KeylessProofAuthorizationFilter : IEndpointFilter
     /// True for an app-only token of <paramref name="tenantId"/>, issued for this API (<paramref name="clientId"/> or
     /// <c>api://{clientId}</c>), carrying the keyless-proof role. A missing tenant or client id refuses.
     /// </summary>
-    internal static bool IsAdmitted(ClaimsPrincipal user, string? tenantId, string? clientId)
-    {
-        if (string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(clientId))
-        {
-            return false;
-        }
-
-        var actsForUser = user.HasClaim(c => c.Type is ScopeClaim or ScopeClaimLong);
-        var idtyp = user.FindFirst("idtyp")?.Value;
-        var appOnly = !actsForUser && (idtyp is null || string.Equals(idtyp, "app", StringComparison.Ordinal));
-
-        var tid = user.FindFirst("tid")?.Value ?? user.FindFirst("http://schemas.microsoft.com/identity/claims/tenantid")?.Value;
-        var thisTenant = string.Equals(tid?.Trim(), tenantId.Trim(), StringComparison.OrdinalIgnoreCase);
-
-        var audience = user.FindFirst("aud")?.Value;
-        var thisApi = string.Equals(audience, clientId, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(audience, $"api://{clientId}", StringComparison.OrdinalIgnoreCase);
-
-        var hasRole = user.IsInRole(KeylessProofContract.AppRoleValue)
-            || user.HasClaim(c => (c.Type is "roles" or ClaimTypes.Role) && c.Value == KeylessProofContract.AppRoleValue);
-
-        return appOnly && thisTenant && thisApi && hasRole;
-    }
+    internal static bool IsAdmitted(ClaimsPrincipal user, string? tenantId, string? clientId) =>
+        AppOnlyRoleToken.IsAdmitted(user, tenantId, clientId, KeylessProofContract.AppRoleValue);
 }

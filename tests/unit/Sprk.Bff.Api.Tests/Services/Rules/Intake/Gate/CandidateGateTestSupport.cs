@@ -21,6 +21,12 @@ internal sealed class InMemoryCandidateStore : ICandidateStore
 
     public int Replaces { get; private set; }
 
+    /// <summary>Runs once, after the next read by id has its row: lets a test change the row after a route's check.</summary>
+    public Action<InMemoryCandidateStore>? AfterNextFind { get; set; }
+
+    /// <summary>The rows handed out by queries, all pages together.</summary>
+    public int RowsReturned { get; private set; }
+
     public IReadOnlyList<DocketCandidate> All
     {
         get
@@ -34,10 +40,16 @@ internal sealed class InMemoryCandidateStore : ICandidateStore
 
     public Task<DocketCandidate?> FindAsync(Guid id, CancellationToken ct)
     {
+        DocketCandidate? found;
         lock (_lock)
         {
-            return Task.FromResult(_rows.GetValueOrDefault(id));
+            found = _rows.GetValueOrDefault(id);
         }
+
+        var then = AfterNextFind;
+        AfterNextFind = null;
+        then?.Invoke(this);
+        return Task.FromResult(found);
     }
 
     public Task<DocketCandidate?> FindByKeyAsync(CandidateKey key, CancellationToken ct)
@@ -82,6 +94,58 @@ internal sealed class InMemoryCandidateStore : ICandidateStore
         }
     }
 
+    /// <summary>The office each right is filed at: what a real store resolves from the right for the office filter.</summary>
+    public Dictionary<Guid, string> OfficeByRight { get; } = new();
+
+    /// <summary>What the store says about rows it could not answer with.</summary>
+    public bool LeftOut { get; set; }
+
+    /// <summary>Every query asked, in order.</summary>
+    public List<CandidateQuery> Queries { get; } = [];
+
+    /// <summary>Oldest first (earliest source, then id), starting after the query's position.</summary>
+    public Task<CandidatePage> QueryAsync(CandidateQuery query, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            Queries.Add(query);
+            var matching = _rows.Values
+                .Where(c => query.Scope == CandidateQueryScope.Corrected ? c.State == CandidateState.Corrected
+                    : query.Scope == CandidateQueryScope.Finishing ? c.IsFinishing
+                    : c.State == CandidateState.Pending || (c.State != CandidateState.Dismissed && c.ActionEventId is null))
+                .Where(c => query.OwnerId is not { } owner || c.OwnerId == owner)
+                .Where(c => query.Band is not { } band || c.ShownBand == band)
+                .Where(c => query.OfficeCode is not { } office || OfficeByRight.GetValueOrDefault(c.RightId) == office)
+                .Where(c => query.ReceivedOnOrBefore is not { } day || CandidatePosition.Of(c).ReceivedOn <= day)
+                .Where(c => query.After is not { } after || Follows(CandidatePosition.Of(c), after))
+                .OrderBy(c => CandidatePosition.Of(c).ReceivedOn)
+                .ThenBy(c => c.Id)
+                .ToList();
+            var items = matching.Take(query.PageSize).ToList();
+            RowsReturned += items.Count;
+            return Task.FromResult(new CandidatePage(items, matching.Count > items.Count, LeftOut));
+        }
+    }
+
+    /// <summary>What the register knows; the stopped confirmations come from the rows, as in the real store.</summary>
+    public List<CandidateCase> RegisterCases { get; } = [];
+
+    /// <summary>Whether the store says that it left cases out.</summary>
+    public bool CasesLeftOut { get; set; }
+
+    public Task<CandidateCases> CasesAsync(CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var stopped = _rows.Values.Where(c => c is { IsFinishing: true, StopReason: not null })
+                .Select(c => new CandidateCase(c.Id, CandidateCaseKind.ConfirmationStopped, c.StopReason, c.RightId));
+            return Task.FromResult(new CandidateCases([.. RegisterCases, .. stopped], CasesLeftOut));
+        }
+    }
+
+    private static bool Follows(CandidatePosition row, CandidatePosition after) =>
+        row.ReceivedOn > after.ReceivedOn || (row.ReceivedOn == after.ReceivedOn && row.Id.CompareTo(after.Id) > 0);
+
     /// <summary>Seeds a row without the claim path (as another writer would have).</summary>
     public void Put(DocketCandidate candidate)
     {
@@ -112,18 +176,73 @@ internal sealed class FakeCandidateAccess : ICandidateAccess
 
     public bool Faults { get; set; }
 
+    /// <summary>The rights whose caller check throws.</summary>
+    public HashSet<Guid> FaultedRights { get; } = new();
+
     public List<(Guid RightId, ClaimsPrincipal Caller)> CallerChecks { get; } = new();
+
+    /// <summary>How many rights each question about many rights named.</summary>
+    public List<int> ManyAsked { get; } = new();
+
+    /// <summary>The rights the caller may not create an event under.</summary>
+    public HashSet<Guid> NotRecordable { get; } = new();
+
+    /// <summary>The rights the recording check was asked about.</summary>
+    public List<Guid> RecordChecks { get; } = new();
+
+    /// <summary>The Actions already there that the caller can read, oldest first.</summary>
+    public Dictionary<CandidateKey, Guid[]> Actions { get; } = new();
+
+    /// <summary>How often the Actions already there were looked for.</summary>
+    public int ActionLooks { get; private set; }
+
+    /// <summary>Whether the look for an Action that is already there throws.</summary>
+    public bool ActionReadFaults { get; set; }
 
     public Task<bool> CanCallerReadAsync(Guid rightId, ClaimsPrincipal caller, CancellationToken ct)
     {
         CallerChecks.Add((rightId, caller));
-        if (Faults)
+        if (Faults || FaultedRights.Contains(rightId))
             throw new CandidateUnavailableException("faulted");
         return Task.FromResult(!Walled.Contains(rightId));
     }
 
-    public Task<bool> CanUserReadAsync(Guid rightId, Guid userId, CancellationToken ct) =>
-        Task.FromResult(!Walled.Contains(rightId) && ReadableUsers.Contains(userId));
+    public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadManyAsync(IReadOnlyCollection<Guid> rightIds, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        ManyAsked.Add(rightIds.Count);
+        CallerChecks.AddRange(rightIds.Select(id => (id, caller)));
+        if (Faults)
+            throw new CandidateUnavailableException("faulted");
+        return Task.FromResult<IReadOnlyDictionary<Guid, bool?>>(rightIds.ToDictionary(id => id, id => FaultedRights.Contains(id) ? null : (bool?)!Walled.Contains(id)));
+    }
+
+    public Task<bool> CanCallerRecordAsync(Guid rightId, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        RecordChecks.Add(rightId);
+        return Task.FromResult(!NotRecordable.Contains(rightId));
+    }
+
+    public Task<IReadOnlyList<Guid>> FindReadableActionsAsync(CandidateKey key, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        ActionLooks++;
+        return ActionReadFaults
+            ? throw new CandidateUnavailableException("faulted")
+            : Task.FromResult<IReadOnlyList<Guid>>(Actions.GetValueOrDefault(key) ?? []);
+    }
+
+    /// <summary>Whether the check of a named user throws.</summary>
+    public bool UserCheckFaults { get; set; }
+
+    /// <summary>The named users asked about.</summary>
+    public List<Guid> UserChecks { get; } = new();
+
+    public Task<bool> CanUserReadAsync(Guid rightId, Guid userId, CancellationToken ct)
+    {
+        UserChecks.Add(userId);
+        return UserCheckFaults
+            ? throw new CandidateUnavailableException("faulted")
+            : Task.FromResult(!Walled.Contains(rightId) && ReadableUsers.Contains(userId));
+    }
 }
 
 /// <summary>A recorder with the claim the adapter must keep: the candidate id holds one Action, a second call finds it.</summary>

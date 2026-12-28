@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
@@ -30,13 +31,15 @@ public sealed class OfficeNoticeProcessorTests
         public Rig(
             bool enabled = true,
             Func<string?, string?, OfficeNumberKind?, OfficeNumberMatch>? numbers = null,
-            Func<RuleStoreLoad>? release = null)
+            Func<RuleStoreLoad>? release = null,
+            OfficeNoticePatterns? patterns = null,
+            ILogger<OfficeNoticeProcessor>? logger = null)
         {
             Numbers = new FakeNumberMatcher(numbers ?? ((_, _, _) => Matched(Right)));
             var options = Wrap(Options(enabled));
             var maps = new OfficeSignalMapSource();
             Processor = new OfficeNoticeProcessor(
-                new OfficeNoticeDetector(options, maps, TimeProvider.System),
+                Detector(maps, Options(enabled), patterns: patterns),
                 Assets(Numbers),
                 new CandidateIntake(Store, NullLogger<CandidateIntake>.Instance),
                 maps,
@@ -47,7 +50,7 @@ public sealed class OfficeNoticeProcessorTests
                 },
                 options,
                 TimeProvider.System,
-                NullLogger<OfficeNoticeProcessor>.Instance);
+                logger ?? NullLogger<OfficeNoticeProcessor>.Instance);
         }
     }
 
@@ -122,7 +125,7 @@ public sealed class OfficeNoticeProcessorTests
                     Provenance = "test",
                 }]))]);
         var processor = new OfficeNoticeProcessor(
-            new OfficeNoticeDetector(options, maps, TimeProvider.System), weakAssets, new CandidateIntake(store, NullLogger<CandidateIntake>.Instance),
+            Detector(maps), weakAssets, new CandidateIntake(store, NullLogger<CandidateIntake>.Instance),
             maps, _ => Task.FromResult(Loaded()), options, TimeProvider.System, NullLogger<OfficeNoticeProcessor>.Instance);
 
         await processor.ProcessAsync(Input(Ctnf()), default);

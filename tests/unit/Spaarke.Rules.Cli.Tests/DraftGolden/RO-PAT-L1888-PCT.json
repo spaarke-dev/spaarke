@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "RO-PAT-L1888-PCT",
+  "description": "Draft - not counsel-verified. Designation of the inventor in the national phase: the earlier of two readings. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "RO",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "within-twelve-months",
+      "title": "18 months from the international filing date, a day before the time limit for the entry (15 September 2025)",
+      "source": "records the draft, not the law: rule RO-PAT-L1888-PCT (legacy rule 1888); both readings are in phase-date-classes.json",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_DESIGNATION_OF_INVENTOR",
+            "class": "Mandatory",
+            "computed": "2025-09-14",
+            "due": "2025-09-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "filed-after-a-weekend",
+      "title": "Priority on Friday 16 June 2023, filed on Monday 17 June 2024: 30 months from the priority date, not 18 months from the filing date (17 December 2025)",
+      "source": "WIPO PCT Applicant's Guide, national chapter RO",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-12-01"
+      },
+      "facts": {
+        "asset.dates.earliestPriority": "2023-06-16",
+        "asset.dates.filing": "2024-06-17",
+        "asset.dates.nationalPhaseEntry": "2025-12-01"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_DESIGNATION_OF_INVENTOR",
+            "class": "Mandatory",
+            "computed": "2025-12-16",
+            "due": "2025-12-16"
+          }
+        ]
+      }
+    }
+  ]
+}

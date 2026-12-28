@@ -80,7 +80,7 @@ public sealed class RecordRepairColumnMetadataTests
         write.Fields["sprk_clientname"].Should().Be(RepairWorld.MatterClient, "an unsecured column of the same source is still copied");
         Field(outcome, FlagTarget).ReasonCode.Should().Be(RecordRepairReason.MappingNoValue);
         // Task 067 (C3, must fire): the access-model column keeps the field-secured rule, and the rule reading it is named.
-        outcome.Warnings.Should().ContainSingle().Which.Should().Be(AccessModelSourceColumns.NotCopiedByRepairWarning(FlagTarget));
+        outcome.Warnings.Should().ContainSingle().Which.Should().Be(AccessModelSourceColumns.NotCopiedWarning(FlagTarget));
     }
 
     /// <summary>
@@ -112,7 +112,7 @@ public sealed class RecordRepairColumnMetadataTests
         write.Fields["sprk_clientname"].Should().Be(RepairWorld.MatterClient, "a business column of the same source is still copied");
         _world.SourceReads.SelectMany(r => r.Columns).Should().NotContain(accessColumn, "the column is not read for mapping");
         // The Template rule also reports its placeholder as blank (the engine's own warning); the access-model one is named once.
-        outcome.Warnings.Should().ContainSingle(w => w == AccessModelSourceColumns.NotCopiedByRepairWarning(AccessTarget));
+        outcome.Warnings.Should().ContainSingle(w => w == AccessModelSourceColumns.NotCopiedWarning(AccessTarget));
         outcome.Warnings.Should().NotContain(w => w.Contains("not-to-be-copied"));
     }
 

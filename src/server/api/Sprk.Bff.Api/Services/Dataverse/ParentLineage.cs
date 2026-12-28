@@ -552,6 +552,9 @@ internal static class InheritedAccessPermission
     internal static readonly IReadOnlySet<string> SourceOnlyTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "sprk_agreement",
+        // spaarke-ip-module-r1 task 046 (uac-r2 approved, 2026-12-11): the right carries the family's access columns, is server-owned and
+        // is read only as a mapping source, as the agreement is. It is a Child, not in SecureRootColumns.
+        "sprk_ipright",
     };
 
     /// <summary>
@@ -827,10 +830,7 @@ internal static class InheritedAccessPermission
     /// create-time mapping). Only that rule is skipped; the code is kept in the message as the other skips keep theirs.
     /// </summary>
     internal static string MalformedMappingTargetSkipped(string target) =>
-        $"The rule's target '{ShownKey(target)}' is not a valid column name, so the rule was skipped ({ColumnKeyMalformedReasonCode}).";
-
-    /// <summary>The most characters of a malformed key the refusal's reason shows (<see cref="ShownKey"/>).</summary>
-    private const int ShownKeyMaxLength = 64;
+        $"The rule's target '{Spaarke.Dataverse.Invariants.ShownColumnName.Of(target)}' is not a valid column name, so the rule was skipped ({ColumnKeyMalformedReasonCode}).";
 
     /// <summary>
     /// #2247: a row's owner, in every column Dataverse names it by. The owner decides who may read the row, and the BFF app
@@ -1053,11 +1053,13 @@ internal static class InheritedAccessPermission
     /// 2026-10-22).</item>
     /// <item>ebilling-r1 task 090 (uac-r2 F4). <c>sprk_storedfile</c>: the Stored File store. Its rows decide which bytes
     /// are served to whom: <c>sprk_blobpath</c> names the blob a download streams, and the parent lookups
-    /// (<c>sprk_procedureversion</c>, <c>sprk_invoice</c>, <c>sprk_billingexport</c>) and <c>sprk_sourcedocument</c> are the
+    /// (<c>sprk_procedureversion</c>, <c>sprk_invoice</c>, <c>sprk_billingexport</c>, <c>sprk_importbatch</c>) and <c>sprk_sourcedocument</c> are the
     /// records whose Read the caller must hold (<c>StoredFileAccessFilter</c>); the reconcile job
     /// (<c>StoredFileReconcileJob</c>) deletes a blob and its row by them when the parent is gone. A re-pointed path or parent
     /// would serve one record's file under another record's access, or delete another file's bytes. Its typed writer is
-    /// <c>StoredFileService</c>; no playbook node, output mapping or field-mapping rule writes it.</item>
+    /// <c>StoredFileService</c>; no playbook node, output mapping or field-mapping rule writes it.
+    /// <c>sprk_importbatch</c> (data-onboarding-r1 task 011) is a parent lookup but deliberately NOT a secure-child parent of
+    /// <c>sprk_storedfile</c> (see <c>SecureChildLineage</c>), the same as <c>sprk_billingexport</c>.</item>
     /// </list>
     /// </summary>
     internal static readonly IReadOnlySet<string> AccessTables = new HashSet<string>(
@@ -1626,23 +1628,10 @@ internal static class InheritedAccessPermission
         if (hit?.Arm == Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Malformed)
         {
             return RecordOwnerResolution.Refused(ColumnKeyMalformedReasonCode,
-                $"the payload names a column key Spaarke does not accept ('{ShownKey(column!)}'), so nothing was written");
+                $"the payload names a column key Spaarke does not accept ('{Spaarke.Dataverse.Invariants.ShownColumnName.Of(column!)}'), so nothing was written");
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// A malformed key as the refusal's reason shows it: every character outside printable ASCII (a control character, a
-    /// non-breaking space, a fullwidth <c>＠</c>) as <c>\uXXXX</c>, so the reason says what was wrong and cannot forge a line;
-    /// capped at <see cref="ShownKeyMaxLength"/> characters of the key, then <c>...</c>. Spaces are kept, inside the quotes.
-    /// </summary>
-    private static string ShownKey(string key)
-    {
-        var shown = new System.Text.StringBuilder();
-        foreach (var c in key.Length > ShownKeyMaxLength ? key[..ShownKeyMaxLength] : key)
-            shown.Append(c is >= ' ' and <= '~' ? c.ToString() : $"\\u{(int)c:X4}");
-        return key.Length > ShownKeyMaxLength ? shown.Append("...").ToString() : shown.ToString();
     }
 
     /// <summary>The empty column set, for a table with no access or writer-only columns (<see cref="RefuseAppOnlyWrite"/>).</summary>
@@ -1849,5 +1838,41 @@ internal static class InheritedAccessPermission
             WriteValue = raise,
             RaiseOnly = true,
         };
+    }
+}
+
+/// <summary>Task 172 (word-add-in-r1): the Access Permission of a document whose content is copied into a new one.</summary>
+internal static class SourceDocumentAccessPermission
+{
+    /// <summary>
+    /// Task 172 (word-add-in-r1): the level ONE document carries itself, for a new document made from its content: Standard, Limited or
+    /// Restricted. Read as the app. A document that cannot be read or does not exist, and an unknown level, are Restricted (fail
+    /// closed). Never throws, cancellation aside.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): moved out of <c>CommunicationService</c>, so every path that copies a document's
+    /// content asks the same question the same way. Not in <see cref="InheritedAccessPermission"/>, which decides and never reads
+    /// Dataverse itself.</remarks>
+    internal static async Task<int> ReadAsync(
+        IGenericEntityService dataverse, Guid documentId, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        if (documentId == Guid.Empty)
+            return InheritedAccessPermission.Restricted;
+
+        try
+        {
+            var row = await dataverse.RetrieveAsync("sprk_document", documentId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+            return row is null
+                ? InheritedAccessPermission.Restricted
+                : InheritedAccessPermission.MostRestrictive([row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value])
+                    ?? InheritedAccessPermission.Restricted;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "The Access Permission of source document {DocumentId} could not be read; what is made from it counts as Restricted "
+                + "(fail closed).", documentId);
+            return InheritedAccessPermission.Restricted;
+        }
     }
 }

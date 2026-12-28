@@ -109,9 +109,9 @@ public sealed class AssociationSpineSeamTests
     public async Task Spine_NoMatch_PersistsPendingReviewWithNoRegarding()
     {
         var dv = new Mock<IDataverseService>();
-        dv.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-        dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
-        dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((DataverseEntity?)null);
+        dv.Setup(d => d.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+        dv.Setup(d => d.QueryOrganizationByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
+        dv.Setup(d => d.QueryAccountByDomainAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>())).ReturnsAsync((DataverseEntity?)null);
         var resolver = BuildRealSpine(dv, autoFileEnabled: true, threshold: 0.85, out var writes);
 
         var envelope = new NormalizedMessage { Direction = CommunicationDirection.Incoming, Subject = "no patterns here", From = "nobody@gmail.com" };

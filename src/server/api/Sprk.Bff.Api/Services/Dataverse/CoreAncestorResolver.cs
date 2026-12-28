@@ -115,6 +115,17 @@ public sealed class CoreAncestorResolver
     public static bool IsStampedChildEntity(string entityLogicalName) =>
         CoreAncestorTaxonomy.IsStampedChildEntity(entityLogicalName);
 
+    /// <inheritdoc cref="CoreAncestorTaxonomy.CoreCopyColumns"/>
+    public static readonly IReadOnlyDictionary<string, (string Column, string Core)> CoreCopyColumns =
+        CoreAncestorTaxonomy.CoreCopyColumns;
+
+    /// <inheritdoc cref="CoreAncestorTaxonomy.RootRequiredIntermediates"/>
+    public static readonly IReadOnlySet<string> RootRequiredIntermediates = CoreAncestorTaxonomy.RootRequiredIntermediates;
+
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsCreateStamped(string)"/>
+    public static bool IsCreateStamped(string entityLogicalName) =>
+        CoreAncestorTaxonomy.IsCreateStamped(entityLogicalName);
+
     /// <inheritdoc cref="CoreAncestorTaxonomy.IsStampSourceEntity(string)"/>
     public static bool IsStampSourceEntity(string entityLogicalName) =>
         CoreAncestorTaxonomy.IsStampSourceEntity(entityLogicalName);
@@ -342,7 +353,7 @@ public sealed class CoreAncestorResolver
             // Ontology task 142: a target that does not exist is a data condition, not a fault (still Error, still no write).
             return IsRecordNotFound(ex)
                 ? CoreAncestorResult.Refused(failure, CoreAncestorRefusalKind.NotFound)
-                : CoreAncestorResult.Failed(failure);
+                : CoreAncestorResult.Failed(failure) with { Fault = ex };
         }
 
         if (row is null)
@@ -1115,9 +1126,14 @@ public sealed class CoreAncestorResolver
     }
 
     /// <summary>Task 021b: one document of a <see cref="ReturnReleasePlan"/>. <see cref="Target"/>, <see cref="Record"/> and
-    /// <see cref="RowVersion"/> are set only for <see cref="ReturnReleaseKind.Release"/>.</summary>
+    /// <see cref="RowVersion"/> are set only for <see cref="ReturnReleaseKind.Release"/>; <see cref="Stored"/>, the level the row keeps
+    /// (null: Standard), only for the other two.</summary>
     internal sealed record ReturnReleaseRow(
-        Guid DocumentId, ReturnReleaseKind Kind, string? RowVersion = null, int Target = 0, AccessInheritance? Record = null);
+        Guid DocumentId, ReturnReleaseKind Kind, string? RowVersion = null, int Target = 0, AccessInheritance? Record = null, int? Stored = null)
+    {
+        /// <summary>The document's level once the plan is executed.</summary>
+        public int LevelAfter => Kind == ReturnReleaseKind.Release ? Target : Stored ?? InheritedAccessPermission.Standard;
+    }
 
     /// <summary>
     /// Task 021b: the typed plan the Return release writer (<see cref="ExecuteReturnReleaseAsync"/>) executes. <see cref="Held"/>
@@ -1206,7 +1222,8 @@ public sealed class CoreAncestorResolver
                     rows.Add(new ReturnReleaseRow(documentId,
                         record is { OwnPermission: null } || (record is null && storedRank == 0)
                             ? ReturnReleaseKind.AlreadyReleased
-                            : ReturnReleaseKind.KeptByHand));
+                            : ReturnReleaseKind.KeptByHand,
+                        Stored: stored));
                     continue;
                 }
 
@@ -1214,7 +1231,7 @@ public sealed class CoreAncestorResolver
                     SecureRootInheritance.RankOf(record.OwnPermission), SecureRootInheritance.RankOf(record.FloorPermission));
                 if (!untouched)
                 {
-                    rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand));
+                    rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand, Stored: stored));
                     continue;
                 }
 
@@ -1510,6 +1527,10 @@ public sealed record CoreAncestorResult(
     /// caller (<see cref="CoreAncestorRefusalKind.Transient"/> exactly when <see cref="IsPermanent"/> is false).
     /// </summary>
     public CoreAncestorRefusalKind? RefusalKind { get; init; }
+
+    /// <summary>The exception of a read of the target row that failed, so a caller can tell a denied read from another fault;
+    /// <see langword="null"/> otherwise. Never rendered (data-onboarding slice 4e-2).</summary>
+    internal Exception? Fault { get; init; }
 
     internal static CoreAncestorResult Failed(string error) =>
         new(CoreAncestorStatus.Error, [], error) { RefusalKind = CoreAncestorRefusalKind.Transient };

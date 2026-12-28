@@ -1,5 +1,6 @@
 using NodaTime;
 using Spaarke.Rules.Dates;
+using Spaarke.Rules.Plans;
 
 namespace Spaarke.Rules.Timeline;
 
@@ -23,6 +24,29 @@ namespace Spaarke.Rules.Timeline;
 /// </remarks>
 public static class TimelineProjector
 {
+    /// <summary>What the timeline says for each kind of plan diagnostic; null for one it does not show. Every kind is named here.</summary>
+    public static IReadOnlyDictionary<PlanDiagnosticKind, ProjectionDiagnosticKind?> DiagnosticKinds { get; } = new Dictionary<PlanDiagnosticKind, ProjectionDiagnosticKind?>
+    {
+        [PlanDiagnosticKind.MissingFact] = ProjectionDiagnosticKind.MissingFact,
+        [PlanDiagnosticKind.HitPolicyConflict] = ProjectionDiagnosticKind.HitPolicyConflict,
+        [PlanDiagnosticKind.OutsideCalendarCoverage] = ProjectionDiagnosticKind.OutsideCalendarCoverage,
+        [PlanDiagnosticKind.ContentDefect] = ProjectionDiagnosticKind.ContentDefect,
+        [PlanDiagnosticKind.FirstApplicationTypeNotCounted] = ProjectionDiagnosticKind.FirstApplicationTypeNotCounted,
+        [PlanDiagnosticKind.RenewalPeriodPassedOver] = ProjectionDiagnosticKind.RenewalPeriodPassedOver,
+
+        // The two of a reinstated right (task 405d) have no kind of their own on the timeline: the general one, with their text.
+        [PlanDiagnosticKind.ReinstatementNotTrusted] = ProjectionDiagnosticKind.ContentDefect,
+        [PlanDiagnosticKind.ReinstatementDesignItems] = ProjectionDiagnosticKind.ContentDefect,
+
+        // Information only (R4c-7, tasks 405c and 405k): the projection plans nothing for that start, as the evaluator decided; never a defect.
+        [PlanDiagnosticKind.NotStarted] = null,
+        [PlanDiagnosticKind.ScopeOff] = null,
+        [PlanDiagnosticKind.Abandoned] = null,
+        [PlanDiagnosticKind.SeriesComplete] = null,
+        [PlanDiagnosticKind.OutsideRuleRange] = null,
+        [PlanDiagnosticKind.RuleNotMatched] = null,
+    };
+
     /// <summary>Projects the right's timeline and lists its possible next steps (see the remarks).</summary>
     /// <exception cref="ArgumentNullException">An argument or a required part of it is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The step limit is outside 1 to <see cref="ProjectionSettings.HardMaxSteps"/>, or the horizon runs past the last date that can be represented.</exception>

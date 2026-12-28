@@ -1276,6 +1276,42 @@ public partial class CommunicationPostSendTests
     }
 
     [Fact]
+    public async Task Copies_TheRedelivery_ReadsTheSourcesAccessPermissionThen_AndLeavesTheFirstCopyAlone()
+    {
+        // Task 172: the first run copies the first attachment; its second copy fails. The second source is Restricted before the
+        // redelivery makes the missing copy, which takes that over.
+        var request = WithAttachments(AssignTaskShape(defer: false), archiveToSpe: true);
+        var (_, h, job, _) = await InlineAndJobAsync(request);
+        const int limited = 100000001, restricted = 100000002;
+        SetAccessPermission(h, SourceDocuments[0].Id, limited);
+        SetAccessPermission(h, SourceDocuments[1].Id, limited);
+        var uploads = 0;
+        h.UploadGate = () => Interlocked.Increment(ref uploads) == 3
+            ? throw new HttpRequestException("the process stopped")
+            : Task.CompletedTask;
+        var handler = h.Handler();
+        await handler.ProcessAsync(job, CancellationToken.None);
+        h.AttachmentDocuments.Should().ContainSingle("the precondition: one copy was made");
+        h.UploadGate = null;
+        h.Idempotency.Forget();
+        SetAccessPermission(h, SourceDocuments[1].Id, restricted);
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var levels = h.AttachmentDocuments.ToDictionary(
+            d => d.Entity.GetAttributeValue<string>("sprk_filename"),
+            d => d.Entity.GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value);
+        levels.Should().BeEquivalentTo(new Dictionary<string, int?>
+        {
+            [SourceDocuments[0].Name] = limited,
+            [SourceDocuments[1].Name] = restricted,
+        });
+    }
+
+    private static void SetAccessPermission(Harness h, Guid documentId, int level) =>
+        h.Rows[documentId] = new Entity("sprk_document", documentId) { ["sprk_accesspermission"] = new OptionSetValue(level) };
+
+    [Fact]
     public async Task Copies_TwoAttachmentsShareAName_TheFirstFailedAndTheSecondWasMade_TheRedeliveryMakesTheFirst_AndNoSecondOfTheSecond()
     {
         // PR #3999 review fix: two sent attachments are both brief.pdf. The first run's copy of the FIRST fails (the loop goes on)
@@ -1674,6 +1710,35 @@ public partial class CommunicationPostSendTests
 
         var caches = h.ParticipantOwnership.Requests.Skip(asked).Select(q => q.LookupCache).Distinct().ToList();
         caches.Should().HaveCount(2, "each run builds its own and drops it at the end").And.NotContainNulls();
+    }
+
+    /// <summary>#4448: enrichment reads BodyText only, so a sent HTML email reaches it as text, from the job and from the inline tail.</summary>
+    [Theory]
+    [InlineData(BodyFormat.HTML, true)]
+    [InlineData(BodyFormat.HTML, false)]
+    [InlineData(BodyFormat.PlainText, true)]
+    [InlineData(BodyFormat.PlainText, false)]
+    public async Task SentEmail_EnrichmentGetsTheBodyAsText(BodyFormat format, bool fromTheJob)
+    {
+        var h = fromTheJob
+            ? Build()
+            : Build(postSendSubmit: _ => throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem));
+        var isHtml = format == BodyFormat.HTML;
+        var body = isHtml ? "<p>Please&nbsp;<b>send</b> the report.</p>" : "Costs < 5 & rising <soon>.";
+
+        await h.Sut.SendAsync(AssignTaskShape(defer: true) with { Body = body, BodyFormat = format }, UserContext());
+        if (fromTheJob)
+            (await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        else
+            h.PostSendJobs.Should().BeEmpty("the precondition: the tail ran in the request");
+
+        var run = Enrichments(h).Should().ContainSingle().Subject;
+        run.Direction.Should().Be(CommunicationDirection.Outgoing);
+        run.Message.BodyText.Should().StartWith(isHtml ? "Please send the report." : body);
+        if (isHtml)
+            run.Message.BodyHtml.Should().StartWith(body);
+        else
+            run.Message.BodyHtml.Should().BeNull();
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

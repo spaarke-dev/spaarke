@@ -46,17 +46,23 @@ public sealed class FieldMappingFromFilingParentCheck : IRowCheck
     public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
     {
         var plan = _judgment.Judge(row, context, refs);
-        return plan switch
+        if (CodeOf(plan.State) is { } code)
         {
-            { State: FilingParentFillState.SourceSecure } => Refuse(SourceSecureCode, plan),
-            { State: FilingParentFillState.NotAFilingSource } => Refuse(NonFilingSourceCode, plan),
-            { State: FilingParentFillState.Nothing } or { State: FilingParentFillState.Applied, Fill.Count: 0 } => CheckResult.Accept,
-            { State: FilingParentFillState.Applied } => CheckResult.Reject(UndecidedCode, plan.Fill.Keys.Order(StringComparer.Ordinal).First(),
-                "A value this row gets from the record it is filed under was not filled in, so it is not written."),
-            _ => Refuse(UndecidedCode, plan),
-        };
+            return CheckResult.Reject(code, plan.Column, plan.Explanation ?? "What this row gets from its filing parent could not be told.");
+        }
+
+        return plan.Fill.Count == 0
+            ? CheckResult.Accept
+            : CheckResult.Reject(UndecidedCode, plan.Fill.Keys.Order(StringComparer.Ordinal).First(),
+                "A value this row gets from the record it is filed under was not filled in, so it is not written.");
     }
 
-    private static CheckResult Refuse(string code, FilingParentFill plan) =>
-        CheckResult.Reject(code, plan.Column, plan.Explanation ?? "What this row gets from its filing parent could not be told.");
+    /// <summary>The code a row is refused with for what its mapping came to; null when that refuses nothing.</summary>
+    internal static string? CodeOf(FilingParentFillState state) => state switch
+    {
+        FilingParentFillState.Nothing or FilingParentFillState.Applied => null,
+        FilingParentFillState.SourceSecure => SourceSecureCode,
+        FilingParentFillState.NotAFilingSource => NonFilingSourceCode,
+        _ => UndecidedCode,
+    };
 }
