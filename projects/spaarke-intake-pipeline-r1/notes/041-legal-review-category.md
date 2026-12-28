@@ -31,3 +31,5 @@ Limits: synthetic emails, one run per side and set, and run-to-run noise of 1 to
 ## Running it again
 
 The variables are listed in the class comment of `ClassifierRecallLiveHarness`. A live run also needs `SPAARKE_TESTS_ALLOW_OUTBOUND=1` (the documented switch of the test network guard), set for that run only. Use `ONTOLOGY_RECALL_PARALLEL=2` and one run at a time: more goes over the dev model's rate limit, which real mail shares.
+
+The new category has been live on dev since 2026-12-27. A plain run there now measures 11 categories, not the 10 of the 2026-10-10 run, so the two are not directly comparable. The overlay is no longer needed for this row, and the harness refuses an overlay with a name that already exists.

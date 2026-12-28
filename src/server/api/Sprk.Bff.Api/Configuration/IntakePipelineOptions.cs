@@ -23,7 +23,7 @@ public sealed class IntakePipelineOptions
     public const string SectionName = "IntakePipeline";
 
     /// <summary>
-    /// Per-door switches, keyed by the door name (<c>FrontDoor</c>, <c>Console</c>, <c>Email</c>, <c>Copilot</c>),
+    /// Per-door switches, keyed by the door name (<c>FrontDoor</c>, <c>Console</c>, <c>Email</c>, <c>Copilot</c>, <c>JobBSuggest</c>),
     /// matched case-insensitively. Absent → enabled, except the doors in <see cref="DoorsOffUnlessEnabled"/>.
     /// </summary>
     public Dictionary<string, bool> Doors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -93,9 +93,9 @@ public sealed class IntakePipelineOptions
     /// <summary>
     /// The doors that are OFF when <see cref="Doors"/> has no entry for them (task 021a review finding 3, main-session decision
     /// 2026-12-02): the Front Door writes the task 010 request columns, which exist only on stamps that have them, so it ships off and a
-    /// stamp turns it on explicitly (<c>IntakePipeline__Doors__FrontDoor=true</c>). Task 022 (owner-approved note 022-console-door.md, decision 11): the Console door ships off the same way (<c>IntakePipeline__Doors__Console=true</c>), because it writes the same request columns. Task 040: the email door ships off the same way (<c>IntakePipeline__Doors__Email=true</c>), because it reads the two intake columns of the mailbox and turns mail from any sender into requests. Every other door keeps "absent means enabled".
+    /// stamp turns it on explicitly (<c>IntakePipeline__Doors__FrontDoor=true</c>). Task 022 (owner-approved note 022-console-door.md, decision 11): the Console door ships off the same way (<c>IntakePipeline__Doors__Console=true</c>), because it writes the same request columns. Task 040: the email door ships off the same way (<c>IntakePipeline__Doors__Email=true</c>), because it reads the two intake columns of the mailbox and turns mail from any sender into requests. Task 041: the "Submit as request" suggestion ships off the same way (<c>IntakePipeline__Doors__JobBSuggest=true</c>), because it reads an intake column of the mailbox and writes a proposal for people to act on. It is a switch for new suggestions only: it creates no request, and an open suggestion can still be dismissed while it is off. Every other door keeps "absent means enabled".
     /// </summary>
-    public static readonly IReadOnlySet<string> DoorsOffUnlessEnabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "FrontDoor", "Console", "Email" };
+    public static readonly IReadOnlySet<string> DoorsOffUnlessEnabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "FrontDoor", "Console", "Email", "JobBSuggest" };
 
     /// <summary>
     /// The door's switch in <see cref="Doors"/>; with no entry, true, except for a door in <see cref="DoorsOffUnlessEnabled"/>.
