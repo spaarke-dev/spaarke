@@ -12,6 +12,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Watch 12:53Z to 13:24Z: PASS.** 97 requests, no 5xx, no 403, no exception, no job failure; 22 Copilot calls, all 200; the census errors as on 106. One 401 on the Compose document webhook: not from this build, open issue #1561 (30 days: 70 such calls refused there, 36 on the mail webhook; no notification accepted on either).
 - **mcp-r3:** Copilot create form PASSED (~13:17Z). Not seen live: the failed-link warning and #4793's text.
 - **uac-r2:** access reconcile job PASS: 11 completed runs in write mode 12:53Z to 13:27Z, no failure, full sweep of 1,608 rows complete; every row was already correct, so no written value was seen live. **107 is final.** Open: intake, the next real inbound email.
+- **Seen later, ~15:07Z:** three 503 on external portal routes after 15 s. Dataverse stalled in bursts (14:54Z to 14:58Z, 15:03Z to 15:11Z; 66 calls over 8 s on about 12 tables), normal again 15:16Z. No sign that 107 caused it; cause not proven (up to 1,180 calls in 3 minutes during the portal check).
 
 ## 2026-12-28 — PCF FormWizardHost 1.0.2 at `4b9813e656` (#4800, #4797): LIVE
 
@@ -29,6 +30,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Not updated:** the Copilot create form (ships in the BFF, build 107).
 
 ## 2026-12-28 — External portal at `bd39b306fe` (D-25, spa-r4): LIVE on dev
+
+**spa-r4's signed-in checks PASSED** 2026-12-28 for one partner and one workforce account. Not checked: a workforce contact with granted records.
 
 - **Commit:** `bd39b306fec64838315c29ad8fe5ccb9fdeb896a`, tag `external-spa-dev-bd39b306fe`, run 52277048123, success. Before: `604e525e59` (2026-12-11). The grid rows were on dev already (owner's yes in spa-r4).
 - **Read-back 10:43Z:** 200, last changed 10:37:05Z, the texts of the new Events and Invoices lists are in the served bundle. Not checked: anything behind a sign-in (spa-r4 arranges it with the owner).

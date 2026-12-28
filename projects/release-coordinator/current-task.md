@@ -16,7 +16,7 @@
 ## Queue, in this order
 
 1. **BFF build 106**: live; notices sent to uac-r2, intake, messaging, rules-engine, word-add-in, mcp-r3. Open: the end of the watch, intake's next inbound email.
-2. **External portal D-25**: LIVE 10:37:05Z (deploy log). Open: spa-r4's signed-in read-back with the owner.
+2. **External portal D-25**: LIVE 10:37:05Z (deploy log). spa-r4's signed-in checks PASSED.
 3. **Console round**: LIVE at `4b9813e656`; mcp-r3's full retest PASSED (~12:06Z). The Copilot create form passed on 107.
 4. **BFF build 107** = `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`, checkout `C:\wtbffe-c439983a87`. Since 106: #4775, #4785, #4786, #4790, #4793, #4794, #4796, #4797, #4801, #4802, #4804, #4806, #4807; no setting, package or schema step; IP's stop condition not triggered (checked 12:02Z). Agreements at this commit: intake YES (tests green), rules-engine YES (back to 106 safe while the candidates switch was never on; if it ever was, ask it first), uac-r2 YES (back to 106 safe after #4804's job wrote: only for a real fault, `CommunicationPostSend` empty first, not longer than needed). Full tests green on this commit (run 52291233245, every shard), Router green 12:38Z. Gates 4 to 6 passed 12:19Z: both schema verifies, 245 settings (names in the scratch folder), must-be-off names absent. Snapshot of 106: `C:\wtbffe-c439983a87\deploy\rollback\wwwroot-20261228T121854Z`. Full tests: manual run started ~12:04Z. After it is live: SHA and time to uac-r2 (it checks one writing run of the access reconcile job; the watch is not final before that) and to mcp-r3 (Copilot create form); usual notices.
 5. **FormWizardHost 1.0.2**: LIVE 11:52:37Z, checked (deploy log).
@@ -57,7 +57,6 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: the RQST-0025 look and the NDA test: the owner said "will do it later" (17:37Z) and lets intake go on without them. Do not ask again. Still holds up the engine image swap and ai-consolidation 063c.
-2. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: portal checks: partner account PASSED; the workforce sign-in is still the owner's (or "skip workforce").
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`, one question, two dev changes (recommend yes to both): the event table's columns (first thing in the way of the ACME release) and NEW the job type "IP facts changed" on the background job table (no server build with IP's PCT work before it exists). Later: data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: the guides: yes (13:48Z), working. Open: the second half of the window test (recommend yes).
