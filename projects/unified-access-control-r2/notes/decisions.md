@@ -3631,3 +3631,7 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 IP: base dates of a right become a field-security target before the first IP role holder and before the PCT date setting; shape to uac-r2 first. 064c-4 section 8 agreed with conditions (by message).
 - 2026-12-28 word-add-in 172 slice 1: container order agreed (narrowed = archive; else the record's container when the setting applies; else today's order); full SHA to uac-r2.
 - 2026-12-28 PR 2153 merged as bd39b306fec64838315c29ad8fe5ccb9fdeb896a after a second review (AGREE, no fix-now finding); small follow-ups in #4783. Both fixes go into dev build 106.
+- 2026-12-28 dev build 106: agreed for bd39b306fec64838315c29ad8fe5ccb9fdeb896a once its full tests are green; way back 105.
+- 2026-12-28 rules ReadDeletedByPersonAsync: AGREE 12d9fd5d6f37d33c25ad331c1130f7794a5beed0, carries over if the 9 files' diff is the same; the caller guard comes with IP's first caller.
+- 2026-12-28 #4636: approach agreed (restored tabs return ids and display settings, widgets reload as the caller); shape and SHA to uac-r2.
+- 2026-12-28 mine, after word-add-in's attachment-copy PR: small document-copy follow-up (private note).
