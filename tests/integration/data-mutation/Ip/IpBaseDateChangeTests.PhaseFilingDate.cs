@@ -206,6 +206,97 @@ public sealed partial class IpBaseDateChangeTests
         _caller.Reads.Should().NotContain(r => r.StartsWith(PctPath, StringComparison.Ordinal));
     }
 
+    // ── A validation and a unitary patent ─────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The right is a part of a European patent with <paramref name="recorded"/>.</summary>
+    private void PartWorld(string? recorded = "2023-06-01", string? stored = "2023-06-01", long route = 659490006, string parentCode = "EP-PAT-EPCT", bool parent = true)
+    {
+        PhaseWorld(recorded, stored, route, parent);
+        Code(route == 659490005 ? "NONE" : FilingCode);
+        _caller.Rows[$"sprk_ipfilingtype_refs({PctFilingType:D})"]["sprk_code"] = parentCode;
+    }
+
+    [Theory]
+    [InlineData(659490005, "EP-PAT-APP")]
+    [InlineData(659490006, "EP-PAT-EPCT")]
+    [InlineData(659490006, "EP-PAT-DIV")]
+    public async Task Part_TheEuropeanPatentsDate_IsAdmitted_AndAnotherOneOrAClear_IsRefused(long route, string parentCode)
+    {
+        PartWorld(stored: null, route: route, parentCode: parentCode);
+        (await Change("""{"sprk_filingdate":"2023-06-01"}""")).Should().BeOfType<NoContent>();
+        Written()["sprk_filingdate"].Should().Be(new DateTime(2023, 6, 1, 0, 0, 0, DateTimeKind.Unspecified));
+        _writes.Clear();
+
+        foreach (var body in new[] { """{"sprk_filingdate":"2023-06-02"}""", """{"sprk_filingdate":null}""" })
+        {
+            var problem = Problem(await Change(body), StatusCodes.Status400BadRequest, "ip_filing_date_not_european");
+            problem.ProblemDetails.Detail.Should().Be("The filing date must be the filing date of the European patent. Nothing was changed.");
+            Text(problem).Should().NotContain("2023-06-01").And.NotContain(PctRight.ToString("D"));
+        }
+
+        NothingWritten();
+    }
+
+    [Theory]
+    [InlineData(null, "EP-PAT-APP", true)]
+    [InlineData("2023-06-01", "US-PAT-UTIL", true)] // not a European patent: what parent it may have is the classification's
+    [InlineData("2023-06-01", "WO-PAT-PCT", true)]
+    [InlineData("2023-06-01", "EP-PAT-APP", false)]
+    public async Task Part_WithNoEuropeanDateRecorded_TakesAnyDate_NeverComparedWithAnEntryDate(string? recorded, string parentCode, bool parent)
+    {
+        foreach (var date in new[] { "2023-06-02", "2025-01-10", "2025-02-01" })
+        {
+            PartWorld(recorded, parentCode: parentCode, parent: parent);
+            _writes.Clear();
+            (await Change($$"""{"sprk_filingdate":"{{date}}"}""")).Should().BeOfType<NoContent>();
+            Written().Should().ContainKey("sprk_filingdate");
+        }
+    }
+
+    [Theory]
+    [InlineData("denied")]
+    [InlineData("missing")]
+    public async Task Part_AParentTheCallerCantOpen_RefusesEveryBodyThatNamesTheFilingDate_WithTheSameAnswer(string how)
+    {
+        PartWorld();
+        (how == "denied" ? _caller.Denied : _caller.Missing).Add(PctPath);
+
+        var answers = new List<string>();
+        foreach (var body in new[] { """{"sprk_filingdate":"2023-06-01"}""", """{"sprk_filingdate":"2023-06-02"}""", """{"sprk_filingdate":null}""" })
+        {
+            var problem = Problem(await Change(body), StatusCodes.Status400BadRequest, "ip_filing_date_from_european");
+            problem.ProblemDetails.Detail.Should().Be("The filing date comes from the European patent, which you can't open.", "the whole text");
+            answers.Add(Text(problem));
+        }
+
+        answers.Distinct().Should().ContainSingle("the answer does not depend on the date");
+        answers[0].Should().NotContain(PctRight.ToString("D")).And.NotContain("2023");
+        NothingWritten();
+
+        // The entry date alone says nothing about the filing date: the parent is not read for it.
+        _caller.Reads.Clear();
+        (await Change("""{"sprk_nationalphaseentrydate":"2023-06-01"}""")).Should().BeOfType<NoContent>();
+        _caller.Reads.Should().NotContain(r => r.StartsWith(PctPath, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Part_AFaultedReadOfTheParent_IsCheckFailed_AndAParentReadTooLongAgo_IsNotUsed()
+    {
+        PartWorld(stored: null);
+        _caller.Faulted.Add(PctPath);
+        Problem(await Change("""{"sprk_filingdate":"2023-06-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        _caller.Faulted.Clear();
+
+        _caller.OnGet = path =>
+        {
+            if (path.StartsWith(PctPath, StringComparison.Ordinal))
+                _clock.Advance(IpInternationalFilingDateRule.MaxParentAge);
+            return null;
+        };
+        Problem(await Change("""{"sprk_filingdate":"2023-06-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        NothingStored();
+    }
+
     // ── The write's time limit ───────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The filing date of the right changes, so its change request rides in the transaction.</summary>

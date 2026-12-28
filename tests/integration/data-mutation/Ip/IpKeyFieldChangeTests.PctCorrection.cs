@@ -40,7 +40,7 @@ public partial class IpKeyFieldChangeTests
         var body = PctChange(becomes);
 
         Refused(await ChangePct(body, on: false), "ip_pct_filing_date_not_available", StatusCodes.Status503ServiceUnavailable)
-            .ProblemDetails.Detail.Should().Be("The filing date of a PCT application can't be changed right now, so nothing was changed. Ask your administrator.");
+            .ProblemDetails.Detail.Should().Be("The filing date of a PCT application or a European patent can't be changed right now, so nothing was changed. Ask your administrator.");
         _jobs.Stored.Should().BeEmpty();
 
         // The filing type alone, the date staying, is as before.
@@ -49,6 +49,32 @@ public partial class IpKeyFieldChangeTests
             (await ChangePct(Body(Type(PctType), Parent(null), Filed("2023-06-01")), on: false)).Should().BeOfType<NoContent>();
             _jobs.Single().Change.Kinds.Should().NotContain(IpFactsChangeKind.FilingDate);
         }
+    }
+
+    [Theory]
+    [InlineData("EP-PAT-APP", true)]
+    [InlineData("EP-PAT-EPCT", false)]
+    [InlineData("EP-PAT-DIV", true)]
+    public async Task PctCorrection_AEuropeanPatentBeforeOrAfter_IsBehindTheSameSetting_AndSavedWithItOn(string code, bool becomes)
+    {
+        async Task<IResult> Apply(bool on)
+        {
+            var body = PctChange(becomes);
+            _caller.Rows[TypeRow(PctType)]["sprk_code"] = code;
+            if (!becomes)
+            {
+                body = Body(Type(FilingType), Parent(null), Filed("2024-06-01"));
+            }
+
+            return await ChangePct(body, on);
+        }
+
+        Refused(await Apply(on: false), "ip_pct_filing_date_not_available", StatusCodes.Status503ServiceUnavailable)
+            .ProblemDetails.Detail.Should().Be("The filing date of a PCT application or a European patent can't be changed right now, so nothing was changed. Ask your administrator.");
+        _jobs.Stored.Should().BeEmpty();
+
+        (await Apply(on: true)).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2024-06-01");
     }
 
     [Fact]

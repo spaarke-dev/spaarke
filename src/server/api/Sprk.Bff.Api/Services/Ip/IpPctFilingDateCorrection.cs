@@ -32,8 +32,9 @@ internal sealed record IpDateToCopy(Guid PctRightId, DateOnly? Date, DateOnly? R
 /// one setting it is behind, and the copy of the date to the phase rights below it.
 /// </summary>
 /// <remarks>
-/// <para><b>The setting</b> (<see cref="EnabledKey"/>, off by default, read for each request and each run). Off: a change of the filing date of any PCT
-/// application is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> with <see cref="NotAvailableDetail"/>, and the follow-up does nothing.</para>
+/// <para><b>The setting</b> (<see cref="EnabledKey"/>, off by default, read for each request and each run). Off: a change of the filing date of any right
+/// that other rights can take theirs from (<see cref="IpInternationalFilingDate.GivesItsDate"/>: a PCT application, a European patent) is 503
+/// <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> with <see cref="NotAvailableDetail"/>, and the follow-up does nothing.</para>
 /// <para><b>One right</b> (<see cref="CopyAsync"/>, the request and <see cref="IpFactsChangedJob"/> alike). The right is read again; it gets the date only
 /// when it is still below the application, still on a phase route and holds the replaced date or none. The write is the application's, conditional on
 /// the version read, with the person who corrected the date (<see cref="IpKeyChangePerson"/>). The right's creating Action runs from the entry date
@@ -51,9 +52,9 @@ internal static class IpPctFilingDateCorrection
     /// <summary>The one configuration key of the setting (App Service form <c>Ip__PctFilingDateCorrection__Enabled</c>).</summary>
     internal const string EnabledKey = "Ip:PctFilingDateCorrection:Enabled";
 
-    /// <summary>The refusal while the setting is off: the whole text, the same for every PCT application.</summary>
+    /// <summary>The refusal while the setting is off: the whole text, the same for every right it holds for.</summary>
     internal const string NotAvailableDetail =
-        "The filing date of a PCT application can't be changed right now, so nothing was changed. Ask your administrator.";
+        "The filing date of a PCT application or a European patent can't be changed right now, so nothing was changed. Ask your administrator.";
 
     /// <summary>The most phase rights one request goes through.</summary>
     internal const int MaxRightsPerRequest = 50;
@@ -95,14 +96,20 @@ internal static class IpPctFilingDateCorrection
 
     /// <summary>Whether the filing type is the PCT application's; <c>null</c> when it could not be read. A right with no filing type, or a type with no
     /// code, is not one.</summary>
-    internal static async Task<bool?> IsPctApplicationAsync(IpRecordLookup read, Guid? filingTypeId, CancellationToken ct)
+    internal static async Task<bool?> IsPctApplicationAsync(IpRecordLookup read, Guid? filingTypeId, CancellationToken ct) =>
+        await GivesItsDateAsync(read, filingTypeId, ct).ConfigureAwait(false) is { } known ? known.Pct : null;
+
+    /// <summary>Whether other rights can take their filing date from a right with this filing type (<see cref="IpInternationalFilingDate.GivesItsDate"/>), and
+    /// whether the type is the PCT application's; <c>null</c> when it could not be read. A right with no filing type, or a type with no code, is neither.</summary>
+    internal static async Task<(bool Gives, bool Pct)?> GivesItsDateAsync(IpRecordLookup read, Guid? filingTypeId, CancellationToken ct)
     {
         if (filingTypeId is not { } id)
-            return false;
+            return (false, false);
         var (state, row) = await IpFilingTypeReader.ReadRowAsync(read, IpIdentity.FilingTypeTable, id, ["sprk_code"], ct).ConfigureAwait(false);
-        return state != IpRecordReadState.Read
-            ? null
-            : string.Equals(IpFilingTypeReader.TextOf(row!, "sprk_code"), IpInternationalFilingDate.PctApplicationCode, StringComparison.Ordinal);
+        if (state != IpRecordReadState.Read)
+            return null;
+        var code = IpFilingTypeReader.TextOf(row!, "sprk_code");
+        return (IpInternationalFilingDate.GivesItsDate(code), IpInternationalFilingDate.IsOrigin(IpFilingDateOrigin.PctApplication, code));
     }
 
     /// <summary>
@@ -200,7 +207,7 @@ internal static class IpPctFilingDateCorrection
             if (Settled(held, copy) is { } settled)
                 return settled;
 
-            var decision = IpInternationalFilingDate.Decide(phaseRight: true,
+            var decision = IpInternationalFilingDate.Decide(IpFilingDateOrigin.PctApplication,
                 IpPctParent.Of(IpInternationalFilingDate.PctApplicationCode, copy.Date), namesFilingDate: false, held, entryDate: null);
             var fields = new Dictionary<string, object>(StringComparer.Ordinal)
             {

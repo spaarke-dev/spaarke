@@ -9,7 +9,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1: the filing date of a right on a phase route. The one decision (<see cref="IpInternationalFilingDate.Decide"/>), the
+/// spaarke-ip-module-r1: the filing date of a right on a phase route, and of a validation or a unitary patent. The one decision (<see cref="IpInternationalFilingDate.Decide"/>), the
 /// registry's two entries over the REAL fact loaders, and their parity with the BFF's create rule
 /// (<see cref="IpInternationalFilingDateRule.CheckCreateAsync"/>) over one input matrix and one record reader.
 /// </summary>
@@ -21,6 +21,7 @@ public class IpInternationalFilingDateTests
 
     private static readonly IpPctParent WithDate = IpPctParent.Of("WO-PAT-PCT", Recorded);
     private static readonly IpPctParent WithoutDate = IpPctParent.Of("WO-PAT-PCT", null);
+    private const IpFilingDateOrigin Phase = IpFilingDateOrigin.PctApplication, Part = IpFilingDateOrigin.EuropeanPatent;
 
     // ── The decision ────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -31,33 +32,112 @@ public class IpInternationalFilingDateTests
     [InlineData(659490002L, true)]
     [InlineData(659490003L, false)]
     [InlineData(659490004L, true)]
-    public void ThePhaseRoutes_AreNationalAndRegional(long? route, bool phase) =>
+    [InlineData(659490005L, false)]
+    [InlineData(659490006L, false)]
+    public void ThePhaseRoutes_AreNationalAndRegional(long? route, bool phase)
+    {
         IpInternationalFilingDate.IsPhaseRoute(route).Should().Be(phase);
+        IpInternationalFilingDate.OriginOf(route).Should().Be(phase ? Phase : route is 659490005 or 659490006 ? Part : IpFilingDateOrigin.Own);
+    }
+
+    [Theory]
+    [InlineData("WO-PAT-PCT", true, false)]
+    [InlineData("EP-PAT-APP", false, true)]
+    [InlineData("EP-PAT-EPCT", false, true)]
+    [InlineData("EP-PAT-DIV", false, true)]
+    [InlineData("EP-PAT-UP", false, false)]
+    [InlineData("XX-PAT-VAL", false, false)]
+    [InlineData("US-PAT-UTIL", false, false)]
+    [InlineData("ep-pat-app", false, false)]
+    [InlineData("", false, false)]
+    [InlineData(null, false, false)]
+    public void OtherRightsTakeTheirDateFrom_APctApplication_OrAEuropeanPatent(string? code, bool pct, bool european)
+    {
+        IpInternationalFilingDate.IsOrigin(Phase, code).Should().Be(pct);
+        IpInternationalFilingDate.IsOrigin(Part, code).Should().Be(european);
+        IpInternationalFilingDate.IsOrigin(IpFilingDateOrigin.Own, code).Should().BeFalse();
+        IpInternationalFilingDate.GivesItsDate(code).Should().Be(pct || european);
+    }
+
+    // ── A validation and a unitary patent ───────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("EP-PAT-APP")]
+    [InlineData("EP-PAT-EPCT")]
+    [InlineData("EP-PAT-DIV")]
+    public void Part_TheEuropeanPatentsDate_IsSet_Admitted_OrAnotherOneRefused_AndNeverComparedWithAnEntryDate(string code)
+    {
+        var parent = IpPctParent.Of(code, Recorded);
+        foreach (var entry in new DateOnly?[] { null, Entry, Recorded, Recorded.AddDays(-1) })
+        {
+            IpInternationalFilingDate.Decide(Part, parent, false, null, entry).Should().Be(IpFilingDateDecision.Set(Recorded));
+            IpInternationalFilingDate.Decide(Part, parent, false, Another, entry).Should().Be(IpFilingDateDecision.Set(Recorded), "the request does not name the date");
+            IpInternationalFilingDate.Decide(Part, parent, true, Recorded, entry).Should().Be(IpFilingDateDecision.Admit);
+            IpInternationalFilingDate.Decide(Part, parent, true, Another, entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_not_european"));
+            IpInternationalFilingDate.Decide(Part, parent, true, null, entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_not_european"), "a clear");
+        }
+
+        IpInternationalFilingDate.Detail(IpRefusalCodes.FilingDateNotEuropean).Should().Be("The filing date must be the filing date of the European patent.");
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("european_without_a_date")]
+    [InlineData("pct")]
+    [InlineData("another_type")]
+    [InlineData("another_part")]
+    [InlineData("another_case")]
+    [InlineData("no_type")]
+    public void Part_WithNoneRecorded_OrBelowAParentThatIsNoEuropeanPatent_AnyDateIsAdmitted_AndNoneIsTaken(string shape)
+    {
+        var parent = shape switch
+        {
+            "none" => IpPctParent.None,
+            "european_without_a_date" => IpPctParent.Of("EP-PAT-EPCT", null),
+            "pct" => WithDate,
+            "another_type" => IpPctParent.Of("US-PAT-UTIL", Recorded),
+            "another_part" => IpPctParent.Of("EP-PAT-UP", Recorded),
+            "another_case" => IpPctParent.Of("ep-pat-app", Recorded),
+            _ => IpPctParent.Of(null, Recorded),
+        };
+
+        foreach (var date in new DateOnly?[] { null, Another, Entry, Entry.AddDays(1) })
+            foreach (var names in new[] { true, false })
+                IpInternationalFilingDate.Decide(Part, parent, names, date, Entry).Should().Be(IpFilingDateDecision.Admit);
+    }
+
+    [Fact]
+    public void Part_AParentThatCouldNotBeRead_IsTheWritersOwnRule_AndAPhaseRightTakesNoDateFromAEuropeanPatent()
+    {
+        foreach (var date in new DateOnly?[] { null, Recorded, Another })
+            IpInternationalFilingDate.Decide(Part, IpPctParent.Unreadable, date is not null, date, null).Should().Be(IpFilingDateDecision.ParentUnreadable);
+        IpInternationalFilingDate.Decide(Phase, IpPctParent.Of("EP-PAT-APP", Recorded), false, null, Entry).Should().Be(IpFilingDateDecision.Admit);
+    }
 
     [Fact]
     public void Rule1_ARightOnNoPhaseRoute_IsAdmitted_WhateverItsParentAndDates()
     {
         foreach (var parent in new[] { IpPctParent.None, IpPctParent.Unreadable, WithDate, WithoutDate })
             foreach (var date in new DateOnly?[] { null, Another, Entry })
-                IpInternationalFilingDate.Decide(false, parent, true, date, Entry).Should().Be(IpFilingDateDecision.Admit);
+                IpInternationalFilingDate.Decide(IpFilingDateOrigin.Own, parent, true, date, Entry).Should().Be(IpFilingDateDecision.Admit);
     }
 
     [Fact]
     public void Rule2_AParentThatCouldNotBeRead_IsTheWritersOwnRule_NeverNoneRecorded()
     {
         foreach (var date in new DateOnly?[] { null, Recorded, Another, Entry })
-            IpInternationalFilingDate.Decide(true, IpPctParent.Unreadable, date is not null, date, Entry).Should().Be(IpFilingDateDecision.ParentUnreadable);
+            IpInternationalFilingDate.Decide(Phase, IpPctParent.Unreadable, date is not null, date, Entry).Should().Be(IpFilingDateDecision.ParentUnreadable);
     }
 
     [Fact]
     public void Rule3_ARecordedDate_IsSet_Admitted_OrAnotherOneRefused()
     {
-        IpInternationalFilingDate.Decide(true, WithDate, false, null, Entry).Should().Be(IpFilingDateDecision.Set(Recorded));
-        IpInternationalFilingDate.Decide(true, WithDate, false, Another, Entry).Should().Be(IpFilingDateDecision.Set(Recorded), "the request does not name the date");
-        IpInternationalFilingDate.Decide(true, WithDate, false, Recorded, Entry).Should().Be(IpFilingDateDecision.Admit);
-        IpInternationalFilingDate.Decide(true, WithDate, true, Recorded, Entry).Should().Be(IpFilingDateDecision.Admit);
-        IpInternationalFilingDate.Decide(true, WithDate, true, Another, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_not_pct"));
-        IpInternationalFilingDate.Decide(true, WithDate, true, null, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_not_pct"), "a clear");
+        IpInternationalFilingDate.Decide(Phase, WithDate, false, null, Entry).Should().Be(IpFilingDateDecision.Set(Recorded));
+        IpInternationalFilingDate.Decide(Phase, WithDate, false, Another, Entry).Should().Be(IpFilingDateDecision.Set(Recorded), "the request does not name the date");
+        IpInternationalFilingDate.Decide(Phase, WithDate, false, Recorded, Entry).Should().Be(IpFilingDateDecision.Admit);
+        IpInternationalFilingDate.Decide(Phase, WithDate, true, Recorded, Entry).Should().Be(IpFilingDateDecision.Admit);
+        IpInternationalFilingDate.Decide(Phase, WithDate, true, Another, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_not_pct"));
+        IpInternationalFilingDate.Decide(Phase, WithDate, true, null, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_not_pct"), "a clear");
     }
 
     [Theory]
@@ -77,13 +157,13 @@ public class IpInternationalFilingDateTests
             _ => WithoutDate,
         };
 
-        IpInternationalFilingDate.Decide(true, parent, true, Entry.AddDays(-1), Entry).Should().Be(IpFilingDateDecision.Admit);
-        IpInternationalFilingDate.Decide(true, parent, true, Entry, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_is_entry_date"));
-        IpInternationalFilingDate.Decide(true, parent, false, Entry, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_is_entry_date"));
-        IpInternationalFilingDate.Decide(true, parent, true, Entry.AddDays(1), Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_after_entry"));
-        IpInternationalFilingDate.Decide(true, parent, false, null, Entry).Should().Be(IpFilingDateDecision.Admit, "no date is admitted without one");
-        IpInternationalFilingDate.Decide(true, parent, true, null, Entry).Should().Be(IpFilingDateDecision.Admit);
-        IpInternationalFilingDate.Decide(true, parent, true, Entry, null).Should().Be(IpFilingDateDecision.Admit, "there is no entry date to compare with");
+        IpInternationalFilingDate.Decide(Phase, parent, true, Entry.AddDays(-1), Entry).Should().Be(IpFilingDateDecision.Admit);
+        IpInternationalFilingDate.Decide(Phase, parent, true, Entry, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_is_entry_date"));
+        IpInternationalFilingDate.Decide(Phase, parent, false, Entry, Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_is_entry_date"));
+        IpInternationalFilingDate.Decide(Phase, parent, true, Entry.AddDays(1), Entry).Should().Be(IpFilingDateDecision.Refuse("ip_filing_date_after_entry"));
+        IpInternationalFilingDate.Decide(Phase, parent, false, null, Entry).Should().Be(IpFilingDateDecision.Admit, "no date is admitted without one");
+        IpInternationalFilingDate.Decide(Phase, parent, true, null, Entry).Should().Be(IpFilingDateDecision.Admit);
+        IpInternationalFilingDate.Decide(Phase, parent, true, Entry, null).Should().Be(IpFilingDateDecision.Admit, "there is no entry date to compare with");
     }
 
     [Fact]
@@ -91,15 +171,15 @@ public class IpInternationalFilingDateTests
     {
         foreach (var entry in new[] { Recorded, Recorded.AddDays(-1) })
         {
-            IpInternationalFilingDate.Decide(true, WithDate, true, Recorded, entry).Should().Be(IpFilingDateDecision.Admit);
-            IpInternationalFilingDate.Decide(true, WithDate, false, null, entry).Should().Be(IpFilingDateDecision.Set(Recorded));
+            IpInternationalFilingDate.Decide(Phase, WithDate, true, Recorded, entry).Should().Be(IpFilingDateDecision.Admit);
+            IpInternationalFilingDate.Decide(Phase, WithDate, false, null, entry).Should().Be(IpFilingDateDecision.Set(Recorded));
         }
     }
 
     [Fact]
     public void EveryRefusal_HasWords_WithNoDateInThem()
     {
-        foreach (var code in new[] { IpRefusalCodes.FilingDateNotPct, IpRefusalCodes.FilingDateIsEntryDate, IpRefusalCodes.FilingDateAfterEntry })
+        foreach (var code in new[] { IpRefusalCodes.FilingDateNotPct, IpRefusalCodes.FilingDateNotEuropean, IpRefusalCodes.FilingDateIsEntryDate, IpRefusalCodes.FilingDateAfterEntry })
             IpInternationalFilingDate.Detail(code).Should().NotBeNullOrWhiteSpace().And.NotMatchRegex("[0-9]");
         FluentActions.Invoking(() => IpInternationalFilingDate.Detail("other")).Should().Throw<ArgumentOutOfRangeException>();
     }
@@ -132,14 +212,15 @@ public class IpInternationalFilingDateTests
     private static readonly Guid PhaseType = Guid.Parse("a0500000-0000-4000-8000-000000000001");
     private static readonly Guid PlainType = Guid.Parse("a0500000-0000-4000-8000-000000000002");
     private static readonly Guid PctType = Guid.Parse("a0500000-0000-4000-8000-000000000003");
+    private static readonly Guid PartType = Guid.Parse("a0500000-0000-4000-8000-000000000004");
     private static readonly Guid ParentId = Guid.Parse("a0500000-0000-4000-8000-000000000010");
     private static readonly Guid RightId = Guid.Parse("a0500000-0000-4000-8000-000000000020");
 
     private static readonly InvariantWriteContext AsSystem = new(new InvariantPrincipal.SystemPrincipal("test"), "corr-filingdate");
 
-    public enum TypeCase { None, Phase, Plain, Missing, NoColumns }
+    public enum TypeCase { None, Phase, Plain, Validation, Unitary, Missing, NoColumns }
 
-    public enum ParentCase { None, PctWithDate, PctWithoutDate, PlainWithDate, NoType, Missing, NoColumns, TypeUnreadable, OddDate }
+    public enum ParentCase { None, PctWithDate, PctWithoutDate, EuropeanWithDate, EuropeanWithoutDate, PlainWithDate, NoType, Missing, NoColumns, TypeUnreadable, OddDate }
 
     public enum FilingCase { None, Blank, Recorded, Another, EntryDay, AfterEntry, Odd }
 
@@ -154,14 +235,21 @@ public class IpInternationalFilingDateTests
     };
 
     private static IpRecordLookup Reader(TypeCase type, ParentCase parent) => (table, id, _, _) => Task.FromResult<Entity?>(
-        table == IpNumbering.FilingTypeTable && (id == PhaseType || id == PlainType) ? type switch
+        table == IpNumbering.FilingTypeTable && (id == PhaseType || id == PlainType || id == PartType) ? type switch
         {
             TypeCase.Missing => null,
             TypeCase.NoColumns => new Entity(table, id),
+            TypeCase.Validation => FilingType(id, "XX-PAT-VAL", 659490006),
+            TypeCase.Unitary => FilingType(id, "EP-PAT-UP", 659490005),
             _ => FilingType(id, id == PhaseType ? "US-PAT-NP" : "US-PAT-UTIL", id == PhaseType ? 659490002 : 659490000),
         }
         : table == IpNumbering.FilingTypeTable && id == PctType
-            ? parent == ParentCase.TypeUnreadable ? new Entity(table, id) : FilingType(id, parent == ParentCase.PlainWithDate ? "US-PAT-UTIL" : "WO-PAT-PCT", 659490001)
+            ? parent == ParentCase.TypeUnreadable ? new Entity(table, id) : FilingType(id, parent switch
+            {
+                ParentCase.PlainWithDate => "US-PAT-UTIL",
+                ParentCase.EuropeanWithDate or ParentCase.EuropeanWithoutDate => "EP-PAT-APP",
+                _ => "WO-PAT-PCT",
+            }, 659490001)
         : table == IpNumbering.RightTable && id == ParentId ? parent switch
         {
             ParentCase.Missing => null,
@@ -170,7 +258,7 @@ public class IpInternationalFilingDateTests
             {
                 ["sprk_iprightid"] = id,
                 ["_sprk_filingtypeid_value"] = parent == ParentCase.NoType ? null : PctType.ToString("D"),
-                ["sprk_filingdate"] = parent == ParentCase.PctWithoutDate ? null : parent == ParentCase.OddDate ? 42 : "2023-06-01",
+                ["sprk_filingdate"] = parent is ParentCase.PctWithoutDate or ParentCase.EuropeanWithoutDate ? null : parent == ParentCase.OddDate ? 42 : "2023-06-01",
             },
         }
         : null);
@@ -179,6 +267,7 @@ public class IpInternationalFilingDateTests
     {
         TypeCase.None => null,
         TypeCase.Plain => PlainType,
+        TypeCase.Validation or TypeCase.Unitary => PartType,
         _ => PhaseType,
     };
 
@@ -278,6 +367,20 @@ public class IpInternationalFilingDateTests
     [InlineData(TypeCase.Phase, ParentCase.PctWithoutDate, FilingCase.AfterEntry, "ip_filing_date_after_entry")]
     [InlineData(TypeCase.Phase, ParentCase.None, FilingCase.EntryDay, "ip_filing_date_is_entry_date")]
     [InlineData(TypeCase.Phase, ParentCase.PlainWithDate, FilingCase.None, "admit")]
+    [InlineData(TypeCase.Phase, ParentCase.EuropeanWithDate, FilingCase.None, "admit")]
+    [InlineData(TypeCase.Validation, ParentCase.EuropeanWithDate, FilingCase.None, "set 2023-06-01")]
+    [InlineData(TypeCase.Unitary, ParentCase.EuropeanWithDate, FilingCase.None, "set 2023-06-01")]
+    [InlineData(TypeCase.Validation, ParentCase.EuropeanWithDate, FilingCase.Blank, "set 2023-06-01")]
+    [InlineData(TypeCase.Validation, ParentCase.EuropeanWithDate, FilingCase.Recorded, "admit")]
+    [InlineData(TypeCase.Validation, ParentCase.EuropeanWithDate, FilingCase.Another, "ip_filing_date_not_european")]
+    [InlineData(TypeCase.Unitary, ParentCase.EuropeanWithDate, FilingCase.EntryDay, "ip_filing_date_not_european")]
+    [InlineData(TypeCase.Validation, ParentCase.EuropeanWithoutDate, FilingCase.None, "admit")]
+    [InlineData(TypeCase.Validation, ParentCase.EuropeanWithoutDate, FilingCase.AfterEntry, "admit")]
+    [InlineData(TypeCase.Unitary, ParentCase.None, FilingCase.EntryDay, "admit")]
+    [InlineData(TypeCase.Validation, ParentCase.PctWithDate, FilingCase.None, "admit")]
+    [InlineData(TypeCase.Validation, ParentCase.PlainWithDate, FilingCase.Another, "admit")]
+    [InlineData(TypeCase.Validation, ParentCase.NoColumns, FilingCase.None, "undecided")]
+    [InlineData(TypeCase.Unitary, ParentCase.TypeUnreadable, FilingCase.Another, "undecided")]
     [InlineData(TypeCase.Phase, ParentCase.NoType, FilingCase.None, "admit")]
     [InlineData(TypeCase.Phase, ParentCase.NoColumns, FilingCase.None, "undecided")]
     [InlineData(TypeCase.Phase, ParentCase.NoColumns, FilingCase.Another, "undecided")]

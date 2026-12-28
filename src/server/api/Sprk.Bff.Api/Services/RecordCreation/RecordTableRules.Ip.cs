@@ -129,7 +129,7 @@ internal static partial class RecordTableRules
                 .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns,
                 IpFamilyValues.Column, .. landing, .. IpWizardRunKeyRoute.Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
                 .. renewalInstruction, IpKeyChangePerson.Column,
-                // The filing date is the right's own (or its PCT application's, IpInternationalFilingDateRule): never copied by a mapping rule.
+                // The filing date is the right's own (or its parent's, IpInternationalFilingDateRule): never copied by a mapping rule.
                 IpBaseDateMap.FilingDateColumn,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
@@ -145,8 +145,8 @@ internal static partial class RecordTableRules
                 IpClassificationRules.StageColumn, IpStatusRules.ClosedReasonColumn, IpClassificationRules.ParentColumn,
                 .. IpClassificationRules.FactColumns.Values, .. IpBaseDateRule.BaseDateColumns,
             ]),
-            // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the filing date of a right on
-            // a phase route (IpInternationalFilingDateRule; the parent was checked before it), then the create-only base-date
+            // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the filing date of a right that
+            // takes it from its parent (IpInternationalFilingDateRule; the parent was checked before it), then the create-only base-date
             // rule (owner decision 2026-12-17: a right created straight into an active stage needs its base date), then the create-only
             // approval rule (a right created at Approved to file carries the approval a move there stamps), then the allocator.
             PreWriteRules =

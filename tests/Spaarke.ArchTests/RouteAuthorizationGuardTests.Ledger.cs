@@ -3247,8 +3247,8 @@ public partial class RouteAuthorizationGuardTests
             + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
             + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between. "
             + "Another filing date or entry date, or another base date of the Action while both dates stay, adds the create of one change request row to that transaction (ChangeRowAsync, IpProcessingJobStore.RowForTransaction: ids and the replaced date, owned by the Secure Record owner "
-            + "team, never read back to the caller); without an owner team nothing is written (503). Another filing date of a PCT application (PctCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
-            + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off. On, the phase rights below it are listed AS THE CALLER before the write "
+            + "team, never read back to the caller); without an owner team nothing is written (503). Another filing date of a PCT application or a European patent (PctCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
+            + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off. On, the phase rights below a PCT application are listed AS THE CALLER before the write "
             + "(IpPctFilingDateCorrection.ReadablePhaseRightsAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
             + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). The 200 answer names those rights by id with an outcome, and always the same two sentences: "
             + "no application read reaches it, so it is the same with and without rights the caller can't read."),

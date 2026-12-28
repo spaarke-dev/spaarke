@@ -63,18 +63,20 @@ public static class IpEndpoints
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
                 "ip_identity_duplicate. A new filing type on a right in an active stage needs the base date its creating Action code names, " +
                 "already on the right (400 ip_base_date_required; set it first through PATCH /api/ip/rights/{id}/base-date). A right on a phase " +
-                "route takes the filing date recorded on its PCT application, in the same write (400 ip_filing_date_not_pct for another one named here); " +
-                "with none recorded, sprk_filingdate (yyyy-MM-dd or null) is sent beside a filing type that enters or leaves the phase routes (400 " +
-                "ip_filing_date_required_with_type), and is before the national-phase entry date (400 ip_filing_date_is_entry_date, " +
+                "route takes the filing date recorded on its PCT application, in the same write (400 ip_filing_date_not_pct for another one named here), and a " +
+                "validation or a unitary patent the one recorded on its European patent (400 ip_filing_date_not_european); " +
+                "with none recorded, sprk_filingdate (yyyy-MM-dd or null) is sent beside a filing type that enters or leaves those routes (400 " +
+                "ip_filing_date_required_with_type), and on a phase route is before the national-phase entry date (400 ip_filing_date_is_entry_date, " +
                 "ip_filing_date_after_entry). sprk_filingdate is taken only with a filing type or parent change. Changing the parent or filing type " +
-                "of a right on a phase route needs its PCT application to be open to the caller (400 ip_filing_date_from_pct). A right whose creating " +
+                "of a right on a phase route needs its PCT application to be open to the caller (400 ip_filing_date_from_pct), and of a validation or a unitary " +
+                "patent its European patent (400 ip_filing_date_from_european). A right whose creating " +
                 "Action runs from the filing date gets no other one here (400 ip_filing_date_has_action), unless the new filing type's creating Action " +
                 "code is another one. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
                 "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated), " +
                 "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand) and " +
                 "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
                 "the base-date route), and, when a right that is a PCT application afterwards gets another filing date, ip_filing_date.others_follow and " +
-                "ip_filing_date.tasks_keep_dates. Another filing date of a right that is a PCT application before or after the change is 503 " +
+                "ip_filing_date.tasks_keep_dates. Another filing date of a right that is a PCT application or a European patent before or after the change is 503 " +
                 "ip_pct_filing_date_not_available while the setting Ip:PctFilingDateCorrection:Enabled is off. " +
                 "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved. " +
                 "Another parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
@@ -197,7 +199,8 @@ public static class IpEndpoints
                 "sprk_filingdate and/or sprk_nationalphaseentrydate, each a date as yyyy-MM-dd (1753-01-01 or later) or null to clear it. The filing " +
                 "date of a right on a phase route is the one recorded on its PCT application (400 ip_filing_date_not_pct; 400 ip_filing_date_from_pct " +
                 "for a caller who can't open it), or with none recorded a day before the entry date (400 ip_filing_date_is_entry_date, " +
-                "ip_filing_date_after_entry). Any other date may be set or corrected. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
+                "ip_filing_date_after_entry). That of a validation or a unitary patent is the one recorded on its European patent (400 " +
+                "ip_filing_date_not_european; 400 ip_filing_date_from_european for a caller who can't open it), or with none recorded any date. Any other date may be set or corrected. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
                 "(neither Planned nor Closed) is 400 ip_base_date_required and nothing is written; clearing the other date is allowed; a right with " +
                 "no filing type is 400 ip_filing_type_required; a code that cannot be read or names no known date is 500 ip_check_failed. The right " +
                 "is read and the code read as the caller, Write on the right is checked as the caller (403 when denied), its stored status is confirmed (500 ip_check_failed when it cannot be), and the dates are written " +
@@ -205,8 +208,8 @@ public static class IpEndpoints
                 "the date the filing type's code names and the right has a creating Action, that Action's base date is set to the same date in " +
                 "the same transaction (both or neither; an Action the application did not write for this right is 500 ip_check_failed, nothing " +
                 "written). Another filing date or entry date, or another base date of that Action while both dates stay, is recorded for the follow-up in that same transaction; when that can't be done nothing is written (503 " +
-                "ip_change_not_available, 500 ip_check_failed). Another filing date of a PCT application is 503 ip_pct_filing_date_not_available while the " +
-                "setting Ip:PctFilingDateCorrection:Enabled is off. On, the national and regional phase rights below it that the caller can read, and that hold the " +
+                "ip_change_not_available, 500 ip_check_failed). Another filing date of a PCT application or a European patent is 503 ip_pct_filing_date_not_available " +
+                "while the setting Ip:PctFilingDateCorrection:Enabled is off. On, for a PCT application the national and regional phase rights below it that the caller can read, and that hold the " +
                 "earlier date or none, get the new one, and the answer is 200: rights (id, and outcome FOLLOWED, OTHER_DATE for a right that holds another date and is " +
                 "not changed, or NOT_YET for one the follow-up still comes to) and notices (a code and a sentence each), always ip_filing_date.others_follow and " +
                 "ip_filing_date.tasks_keep_dates. Every other change answers 204.")

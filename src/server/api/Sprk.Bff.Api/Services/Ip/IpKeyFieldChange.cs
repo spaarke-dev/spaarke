@@ -55,11 +55,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (400 <see cref="IpErrorCodes.FilingDateFromPct"/>, before the other checks). On a phase route after the change, the date recorded on the PCT
 /// application is set in the same write. A filing type change into or out of the phase routes, on a right that holds a filing date, with no
 /// recorded date to set, names <c>sprk_filingdate</c> beside the type (a date or <c>null</c>): else 400
-/// <see cref="IpErrorCodes.FilingDateRequiredWithType"/>. The body takes that column only with a filing type or parent change. The write is the
+/// <see cref="IpErrorCodes.FilingDateRequiredWithType"/>. A validation and a unitary patent take the date of their European patent by the same rules, with
+/// 400 <see cref="IpErrorCodes.FilingDateFromEuropean"/> for a stored parent the person can't open. The body takes that column only with a filing type or parent change. The write is the
 /// caller's own, so its audit row names them (<see cref="IpKeyChangePerson"/>).</para>
-/// <para><b>A PCT application</b> (<see cref="IpPctFilingDateCorrection"/>). A change that gives another filing date to a right that is one before or
-/// after it is behind that setting: off, 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/>; on, a right that is one after it answers 200 with
-/// the two sentences of a corrected date.</para>
+/// <para><b>A PCT application or a European patent</b> (<see cref="IpPctFilingDateCorrection"/>). A change that gives another filing date to a right that is
+/// one before or after it is behind that setting: off, 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/>; on, a right that is a PCT application after
+/// it answers 200 with the two sentences of a corrected date.</para>
 /// <para><b>The creating Action's date.</b> An Action that runs from the filing date is written by the application, not in the caller's write, so a
 /// change that would give the right another filing date beside one is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, unless the change leaves
 /// that Action behind (the right's creating code after it is another one). The filing date is changed first on its own route, which writes both in
@@ -338,7 +339,7 @@ internal static class IpKeyFieldChange
                 return unconfirmed;
         }
 
-        // ── A new parent or filing type can move the filing date; a person who can't open the stored parent of a right on a phase route changes
+        // ── A new parent or filing type can move the filing date; a person who can't open the stored parent the date comes from changes
         // neither, and is told so before any other check ──────────────────────────────────────────────────────────────────────
         PhaseChange? phase = null;
         WriteTimeLimit? limit = null;
@@ -441,7 +442,7 @@ internal static class IpKeyFieldChange
                 return filingDateRefusal;
         }
 
-        // ── Another filing date of a right that is a PCT application before or after the change: behind its setting ────────────────
+        // ── Another filing date of a right that is a PCT application or a European patent before or after the change: behind the setting ──
         IReadOnlyList<KeyChangeNotice> dateNotices = [];
         if (filingDate.Changes)
         {
@@ -982,7 +983,7 @@ internal static class IpKeyFieldChange
         change.TryGetValue(column, out var next) && !Equals(next, stored.TryGetValue(column, out var was) ? was : null);
 
     /// <summary>A parent or filing type change as the filing date rule needs it: the right before it, and the filing date it names.</summary>
-    private sealed record PhaseChange(bool PhaseBefore, DateOnly? StoredFilingDate, DateOnly? EntryDate, bool NamesFilingDate, DateOnly? NamedDate);
+    private sealed record PhaseChange(IpFilingDateOrigin OriginBefore, DateOnly? StoredFilingDate, DateOnly? EntryDate, bool NamesFilingDate, DateOnly? NamedDate);
 
     /// <summary>What the write does to the filing date: keeps it, or gives it another value (<c>null</c> clears it).</summary>
     private sealed record FilingDateWrite(bool Changes, DateOnly? Date)
@@ -1053,20 +1054,20 @@ internal static class IpKeyFieldChange
     }
 
     /// <summary>
-    /// The right before a parent or filing type change. A right on a phase route whose stored parent the caller can't open refuses the change with
-    /// <see cref="IpInternationalFilingDateRule.FromPctDetail"/>; a read that faults, or a stored date that is not one, is 500.
+    /// The right before a parent or filing type change. A right that takes its filing date from a stored parent the caller can't open refuses the
+    /// change (<see cref="IpInternationalFilingDateRule.CantOpen"/>); a read that faults, or a stored date that is not one, is 500.
     /// </summary>
     private static async Task<(PhaseChange? Phase, IResult? Refusal)> PhaseBeforeAsync(
         Guid id, StoredRow stored, bool named, DateOnly? namedDate, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
     {
-        bool? phaseBefore;
+        IpFilingDateOrigin? originBefore;
         IpPctParent? parent = IpPctParent.None;
         try
         {
             var read = IpInternationalFilingDateRule.CallerReads(user);
-            phaseBefore = await IpInternationalFilingDateRule.IsPhaseRightAsync(
+            originBefore = await IpInternationalFilingDateRule.OriginAsync(
                 read, stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
-            if (phaseBefore == true)
+            if (originBefore is not (null or IpFilingDateOrigin.Own))
             {
                 parent = await IpInternationalFilingDateRule.ParentAsync(
                     read, stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
@@ -1077,9 +1078,13 @@ internal static class IpKeyFieldChange
             return (null, FilingDateUndecided(id, ex.GetType().Name, logger, traceId));
         }
 
-        if (parent?.State == IpPctParentState.Unreadable)
-            return (null, FilingDateRefused(id, IpErrorCodes.FilingDateFromPct, IpInternationalFilingDateRule.FromPctDetail, logger, traceId));
-        if (phaseBefore is not { } before || parent is null
+        if (originBefore is { } from && parent?.State == IpPctParentState.Unreadable)
+        {
+            var (code, detail) = IpInternationalFilingDateRule.CantOpen(from);
+            return (null, FilingDateRefused(id, code, detail, logger, traceId));
+        }
+
+        if (originBefore is not { } before || parent is null
             || !IpInternationalFilingDateRule.TryReadStoredDate(stored.Row, IpBaseDateMap.FilingDateColumn, out var filed)
             || !IpInternationalFilingDateRule.TryReadStoredDate(stored.Row, IpBaseDateMap.NationalPhaseEntryDateColumn, out var entered))
         {
@@ -1090,21 +1095,21 @@ internal static class IpKeyFieldChange
     }
 
     /// <summary>
-    /// Another filing date of a right whose filing type is the PCT application's before or after the change (<see cref="IpPctFilingDateCorrection"/>), the
-    /// types read as the caller. The setting off: refused. On: the two sentences for the answer when the right is a PCT application after the change;
+    /// Another filing date of a right whose filing type is the PCT application's or a European patent's before or after the change
+    /// (<see cref="IpPctFilingDateCorrection"/>), the types read as the caller. The setting off: refused. On: the two sentences for the answer when the right is a PCT application after the change;
     /// the phase rights below it follow with the follow-up. Any other right: neither.
     /// </summary>
     private static async Task<(IReadOnlyList<KeyChangeNotice> Notices, IResult? Refusal)> PctFilingDateAsync(
         Guid id, IReadOnlyDictionary<string, object?> stored, IReadOnlyDictionary<string, object?> values, IDataverseUserClient user,
         IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
     {
-        bool? before, after;
+        (bool Gives, bool Pct)? before, after;
         try
         {
             var read = IpInternationalFilingDateRule.CallerReads(user);
-            before = await IpPctFilingDateCorrection.IsPctApplicationAsync(
+            before = await IpPctFilingDateCorrection.GivesItsDateAsync(
                 read, stored.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
-            after = await IpPctFilingDateCorrection.IsPctApplicationAsync(
+            after = await IpPctFilingDateCorrection.GivesItsDateAsync(
                 read, values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -1112,32 +1117,32 @@ internal static class IpKeyFieldChange
             return ([], FilingDateUndecided(id, ex.GetType().Name, logger, traceId));
         }
 
-        if (before is null || after is null)
+        if (before is not { } typeBefore || after is not { } typeAfter)
             return ([], FilingDateUndecided(id, "not_read", logger, traceId));
-        if (before == false && after == false)
+        if (!typeBefore.Gives && !typeAfter.Gives)
             return ([], null);
         if (!IpPctFilingDateCorrection.IsOn(configuration))
             return ([], IpPctFilingDateCorrection.NotAvailable("[IP-KEY-CHANGE]", id, logger, traceId));
-        return (after.Value ? IpPctFilingDateCorrection.Notices : [], null);
+        return (typeAfter.Pct ? IpPctFilingDateCorrection.Notices : [], null);
     }
 
     /// <summary>
     /// The filing date of the right as it will be (<paramref name="values"/>): the one decision (<see cref="IpInternationalFilingDate.Decide"/>) on
-    /// the named date, or the stored one; and, with no recorded date, a filing type that enters or leaves the phase routes asks the change to
-    /// name it.
+    /// the named date, or the stored one; and, with no recorded date, a filing type whose date comes from elsewhere than before
+    /// (<see cref="IpFilingDateOrigin"/>) asks the change to name it.
     /// </summary>
     private static async Task<(FilingDateWrite Write, IResult? Refusal)> FilingDateAfterAsync(
         Guid id, IReadOnlyDictionary<string, object?> values, PhaseChange change, IDataverseUserClient user, ILogger logger, string traceId,
         CancellationToken ct)
     {
-        bool? phaseAfter;
+        IpFilingDateOrigin? originAfter;
         IpPctParent? parent = IpPctParent.None;
         try
         {
             var read = IpInternationalFilingDateRule.CallerReads(user);
-            phaseAfter = await IpInternationalFilingDateRule.IsPhaseRightAsync(
+            originAfter = await IpInternationalFilingDateRule.OriginAsync(
                 read, values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
-            if (phaseAfter == true)
+            if (originAfter is not (null or IpFilingDateOrigin.Own))
             {
                 parent = await IpInternationalFilingDateRule.ParentAsync(
                     read, values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
@@ -1148,18 +1153,18 @@ internal static class IpKeyFieldChange
             return (FilingDateWrite.Kept, FilingDateUndecided(id, ex.GetType().Name, logger, traceId));
         }
 
-        if (phaseAfter is not { } after || parent is null)
+        if (originAfter is not { } after || parent is null)
             return (FilingDateWrite.Kept, FilingDateUndecided(id, "not_read", logger, traceId));
 
         var date = change.NamesFilingDate ? change.NamedDate : change.StoredFilingDate;
         var decision = IpInternationalFilingDate.Decide(after, parent, change.NamesFilingDate, date, change.EntryDate);
         if (decision.Kind == IpFilingDateDecisionKind.ParentUnreadable)
         {
-            return (FilingDateWrite.Kept,
-                FilingDateRefused(id, IpErrorCodes.FilingDateFromPct, IpInternationalFilingDateRule.FromPctDetail, logger, traceId));
+            var (code, detail) = IpInternationalFilingDateRule.CantOpen(after);
+            return (FilingDateWrite.Kept, FilingDateRefused(id, code, detail, logger, traceId));
         }
 
-        if (change.PhaseBefore != after && parent.RecordedDate is null && change.StoredFilingDate is not null && !change.NamesFilingDate)
+        if (change.OriginBefore != after && parent.RecordedDate(after) is null && change.StoredFilingDate is not null && !change.NamesFilingDate)
         {
             return (FilingDateWrite.Kept, FilingDateRefused(id, IpErrorCodes.FilingDateRequiredWithType,
                 IpInternationalFilingDateRule.RequiredWithTypeDetail, logger, traceId));

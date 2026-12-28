@@ -153,6 +153,109 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         CreatedFilingDate().Should().BeNull();
     }
 
+    // ── A validation and a unitary patent ─────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The phase type as a part of a European patent, and the PCT application as that patent. A validation's Action runs from the filing date.</summary>
+    private void PartCreateWorld(string? recorded = "2023-06-01", long route = 659490006, string? parentCode = "EP-PAT-EPCT")
+    {
+        PhaseCreateWorld(recorded);
+        _scripted.RowValues[IpPhaseType]["sprk_route"] = route;
+        _scripted.RowValues[IpPhaseType][IpCreatingActionRaiser.CreatingActionCodeColumn] =
+            route == 659490005 ? IpCreatingActionRaiser.NoActionSentinel : IpCreatingActionRaiser.FilingCode;
+        _scripted.RowValues[IpPctType]["sprk_code"] = parentCode;
+    }
+
+    /// <summary>An active validation gives no date and needs one: the one taken from the European patent is the one it needs.</summary>
+    [Theory]
+    [InlineData(659490005, "active", null)]
+    [InlineData(659490006, "active", null)]
+    [InlineData(659490006, "active", "")]
+    [InlineData(659490006, "active", "2023-06-01")]
+    [InlineData(659490006, "planned", null)]
+    [InlineData(659490005, "no_stage", null)]
+    public async Task APartOfAEuropeanPatent_IsCreatedWithThePatentsFilingDate(long route, string start, string? given)
+    {
+        PartCreateWorld(route: route);
+        Guid? stage = start switch { "active" => IpStageFiled, "planned" => IpStageDraftPlanned, _ => null };
+        (string, object?)[] more = given is null ? [UnderThePct] : [UnderThePct, ("sprk_filingdate", given)];
+
+        var outcome = await CreatePhaseRight(stage, more);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        CreatedFilingDate().Should().Be("2023-06-01");
+    }
+
+    [Theory]
+    [InlineData("2023-06-02")]
+    [InlineData("2024-09-01")]
+    public async Task APartOfAEuropeanPatent_WithAnotherDate_IsRefused_AndNothingIsWritten(string given)
+    {
+        PartCreateWorld();
+
+        var outcome = await CreatePhaseRight(IpStageFiled, UnderThePct, ("sprk_filingdate", given));
+
+        outcome.Refusal!.Code.Should().Be("ip_filing_date_not_european");
+        var problem = Problem(outcome, IpFamilyInvariant.RightTable);
+        problem.Status.Should().Be(StatusCodes.Status400BadRequest);
+        problem.Detail.Should().Be("The filing date must be the filing date of the European patent. Nothing was created.");
+        JsonSerializer.Serialize(problem).Should().NotContain("2023-06-01").And.NotContain(IpPctApplication.ToString("D"));
+        _creates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null, "EP-PAT-APP")]
+    [InlineData("2023-06-01", "US-PAT-UTIL")]
+    public async Task APartWithNoEuropeanFilingDateRecorded_KeepsTheDateGiven_AndAnActiveOneNeedsIt(string? recorded, string parentCode)
+    {
+        PartCreateWorld(recorded, parentCode: parentCode);
+
+        (await CreatePhaseRight(IpStageFiled, UnderThePct, EntryDate, ("sprk_filingdate", "2024-09-01"))).Succeeded.Should().BeTrue("there is no comparison with an entry date");
+        CreatedFilingDate().Should().Be("2024-09-01");
+        _creates.Clear();
+
+        (await CreatePhaseRight(IpStageFiled, UnderThePct)).Refusal!.Code.Should().Be(IpErrorCodes.BaseDateRequired);
+        (await CreatePhaseRight(IpStageDraftPlanned, UnderThePct)).Succeeded.Should().BeTrue();
+        CreatedFilingDate().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task APartOfAEuropeanPatent_UnderAParentTheCallerCantOpen_KeepsTheEarlierRefusal_WhateverTheDate()
+    {
+        var answers = new List<string?>();
+        foreach (var given in new[] { "2023-06-01", "2023-06-02" })
+        {
+            foreach (var how in new[] { "unreadable", "invisible" })
+            {
+                PartCreateWorld();
+                _scripted.UnreadableRows.Clear();
+                _scripted.InvisibleRows.Clear();
+                (how == "unreadable" ? _scripted.UnreadableRows : _scripted.InvisibleRows).Add(IpPctApplication);
+
+                var outcome = await CreatePhaseRight(IpStageFiled, UnderThePct, ("sprk_filingdate", given));
+
+                outcome.Refusal!.Code.Should().NotStartWith("ip_filing_date");
+                var problem = Problem(outcome, IpFamilyInvariant.RightTable);
+                answers.Add($"{problem.Status} {outcome.Refusal.Code} {problem.Detail}");
+            }
+        }
+
+        answers.Distinct().Should().ContainSingle("the answer depends neither on the date nor on whether the parent is there");
+        _creates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AWizardMember_OfAValidation_GetsThePatentsFilingDate()
+    {
+        PartCreateWorld();
+        _scripted.RowValues[IpStagePlanned] = _scripted.RowValues[IpStageDraftPlanned];
+
+        var result = await MemberWriter().CreateAsync(
+            WizardBound(), WizardMember() with { FilingTypeId = IpPhaseType, ParentRightId = IpPctApplication }, WizardCaller(), FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, result.RefusalCode);
+        CreatedFilingDate().Should().Be("2023-06-01");
+    }
+
     [Fact]
     public async Task AWizardMember_OfANationalPhase_GetsTheRecordedFilingDate()
     {

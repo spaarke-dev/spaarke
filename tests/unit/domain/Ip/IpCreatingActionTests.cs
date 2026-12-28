@@ -71,6 +71,27 @@ public class IpCreatingActionTests
         IpCreatingActionRaiser.BaseDateColumnOf(Filing).Should().Be(IpBaseDateMap.FilingDateColumn, "the other code would be found");
     }
 
+    /// <summary>The filing date rule of a validation and a unitary patent (<see cref="IpInternationalFilingDate"/>) goes by the route. It holds for these two
+    /// types only, and their parent is one of the types the rule takes the date from.</summary>
+    [Fact]
+    public void TheSeed_TheTwoRoutesOfAEuropeanPatentsParts_HoldTheUnitaryPatentAndTheValidation_BelowTheRulesOwnParentTypes()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(SeedFolder(), "sprk_ipfilingtype_ref.json")));
+
+        var rows = doc.RootElement.GetProperty("rows").EnumerateArray().ToList();
+        var parts = rows.Where(r => IpInternationalFilingDate.OriginOf(r.GetProperty("sprk_route").GetInt64()) == IpFilingDateOrigin.EuropeanPatent).ToList();
+
+        parts.Select(r => (r.GetProperty("sprk_code").GetString(), r.GetProperty("sprk_route").GetInt64()))
+            .Should().BeEquivalentTo([("EP-PAT-UP", IpInternationalFilingDate.UnitaryRoute), ("XX-PAT-VAL", IpInternationalFilingDate.ValidationRoute)]);
+        foreach (var part in parts)
+        {
+            part.GetProperty("sprk_allowedparentcodes").GetString()!
+                .Split(',').Should().BeEquivalentTo(IpInternationalFilingDate.EuropeanPatentCodes);
+        }
+
+        rows.Select(r => r.GetProperty("sprk_code").GetString()).Should().Contain(IpInternationalFilingDate.EuropeanPatentCodes);
+    }
+
     [Theory]
     [InlineData("""{"sprk_creatingactioncode":"ASSET.FILING.RECORDED"}""")]
     [InlineData("""{"sprk_creatingactioncode":null}""")]

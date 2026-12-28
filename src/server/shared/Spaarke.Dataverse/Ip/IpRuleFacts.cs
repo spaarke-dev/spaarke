@@ -191,7 +191,7 @@ public sealed record IpStageLifecycle(bool IsPlanned);
 /// A right's procedural parent as the parent rule reads it: the parent's filing type and office, and the parent's filing type's
 /// code (<see cref="IpCallerRead{T}.Of"/> <c>null</c> when the parent names no filing type).
 /// </summary>
-/// <param name="FilingDate">The parent's filing date, for the filing date of a right on a phase route (<see cref="IpInternationalFilingDate"/>).
+/// <param name="FilingDate">The parent's filing date, for the filing date of a right that takes it from its parent (<see cref="IpInternationalFilingDate"/>).
 /// <c>null</c>: a loader that does not read it, which that rule takes as not read, never as "no date".</param>
 public sealed record IpParentFacts(
     Guid? FilingTypeId, Guid? OfficeId, IpCallerRead<string> FilingTypeCode, IpCallerRead<IpRecordedDate>? FilingDate = null);

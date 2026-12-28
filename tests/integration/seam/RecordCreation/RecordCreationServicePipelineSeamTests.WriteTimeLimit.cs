@@ -50,6 +50,29 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return token.IsCancellationRequested ? Task.FromCanceled(token) : Task.FromException(new InvalidOperationException("The send was not ended."));
     }
 
+    /// <summary>A part of a European patent, with the date given or taken from the patent (by the base-date rule too, for an active one).</summary>
+    [Theory]
+    [InlineData(-1, null)]
+    [InlineData(0, null)]
+    [InlineData(-1, "2023-06-01")]
+    [InlineData(0, "2023-06-01")]
+    public async Task APartOfAEuropeanPatent_IsSentOnlyWithinTheTimeItsParentMayBeUsed(int secondsPast, string? given)
+    {
+        PartCreateWorld();
+        _numbers.AfterSequenceRead = () =>
+        {
+            _createClock.Advance(ParentAge + TimeSpan.FromSeconds(secondsPast));
+            return Task.CompletedTask;
+        };
+
+        var outcome = await CreatePhaseRight(IpStageFiled, given is null ? [UnderThePct] : [UnderThePct, ("sprk_filingdate", given)]);
+
+        if (secondsPast < 0)
+            outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        else
+            RefusedAsTooLate(outcome);
+    }
+
     [Theory]
     [InlineData(-1, true)]
     [InlineData(0, false)]
