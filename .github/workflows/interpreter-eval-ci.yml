@@ -81,6 +81,7 @@ on:
       - 'tests/eval/docketing-interpreter/**'
       - 'tests/fixtures/docketing/notices/**'
       - '.github/workflows/interpreter-eval-ci.yml'
+  workflow_dispatch: # For a commit the paths did not start it for: a build with a threshold needs a green run (#4774 condition 8).
 
 permissions:
   contents: read
