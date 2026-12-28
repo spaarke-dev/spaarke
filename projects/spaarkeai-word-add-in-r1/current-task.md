@@ -1,28 +1,38 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-27 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-28 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
 | **Task** | 172 - filed emails stored in their record's container (owner "We need to build it", 2026-12-27). Design and uac-r2's conditions: `notes/172-filed-email-container-design.md` sections 6 and 7 |
-| **Step** | Slice 0: PR #4780 at c1adc4147d4bbed69d4136ae4a3a25e2d26d926c, in CI. Slice 1 (first write): code written, tests not yet written |
-| **Status** | in progress. Slice 0: `C:\wt172`, branch `work/word-add-in-172-filed-email-container`; at a78af80732 BFF 87,559 passed / 0 failed, ArchTests 5,003 / 0; the two commits after it are whitespace only. Slice 1: `C:\wt172b`, branch `work/word-add-in-172-first-write` (on top of a78af80732), one local WIP commit, builds, NOT pushed |
-| **Next Action** | (1) Merge #4780 (--merge, standing rule) once CI is green, the test logs show no failure and uac-r2 has agreed at that exact head; then tell the Release coordinator. (2) Write slice 1's tests (below), run them |
+| **Step** | Part 1 (slice 0) MERGED: #4780, 348757fa17, 2026-12-28 01:44Z; not yet on dev. Part 2 (slice 1, first write): both reviews done, fixes in progress. Part 3 (slice 2, filed later): not started |
+| **Status** | Part 2 is in `C:\wt172b`, branch `work/word-add-in-172-first-write` (on top of a78af80732, so merge master before the PR), local WIP commits, NOT pushed |
+| **Next Action** | (1) Run `~FiledEmail`, `~OutboundAttachmentArchive`, `~CommunicationServiceArchiveAttachmentItem`, `~OfficeSavePickPathSecureOwnerContainer`. (2) When uac-r2 answers, code the held items below. (3) Format check, commit, merge master, both BFF halves, ArchTests, publish size, scoped re-check of the fixes, push, PR, ask uac-r2 at the full SHA |
 
-### Slice 1 as built (`RecordContainerResolver.FiledEmail.cs`)
-- `PreferredContainerOfFiledEmailAsync` (first write; called by `CommunicationContainerResolver.ResolveContainerAsync` only after the secure walk answered the archive) and `PlaceOfFiledEmailAsync` (derivations). Setting `Communication:FiledEmailContainerSince`, exact form `yyyy-MM-ddTHH:mm:ssZ`; a malformed value is logged once in `StartupValidationService`.
-- `EmailDocumentFilingMirror.IsEmail` is true for Messages too (#3880), so slice 1 tests the type Email itself. The design's wording is wrong there: tell uac-r2.
-- Allowed = archive + record's container whatever the setting. Primary: setting unset = today's order; set = preferred, else the archive (condition B). A document with no email source type, or linked to a record the email is not filed to, keeps today's order (condition D). Tell uac-r2 about the unset case.
-- Level (`IsNarrowedAsync`): the email, every record it is filed to and all above; anything untellable = archive. Needs the new optional constructor parameter `CoreAncestorResolver` (column probe): prove with a DI test that the host supplies it.
-- `OfficeService.IsEmlInItsCommunicationsArchiveAsync` passes `archiveOnly: true`, so the Office add rule is unchanged.
-- The record's own 409 refusal: the derivations keep the archive; the first write throws.
-- To do: `DocumentPointerWorld` in `TestRecordContainerResolver.cs` needs the setting, a `CoreAncestorResolver` with a probe, and queries by id for matters, projects, work assignments, communications. Tests: unset = archive; each condition alone (Message, not Resolved, older, no governing record, contact only, Limited, Restricted, level above, unreadable level); secure record wins; failed read throws; captured and sent email end to end (`InboundMailWorld`, outbound archive); unit 1 to unit 2; hand-linked columns named; malformed setting. Then docs (`docs/guides/CONFIGURATION-MATRIX.md`), format check (`dotnet format whitespace . --folder --include <files> --verify-no-changes`), full suites, ArchTests, publish size, two reviews, PR after #4780 merges.
+### Part 2: fixes done after the reviews
+- Attachment copies of a sent email: a narrowed source's copy goes to the archive and carries its level (`CommunicationService.ArchiveOutboundAttachmentsAsync`).
+- The level walk: a record above the email whose regarding pair names a record none of its lookups names counts as narrowed.
+- The derivations read the communication once (`RowRead` in `RecordContainerResolver.cs`); this answers the one failing test of the full run.
+- Adding attachments beside an .eml in its record's container is allowed (`IsWhereSpaarkeStoresTheEmailAsync`: the archive, or the primary container). `archiveOnly` is gone.
+- Test worlds answer only the requested columns (`OnlyRequestedColumns`); new cases for threads, events, the start time itself, attachment copies.
+
+### Part 2: held for uac-r2's answer (asked 2026-12-28 in two messages)
+1. Narrowed email or file: primary = archive, setting set or unset (their 2a; it changes one existing move, a re-file across units).
+2. Email older than the start date: today's order, not the archive. One rule: narrowed = archive; else preferred container; else today's order.
+3. Level untellable: the mover moves nothing (undecidable); the first write still uses the archive; downloads unaffected.
+4. First write: exactly `container_ancestor_unverifiable` from the governing record = archive; every other refusal and fault throws. Case: a work assignment made from the email itself.
+Also required by uac-r2: test Email, Message and empty type; correct the design text in the same PR; files already in the record's container stay readable with the setting unset (test); narrowed + unset, way back and mover run twice, second run moves nothing (part 3 test). Their point (a) on #4780: a record made ordinary between save and store keeps its former container; propose accepting it (the files stay beside their .eml, the stricter side). Point (b): tests for a service request under a secure matter and a stale copy whose live record is secure.
+Known limits to list in the PR: no second check before a sent email's rows are created; two extra reads per email document even when unset.
+
+### Check results
+Part 2 at e9df86c289 (before the fixes): BFF 87,620 passed, 1 failed (the read count, fixed since), 49 skipped; publish size 45.771 MB against 45.761 MB; ArchTests not run. The last targeted run after the fixes: 209 passed, 1 failed (wrong column in the test, corrected since, not rerun).
 
 ### Waiting on others
-- uac-r2: read of #4780 (asked at a78af80732 on 2026-12-27; tell them the new head).
+- uac-r2: the answer above.
 - Owner: Outlook try of task 171 (live on dev in build 104 since 2026-12-27 06:00Z). Tell the Release coordinator the result.
+- provisioning-r1: ACME update is planned WITHOUT the add-ins (customer directory 240c not built). They tell us when ACME has the new API; then the approved timing (below), straight against the API, only if our sign-in works there.
 
 ### Task 171
 Found on dev 2026-12-26 04:14Z: a Word document emailed from the Word Email tab; the .eml went to `Communication:ArchiveContainerId`, the matter's container is its business unit's, so the add in Outlook was refused (OFFICE_009, nothing saved). The document the owner saw in the matter was the Word original.
