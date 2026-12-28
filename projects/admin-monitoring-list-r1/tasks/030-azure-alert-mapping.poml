@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Azure alerts: names, codes and permission</title>
+    <phase>4 Azure alerts</phase>
+    <gate>after 017</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Explicit ADRs; prepares a permission</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Inventory and a short note</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017</deps>
+    <tags>azure, infrastructure</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>List the Azure alert rules in the repository, propose an alert code for each, and describe the smallest permission needed to read fired alerts.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>A note with the mapping, the permission and the way to read, ready for the owner's yes.</goal>
+  <context>
+    <background>spec.md "Unresolved Questions": the mapping blocks FR-26. The permission is the owner's to give, per environment. Requirements: FR-26.</background>
+    <relevant-files>
+      <file role="new">projects/admin-monitoring-list-r1/notes/030-azure-alerts.md</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/alerts.bicep</file>
+      <file role="canonical-reference">infrastructure/bicep/alerts.bicep</file>
+      <file role="canonical-reference">infrastructure/bicep/notification-playbook-alerts.bicep</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">Step 1 review and merge</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-26">Reading only: no inbound route, and the Azure e-mail stays as it is.</constraint>
+    <constraint source="project">The permission is limited to the resource group and to reading alerts; name the smallest built-in role, with a Microsoft Learn source.</constraint>
+    <constraint source="NFR-06">State whether the read needs a new package. Prefer a plain call to the management API with the BFF's existing credential.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>docs/guides/MONITORING-AND-ALERTING-GUIDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="alerts.bicep" location="infrastructure/bicep/modules/alerts.bicep">Reference to follow for this task</pattern>
+      <pattern name="alerts.bicep" location="infrastructure/bicep/alerts.bicep">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">List every rule name with file and severity.</step>
+    <step order="2">Propose one alert code per kind of rule, and the general text for an unknown one.</step>
+    <step order="3">Look up the read call and its smallest role on Microsoft Learn.</step>
+    <step order="4">Write the note. Task 031 updates spec.md.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before any environment gets the permission, because it is a live step per environment (design.md §8). Finish the mapping meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>docs/guides/MONITORING-AND-ALERTING-GUIDE.md</existing>
+    <extension>No. The guide describes what is built; this is a proposal.</extension>
+    <cost-of-doing-nothing>FR-26 stays blocked.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/030-azure-alerts.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Every alert rule in the three files is listed, with its proposed code.</criterion>
+    <criterion testable="true">The permission is named with its scope and source.</criterion>
+    <criterion testable="true">Nothing was changed on Azure.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

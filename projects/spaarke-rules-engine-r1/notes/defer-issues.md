@@ -4,6 +4,7 @@ Every entry has a GitHub issue, and every issue has an entry here (project CLAUD
 
 | Date | Issue | Found in | What | Why deferred |
 |---|---|---|---|---|
+| 2026-12-27 | [#4774](https://github.com/spaarke-dev/spaarke/issues/4774) | 509 | Two conditions of uac-r2 before any Action type may be yellow: the answering model is recorded and compared (built 2026-12-28), and one unchanged version is measured twice | The second is a paid run (184 calls, about $0.48): the owner's go |
 | 2026-12-26 | [#4706](https://github.com/spaarke-dev/spaarke/issues/4706) | 509 | A notice title or code repeated in an email's subject and its own body keeps the item red (22 of 88 synthetic notices). | Waits until the source parts mark where quoted older text begins (uac-r2). |
 | 2026-12-26 | [#4704](https://github.com/spaarke-dev/spaarke/issues/4704) | 509 | US.PAT.FILING.RECEIPT, US.PAT.ISSUE.NOTIFICATION and US.PAT.OA.ADVISORY.MAILED are in the catalog without a signal map entry, so neither the map nor the interpreter can propose them. | Content work outside the task. |
 | 2026-12-26 | [#4736](https://github.com/spaarke-dev/spaarke/issues/4736) | 509 | The interpreter Action's examples teach the model facts that no Action type declares, so right answers stay red | Changing the Action needs a new recording (a paid run, owner's go). **Fixed 2026-12-27:** examples corrected and measured again; 1 of 184 answers still has an undeclared fact (was 61), and the check refuses it |

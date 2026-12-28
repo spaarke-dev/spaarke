@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="005" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Bring the created parts into the SpaarkeMaster source</title>
+    <phase>1 Table, screen and role</phase>
+    <gate>after 004</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Solution source; explicit ADR</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Follows the solution procedure</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Shared solution source files</parallel-reason>
+    <deps>004</deps>
+    <tags>dataverse, solution</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Bring the table, views, form and menu entry from dev into the unpacked SpaarkeMaster source, so that customer environments get them through the package.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>The unpacked source holds the table, both views, the form, the menu entry and the role, and nothing else changed.</goal>
+  <context>
+    <background>Customer environments get the table and role through the SpaarkeMaster package only (ADR-027). Requirements: FR-01, FR-16, FR-18.</background>
+    <relevant-files>
+      <file role="new">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_systemalert/Entity.xml</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/sprk_MatterManagement/AppModuleSiteMap.xml</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/AppModules/</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Other/</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_backgroundjob/Entity.xml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="004" status="pending">Create table, screen and role on dev</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">The table and the role files of task 002 reach master in the same pull request. Tell the release coordinator which release carries them.</constraint>
+    <constraint source="ADR-027">Only the parts of this project enter the source in this task; other differences between dev and the source stay out and are reported.</constraint>
+    <constraint source=".claude/constraints/provisioning.md">Follow the section "Dataverse package": version rule, role expectation file and dependency test as written there now.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+    </files>
+    <patterns>
+      <pattern name="Entity.xml" location="src/dataverse/solutions/SpaarkeMaster/Entities/sprk_backgroundjob/Entity.xml">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="prescriptive">
+    <step order="1">Read "Dataverse package" in .claude/constraints/provisioning.md.</step>
+    <step order="2">Export from dev and unpack to a temporary folder.</step>
+    <step order="3">Copy only this project's parts and list everything else that differs.</step>
+    <step order="4">Update the role expectation file if the procedure asks for it.</step>
+    <step order="5">Run the solution tests and the ArchTests project (one local run at a time).</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>scripts/Set-SystemAlertSchema.ps1 creates the same table on dev</existing>
+    <extension>No. ADR-027 lets customer environments get it through the package only.</extension>
+    <cost-of-doing-nothing>Customer environments never get the table.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_systemalert/Entity.xml</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">The change touches only files that hold parts of this project.</criterion>
+    <criterion testable="true">Audit flags, choice values and the read-only fields in the source equal the scripts.</criterion>
+    <criterion testable="true">SpaarkeMasterApplicationDependencyTests and FeatureRolePrivilegeGuardTests pass.</criterion>
+    <criterion testable="true">Differences that are not of this project are listed in the pull request and not included.</criterion>
+  </acceptance-criteria>
+  <notes>Additions only, from the dev export of 2026-12-27; choices and the other differences in notes/005-solution-source.md. ArchTests 5,018 passed; the source packs managed and unmanaged; the package checks pass. No role expectation file: a release writes it with its version.
+rework: none task 005</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

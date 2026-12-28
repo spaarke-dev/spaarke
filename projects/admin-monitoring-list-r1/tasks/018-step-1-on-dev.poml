@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="018" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Step 1 on dev</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>owner: give the role to people on dev; name the administrator group</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Runs written procedures</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live change</parallel-reason>
+    <deps>004, 005, 017</deps>
+    <tags>deploy, azure, bff-api</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Have step 1 deployed to dev, switch it on there, and check the success criteria with a marked test job.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>An administrator on dev sees a failed test job in the list, gets one bell, and sees the row close itself.</goal>
+  <context>
+    <background>Success criteria 1, 2 and 5 of spec.md need a look at dev. Requirements: FR-16 to FR-18, FR-20; success criteria 1 to 9.</background>
+    <relevant-files>
+      <file role="new">projects/admin-monitoring-list-r1/notes/018-step-1-dev.md</file>
+      <file role="canonical-reference">docs/procedures/release-coordination.md</file>
+      <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/004-dev-schema.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="004" status="pending">Create table, screen and role on dev</dependency>
+      <dependency task="005" status="pending">Bring the created parts into the SpaarkeMaster source</dependency>
+      <dependency task="017" status="pending">Step 1 review and merge</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">Order: the table and role exist (004), the build is deployed, the group id is set, the owner gives the role to the members, then SystemAlerts:Enabled is switched on. Dev only.</constraint>
+    <constraint source="docs/procedures/release-coordination.md">The release coordinator deploys and changes the settings; this session sends the request.</constraint>
+    <constraint source="CLAUDE.md §6">Test rows and test jobs are clearly marked as test and removed afterwards; bells go to test users or the owner only.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>docs/procedures/release-coordination.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+    </files>
+    <patterns>
+      <pattern name="release-coordination.md" location="docs/procedures/release-coordination.md">Reference to follow for this task</pattern>
+      <pattern name="004-dev-schema.md" location="projects/admin-monitoring-list-r1/notes/004-dev-schema.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="prescriptive">
+    <step order="1">Ask the owner to create or name the group and to give its members the role.</step>
+    <step order="2">Send the deploy request with the two settings.</step>
+    <step order="3">Let a marked test job fail twice, then a third time, then succeed, then fail again.</step>
+    <step order="4">Check the list, the form and the bell; check with a test user without the role that the table cannot be read.</step>
+    <step order="5">Check that running jobs that already fail show one row each.</step>
+    <step order="6">Remove the test job and its row, and write the result.</step>
+    <step order="7">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="8">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before giving anyone the role, because each live step needs a yes for this environment (design.md §8). Prepare the request meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>No new component: the notes file records a live check</existing>
+    <extension>No existing notes file covers it.</extension>
+    <cost-of-doing-nothing>Nobody can tell whether the success criteria were met.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/018-step-1-dev.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Two failures give one row and one bell per recipient; a third changes only the counter.</criterion>
+    <criterion testable="true">A success closes the row; a new failure opens it with a new "first seen".</criterion>
+    <criterion testable="true">Negative: the test user without the role cannot read the table, and a group member without it gets no bell.</criterion>
+    <criterion testable="true">Only the three fields can be edited on the form.</criterion>
+    <criterion testable="true">The test job and row are gone, and no other environment was changed.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

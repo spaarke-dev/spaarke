@@ -1,0 +1,190 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<forms xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <systemform>
+    <formid>{9bbe5f20-b2fe-4c12-a8ec-0496ea128492}</formid>
+    <IntroducedVersion>1.0</IntroducedVersion>
+    <FormPresentation>1</FormPresentation>
+    <FormActivationState>1</FormActivationState>
+    <form shownavigationbar="true">
+      <tabs>
+        <tab name="tab_general" id="{321b6943-0961-d8d3-ddb0-20acf924bddb}" IsUserDefined="1" verticallayout="true" expanded="true" showlabel="false">
+          <labels>
+            <label description="General" languagecode="1033" />
+          </labels>
+          <columns>
+            <column width="100%">
+              <sections>
+                <section name="sec_alert" id="{e121d843-025f-6b7a-3557-19f6aa67d452}" IsUserDefined="1" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115">
+                  <labels>
+                    <label description="Alert" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{965ab1b2-2dcd-0de3-39c5-6b7bc317812c}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Title" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_name" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_name" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{1ff3085d-5ba1-1680-d890-02e2d5a70030}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Severity" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_severity" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_severity" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{3862e2a1-fe94-93e5-1d3c-f56a86222d2d}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Area" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_area" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_area" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{0dc53fc9-dd77-ea63-6738-12bd22f32af1}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="What To Do" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_whattodo" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_whattodo" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{05867592-b42c-7752-b8f0-401b510cfe3a}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Link" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_link" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_link" disabled="true" />
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+                <section name="sec_handling" id="{f6fa0c89-d952-e076-71ed-c32ce558e148}" IsUserDefined="1" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115">
+                  <labels>
+                    <label description="Handling" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{0b4d197c-0566-7998-fdd1-7c7e2d2084ce}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Alert Status" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_alertstatus" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_alertstatus" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{45b68d47-ee63-49af-e68d-d542d6bbd7fc}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Handled By" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_handledby" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_handledby" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{3af42957-2cdf-ad78-92e8-a19ffe2b5df1}" showlabel="true" rowspan="4">
+                        <labels>
+                          <label description="Note" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_note" classid="{E0DECE4B-6FC8-4A8F-A065-082708572369}" datafieldname="sprk_note" />
+                      </cell>
+                    </row>
+                    <row />
+                    <row />
+                    <row />
+                  </rows>
+                </section>
+                <section name="sec_notehint" id="{2891be24-8429-b915-f6db-c81da9a15a14}" IsUserDefined="1" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115">
+                  <labels>
+                    <label description="Don't enter client or matter names" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{cf67121c-d36c-d15e-2f0a-492069e23780}" userspacer="true" showlabel="false">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+                <section name="sec_occurrences" id="{d4ec6422-1239-2956-ba63-6450c6a6332a}" IsUserDefined="1" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115">
+                  <labels>
+                    <label description="Occurrences" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{de4919bb-5657-ffb1-cffc-872a9c003ec4}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="First Seen" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_firstseen" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_firstseen" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{09dd0647-68fb-f48f-5003-37591a6ecb79}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Last Seen" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_lastseen" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_lastseen" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{97446b86-a02b-f7a8-546c-ffe6054424e6}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Times Seen" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_timesseen" classid="{C6D124CA-7EDA-4A60-AEA9-7FB8D318B68F}" datafieldname="sprk_timesseen" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{002f3093-9e58-0d84-2e09-f4e873e18986}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Affected (may include records you can't open)" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_affected" classid="{C6D124CA-7EDA-4A60-AEA9-7FB8D318B68F}" datafieldname="sprk_affected" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{0ebe97fc-b38a-3875-8701-f131d9123914}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Reason Code" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_reasoncode" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_reasoncode" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{46bc331a-c941-9f28-0c30-aa506a02b75d}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Correlation Id" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_correlationid" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_correlationid" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{144b1955-6ebe-49e1-aa3c-7c9d345e9eeb}" showlabel="true" rowspan="1">
+                        <labels>
+                          <label description="Key" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_key" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_key" disabled="true" />
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+              </sections>
+            </column>
+          </columns>
+        </tab>
+      </tabs>
+    </form>
+    <IsCustomizable>1</IsCustomizable>
+    <CanBeDeleted>1</CanBeDeleted>
+    <LocalizedNames>
+      <LocalizedName description="System Alert" languagecode="1033" />
+    </LocalizedNames>
+    <Descriptions>
+      <Description description="System alert: an administrator edits the status, handled by and the note (admin-monitoring-list-r1)." languagecode="1033" />
+    </Descriptions>
+  </systemform>
+</forms>
