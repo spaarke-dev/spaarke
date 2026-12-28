@@ -45,7 +45,9 @@ public sealed class ConversationReplyRecipientsTests
     private readonly List<Guid> _pinged = new();
     private readonly List<Guid> _wroteWithoutRow = new();
     private readonly List<QueryExpression> _writerReads = new();
+    private readonly HashSet<Guid> _disabled = new();
     private EntityReference? _sentBy;
+    private bool _disabledReadFails;
     private bool _conversationReadFails;
     private bool _writerReadFails;
     private bool _internalOnly;
@@ -206,6 +208,35 @@ public sealed class ConversationReplyRecipientsTests
         _notified.Should().Equal(colleague);
     }
 
+    /// <summary>#4678: whichever read named them, and without a check of what they can read.</summary>
+    [Fact]
+    public async Task AWriterWhoIsDisabledNow_IsNeitherCheckedNorNotified()
+    {
+        var left = Guid.NewGuid();
+        var leftWithoutRow = Guid.NewGuid();
+        var colleague = Guid.NewGuid();
+        _disabled.UnionWith(new[] { left, leftWithoutRow });
+        _inConversation.AddRange(new[] { Writer(left), Writer(colleague) });
+        _wroteWithoutRow.AddRange(new[] { left, leftWithoutRow });
+
+        await EmitAsync();
+
+        _notified.Should().Equal(colleague);
+        _accessChecks.Select(c => c.Recipient).Distinct().Should().Equal(colleague);
+    }
+
+    [Fact]
+    public async Task WhenItCannotBeReadWhoIsDisabled_TheWriters_AreStillNotified()
+    {
+        var writer = Guid.NewGuid();
+        _inConversation.Add(Writer(writer));
+        _disabledReadFails = true;
+
+        await EmitAsync();
+
+        _notified.Should().Equal(writer);
+    }
+
     [Fact]
     public async Task WhenAddressesCannotBeLookedUp_ThoseWhoWrote_AreStillNotified()
     {
@@ -328,6 +359,17 @@ public sealed class ConversationReplyRecipientsTests
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) =>
             {
+                if (query.EntityName == "systemuser")
+                {
+                    if (_disabledReadFails)
+                        throw new InvalidOperationException("transient Dataverse fault");
+                    query.Criteria.Conditions.Should().Contain(c =>
+                        c.AttributeName == "isdisabled" && c.Operator == ConditionOperator.Equal && c.Values.Contains(true));
+                    var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "systemuserid" && c.Operator == ConditionOperator.In);
+                    return new EntityCollection(
+                        asked.Values.Cast<Guid>().Where(_disabled.Contains).Select(id => new DataverseEntity("systemuser", id)).ToList());
+                }
+
                 if (query.EntityName == "sprk_communication")
                 {
                     _writerReads.Add(query);

@@ -266,6 +266,13 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
 /// </summary>
 internal sealed class CarriedFilingWorker
 {
+    /// <summary>Task 172: the plain double with the ordinary record <paramref name="payload"/> is filed to, which an add asks again.</summary>
+    public static Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver ContainersForThePickOf(JsonElement payload)
+    {
+        var message = payload.Deserialize<UploadFinalizationPayload>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        return TestRecordContainerResolver.ForOfficeAddFiledTo(message.AssociationType, message.AssociationId);
+    }
+
     /// <param name="containers">Task 171: the container resolver the worker asks right before it stores; null = the plain double.</param>
     public CarriedFilingWorker(
         Func<Guid, Entity?> communication, Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver? containers = null)

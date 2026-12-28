@@ -161,6 +161,7 @@ public sealed class Issue2919_EnrichmentRoutingRowVersionTests
             gate,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             routed.Object,
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
 
         var message = new NormalizedMessage

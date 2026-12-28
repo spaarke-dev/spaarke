@@ -123,6 +123,7 @@ public sealed class EmailAttachmentActionSeamTests
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
     }
 

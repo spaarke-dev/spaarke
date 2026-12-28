@@ -86,9 +86,20 @@ namespace Sprk.Bff.Api.Services.Ai.Nodes;
 /// <see cref="IMembershipResolverService"/> from the scoped provider. Mirrors
 /// <see cref="AgentServiceNodeExecutor"/> + <see cref="AiAnalysisNodeExecutor"/>.
 /// </para>
+/// <para>
+/// <b>The run's user only (#4179).</b> Memberships are resolved for <see cref="NodeExecutionContext.UserId"/>, the run's
+/// Dataverse <c>systemuserid</c>, and for no one else. Previous node outputs are never read for a user. A run with no
+/// user fails with <see cref="NoRunUserCode"/> before the resolver is called.
+/// </para>
 /// </remarks>
 public sealed class LookupUserMembershipNodeExecutor : INodeExecutor
 {
+    /// <summary>
+    /// Stable reason code: the run has no user (<see cref="NodeExecutionContext.UserId"/>) to resolve memberships for;
+    /// the resolver was not called.
+    /// </summary>
+    public const string NoRunUserCode = NodeErrorCodes.MembershipNoRunUser;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -240,19 +251,17 @@ public sealed class LookupUserMembershipNodeExecutor : INodeExecutor
                 context.Node.ConfigJson!, JsonOptions)!;
             var entityType = config.EntityType!.Trim();
 
-            // Resolve the caller's systemuserid via the same convention used by
-            // QueryDataverseNodeExecutor: PlaybookSchedulerService sets
-            // NodeExecutionContext.UserId on the per-user execution context.
-            var userId = ResolveUserId(context);
-            if (userId is null || userId.Value == Guid.Empty)
+            // The run's user comes from the run context alone (#4179), as in QueryDataverseNodeExecutor: the HTTP path
+            // and the scheduler's per-user runs set NodeExecutionContext.UserId to the user's systemuserid.
+            if (context.UserId is not { } runUserId || runUserId == Guid.Empty)
             {
                 activity?.SetTag("node.outcome", "missing_user");
                 return NodeOutput.Error(
                     context.Node.Id,
                     context.Node.OutputVariable,
-                    "LookupUserMembership node requires NodeExecutionContext.UserId to be set " +
-                    "(no caller identity available — playbook must be run in a per-user scheduling context)",
-                    NodeErrorCodes.ValidationFailed,
+                    $"{NoRunUserCode}: this run has no user (NodeExecutionContext.UserId) to resolve memberships for, " +
+                    "so nothing was resolved.",
+                    NoRunUserCode,
                     NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
             }
 
@@ -312,7 +321,7 @@ public sealed class LookupUserMembershipNodeExecutor : INodeExecutor
                 options.Roles?.Count ?? 0,
                 config.IncludeRelated ?? false,
                 peopleTargeting ? LookupUserMembershipNodeConfig.TargetingPeople : "default",
-                userId.Value);
+                runUserId);
 
             // Singleton+Scoped DI bridge — CreateScope per execution, dispose at end.
             // Mirrors AgentServiceNodeExecutor + AiAnalysisNodeExecutor.
@@ -321,7 +330,7 @@ public sealed class LookupUserMembershipNodeExecutor : INodeExecutor
                 .GetRequiredService<IMembershipResolverService>();
 
             var response = await resolver.ResolveAsync(
-                userId.Value,
+                runUserId,
                 entityType,
                 options,
                 cancellationToken).ConfigureAwait(false);
@@ -400,45 +409,6 @@ public sealed class LookupUserMembershipNodeExecutor : INodeExecutor
                 NodeErrorCodes.InternalError,
                 NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
         }
-    }
-
-    /// <summary>
-    /// Extracts the caller's Dataverse systemuserid from the execution context. Mirrors
-    /// the convention in <see cref="QueryDataverseNodeExecutor"/>: primary path is
-    /// <see cref="NodeExecutionContext.UserId"/> (set by PlaybookSchedulerService for
-    /// per-user runs); fallback scans previous node outputs for a <c>userId</c> property.
-    /// </summary>
-    private static Guid? ResolveUserId(NodeExecutionContext context)
-    {
-        if (context.UserId.HasValue && context.UserId.Value != Guid.Empty)
-        {
-            return context.UserId.Value;
-        }
-
-        foreach (var (_, output) in context.PreviousOutputs)
-        {
-            if (!output.StructuredData.HasValue)
-            {
-                continue;
-            }
-            try
-            {
-                var data = output.StructuredData.Value;
-                if (data.TryGetProperty("userId", out var userIdProp) &&
-                    userIdProp.ValueKind == JsonValueKind.String &&
-                    Guid.TryParse(userIdProp.GetString(), out var parsed) &&
-                    parsed != Guid.Empty)
-                {
-                    return parsed;
-                }
-            }
-            catch
-            {
-                // Defensive — malformed previous output is not fatal.
-            }
-        }
-
-        return null;
     }
 
     /// <summary>

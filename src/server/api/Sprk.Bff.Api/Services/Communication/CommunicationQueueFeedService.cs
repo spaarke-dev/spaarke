@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -129,12 +130,15 @@ public sealed class CommunicationQueueFeedService
     /// omitted, the scope is every communication the caller may see (bounded by <see cref="MaxCandidateScan"/>,
     /// the SAME NFR-07 bound pattern <see cref="CommunicationThreadReadService"/> uses). <paramref name="top"/>
     /// caps the returned, already-ranked item count (default <see cref="DefaultTop"/>, ceiling <see cref="MaxTop"/>).
+    /// <paramref name="communicationId"/> (optional) narrows the scope to one communication, however old, for a surface that shows a single
+    /// email. It only narrows the same read run AS the caller: an email the caller may not see gives an empty feed.
     /// </summary>
     public async Task<QueueFeedResult> GetQueueFeedAsync(
         string? regarding,
         int? top,
         ClaimsPrincipal? caller,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? communicationId = null)
     {
         var callerSystemUserId = await ResolveCallerOrThrowAsync(caller, ct).ConfigureAwait(false);
         var pageSize = NormalizeTop(top);
@@ -155,7 +159,20 @@ public sealed class CommunicationQueueFeedService
         }
 
         var select = string.Join(',', columns);
-        var filterPart = string.IsNullOrWhiteSpace(regarding) ? string.Empty : $"&$filter={BuildRegardingClause(regarding)}";
+        var clauses = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(regarding))
+        {
+            clauses.Add(BuildRegardingClause(regarding));
+        }
+
+        if (communicationId is { } oneCommunication)
+        {
+            clauses.Add(oneCommunication != Guid.Empty
+                ? $"{PkField} eq {oneCommunication:D}"
+                : throw BadRequest("'communicationId' must be the id of a communication."));
+        }
+
+        var filterPart = clauses.Count == 0 ? string.Empty : $"&$filter={string.Join(" and ", clauses)}";
         var odata = $"$select={select}{filterPart}&$orderby={CreatedOnField} desc&$top={MaxCandidateScan}";
         var rows = await _query.QueryAsync(CommunicationSet, odata, callerSystemUserId, ct).ConfigureAwait(false);
 
@@ -338,6 +355,36 @@ public sealed class CommunicationQueueFeedService
                     TaskName: suggestion?.Subject,
                     TaskDescription: suggestion?.Description,
                     TaskDueDate: TryParseDateOnly(suggestion?.DueDate)));
+                continue;
+            }
+
+            // "Submit as request" (spaarke-intake-pipeline-r1 task 041): the same open/closed walk and ranking; the row names no field, value or
+            // record, so the item does not either.
+            if (string.Equals(targetField, SubmitAsRequest.TargetField, StringComparison.Ordinal))
+            {
+                items.Add(new QueueFeedItem(
+                    CommunicationId: candidate.CommunicationId,
+                    Kind: QueueFeedItemKinds.SubmitAsRequest,
+                    Subject: candidate.Subject,
+                    From: candidate.From,
+                    SentAt: candidate.SentAt,
+                    TriagePriority: candidate.TriagePriority,
+                    RiConfidence: candidate.RiConfidence,
+                    AssociationStatus: null,
+                    ReviewLogId: row.Id,
+                    TargetEntity: targetEntity,
+                    TargetRecordId: null,
+                    TargetField: null,
+                    FieldType: null,
+                    OldValue: null,
+                    NewValue: null,
+                    ProposalConfidence: null,
+                    CitationSource: null,
+                    CitationLocator: null,
+                    CitationQuotedText: null,
+                    Reason: null,
+                    RequireConfirm: suggestion?.RequireConfirm,
+                    PrivilegeFlagged: null));
                 continue;
             }
 

@@ -81,6 +81,19 @@ public sealed class IntakePipelineOptionsValidatorTests
         Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:FrontDoor"] = "true" }).IsDoorEnabled("Console").Should().BeFalse("another door's switch does not turn the Console on");
     }
 
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("JobBSuggest", "true", true)]
+    [InlineData("jobbsuggest", "true", true)]
+    [InlineData("JobBSuggest", "false", false)]
+    [InlineData("Email", "true", false)]
+    public void IsDoorEnabled_ForTheSubmitAsRequestSuggestion_IsOnOnlyWhenItsOwnSettingSaysSo(string? door, string? value, bool expected)
+    {
+        var options = Bound(door is null ? new() : new() { [$"{IntakePipelineOptions.SectionName}:Doors:{door}"] = value });
+
+        options.IsDoorEnabled("JobBSuggest").Should().Be(expected);
+    }
+
     [Fact]
     public void BoundReason_ALongNote_IsCutToTheStoredBound_AndABlankNoteIsNone()
     {

@@ -269,6 +269,7 @@ public class UploadFinalizationSameNameAttachmentsTests
             services.AddScoped(_ => new OfficeStorageUploader(spe.Object, NullLogger<OfficeStorageUploader>.Instance));
             // The real pointer check (round 72 rule) over a world in which every drive is a business unit's container and
             // every row and item has one creator: a pointer is allowed unless a test marks its item otherwise (Pointers.Items).
+            Pointers.AddOrdinaryRecord("matter", PickedMatter);
             var resolver = Pointers.Build();
             services.AddScoped(_ => resolver);
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
@@ -326,6 +327,9 @@ public class UploadFinalizationSameNameAttachmentsTests
 
         public PathKeyedDrive Drive { get; } = new();
 
+        /// <summary>The ordinary matter the messages are filed to; an add asks it again right before it stores (task 172).</summary>
+        private static readonly Guid PickedMatter = Guid.Parse("14514514-0145-4145-8145-0000000000aa");
+
         /// <summary>The facts the document-pointer check reads (every container is the root business unit's).</summary>
         public TestRecordContainerResolver.DocumentPointerWorld Pointers { get; } = new() { RootClaims = _ => true };
 
@@ -372,7 +376,7 @@ public class UploadFinalizationSameNameAttachmentsTests
             {
                 ContentType = SaveContentType.Email,
                 AssociationType = "matter",
-                AssociationId = Guid.Parse("14514514-0145-4145-8145-0000000000aa"),
+                AssociationId = PickedMatter,
                 ContainerId = "b!drive",
                 TempFileLocation = $"spe://b!drive/{EmlItemId}",
                 FileName = "Status.eml",
