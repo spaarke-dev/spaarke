@@ -6,7 +6,7 @@
 
 `Rules:IpRenewals:Enabled`, `ContractAgents__EngineOperations__Enabled`, `Rules:MissSweep:Enabled`, `Rules:ReminderSweep:Enabled`, `Rules:Interpreter:Enabled`, `Rules:Connectors:Odp:Enabled`, `Rules:Connectors:Tsdr:Enabled`, `Rules:DocketCandidates:Enabled`, `IntakePipeline:Doors:Email`, `IntakePipeline:Doors:JobBSuggest`, `Communication:FiledEmailContainerSince`. Scheduled job `rules-candidate-resume` and the poller jobs stay disabled. Leave unchanged: `Rules:Extraction:Enabled`, `Rules:OfficeNotice:Enabled`, `Rules:Facts:IpAdapterEnabled` (all absent), `Rules:Facts:SyntheticPortfolio:Enabled` (true). 245 settings on dev.
 
-Before `Rules:DocketCandidates:Enabled` is ever switched on in an environment: its Console must contain #4810 (rules-engine, 2026-12-28; not merged yet, not urgent).
+Before `Rules:DocketCandidates:Enabled` is ever switched on in an environment: its Console must contain #4810 (`9e3b69b9e8`, merged 2026-12-28, client only; goes with the next Console publish).
 
 ## Rollback floor on dev
 

@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 107: full tests and agreements running. Live on dev today: build 106, the portal, the Console with four wizard pages, FormWizardHost 1.0.2 |
-| **Next action** | Build 107 gate (4): shard logs, status on the commit, schema verifies, snapshot of 106, local build, BEFORE notices, deploy; then the other PCFs (6) and removing the old checkouts, `C:/wtcon-4b9813e656` too |
+| **Active** | Build 107 `c439983a87` LIVE on dev (deployed 12:49Z to 12:53Z, read-back clean); watch until 13:24Z, result ~13:30Z in the scratch folder `gate107.txt` |
+| **Next action** | Read the watch of 107, finish its log entry, tell the peers PASS or FAIL; then the other PCFs (6), a Console publish with #4810, and removing the old checkouts, `C:/wtcon-4b9813e656` too |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
 | **Uncommitted** | None |
