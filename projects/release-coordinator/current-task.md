@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 107 `c439983a87` LIVE on dev (deployed 12:49Z to 12:53Z, read-back clean); watch until 13:24Z, result ~13:30Z in the scratch folder `gate107.txt` |
-| **Next action** | Read the watch of 107, finish its log entry, tell the peers PASS or FAIL; then the other PCFs (6), a Console publish with #4810, and removing the old checkouts, `C:/wtcon-4b9813e656` too |
+| **Active** | Nothing running. Build 107 `c439983a87` live on dev, watch PASSED; open on it: uac-r2 (one writing reconcile run), intake (next inbound email) |
+| **Next action** | The other PCFs (6), a Console publish with #4810, removing the old checkouts, `C:/wtcon-4b9813e656` too. The PC is very slow: one heavy step at a time |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
 | **Uncommitted** | None |
@@ -17,7 +17,7 @@
 
 1. **BFF build 106**: live; notices sent to uac-r2, intake, messaging, rules-engine, word-add-in, mcp-r3. Open: the end of the watch, intake's next inbound email.
 2. **External portal D-25**: LIVE 10:37:05Z (deploy log). Open: spa-r4's signed-in read-back with the owner.
-3. **Console round**: LIVE at `4b9813e656`; mcp-r3's full retest PASSED (~12:06Z). Open: the Copilot create form, retest after 107.
+3. **Console round**: LIVE at `4b9813e656`; mcp-r3's full retest PASSED (~12:06Z). The Copilot create form passed on 107.
 4. **BFF build 107** = `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`, checkout `C:\wtbffe-c439983a87`. Since 106: #4775, #4785, #4786, #4790, #4793, #4794, #4796, #4797, #4801, #4802, #4804, #4806, #4807; no setting, package or schema step; IP's stop condition not triggered (checked 12:02Z). Agreements at this commit: intake YES (tests green), rules-engine YES (back to 106 safe while the candidates switch was never on; if it ever was, ask it first), uac-r2 YES (back to 106 safe after #4804's job wrote: only for a real fault, `CommunicationPostSend` empty first, not longer than needed). Full tests green on this commit (run 52291233245, every shard), Router green 12:38Z. Gates 4 to 6 passed 12:19Z: both schema verifies, 245 settings (names in the scratch folder), must-be-off names absent. Snapshot of 106: `C:\wtbffe-c439983a87\deploy\rollback\wwwroot-20261228T121854Z`. Full tests: manual run started ~12:04Z. After it is live: SHA and time to uac-r2 (it checks one writing run of the access reconcile job; the watch is not final before that) and to mcp-r3 (Copilot create form); usual notices.
 5. **FormWizardHost 1.0.2**: LIVE 11:52:37Z, checked (deploy log).
 6. Remaining PCFs (`notes/conditions.md`, eight PCFs; checkout `C:\wtpcf-aee6f64718`), then the add-ins. Then remove `C:\wtpcf-aee6f64718`, `C:\wtbffe-2b99622153`, `C:\wtbffe-bd39b306fe` with the safe script (keep a checkout while it holds the current rollback snapshot).

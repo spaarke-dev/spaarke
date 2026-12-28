@@ -2,14 +2,16 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-28 — Dev BFF build 107 `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`: LIVE, watch running
+## 2026-12-28 — Dev BFF build 107 `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`: LIVE, watch PASSED
 
 - **Content since 106:** #4775, #4785, #4786, #4790, #4793, #4794, #4796, #4797 (Copilot create form), #4801, #4802, #4804, #4806, #4807. No setting, package or schema step.
 - **Checks:** full tests on this commit, run 52291233245, every shard passed; Router green; both schema verifies pass; 245 settings, must-be-off names absent; IP's stop condition not triggered.
 - **Agreed at this commit:** uac-r2, rules-engine, intake.
 - **Deploy:** `-SkipBuild` from `C:\wtbffe-c439983a87`, 12:49:56Z to 12:53:28Z (received 12:51:58Z). Read-back 12:54:20Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401; 245 settings, same names.
 - **Rollback:** 106, snapshot `C:\wtbffe-c439983a87\deploy\rollback\wwwroot-20261228T121854Z`; only for a real fault, `CommunicationPostSend` empty first; if the candidates switch was ever on, ask rules-engine first.
-- **Open:** the watch 12:53Z to 13:24Z; uac-r2: one writing run of the access reconcile job (not final before); mcp-r3: the Copilot create form; intake: the next real inbound email.
+- **Watch 12:53Z to 13:24Z: PASS.** 97 requests, no 5xx, no 403, no exception, no job failure; 22 Copilot calls, all 200; the census errors as on 106. One 401 on the Compose document webhook: not from this build, open issue #1561 (30 days: 70 such calls refused there, 36 on the mail webhook; no notification accepted on either).
+- **mcp-r3:** Copilot create form PASSED (~13:17Z). Not seen live: the failed-link warning and #4793's text.
+- **Open:** uac-r2: one writing run of the access reconcile job (not final before); intake: the next real inbound email.
 
 ## 2026-12-28 — PCF FormWizardHost 1.0.2 at `4b9813e656` (#4800, #4797): LIVE
 
