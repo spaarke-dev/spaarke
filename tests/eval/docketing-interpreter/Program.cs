@@ -69,13 +69,13 @@ var rows = new JsonObject[corpus.Items.Count];
 await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length), new ParallelOptions { MaxDegreeOfParallelism = parallel }, async (index, ct) =>
 {
     var item = corpus.Items[index];
-    Func<string, Task<StructuredCompletion>> answer = _ => Task.FromResult(Answers.Oracle(item, degraded: backend == "degraded" && index % 5 == 0, notOffered: index % 10 == 0));
+    Func<Task<StructuredCompletion>> answer = () => Task.FromResult(Answers.Oracle(item, degraded: backend == "degraded" && index % 5 == 0, notOffered: index % 10 == 0));
     StructuredCompletion? raw = null;
-    var client = ModelStub.Create(async (prompt, call) =>
+    var client = ModelStub.Create(async (request, call) =>
     {
         var given = recording is null
-            ? await answer(prompt)
-            : await recording.AnswerAsync(item.Id, prompt, models.FastModel, live is null ? null : async () =>
+            ? await answer()
+            : await recording.AnswerAsync(item.Id, request, models.FastModel, live is null ? null : async () =>
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);
                 return await call(live);
@@ -125,6 +125,7 @@ var meta = new JsonObject
     ["model"] = usesRecording ? models.FastModel : null,
     ["answeredBy"] = recording is null ? null : new JsonArray(recording.AnsweredBy.Select(m => (JsonNode)m).ToArray()),
     ["answeredFor"] = recording is null ? null : new JsonArray(recording.ActionVersions.Select(v => (JsonNode)v).ToArray()),
+    ["lineEndings"] = recording is null ? null : new JsonArray(recording.LineEndings.Select(e => (JsonNode)e).ToArray()),
     ["modelTier"] = options.PinnedModelTier.ToString(),
     ["candidates"] = new JsonArray(options.HighThresholds.Keys.Order(StringComparer.Ordinal).Select(c => (JsonNode)c).ToArray()),
 };
