@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Rules.Intake.Interpreter;
 using static Sprk.Bff.Api.Tests.Services.Rules.Extraction.DocketExtractionTestSupport;
@@ -11,6 +12,12 @@ internal static class InterpreterTestSupport
 {
     public const string FinalCode = "US.PAT.OA.FINAL.MAILED";
     public const string Model = "gpt-4.1-mini-2025-04-14";
+
+    /// <summary>The Action the fake resolver gives.</summary>
+    public static readonly AnalysisAction Action = new() { Name = "Docket Interpret", SystemPrompt = "{}", OutputSchemaJson = "{}", ModelTier = AiModelTier.Fast, Temperature = 0 };
+
+    public static readonly string ActionVersion = DocketActionVersion.Of(Action);
+
     public const string Quote = "Claims 1-6 are refused.";
 
     public static DocketRightContext Right() => new()
@@ -54,7 +61,7 @@ internal static class InterpreterTestSupport
 
     public static DocketInterpreterOptions Options(double? threshold = 0.999)
     {
-        var options = new DocketInterpreterOptions { Enabled = true, CalibratedModel = Model };
+        var options = new DocketInterpreterOptions { Enabled = true, CalibratedModel = Model, CalibratedActionVersion = ActionVersion };
         if (threshold is { } value)
         {
             options.HighThresholds[Code] = value;
@@ -64,5 +71,5 @@ internal static class InterpreterTestSupport
     }
 
     public static DocketInterpretationResult Decide(JsonElement answer, DocketInterpretationRequest? request = null, double? score = 1.0, double? threshold = 0.999, string? model = Model) =>
-        DocketSignalInterpreter.Decide(request ?? Item(), DocketSignalInterpreter.ParseProposal(answer)!, score, model, Options(threshold));
+        DocketSignalInterpreter.Decide(request ?? Item(), DocketSignalInterpreter.ParseProposal(answer)!, score, model, ActionVersion, Options(threshold));
 }

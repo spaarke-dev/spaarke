@@ -28,6 +28,7 @@ if (args.Length % 2 != 0 || backend is not ("oracle" or "degraded" or "replay" o
 var repo = Corpus.RepoRoot();
 var corpus = Corpus.Load(repo);
 var action = Corpus.Action(repo);
+var actionVersion = DocketActionVersion.Of(action);
 var usesRecording = backend is "replay" or "live";
 if (usesRecording && !arguments.ContainsKey("--recording"))
 {
@@ -35,7 +36,7 @@ if (usesRecording && !arguments.ContainsKey("--recording"))
     return 2;
 }
 
-using var recording = usesRecording ? Recording.Open(arguments["--recording"], append: backend == "live") : null;
+using var recording = usesRecording ? Recording.Open(arguments["--recording"], append: backend == "live", actionVersion) : null;
 
 // The model: the one named, else the one recorded, else the product's default. A recording holds for one model only.
 var models = new DocumentIntelligenceOptions();
@@ -54,9 +55,9 @@ if (backend == "live")
 }
 
 // Every candidate gets the fixed high threshold (U-11), so the band shows what would be pre-selected if its type were calibrated
-// with the model that answered. Which model that was is in the rows' meta, and gate.py decides on it.
+// with the model that answered and this Action. Which model and Action version gave the answers is in the rows' meta, and gate.py decides on them.
 const string calibratedModel = "eval";
-var options = new DocketInterpreterOptions { Enabled = true, CalibratedModel = calibratedModel };
+var options = new DocketInterpreterOptions { Enabled = true, CalibratedModel = calibratedModel, CalibratedActionVersion = actionVersion };
 foreach (var code in corpus.Items.SelectMany(i => i.Request.Candidates).Select(c => c.Code).Distinct())
 {
     options.HighThresholds[code] = 0.999;
@@ -120,9 +121,10 @@ if (recording is { Stale: > 0 } or { Missing: > 0 })
 var meta = new JsonObject
 {
     ["backend"] = backend,
-    ["actionVersion"] = Corpus.Hash(action.SystemPrompt + "\n" + action.OutputSchemaJson),
+    ["actionVersion"] = actionVersion,
     ["model"] = usesRecording ? models.FastModel : null,
     ["answeredBy"] = recording is null ? null : new JsonArray(recording.AnsweredBy.Select(m => (JsonNode)m).ToArray()),
+    ["answeredFor"] = recording is null ? null : new JsonArray(recording.ActionVersions.Select(v => (JsonNode)v).ToArray()),
     ["modelTier"] = options.PinnedModelTier.ToString(),
     ["candidates"] = new JsonArray(options.HighThresholds.Keys.Order(StringComparer.Ordinal).Select(c => (JsonNode)c).ToArray()),
 };

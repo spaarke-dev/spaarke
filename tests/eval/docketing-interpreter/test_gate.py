@@ -1,5 +1,7 @@
 """Offline tests of gate.py. Run: python -E -P tests/eval/docketing-interpreter/test_gate.py"""
 
+import contextlib
+import io
 import json
 import pathlib
 import sys
@@ -13,7 +15,7 @@ CODES = [f"T{i}" for i in range(10)]
 
 
 def meta(backend="replay"):
-    return {"backend": backend, "actionVersion": "v", "model": "m", "answeredBy": ["m-2025-04-14"], "modelTier": "Fast", "candidates": CODES}
+    return {"backend": backend, "actionVersion": "v", "model": "m", "answeredBy": ["m-2025-04-14"], "answeredFor": ["v"], "modelTier": "Fast", "candidates": CODES}
 
 
 def row(expected, predicted=None, score=0.9995, band="Yellow", notice=True):
@@ -48,6 +50,20 @@ class GateTests(unittest.TestCase):
             result = gate.thresholds({**meta(), "answeredBy": names}, full())
             self.assertEqual((result["status"], result["highThresholds"], result["answeringModel"]), ("notCalibrated", {}, None), names)
             self.assertTrue(all(r["reasons"] == ["modelNotKnown"] for r in result["redOnly"]), names)
+
+    def test_answers_for_an_unknown_action_version_or_for_another_never_calibrate(self):
+        for versions in (None, [], [""], ["w"], ["", "v"], ["v", "w"]):
+            result = gate.thresholds({**meta(), "answeredFor": versions}, full())
+            self.assertEqual((result["status"], result["highThresholds"]), ("notCalibrated", {}), versions)
+            self.assertTrue(all(r["reasons"] == ["actionVersionNotKnown"] for r in result["redOnly"]), versions)
+
+    def test_the_report_names_what_the_run_does_not_say(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            gate.report({**meta(), "answeredBy": [""], "answeredFor": [""]}, full())
+        lines = [line for line in printed.getvalue().splitlines() if "samples=" in line]
+        self.assertEqual(len(lines), len(CODES))
+        self.assertTrue(all("red-only" in line and line.endswith("modelNotKnown,actionVersionNotKnown") for line in lines), lines)
 
     def test_a_deployment_named_like_a_version_is_not_the_answering_model(self):
         named = {**meta(), "model": "m-2025-04-14"}
