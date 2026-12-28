@@ -28,6 +28,7 @@ public class PlaybookOrchestrationServiceTests
     private readonly Mock<ILogger<PlaybookOrchestrationService>> _loggerMock;
     private readonly PlaybookOrchestrationService _service;
     private readonly HttpContext _mockHttpContext;
+    private const string CallerOid = "6f0c1a52-0000-4000-8000-000000000164";
 
     public PlaybookOrchestrationServiceTests()
     {
@@ -45,7 +46,12 @@ public class PlaybookOrchestrationServiceTests
             .Setup(r => r.ResolveLayer2ActionAsync(It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<AnalysisAction>(), It.IsAny<System.Threading.CancellationToken>()))
             .ReturnsAsync((string? _, string? __, AnalysisAction action, System.Threading.CancellationToken _) => InsightsLayer2RoutingResult.PassThrough(action));
         _loggerMock = new Mock<ILogger<PlaybookOrchestrationService>>();
-        _mockHttpContext = new DefaultHttpContext();
+        // One signed-in caller starts the runs and reads them: every route for a playbook run asks for its starter.
+        _mockHttpContext = new DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                new[] { new System.Security.Claims.Claim("oid", CallerOid) }, "TestAuth"))
+        };
 
         _service = new PlaybookOrchestrationService(
             _nodeServiceMock.Object,
@@ -57,7 +63,8 @@ public class PlaybookOrchestrationServiceTests
             // {{X}} resolution via PlaybookTemplateContextBuilder. Use real Handlebars-backed
             // engine — its behavior is well-tested by TemplateEngineTests.
             new TemplateEngine(NullLogger<TemplateEngine>.Instance),
-            _loggerMock.Object);
+            _loggerMock.Object,
+            httpContextAccessor: Mock.Of<IHttpContextAccessor>(a => a.HttpContext == _mockHttpContext));
     }
 
     private static PlaybookRunRequest CreateRequest(Guid? playbookId = null, params Guid[] documentIds) => new()
@@ -105,7 +112,7 @@ public class PlaybookOrchestrationServiceTests
         // Arrange — one node whose executor captures the context it is handed. Owner round 16 item 3 (task 164 r1): the
         // run's user (UserId, the eq-userid / run.userId systemuserid) is the value the HTTP entry route resolved for the
         // authenticated caller (PlaybookRunRequest.RunUserId), and nothing else — never the Entra oid.
-        const string callerOid = "6f0c1a52-0000-4000-8000-000000000164";
+        const string callerOid = CallerOid;
         var callerSystemUserId = Guid.NewGuid();
         var playbookId = Guid.NewGuid();
         var actionId = Guid.NewGuid();

@@ -38,6 +38,16 @@ public interface ISessionPersistenceService
     Task<StoredSession?> LoadSessionAsync(string tenantId, string sessionId, CancellationToken ct = default);
 
     /// <summary>
+    /// <see cref="LoadSessionAsync"/> for a caller that must tell "not there" from "could not be read": a Cosmos DB read that
+    /// fails is thrown instead of answered <c>null</c>. <c>null</c> means the session is in neither store (Cosmos 404). A Redis
+    /// read that fails still falls through to Cosmos DB.
+    /// </summary>
+    /// <param name="tenantId">Tenant identifier.</param>
+    /// <param name="sessionId">Session identifier.</param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<StoredSession?> LoadSessionReportingFaultsAsync(string tenantId, string sessionId, CancellationToken ct = default);
+
+    /// <summary>
     /// spaarkeai-compose-r8 FR-B04 (task 062) — answers "does this session document still exist, and
     /// under what retention?" WITHOUT collapsing a read failure into "it is gone".
     /// </summary>

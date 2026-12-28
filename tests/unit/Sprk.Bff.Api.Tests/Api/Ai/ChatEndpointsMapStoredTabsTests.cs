@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Tests.Api.Ai;
 /// prompt block. <see cref="ChatEndpoints.MapStoredTabsToWorkspaceTabs"/> is <c>internal</c>
 /// (not <c>private</c>) specifically so this mapping is testable directly via
 /// <c>InternalsVisibleTo</c> (see .csproj) — the same precedent as
-/// <see cref="ChatEndpoints.SelectMostRecentSession"/>
+/// <see cref="ChatEndpoints.OrderMostRecentFirst"/>
 /// (<c>ChatEndpointsSessionByAnalysisTests</c>); tests CLAUDE.md B8 bans reflection into
 /// PRIVATE members, not direct calls to an internal member.
 ///

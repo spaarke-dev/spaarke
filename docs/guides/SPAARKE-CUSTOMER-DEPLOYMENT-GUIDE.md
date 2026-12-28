@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-12-24
+> **Last Updated**: 2026-12-28
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -190,7 +190,7 @@ az keyvault list-deleted --query "[?name=='sprk-{customerId}-{env}-kv']"
 az storage account check-name --name "sprk{customerId}{env}sa"
 
 # App Service name must be globally available
-az webapp list --query "[?name=='spaarke-bff-{customerId}-{env}']"
+az webapp list --query "[?name=='sprk-{customerId}-{env}-api']"
 ```
 
 ---
@@ -267,7 +267,7 @@ is wanted, and it caps the stamp's Azure OpenAI use, not provisioning:
   refuses anything else, `quota-openai-monthly-limit-invalid`). H4b writes `AiSpendLimit__MonthlyLimitUsd` on the
   production and staging slots. Without it H4b writes nothing.
 - **Later — add, change or remove**: `scripts/Set-AiSpendLimit.ps1 -SubscriptionId <customer sub> -ResourceGroupName
-  rg-spaarke-{customerId}-prod -AppServiceName spaarke-bff-{customerId}-prod -MonthlyLimitUsd 500` (or `-Remove`). It
+  rg-spaarke-{customerId}-prod -AppServiceName sprk-{customerId}-prod-api -MonthlyLimitUsd 500` (or `-Remove`). It
   writes both slots, changes nothing when the value is already set, supports `-WhatIf`, and runs as the operator's own
   identity. Changing an app setting restarts the site — do it outside busy hours. **A later provisioning run that carries
   the intake value re-applies it** — overriding a change made with the script, or re-adding a removed limit; run
@@ -3241,6 +3241,11 @@ Per D17. Rollback = quarantine + operator decision (repair or teardown). This ma
 
 ### 12.2 Provisioning sequence (interim)
 
+> ⚠️ **Do not provision with this sequence; use `/provision-environment`.** Phases 2 and 3 no longer match their scripts
+> (checked 2026-12-28): `Provision-Customer.ps1` has no `-Environment`, `-SubscriptionId` or `-Region`, and
+> `Register-EntraAppRegistrations.ps1` has no `-CustomerId`. The sequence stays for the order of the steps and for the
+> setup and `-Verify` commands of the later phases.
+
 ```powershell
 # Phase 2 — infra
 .\scripts\Provision-Customer.ps1 `
@@ -3320,7 +3325,9 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # three steps, -Verify exit 0) BEFORE this deploy. That BFF reads a BLANK sprk_isexternal as internal, so a B2B guest still
 # blank when it starts is shared with on Restricted records and receives internal-only messages. (A NEW environment has
 # no users yet: Phase 7b follows H11 below, before anyone is given access.)
-.\scripts\Deploy-BffApi.ps1 -CustomerId "acme" -Slot production
+# Deploys to the Azure CLI's current subscription: select the customer's first.
+.\scripts\Deploy-BffApi.ps1 -Environment production -ResourceGroupName "rg-spaarke-acme-prod" `
+    -AppServiceName "sprk-acme-prod-api" -UseSlotDeploy
 
 # Phase 7 — Dataverse App User + Graph app-role parity
 # Interim: PPAC UI + Graph SDK; see auth-deployment-setup stub for MI-first checklist
@@ -3412,7 +3419,7 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # Graph webhook subscriptions per Communication module — see COMMUNICATION-DEPLOYMENT-GUIDE.md
 
 # Phase 10 — acceptance gate
-.\scripts\Validate-DeployedEnvironment.ps1 -CustomerId "acme"
+.\scripts\Validate-DeployedEnvironment.ps1 -DataverseUrl "<dv-org-url>"
 # ONLY if this exits 0 mark Setup Status = Ready in Dataverse
 ```
 
@@ -3422,7 +3429,7 @@ Run each verification separately + record in the run's handoff notes:
 
 ```powershell
 # T1 — App Service keyVaultReferenceIdentity == UAMI
-az webapp config show --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config show --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "keyVaultReferenceIdentity"
 
 # T2 — UAMI registered as Dataverse App User
@@ -3442,24 +3449,24 @@ Get-ManagementRoleAssignment -RoleAssignee '<uami-principal-id>' | Select Name, 
 # read the T6 result in the run's H13 output rather than reproducing it from a workstation.
 
 # T7 — Customer__Id on BOTH slots == the customerId (§6.5.1)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='Customer__Id'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='Customer__Id'].value" -o tsv
 # T7 (T255) — the workforce tenant list on BOTH slots == the run's customerWorkforceTenantIds (§6.5.2)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?starts_with(name, 'WorkforceIdentity__CustomerTenantIds')].[name,value]" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?starts_with(name, 'WorkforceIdentity__CustomerTenantIds')].[name,value]" -o tsv
 # T7 (T265) — ExternalAccess__CustomerBusinessUnitId on BOTH slots == H10's customer business unit (the run's InterStepState.CustomerBusinessUnitId)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='ExternalAccess__CustomerBusinessUnitId'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='ExternalAccess__CustomerBusinessUnitId'].value" -o tsv
 # T7 (T266) — Ontology__Writer__ManagedIdentityClientId on BOTH slots == H2a's writer client id (never the stamp identity's)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='Ontology__Writer__ManagedIdentityClientId'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='Ontology__Writer__ManagedIdentityClientId'].value" -o tsv
 # T7 (T264) — the BFF app registration strips unverified emails (signed in to the run's tenant — Spaarke's for Model 1; expect true)
 # ($filter form: az.cmd's batch wrapper breaks on the bare ")" of applications(appId='…'); authenticationBehaviors is
@@ -3719,7 +3726,7 @@ Where to control it: Power Platform admin center, Environments, the environment,
 Per **NFR-05** (r3 task 061 landed): any Tier-1 `IOptions<T>` misconfig fails `/health` on startup, not runtime.
 
 Diagnostic:
-1. `az webapp log tail --name spaarke-bff-{customer}-{env}` — look for `OptionsValidationException`
+1. `az webapp log tail --name sprk-{customer}-{env}-api` — look for `OptionsValidationException`
 2. Verify KV RBAC — UAMI must have Key Vault Secrets User role
 3. Verify `keyVaultReferenceIdentity` == UAMI (T1)
 4. Re-check any renamed secret cited in the exception against Phase G rename map
@@ -3868,6 +3875,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
 | 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |
 | 2026-12-27 | §6.5 and §6.5.6 (new): `RecordRepair__Pass__GoLive`, the start of the repair pass for records created outside Spaarke. Off by default; turning it on needs the owner's go. | `field-mapping-server-write-path-r1` |
+| 2026-12-28 | §2.5, §3 (spend limit), §12.2, §12.3 and §13.1: the App Service name is `sprk-{customerId}-{env}-api` as in `customer.bicep`, and `Deploy-BffApi.ps1` and `Validate-DeployedEnvironment.ps1` are called with the parameters they have. §12.2 says that its phases 2 and 3 are out of date. | `customer-provisioning-orchestration-r1` |
 
 ---
 
