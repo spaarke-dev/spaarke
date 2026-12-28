@@ -4,7 +4,7 @@
     <title>Bring the created parts into the SpaarkeMaster source</title>
     <phase>1 Table, screen and role</phase>
     <gate>after 004</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Solution source; explicit ADR</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -76,6 +76,8 @@
     <criterion testable="true">SpaarkeMasterApplicationDependencyTests and FeatureRolePrivilegeGuardTests pass.</criterion>
     <criterion testable="true">Differences that are not of this project are listed in the pull request and not included.</criterion>
   </acceptance-criteria>
+  <notes>Additions only, from the dev export of 2026-12-27; choices and the other differences in notes/005-solution-source.md. ArchTests 5,018 passed; the source packs managed and unmanaged; the package checks pass. No role expectation file: a release writes it with its version.
+rework: none task 005</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

@@ -6,10 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 005 - Bring the created parts into the SpaarkeMaster source |
-| **Step** | Not started. 004 is done: table, screens, role and rights are live on dev (`notes/004-dev-schema.md`); 11 of 27 tasks done |
-| **Status** | Ready. Merge `origin/master` in first |
-| **Next Action** | Task 005. Include: change tracking on, in the source and in `Set-SystemAlertSchema.ps1`; wait and repeat the read-back in `Deploy-SystemAlertUi.ps1`; the count of business-unit copies in `Set-SystemAlertRole.ps1`. uac-r2 still counts the copies on dev. Then 017 (uac-r2 reviews the code of step 1; the merge is the owner's decision). Giving the role to people is a separate yes |
+| **Task** | 017 - Step 1 review and merge |
+| **Step** | Not started. 12 of 27 tasks done; everything step 1 needs is on the branch and on dev |
+| **Status** | Ready for the review part. The merge is the owner's decision |
+| **Next Action** | Task 017: merge `origin/master`, review of step 1, code to uac-r2 (guard entries for `SystemAlertRecipients.cs` and `WriteRowAsync` included), then ask the owner for the merge. Giving the role to people is a separate yes (018) |
 
 ## State
 
