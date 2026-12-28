@@ -3,21 +3,27 @@
  *
  * Pure unit tests for the CLIENT-ONLY local draft store: save/get/clear semantics, the
  * PER-DOCUMENT slot model (r8 task 016, FR-S09 item 8), logical-id match-gating on
- * read/clear, legacy-slot migration, bounded retention, and best-effort resilience to
+ * read/clear, one store per person, bounded retention, and best-effort resilience to
  * unavailable/corrupt storage. No React, no network — runs standalone.
  */
+import { personalStorage } from '@spaarke/ui-components';
+import { signInAs } from '../__tests__/helpers/signedInPerson';
 import {
-  COMPOSE_DRAFT_CONTENT_KEY,
   composeDraftKey,
   saveComposeDraft,
   getComposeDraft,
+  hasComposeDraft,
   clearComposeDraft,
   type ComposeDraftEntry,
 } from './composeDraftStore';
 
+const stored = (key: string): string | null => personalStorage()!.getItem(key);
+const store = (key: string, value: string): void => personalStorage()!.setItem(key, value);
+
 describe('composeDraftStore', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    signInAs('{PERSON-1}');
   });
 
   it('saves and reads back a draft for the matching logical id', () => {
@@ -54,68 +60,78 @@ describe('composeDraftStore', () => {
     expect(getComposeDraft('lid-1')?.html).toBe('<p>first</p>');
     expect(getComposeDraft('lid-2')?.html).toBe('<p>second</p>');
     // Distinct keys, not one slot re-labelled.
-    expect(window.localStorage.getItem(composeDraftKey('lid-1'))).not.toBeNull();
-    expect(window.localStorage.getItem(composeDraftKey('lid-2'))).not.toBeNull();
+    expect(stored(composeDraftKey('lid-1'))).not.toBeNull();
+    expect(stored(composeDraftKey('lid-2'))).not.toBeNull();
   });
 
-  it('recovers a draft written into the LEGACY single slot by an earlier build', () => {
-    // Exactly what the pre-016 store wrote: the global key, no per-document key.
-    window.localStorage.setItem(
-      COMPOSE_DRAFT_CONTENT_KEY,
-      JSON.stringify({
-        logicalId: 'lid-old',
-        html: '<p>legacy</p>',
-        fileName: 'Old.docx',
-        savedAt: '2026-08-01T00:00:00.000Z',
-      })
-    );
-    expect(getComposeDraft('lid-old')?.html).toBe('<p>legacy</p>');
-    // Still match-gated: another document must not read it.
-    expect(getComposeDraft('lid-other')).toBeNull();
+  it('gives a draft only to the person who wrote it', () => {
+    saveComposeDraft('lid-1', '<p>first person</p>');
+    signInAs('person-2');
+    expect(getComposeDraft('lid-1')).toBeNull();
+    saveComposeDraft('lid-1', '<p>second person</p>');
+    clearComposeDraft();
+
+    signInAs('person-1');
+    expect(getComposeDraft('lid-1')?.html).toBe('<p>first person</p>');
   });
 
-  it('retires the legacy slot once the document it belongs to writes its own', () => {
-    window.localStorage.setItem(
-      COMPOSE_DRAFT_CONTENT_KEY,
-      JSON.stringify({ logicalId: 'lid-1', html: '<p>legacy</p>', savedAt: '2026-08-01T00:00:00.000Z' })
-    );
-    saveComposeDraft('lid-1', '<p>fresh</p>');
-    expect(window.localStorage.getItem(COMPOSE_DRAFT_CONTENT_KEY)).toBeNull();
-    expect(getComposeDraft('lid-1')?.html).toBe('<p>fresh</p>');
+  it('keeps no draft while the person is not known', () => {
+    signInAs(null);
+    saveComposeDraft('lid-1', '<p>a</p>');
+    expect(window.localStorage).toHaveLength(0);
+    expect(getComposeDraft('lid-1')).toBeNull();
   });
 
-  it('leaves a legacy slot belonging to a DIFFERENT document alone', () => {
-    window.localStorage.setItem(
-      COMPOSE_DRAFT_CONTENT_KEY,
-      JSON.stringify({ logicalId: 'lid-other', html: '<p>theirs</p>', savedAt: '2026-08-01T00:00:00.000Z' })
-    );
-    saveComposeDraft('lid-1', '<p>mine</p>');
-    expect(getComposeDraft('lid-other')?.html).toBe('<p>theirs</p>');
+  it('does not open a draft that names no person', () => {
+    const entry = JSON.stringify({ logicalId: 'lid-1', html: '<p>a</p>', savedAt: '2026-08-01T00:00:00.000Z' });
+    window.localStorage.setItem(composeDraftKey('lid-1'), entry);
+    window.localStorage.setItem('spaarke.compose.draftContent', entry);
+    expect(getComposeDraft('lid-1')).toBeNull();
+    signInAs(null);
+    expect(getComposeDraft('lid-1')).toBeNull();
   });
 
   // The single-slot model's ONE real merit was bounded growth. Per-document keys keep that
   // property explicitly rather than by collision.
-  it('retains a bounded number of drafts, evicting the oldest', () => {
-    for (let i = 0; i < 14; i += 1) {
-      window.localStorage.setItem(
-        composeDraftKey(`lid-${i}`),
+  it('retains a bounded number of drafts per person, evicting the oldest that no editor of this window has', () => {
+    signInAs('person-2');
+    store(composeDraftKey('old-0'), JSON.stringify({ logicalId: 'old-0', html: '<p>second person</p>', savedAt: '' }));
+    signInAs('person-1');
+    for (let i = 0; i < 54; i += 1) {
+      store(
+        composeDraftKey(`old-${i}`),
         JSON.stringify({
-          logicalId: `lid-${i}`,
+          logicalId: `old-${i}`,
           html: `<p>${i}</p>`,
           // Ascending timestamps: lid-0 is the oldest.
           savedAt: new Date(Date.UTC(2026, 7, 1, 0, i)).toISOString(),
         })
       );
     }
-    // One more write triggers the prune.
-    saveComposeDraft('lid-newest', '<p>newest</p>');
+    // An editor of this window has read one of the oldest. One more write triggers the prune.
+    expect(getComposeDraft('old-1')).not.toBeNull();
+    saveComposeDraft('newest', '<p>newest</p>');
 
-    const remaining = Object.keys(window.localStorage).filter(k => k.startsWith(`${COMPOSE_DRAFT_CONTENT_KEY}:`));
-    expect(remaining.length).toBe(10);
-    // The just-written draft always survives; the oldest do not.
-    expect(getComposeDraft('lid-newest')?.html).toBe('<p>newest</p>');
-    expect(getComposeDraft('lid-0')).toBeNull();
-    expect(getComposeDraft('lid-13')?.html).toBe('<p>13</p>');
+    expect(personalStorage()!.keys()).toHaveLength(51);
+    expect(getComposeDraft('newest')?.html).toBe('<p>newest</p>');
+    expect([0, 1, 2, 3, 4, 5].filter(i => hasComposeDraft(`old-${i}`))).toEqual([1, 5]);
+    signInAs('person-2');
+    expect(getComposeDraft('old-0')?.html).toBe('<p>second person</p>');
+  });
+
+  it('leaves every stored draft when the storage is full, also the earlier text of the same document', () => {
+    for (let i = 0; i < 55; i += 1)
+      store(composeDraftKey(`full-${i}`), JSON.stringify({ logicalId: `full-${i}`, html: 'x' }));
+    const full = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full');
+    });
+    try {
+      saveComposeDraft('full-54', '<p>new</p>');
+    } finally {
+      full.mockRestore();
+    }
+    expect(personalStorage()!.keys()).toHaveLength(55);
+    expect(getComposeDraft('full-54')?.html).toBe('x');
   });
 
   it('clear(logicalId) removes the draft only when the slot matches that id', () => {
@@ -138,8 +154,6 @@ describe('composeDraftStore', () => {
 
   it('never persists an empty logical id', () => {
     saveComposeDraft('', '<p>a</p>');
-    expect(window.localStorage.getItem(COMPOSE_DRAFT_CONTENT_KEY)).toBeNull();
-    expect(window.localStorage.getItem(composeDraftKey(''))).toBeNull();
     expect(window.localStorage.length).toBe(0);
   });
 
@@ -150,13 +164,13 @@ describe('composeDraftStore', () => {
   });
 
   it('returns null for a corrupt (unparseable) slot rather than throwing', () => {
-    window.localStorage.setItem(composeDraftKey('lid-1'), '{ not valid json');
+    store(composeDraftKey('lid-1'), '{ not valid json');
     expect(() => getComposeDraft('lid-1')).not.toThrow();
     expect(getComposeDraft('lid-1')).toBeNull();
   });
 
   it('returns null for a slot missing the html field', () => {
-    window.localStorage.setItem(composeDraftKey('lid-1'), JSON.stringify({ logicalId: 'lid-1' }));
+    store(composeDraftKey('lid-1'), JSON.stringify({ logicalId: 'lid-1' }));
     expect(getComposeDraft('lid-1')).toBeNull();
   });
 });

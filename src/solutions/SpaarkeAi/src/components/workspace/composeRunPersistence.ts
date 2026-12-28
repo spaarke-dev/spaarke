@@ -31,6 +31,13 @@
  * by a TTL (hours, not days) + explicit-close removal; the schema is versioned +
  * additive.
  *
+ * ── What an entry holds ──────────────────────────────────────────────────────
+ * Ids and settings only (`sessionTabContentRules`), under the general title. The
+ * text of an unsaved draft is the exception: it stays, whatever its age, until the
+ * server has confirmed that it is stored or the person closes the tab. Reading and
+ * writing both apply this rule, so an older entry is reduced when it is read.
+ * Each signed-in person has their own entry (`personalStorage`).
+ *
  * The module is PURE (no React, no direct global reads except through the
  * injectable `Storage` param) so every branch is unit-testable in isolation.
  * WorkspacePane owns the `deriveComposeInstanceKey` derivation and the PaneEvent
@@ -41,6 +48,11 @@
  * @see ChatEndpoints.ProjectComposeOutputs — GET /api/ai/chat/sessions/{id}/compose-outputs
  *      (the ledger the resume poll reads for findings)
  */
+
+import type { SerializableWorkspaceTab } from './WorkspaceTabManager';
+import { personalStorage } from '@spaarke/ui-components';
+import { generalTitleOf, reduceTabData, unsavedDraftHtmlOf, withDraftHtml } from './sessionTabContentRules';
+import { keepOnlyDrafts } from './unnamedCopy';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -147,6 +159,8 @@ export interface ComposeLedgerOutputLike {
   turn?: number;
   disposition?: string;
   payload?: unknown;
+  /** Set when the server returns the entry without its payload: not available to the person, or not loaded just now. */
+  state?: 'unavailable' | 'try-again';
 }
 
 // ---------------------------------------------------------------------------
@@ -155,13 +169,21 @@ export interface ComposeLedgerOutputLike {
 
 function resolveStorage(storage?: StorageLike): StorageLike | null {
   if (storage) return storage;
+  keepOnlyDrafts(COMPOSE_RUN_STATE_STORAGE_KEY, draftEntriesOf);
+  return personalStorage();
+}
+
+/** The stored snapshot `raw` with its unsaved drafts only, or null when it has none. */
+function draftEntriesOf(raw: string): ComposeRunPersistenceSnapshot | null {
+  let parsed: ComposeRunPersistenceSnapshot | null;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (typeof localStorage !== 'undefined' && localStorage) return localStorage;
+    parsed = JSON.parse(raw) as ComposeRunPersistenceSnapshot | null;
   } catch {
-    /* localStorage may throw in private mode / sandboxed contexts. */
+    return null;
   }
-  return null;
+  if (!Array.isArray(parsed?.tabs)) return null;
+  const tabs = reduceEntries(parsed.tabs.filter((entry) => !!entry && draftHtmlOfEntry(entry) !== null));
+  return tabs.length > 0 ? { version: parsed.version, tabs } : null;
 }
 
 /**
@@ -194,7 +216,68 @@ export function readComposeRunState(
   }
   const fresh = pruneExpiredTabs(parsed.tabs, now, ttlMs);
   if (fresh.length === 0) return null;
-  return { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: fresh };
+  const reduced: ComposeRunPersistenceSnapshot = { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: reduceEntries(fresh) };
+  if (JSON.stringify(reduced) !== raw) writeComposeRunState(reduced, store);
+  return reduced.tabs.length > 0 ? reduced : null;
+}
+
+const DRAFT_TAB_KEY_PREFIX = 'draft-tab:';
+
+/** The `instanceKey` of a tab that holds an unsaved draft: the draft has no id of its own, so the tab's id stands for it. */
+export function draftTabKey(tabId: string): string {
+  return `${DRAFT_TAB_KEY_PREFIX}${tabId}`;
+}
+
+/** The tab id in a {@link draftTabKey}. */
+export function tabIdOfDraftKey(instanceKey: string): string {
+  return instanceKey.slice(DRAFT_TAB_KEY_PREFIX.length);
+}
+
+/** The unsaved draft text of an entry, or null. */
+export function draftHtmlOfEntry(entry: PersistedComposeTab): string | null {
+  return unsavedDraftHtmlOf('compose', entry.widgetData);
+}
+
+/**
+ * The entries with an unsaved draft, as tabs to open in session `sessionId`. A draft belongs to the session it was opened in, if
+ * there was one: that session can be about another Analysis than the current one.
+ */
+export function draftTabsOf(
+  snapshot: ComposeRunPersistenceSnapshot | null,
+  sessionId: string | null | undefined
+): SerializableWorkspaceTab[] {
+  return (snapshot?.tabs ?? [])
+    .filter(entry => draftHtmlOfEntry(entry) !== null && (!entry.sessionId || entry.sessionId === sessionId))
+    .map(entry => ({
+      id: tabIdOfDraftKey(entry.instanceKey),
+      widgetType: entry.widgetType,
+      widgetData: entry.widgetData,
+      displayName: entry.displayName,
+    }));
+}
+
+/** The entries as they may be stored. An entry that names nothing to open is left out. */
+function reduceEntries(entries: readonly PersistedComposeTab[]): PersistedComposeTab[] {
+  return entries.flatMap((entry, index) => {
+    if (typeof entry.instanceKey !== 'string') return [];
+    const html = draftHtmlOfEntry(entry);
+    const ids = reduceTabData('compose', entry.widgetData);
+    if (html === null && (ids === null || entry.instanceKey.startsWith('name:'))) return [];
+    return [
+      {
+        instanceKey:
+          html !== null && !entry.instanceKey.startsWith(DRAFT_TAB_KEY_PREFIX)
+            ? draftTabKey(`wstab-${entry.savedAt + index}-compose`)
+            : entry.instanceKey,
+        widgetType: 'compose' as const,
+        widgetData: html === null ? ids : withDraftHtml(ids, html),
+        displayName: generalTitleOf('compose') ?? 'Compose',
+        savedAt: entry.savedAt,
+        ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
+        ...(entry.run ? { run: { inFlight: entry.run.inFlight, dispatchedAt: entry.run.dispatchedAt } } : {}),
+      },
+    ];
+  });
 }
 
 /** Persist a snapshot (best-effort — swallows quota/security errors). Empty snapshots remove the key. */
@@ -205,11 +288,12 @@ export function writeComposeRunState(
   const store = resolveStorage(storage);
   if (!store) return;
   try {
-    if (!snapshot || snapshot.tabs.length === 0) {
+    const tabs = reduceEntries(snapshot?.tabs ?? []);
+    if (!snapshot || tabs.length === 0) {
       store.removeItem(COMPOSE_RUN_STATE_STORAGE_KEY);
       return;
     }
-    store.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, JSON.stringify(snapshot));
+    store.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, JSON.stringify({ version: snapshot.version, tabs }));
   } catch {
     /* best-effort only */
   }
@@ -219,14 +303,20 @@ export function writeComposeRunState(
 // Pure snapshot transforms
 // ---------------------------------------------------------------------------
 
-/** Drop tabs whose `savedAt` is older than `now - ttlMs` (also drops malformed savedAt). */
+/**
+ * Drop tabs whose `savedAt` is older than `now - ttlMs` (also drops malformed savedAt). An entry with an unsaved draft is kept
+ * whatever its age: it is the only copy.
+ */
 export function pruneExpiredTabs(
   tabs: readonly PersistedComposeTab[],
   now: number,
   ttlMs: number = COMPOSE_RUN_STATE_TTL_MS
 ): PersistedComposeTab[] {
   return tabs.filter(
-    t => typeof t.savedAt === 'number' && Number.isFinite(t.savedAt) && now - t.savedAt <= ttlMs
+    t =>
+      typeof t.savedAt === 'number' &&
+      Number.isFinite(t.savedAt) &&
+      (now - t.savedAt <= ttlMs || draftHtmlOfEntry(t) !== null)
   );
 }
 
@@ -263,6 +353,31 @@ export function removePersistedComposeTab(
   const tabs = prevTabs.filter(t => t.instanceKey !== instanceKey);
   if (tabs.length === 0) return null;
   return { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs };
+}
+
+/** The tab with the entry `fromKey` now shows `widgetData`, whose key is `toKey`: move its entry, with its session and run. */
+export function movePersistedComposeTab(
+  prev: ComposeRunPersistenceSnapshot | null,
+  fromKey: string,
+  toKey: string | undefined,
+  widgetData: unknown
+): ComposeRunPersistenceSnapshot | null {
+  const entry = prev?.tabs.find(t => t.instanceKey === fromKey);
+  const rest = removePersistedComposeTab(prev, fromKey);
+  return entry && toKey ? upsertPersistedComposeTab(rest, { ...entry, instanceKey: toKey, widgetData }) : rest;
+}
+
+/** Remove the entries whose draft text the server has confirmed: it returns that tab with the session. */
+export function removeStoredDrafts(
+  prev: ComposeRunPersistenceSnapshot | null,
+  isStored: (tabId: string, html: string) => boolean
+): ComposeRunPersistenceSnapshot | null {
+  const isStoredDraft = (entry: PersistedComposeTab): boolean => {
+    const html = draftHtmlOfEntry(entry);
+    return html !== null && isStored(tabIdOfDraftKey(entry.instanceKey), html);
+  };
+  const tabs = (prev?.tabs ?? []).filter(entry => !isStoredDraft(entry));
+  return tabs.length === 0 ? null : { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs };
 }
 
 /** Mark a tab's review run in-flight (persist-on-run-start). No-op when the tab is absent. */

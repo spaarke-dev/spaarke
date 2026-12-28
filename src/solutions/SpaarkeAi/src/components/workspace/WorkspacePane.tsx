@@ -71,18 +71,25 @@ import { usePaneCollapseContext, useComposeLaunch, useAnalysisLaunch } from '../
 // `@spaarke/compose-components` barrel) so this workspace-pane module does NOT transitively pull the
 // TipTap editor widgets — mirrors ConversationPane's deep-import rationale. Resolves in Vite + jest.
 import { useComposeVisibility } from '@spaarke/compose-components/context/composeActionBridge';
+import { NO_DRAFT_TAB } from '@spaarke/compose-components/context/composeDraftTab';
+import { draftsOfTab } from '@spaarke/compose-components/widgets/composeIdentity';
 // spaarkeai-assistant-enhancements-r3 task 001 — the widget-agnostic active-item conduit. The tab-focus
 // feed below publishes the active single-item tab's thin handle (id/type/label; NEVER bytes — ADR-015)
 // and clears it for multi-item / dashboard / no tab. Additive to the existing composeVisibility flow.
 import { usePublishActiveItem, type ActiveItemHandle } from './activeItemConduit';
-import { WorkspaceTabManager } from './WorkspaceTabManager';
+import { WorkspaceTabManager, distinctTabId } from './WorkspaceTabManager';
 import type {
   ActiveTabSnapshot,
+  SerializableWorkspaceTab,
   WorkspaceTab,
   WorkspaceTabManagerState,
   WorkspaceTabPersistenceSnapshot,
 } from './WorkspaceTabManager';
 import { WorkspaceTabManagerComponent } from './WorkspaceTabManagerComponent';
+import { dropStoredDrafts, holdsDraft, localTabsOf, readLocalTabCopy, removeLocalTab, writeLocalTabCopy } from './localTabCopy';
+import { SessionTabSaver, isTemporaryFault, retryDelay, type TabSaveProblem } from './sessionTabSaver';
+import { generalTitleOf, reduceTabData, unsavedDraftHtmlOf } from './sessionTabContentRules';
+import { WorkspaceNotices } from './WorkspaceNotices';
 import { WorkspacePaneMenu } from './WorkspacePaneMenu';
 import { DocketingButton } from './DocketingButton';
 // spaarkeai-compose-r2 UNIFY — the DIRECT 'compose' widget's seed shape. Used to
@@ -119,11 +126,16 @@ import {
   writeComposeRunState,
   upsertPersistedComposeTab,
   removePersistedComposeTab,
+  movePersistedComposeTab,
+  draftTabsOf,
   clearRunInFlight,
   clearRunInFlightBySession,
   isRunResumable,
   hasFindings,
   findLatestFindingsPayload,
+  draftHtmlOfEntry,
+  draftTabKey,
+  removeStoredDrafts,
   withComposeSessionId,
   COMPOSE_RUN_IN_FLIGHT_MAX_MS,
   type ComposeLedgerOutputLike,
@@ -201,28 +213,6 @@ export function tabAnchorKeyForContext(entityContext: TabAnchorEntityContext | n
   return `${TAB_ANCHOR_KEY_PREFIX}__${entityContext.entityType.toLowerCase()}:${entityContext.entityId.toLowerCase()}`;
 }
 
-/** Safe localStorage read — returns null on parse failure or unavailable storage. */
-function readLocalTabSnapshot(key: string): WorkspaceTabPersistenceSnapshot | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as WorkspaceTabPersistenceSnapshot;
-    if (!parsed || !Array.isArray(parsed.tabs)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-/** Safe localStorage write — silently swallows quota/security errors (best-effort). */
-function writeLocalTabSnapshot(key: string, snapshot: WorkspaceTabPersistenceSnapshot): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(snapshot));
-  } catch {
-    /* localStorage may be unavailable (quota / private mode) — best-effort only. */
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Compose instance-key derivation (spaarkeai-compose-r2 — multi-Compose-tab)
 // ---------------------------------------------------------------------------
@@ -286,6 +276,51 @@ export function deriveComposeInstanceKey(widgetData: unknown): string | undefine
 function composeTabInstanceKey(tab: { widgetData?: unknown }): string | undefined {
   return deriveComposeInstanceKey(tab.widgetData);
 }
+
+/** The key of a Compose tab in the home-surface store: an unsaved draft has no id of its own, so its tab stands for it. */
+function persistedComposeKey(tab: WorkspaceTab): string | undefined {
+  return holdsDraft(tab) ? draftTabKey(tab.id) : composeTabInstanceKey(tab);
+}
+
+/**
+ * Whether the tab holds work of the person that is not saved, beside what its Compose editor says: an unsaved draft it was
+ * opened with, text that was written in it and is only in the browser, edits of an analysis, or a Compose tab the server
+ * returned without content, which may hold a draft.
+ */
+function keepsUnsavedWork(tab: WorkspaceTab, sessionId: string | null | undefined): boolean {
+  if (tab.widgetType === 'compose' && tab.state) return true;
+  const edits = (tab.widgetData as { draftSections?: unknown } | null)?.draftSections;
+  return holdsDraft(tab) || edits != null || draftsOfTab(distinctTabId(tab.id, sessionId) ?? NO_DRAFT_TAB).length > 0;
+}
+
+/** An open tab shows the same thing as a saved one, so the saved one is not opened beside it. */
+export function isSameTab(
+  open: Pick<SerializableWorkspaceTab, 'id' | 'widgetType' | 'widgetData' | 'state'>,
+  saved: SerializableWorkspaceTab
+): boolean {
+  if (open.state || saved.state || open.widgetType !== saved.widgetType) return false;
+  const draft = unsavedDraftHtmlOf(open.widgetType, open.widgetData);
+  if (draft !== null || holdsDraft(saved)) return draft === unsavedDraftHtmlOf(saved.widgetType, saved.widgetData);
+  if (open.widgetType === 'compose') {
+    const key = composeTabInstanceKey(saved);
+    return key !== undefined && !key.startsWith('name:') && key === composeTabInstanceKey(open);
+  }
+  if (open.widgetType === 'workspace') {
+    const layoutId = (saved.widgetData as { layoutId?: string } | null)?.layoutId;
+    return !!layoutId && layoutId === (open.widgetData as { layoutId?: string } | null)?.layoutId;
+  }
+  if (open.widgetType === 'document-viewer') {
+    const documentId = (saved.widgetData as { documentId?: string } | null)?.documentId;
+    if (documentId) return documentId === (open.widgetData as { documentId?: string } | null)?.documentId;
+  }
+  if (!getWorkspaceWidgetMetadata(open.widgetType)?.allowMultiple) return true;
+  const dataOf = (tab: { widgetType: string; widgetData: unknown }): string =>
+    JSON.stringify(reduceTabData(tab.widgetType, tab.widgetData));
+  return open.id === saved.id && dataOf(open) === dataOf(saved);
+}
+
+/** Tab ids are numbered from here, so two browser windows do not give their tabs the same ids. */
+const firstTabSequence = (): number => Date.now() * 1000 + Math.floor(Math.random() * 1000);
 
 /**
  * Derive the widget-agnostic ACTIVE-ITEM handle for a workspace tab (spaarkeai-assistant-enhancements-r3
@@ -534,12 +569,25 @@ export function WorkspacePane({
   // letting the dispatch closure capture the latest `dispatch` reference.
   const activeTabChangeRef = React.useRef<((snapshot: ActiveTabSnapshot) => void) | null>(null);
 
+  /** The tabs whose Compose editor holds unsaved work now. */
+  const unsavedTabsRef = React.useRef(new Set<string>());
+  const handleTabUnsavedWorkChange = React.useCallback((tabId: string, hasUnsavedWork: boolean): void => {
+    if (hasUnsavedWork) unsavedTabsRef.current.add(tabId);
+    else unsavedTabsRef.current.delete(tabId);
+  }, []);
+  const forgetTabRef = React.useRef<((tab: WorkspaceTab) => void) | null>(null);
+  /** A tab was not opened, because every open one holds unsaved work. */
+  const [isTabRefused, setIsTabRefused] = React.useState(false);
+
   // Stable manager reference — never recreated across re-renders.
   // The onPersistChange / onActiveTabChange callbacks are themselves stable;
   // they just dispatch through the current ref values (so updates to deps
   // refresh cleanly without re-instantiating the manager).
   const managerRef = React.useRef<WorkspaceTabManager>(
     new WorkspaceTabManager({
+      firstSequence: firstTabSequence(),
+      holdsUnsavedWork: tab => unsavedTabsRef.current.has(tab.id) || keepsUnsavedWork(tab, chatSessionIdRef.current),
+      onTabEvicted: tab => forgetTabRef.current?.(tab),
       onPersistChange: snapshot => {
         persistTabsRef.current?.(snapshot);
       },
@@ -581,62 +629,84 @@ export function WorkspacePane({
   // ---------------------------------------------------------------------------
   // Debounced write-through — NFR-09 (task 065)
   //
-  // The manager fires onPersistChange synchronously on every mutation. We
-  // coalesce rapid bursts (e.g. FIFO eviction adding + removing) by buffering
-  // the latest snapshot in a ref and flushing once per ~200ms tick. The
-  // write-through is best-effort: on failure we log telemetry and continue
-  // (in-memory state remains correct, restore on next mount may be stale).
+  // The manager fires onPersistChange synchronously on every mutation. Two
+  // copies are written, each once per ~200ms burst: the browser's own copy
+  // (`localTabCopy`, for a surface bound to a record) and the server's
+  // (`sessionTabSaver`, once there is a session whose stored tabs this browser
+  // has). Neither failure closes or changes an open tab.
   // ---------------------------------------------------------------------------
 
-  const pendingSnapshotRef = React.useRef<WorkspaceTabPersistenceSnapshot | null>(null);
-  const persistTimerRef = React.useRef<number | null>(null);
+  const [saveProblem, setSaveProblem] = React.useState<{ sessionId: string; problem: TabSaveProblem } | null>(null);
+  const tabRequestRef = React.useRef({ bffBaseUrl, authenticatedFetch, tabAnchorKey });
+  tabRequestRef.current = { bffBaseUrl, authenticatedFetch, tabAnchorKey };
+
+  const saverRef = React.useRef<SessionTabSaver | null>(null);
+  saverRef.current ??= new SessionTabSaver({
+    isSameTab,
+    send: async (sessionId, body) => {
+      const request = tabRequestRef.current;
+      const url = buildBffApiUrl(request.bffBaseUrl, `/ai/chat/sessions/${encodeURIComponent(sessionId)}/tabs`);
+      await request.authenticatedFetch(url, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+    },
+    onProblem: (sessionId, problem) => setSaveProblem(problem ? { sessionId, problem } : null),
+    onSaved: sessionId => {
+      // The server holds these drafts now, so the browser's own copies of them can go.
+      const isStored = (tabId: string, html: string): boolean => saverRef.current!.isDraftStored(sessionId, tabId, html);
+      if (tabRequestRef.current.tabAnchorKey) dropStoredDrafts(tabRequestRef.current.tabAnchorKey, isStored);
+      const homeTabs = readComposeRunState(Date.now());
+      if (homeTabs?.tabs.some(entry => draftHtmlOfEntry(entry) !== null)) {
+        writeComposeRunState(removeStoredDrafts(homeTabs, isStored));
+      }
+    },
+    onFailure: (sessionId, err) =>
+      logTelemetryError(TELEMETRY_TAB_RESTORE_SAVE_FAILURE, {
+        sessionId,
+        message: err instanceof Error ? err.message : String(err),
+      }),
+  });
+  const saver = saverRef.current;
+
+  /** The upload a Compose tab was opened from, by tab id, once it was saved as a document: opening the upload again shows that tab. */
+  const savedUploadsRef = React.useRef(new Map<string, string>());
+  React.useEffect(() => {
+    saver.start();
+    return () => saver.stop();
+  }, [saver]);
+
+  const pendingLocalCopyRef = React.useRef<(() => void) | null>(null);
+  const localCopyTimerRef = React.useRef<number | null>(null);
+
+  /** Write the waiting local copy now, or drop it. */
+  const endLocalCopyWait = React.useCallback((write: boolean): void => {
+    if (localCopyTimerRef.current !== null) window.clearTimeout(localCopyTimerRef.current);
+    localCopyTimerRef.current = null;
+    const pending = pendingLocalCopyRef.current;
+    pendingLocalCopyRef.current = null;
+    if (write) pending?.();
+  }, []);
 
   const persistTabs = React.useCallback(
     (snapshot: WorkspaceTabPersistenceSnapshot): void => {
-      pendingSnapshotRef.current = snapshot;
-      if (persistTimerRef.current !== null) {
-        window.clearTimeout(persistTimerRef.current);
+      // Task 025 (FR-09): the local copy is anchored on the bound record — NOT gated on chatSessionId —
+      // so a pre-session/ribbon-compose tab survives a refresh.
+      if (tabAnchorKey) {
+        endLocalCopyWait(false);
+        pendingLocalCopyRef.current = () =>
+          writeLocalTabCopy(tabAnchorKey, snapshot, chatSessionId, (tabId, html) =>
+            saver.isDraftStored(chatSessionId, tabId, html)
+          );
+        localCopyTimerRef.current = window.setTimeout(() => endLocalCopyWait(true), 200);
       }
-      persistTimerRef.current = window.setTimeout(async () => {
-        persistTimerRef.current = null;
-        const snap = pendingSnapshotRef.current;
-        pendingSnapshotRef.current = null;
-        if (!snap) return;
-
-        // Task 025 (FR-09): anchor persistence on the Analysis record — NOT gated on
-        // chatSessionId — so a pre-session/ribbon-compose tab survives a refresh. Always
-        // write the local anchor-keyed cache; the BFF PATCH below remains additive once a
-        // durable session exists (cross-device store-of-record for that session).
-        if (tabAnchorKey) {
-          writeLocalTabSnapshot(tabAnchorKey, snap);
-        }
-
-        if (!chatSessionId || !bffBaseUrl || !isAuthenticated) return;
-
-        try {
-          const url = buildBffApiUrl(bffBaseUrl, `/ai/chat/sessions/${encodeURIComponent(chatSessionId)}/tabs`);
-          await authenticatedFetch(url, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
-            body: JSON.stringify(snap),
-          });
-        } catch (err) {
-          // authenticatedFetch THROWS ApiError(404) rather than returning it: the session is not yet
-          // known to the BFF — benign (best-effort), not a save failure.
-          if (isApiError(err, 404)) return;
-          logTelemetryError(TELEMETRY_TAB_RESTORE_SAVE_FAILURE, {
-            sessionId: chatSessionId,
-            message: err instanceof Error ? err.message : String(err),
-          });
-          // Continue — write-through is best-effort. In-memory state is the
-          // source of truth until the next successful save.
-        }
-      }, 200);
+      if (chatSessionId && bffBaseUrl && isAuthenticated) saver.save(chatSessionId, snapshot);
     },
-    [chatSessionId, tabAnchorKey, bffBaseUrl, isAuthenticated, authenticatedFetch]
+    [chatSessionId, tabAnchorKey, bffBaseUrl, isAuthenticated, saver, endLocalCopyWait]
   );
 
   // Update the forwarding ref every render so the manager calls the latest
@@ -759,34 +829,24 @@ export function WorkspacePane({
     broadcastTabsSnapshotRef.current = broadcastTabsSnapshot;
   }, [broadcastTabsSnapshot]);
 
-  // On unmount: cancel any pending timer to avoid late writes against a stale
-  // session id. The in-memory snapshot is discarded; the most recent
-  // successful write to BFF remains authoritative.
-  React.useEffect(() => {
-    return () => {
-      if (persistTimerRef.current !== null) {
-        window.clearTimeout(persistTimerRef.current);
-        persistTimerRef.current = null;
-      }
-    };
-  }, []);
+  // On unmount: write a waiting local copy, which may hold a draft that is stored nowhere else.
+  React.useEffect(() => () => endLocalCopyWait(true), [endLocalCopyWait]);
 
   // ---------------------------------------------------------------------------
   // Restore on mount — NFR-09 (task 065)
   //
   // Fetches the persisted tab snapshot for the current chat session and
-  // hydrates the manager. 404 is benign (no tabs to restore). Other failures
-  // emit telemetry and leave the workspace in its default Home-only state.
-  // Guard: restoreFromPersistence() itself no-ops if a non-Home tab is
-  // already open, so an in-flight session won't be clobbered if the user
-  // opens a tab during the restore window.
+  // adds its tabs beside the ones that are open. 404 is benign (no tabs to
+  // restore). After any other failure the session's tabs are unknown: nothing
+  // is saved for it, the local copy is not opened, and the read is tried
+  // again; the workspace settles meanwhile, so the person can work.
   //
   // G-P3 UAT round-3 R3-3 (2026-07-07): `tabRestoreSettled` sequences the
   // auto-install-default and pin auto-open effects AFTER this restore. Before
   // this gate existed, the auto-install effect's `addTab` routinely landed
   // FIRST on refresh (its layouts fetch resolves faster than restore's
-  // GET + widget resolution), which (a) made restoreFromPersistence's
-  // hasNonHomeTab guard silently no-op — dropping every persisted tab — and
+  // GET + widget resolution), which (a) opened a default tab beside the
+  // persisted ones and
   // (b) fired the debounced PATCH write-through, OVERWRITING the server
   // store with only the fresh default tab (App Insights: SaveTabs
   // tabCount=2 at 16:48:10Z → refresh GET 16:49:05Z → SaveTabs tabCount=1
@@ -797,6 +857,15 @@ export function WorkspacePane({
 
   const [tabRestoreSettled, setTabRestoreSettled] = React.useState(false);
 
+  /** The stored tabs of the session are here (or there is no session): the browser's own copies may be opened. */
+  const [areStoredTabsHere, setAreStoredTabsHere] = React.useState(false);
+  const [isTabLoadFailed, setIsTabLoadFailed] = React.useState(false);
+  /** Raised by "Try again" to read the session's tabs once more. */
+  const [tabLoadRequest, setTabLoadRequest] = React.useState(0);
+
+  /** The session of the existing Analysis this page was opened for: undefined until known, null when it has none. */
+  const [analysisSessionId, setAnalysisSessionId] = React.useState<string | null | undefined>(undefined);
+
   // FR-D1 (spaarkeai-assistant-enhancements-r2) — in-place SESSION SWITCH support.
   //
   // `lastRestoredSessionIdRef` holds the id of the session whose tabs this manager
@@ -804,18 +873,39 @@ export function WorkspacePane({
   // session — nothing to clear) from a genuine in-place session SWITCH (session A →
   // session B, i.e. reopening a History entry). On a switch the manager still holds
   // the PRIOR session's tabs, so the restore effect below must clear them FIRST —
-  // otherwise `restoreFromPersistence()` no-ops (its hasNonHomeTab guard), the prior
-  // tabs stay visible on the reopened session AND get PATCHed onto the reopened
-  // session's /tabs store (the overwrite hazard FR-D1 fixes).
+  // otherwise the prior tabs stay visible on the reopened session AND get PATCHed
+  // onto the reopened session's /tabs store (the overwrite hazard).
   const lastRestoredSessionIdRef = React.useRef<string | null>(null);
+
+  /** How the current session was opened: loading it again keeps that. `isDocumentOnly`: its stored tabs stay out of view. */
+  const openingRef = React.useRef<{ sessionId: string | null; isSwitch: boolean; isDocumentOnly: boolean } | null>(null);
+
+  const isExistingAnalysis = analysisLaunch?.mode === 'existing';
+
+  /** The session's stored tabs, or null when the server knows no such session. Any other failure is thrown. */
+  const loadStoredTabs = React.useCallback(
+    async (sessionId: string): Promise<WorkspaceTabPersistenceSnapshot | null> => {
+      const url = buildBffApiUrl(bffBaseUrl, `/ai/chat/sessions/${encodeURIComponent(sessionId)}/tabs`);
+      try {
+        const response = await authenticatedFetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
+        const stored = (await response.json()) as Partial<WorkspaceTabPersistenceSnapshot>;
+        return { tabs: Array.isArray(stored.tabs) ? stored.tabs : [], activeTabId: stored.activeTabId ?? null };
+      } catch (err) {
+        if (isApiError(err, 404)) return null;
+        throw err;
+      }
+    },
+    [bffBaseUrl, authenticatedFetch]
+  );
 
   // FR-D1: set when a compose `widget_load` ADOPTS a session (the wizard→review
   // hand-off, or the cold-load compose re-adoption — both carry `composeSessionId`
   // and drive `ConversationPane.handleSelectHistorySession` to change chatSessionId
   // to that same session). Those flows intentionally show JUST the adopted document,
-  // not the session's full stored tab set (mirroring the analysis-existing skip
-  // above), so the session-switch clear below must NOT wipe the just-opened compose
-  // tab. This is a precise causal marker written by WorkspacePane's own compose
+  // not the session's full stored tab set (mirroring the analysis-existing rule
+  // below), so the session-switch clear below must NOT wipe the just-opened compose
+  // tab. The session's stored tabs stay out of view and go with every save, so they
+  // stay stored. This is a precise causal marker written by WorkspacePane's own compose
   // widget_load handler — not a timing heuristic.
   const composeAdoptionSessionRef = React.useRef<string | null>(null);
 
@@ -824,30 +914,47 @@ export function WorkspacePane({
   // ONLY restore path: when there is no session yet (pre-session/ribbon-compose tab)
   // OR the BFF has no tabs for this session (404 — e.g. a session freshly promoted
   // from a pre-session tab whose saves only ever reached localStorage so far), this
-  // effect falls back to the Analysis-anchored local snapshot (tabAnchorKey) instead
-  // of leaving the workspace silently Home-only.
+  // effect falls back to the Analysis-anchored local copy (tabAnchorKey) instead
+  // of leaving the workspace silently Home-only. A draft that only the local copy
+  // holds is opened in every case.
   React.useEffect(() => {
     if (!bffBaseUrl || !isAuthenticated) return;
 
     // Focused analysis open (headless modal / entry 2c–2d "open existing analysis"): show an
-    // INDEPENDENT session with ONLY this analysis loaded — do NOT restore the accumulated
-    // workspace tab set (neither the server-session tabs nor the per-Analysis localStorage
-    // anchor). The existing-analysis effect below mounts JUST the Compose document; the
-    // Assistant pane restores the bound session's conversation via session_switch. Settle
-    // immediately so that (tabRestoreSettled-gated) effect can proceed. (Owner UAT 2026-07-31:
-    // the headless analysis modal must open independent, not reopen the full workspace tabs.)
-    if (analysisLaunch?.mode === 'existing') {
+    // INDEPENDENT session with ONLY this analysis loaded — the accumulated workspace tab set
+    // (the server-session tabs and the per-Analysis local copy) is NOT shown. The
+    // existing-analysis effect below mounts JUST the Compose document; the Assistant pane
+    // restores the bound session's conversation via session_switch. Settle immediately so that
+    // (tabRestoreSettled-gated) effect can proceed. (Owner UAT 2026-07-31: the headless analysis
+    // modal must open independent, not reopen the full workspace tabs.)
+    // The bound session's stored tabs are still loaded, once it is the current one: they stay
+    // out of view and go with every save. Reopening the session from History shows all of them.
+    const isAnalysisSessionAwaited =
+      isExistingAnalysis &&
+      (analysisSessionId === undefined ||
+        (analysisSessionId !== null &&
+          chatSessionId !== analysisSessionId &&
+          lastRestoredSessionIdRef.current === null));
+    if (isAnalysisSessionAwaited) {
       setTabRestoreSettled(true);
       return;
     }
+
+    const isLoaded =
+      !!chatSessionId && lastRestoredSessionIdRef.current === chatSessionId && saver.isReceived(chatSessionId);
+    if (isLoaded) return;
+
+    // The prior session's last change goes to that session, before its tabs are cleared below.
+    if (lastRestoredSessionIdRef.current) saver.flush(lastRestoredSessionIdRef.current);
+    endLocalCopyWait(true);
+    if (chatSessionId) saver.expect(chatSessionId);
 
     // FR-D1 (spaarkeai-assistant-enhancements-r2) — clear-before-restore on an
     // in-place SESSION SWITCH (reopening a History entry via
     // ConversationPane.handleSelectHistorySession → setChatSessionId).
     //
     // A switch is chatSessionId changing FROM a previously-restored session TO a
-    // different one. The manager still holds the prior session's tabs;
-    // restoreFromPersistence() (below) is a no-op while any non-Home tab exists, so
+    // different one. The manager still holds the prior session's tabs, so
     // without clearing first (a) the prior session's tabs remain visible on the
     // reopened session and (b) they get PATCHed onto the reopened session's /tabs
     // store — corrupting it (the overwrite hazard). Clear FIRST so the GET+restore
@@ -855,9 +962,8 @@ export function WorkspacePane({
     //
     // EXCLUDED — compose adoption: when the switch's target session was just adopted
     // by a compose widget_load (composeAdoptionSessionRef), the just-opened compose
-    // tab must survive (the wizard/re-adoption flows show the adopted document, not
-    // the session's full stored set). Same intent as the analysis-existing early
-    // return above.
+    // tab must survive — those flows intentionally show JUST the adopted document, not
+    // the session's full stored tab set, so clearing would wipe the document they opened.
     //
     // ESCALATION (POML <escalation>): compose tabs on a real History switch ARE
     // cleared. This does NOT silently discard unsaved work: the compose document is
@@ -874,6 +980,17 @@ export function WorkspacePane({
       lastRestoredSessionIdRef.current !== chatSessionId;
     const isComposeAdoption =
       !!chatSessionId && composeAdoptionSessionRef.current === chatSessionId;
+    const opening =
+      openingRef.current?.sessionId === (chatSessionId ?? null)
+        ? openingRef.current
+        : {
+            sessionId: chatSessionId ?? null,
+            isSwitch: isSessionSwitch,
+            isDocumentOnly: isComposeAdoption || (isExistingAnalysis && openingRef.current === null),
+          };
+    openingRef.current = opening;
+    // From here on the open tabs are those of this session, also when the person goes on before its tabs are here.
+    lastRestoredSessionIdRef.current = chatSessionId ?? null;
     if (isSessionSwitch) {
       const manager = managerRef.current;
       const priorTabs = manager.getSnapshot().tabs;
@@ -883,18 +1000,13 @@ export function WorkspacePane({
         // something to clear.
         if (priorTabs.some((t) => t.kind === 'widget')) {
           manager.clearAllTabs();
-          // clearAllTabs() just scheduled a debounced PATCH of the now-EMPTY tab set
-          // against the NEW chatSessionId. Cancel it SYNCHRONOUSLY (before any await
-          // below) so an empty set is never written over the reopened session's
-          // stored tabs; the GET+restore below repopulates from that same store.
-          if (persistTimerRef.current !== null) {
-            window.clearTimeout(persistTimerRef.current);
-            persistTimerRef.current = null;
-          }
-          pendingSnapshotRef.current = null;
+          // clearAllTabs() just scheduled a write of the now-EMPTY tab set to the local copy. Drop it: the
+          // tabs were cleared from view, not closed. Nothing is sent to the server, because this session's
+          // stored tabs are still awaited (see `saver.expect` above).
+          endLocalCopyWait(false);
           syncState();
         }
-      } else if (priorTabs.some((t) => t.kind === 'widget' && t.widgetType !== 'compose')) {
+      } else if (priorTabs.some((t) => t.kind === 'widget' && (t.widgetType !== 'compose' || holdsDraft(t)))) {
         // Compose adoption (Finding 2 guard): the adoption skips the FULL clear so the
         // just-opened compose tab survives — but the manager may still hold NON-compose
         // tabs from the PRIOR session (e.g. the home default layout at a cold-load
@@ -902,108 +1014,116 @@ export function WorkspacePane({
         // hand-off). Those do NOT belong to the adopted session and would otherwise
         // ride onto it on the next write-through. Clear them while PRESERVING compose
         // (the adopted document + any compose work-product) — the same preserve
-        // semantics the exclusive-playbook path uses. The resulting snapshot
-        // ([compose…]) is the correct state for the adopted session, so the debounced
-        // write-through is left in place (NOT cancelled) to record it.
+        // semantics the exclusive-playbook path uses. An unsaved draft belongs to the
+        // session it was opened in: it is stored there, or in the browser's copy for it.
         manager.clearAllTabs({ preserveWidgetTypes: ['compose'] });
+        for (const tab of priorTabs) if (holdsDraft(tab)) manager.closeTab(tab.id);
         syncState();
       }
     }
 
     let cancelled = false;
-    (async () => {
-      let restoredFromServer = false;
+    let retryTimer: number | null = null;
+    const isCancelled = (): boolean => cancelled;
+    const manager = managerRef.current;
 
-      // Ontology task 104 (D-22): the 'ontology-admin' tab is registered only after the capability probe answers
-      // (main.tsx step 2b). Start waiting for it NOW (bounded, ONTOLOGY_ADMIN_GATE_RESTORE_WAIT_MS) but do not block the
-      // tabs GET on it: the wait overlaps the GET, and `settleGateFor` below awaits it only when the snapshot being restored
-      // holds an 'ontology-admin' tab, so every other restore, default-layout install and pinned-tab auto-open runs at the
-      // same time as before. Restore resolves through resolveRestorableWorkspaceWidget, which skips a persisted admin tab
-      // the gate has not made available.
-      const gateSettled = whenOntologyAdminGateSettled();
-      const settleGateFor = async (snapshot: WorkspaceTabPersistenceSnapshot): Promise<void> => {
-        if (Array.isArray(snapshot.tabs) && snapshot.tabs.some((t) => t.widgetType === ONTOLOGY_ADMIN_WIDGET_TYPE)) {
-          await gateSettled;
-        }
-      };
+    // Ontology task 104 (D-22): the 'ontology-admin' tab is registered only after the capability probe answers
+    // (main.tsx step 2b). Start waiting for it NOW (bounded, ONTOLOGY_ADMIN_GATE_RESTORE_WAIT_MS) but do not block the
+    // tabs GET on it: the wait overlaps the GET, and `addTabs` below awaits it only when the tabs being restored
+    // hold an 'ontology-admin' tab, so every other restore, default-layout install and pinned-tab auto-open runs at the
+    // same time as before. Restore resolves through resolveRestorableWorkspaceWidget, which skips a persisted admin tab
+    // the gate has not made available.
+    const gateSettled = whenOntologyAdminGateSettled();
+    const addTabs = async (snapshot: WorkspaceTabPersistenceSnapshot): Promise<void> => {
+      if (snapshot.tabs.length === 0) return;
+      if (snapshot.tabs.some((t) => t.widgetType === ONTOLOGY_ADMIN_WIDGET_TYPE)) await gateSettled;
+      if (cancelled) return;
+      await manager.restoreFromPersistence(snapshot, resolveRestorableWorkspaceWidget, {
+        addToOpenTabs: true,
+        isSameTab,
+        isCancelled,
+      });
+    };
 
+    const settle = (): void => {
+      syncState();
+
+      // Notify ShellStageManager about the restored tab count so it can
+      // advance to the appropriate stage (Stage 3 / Stage 4).
+      dispatch('workspace', {
+        type: 'tab_count_change',
+        tabCount: manager.getSnapshot().tabs.length,
+      });
+
+      // FR-D1: consume the one-shot compose-adoption marker now that this session's
+      // restore settled.
+      if (composeAdoptionSessionRef.current === chatSessionId) {
+        composeAdoptionSessionRef.current = null;
+      }
+
+      // R3-3: settle on EVERY terminal path (server success, local fallback,
+      // no anchor at all, or error) so the auto-install-default + pin
+      // auto-open effects below can proceed.
+      setTabRestoreSettled(true);
+    };
+
+    const load = async (failures: number): Promise<void> => {
+      let stored: WorkspaceTabPersistenceSnapshot | null = null;
       if (chatSessionId) {
         try {
-          const url = buildBffApiUrl(bffBaseUrl, `/ai/chat/sessions/${encodeURIComponent(chatSessionId)}/tabs`);
-          const response = await authenticatedFetch(url, {
-            method: 'GET',
-            headers: { Accept: 'application/json' },
-          });
-          if (cancelled) return;
-
-          const snapshot = (await response.json()) as WorkspaceTabPersistenceSnapshot;
-          if (cancelled) return;
-
-          await settleGateFor(snapshot);
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- set by the effect cleanup during the await; TS cannot see the write
-          if (cancelled) return;
-
-          await managerRef.current.restoreFromPersistence(snapshot, resolveRestorableWorkspaceWidget);
-          if (cancelled) return;
-
-          // restoreFromPersistence no-ops if a non-Home tab already exists (e.g.
-          // the user opened a tab during the restore window) — treat that as a
-          // successful server restore too, since a widget tab is present either way.
-          restoredFromServer = managerRef.current.getSnapshot().tabs.some(t => t.kind === 'widget');
+          stored = await loadStoredTabs(chatSessionId);
         } catch (err) {
           if (cancelled) return;
-          // authenticatedFetch THROWS ApiError(404) rather than returning it — the benign "no tabs
-          // known to the BFF yet" case, which falls through to the local anchor-keyed fallback
-          // below silently.
-          if (!isApiError(err, 404)) {
-            logTelemetryError(TELEMETRY_TAB_RESTORE_LOAD_FAILURE, {
-              sessionId: chatSessionId,
-              message: err instanceof Error ? err.message : String(err),
-            });
-          }
-          // Degrade gracefully — fall through to the local anchor-keyed fallback below.
+          logTelemetryError(TELEMETRY_TAB_RESTORE_LOAD_FAILURE, {
+            sessionId: chatSessionId,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          // What this session has stored is unknown: nothing is saved for it and the local copy stays closed.
+          if (failures === 0) settle();
+          setIsTabLoadFailed(true);
+          if (isTemporaryFault(err)) retryTimer = window.setTimeout(() => void load(failures + 1), retryDelay(failures));
+          return;
         }
+        if (cancelled) return;
+        if (stored && !opening.isDocumentOnly) await addTabs(stored);
+        if (cancelled) return;
       }
 
-      if (!cancelled && !restoredFromServer && tabAnchorKey) {
-        const localSnapshot = readLocalTabSnapshot(tabAnchorKey);
-        if (localSnapshot) {
-          await settleGateFor(localSnapshot);
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- set by the effect cleanup during the await; TS cannot see the write
-          if (!cancelled) {
-            await managerRef.current.restoreFromPersistence(localSnapshot, resolveRestorableWorkspaceWidget);
-          }
-        }
-      }
-
-      if (!cancelled) {
-        syncState();
-
-        // Notify ShellStageManager about the restored tab count so it can
-        // advance to the appropriate stage (Stage 3 / Stage 4).
-        const snap = managerRef.current.getSnapshot();
-        dispatch('workspace', {
-          type: 'tab_count_change',
-          tabCount: snap.tabs.length,
+      if (!opening.isDocumentOnly && (opening.isSwitch || !isExistingAnalysis)) {
+        // The local copy is for a session without stored tabs, and for a draft that is stored nowhere else. After a session
+        // switch it holds the tabs of the prior session, so only drafts are taken from it. A draft whose tab the server
+        // returned without its content stays in the copy, unopened.
+        const isLocalCopyNeeded = !opening.isSwitch && !manager.getSnapshot().tabs.some((t) => t.kind === 'widget');
+        const heldBackIds = (stored?.tabs ?? []).filter((t) => t.state).map((t) => t.id);
+        const copy = tabAnchorKey ? readLocalTabCopy(tabAnchorKey) : null;
+        const homeDrafts = isHomeSurfaceRef.current ? draftTabsOf(readComposeRunState(Date.now()), chatSessionId) : [];
+        await addTabs({
+          tabs: [
+            ...localTabsOf(copy, chatSessionId).filter((t) => isLocalCopyNeeded || holdsDraft(t)),
+            ...homeDrafts,
+          ].filter((t) => !heldBackIds.includes(t.id)),
+          activeTabId: isLocalCopyNeeded ? (copy?.activeTabId ?? null) : null,
         });
-
-        // FR-D1: record the session we just settled on so a later chatSessionId
-        // change is recognized as a switch (clear-before-restore above). Consume the
-        // one-shot compose-adoption marker now that this session's restore settled.
-        lastRestoredSessionIdRef.current = chatSessionId ?? null;
-        if (composeAdoptionSessionRef.current === chatSessionId) {
-          composeAdoptionSessionRef.current = null;
-        }
-
-        // R3-3: settle on EVERY terminal path (server success, local fallback,
-        // no anchor at all, or error) so the auto-install-default + pin
-        // auto-open effects below can proceed.
-        setTabRestoreSettled(true);
+        if (cancelled) return;
       }
-    })();
+
+      setIsTabLoadFailed(false);
+      setAreStoredTabsHere(true);
+      const open = manager.serializeForPersistence();
+      if (chatSessionId) saver.received(chatSessionId, stored, opening.isDocumentOnly ? open : undefined);
+      settle();
+
+      // Tabs the session does not have yet (opened before its stored ones were here, or from the local copy) are saved now.
+      const storedIds = new Set((stored?.tabs ?? []).map((t) => t.id));
+      if (chatSessionId && (open.tabs.some((t) => !storedIds.has(t.id)) || saver.hasUnsentIds(chatSessionId))) {
+        persistTabs(open);
+      }
+    };
+    void load(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       // FR-D1 (Finding 1 — leak-proof marker): the compose-adoption marker is a
       // one-shot consumed at settle (above). If THIS run was a compose adoption whose
       // restore is CANCELLED before it settles (the user switches again before the
@@ -1021,7 +1141,32 @@ export function WorkspacePane({
     // (returned by useAiSession() but identical reference across renders).
     // Including it in deps would re-fire the effect needlessly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatSessionId, tabAnchorKey, bffBaseUrl, isAuthenticated, analysisLaunch?.mode]);
+  }, [chatSessionId, tabAnchorKey, bffBaseUrl, isAuthenticated, isExistingAnalysis, analysisSessionId, tabLoadRequest]);
+
+  // "Try again" on a tab the server returned without its content.
+  const [tryingTabIds, setTryingTabIds] = React.useState<readonly string[]>([]);
+  const handleTabTryAgain = React.useCallback(
+    async (tabId: string): Promise<void> => {
+      if (!chatSessionId) return;
+      setTryingTabIds((ids) => [...ids, tabId]);
+      try {
+        const returned = (await loadStoredTabs(chatSessionId))?.tabs.find((t) => t.id === tabId);
+        if (returned) {
+          const Component = await resolveRestorableWorkspaceWidget(returned.widgetType).catch(() => null);
+          managerRef.current.replaceStateTab(returned, Component);
+          syncState();
+        }
+      } catch (err) {
+        logTelemetryError(TELEMETRY_TAB_RESTORE_LOAD_FAILURE, {
+          sessionId: chatSessionId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setTryingTabIds((ids) => ids.filter((id) => id !== tabId));
+      }
+    },
+    [chatSessionId, loadStoredTabs, syncState]
+  );
 
   // ---------------------------------------------------------------------------
   // Auto-install default workspace tab — Wave 2b (task 109)
@@ -1067,6 +1212,20 @@ export function WorkspacePane({
     authenticatedFetch,
     isAuthenticated,
   });
+
+  // A restored layout tab has a general title until the person's own list of layouts is here.
+  React.useEffect(() => {
+    let isChanged = false;
+    for (const tab of tabState.tabs) {
+      if (tab.widgetType !== 'workspace' || tab.state || tab.displayName !== generalTitleOf('workspace')) continue;
+      const layoutId = (tab.widgetData as { layoutId?: string } | null)?.layoutId;
+      const name = layouts.find((layout) => layout.id === layoutId)?.name;
+      if (!name || name === tab.displayName) continue;
+      managerRef.current.setTabTitle(tab.id, name);
+      isChanged = true;
+    }
+    if (isChanged) syncState();
+  }, [tabState.tabs, layouts, syncState]);
 
   // spaarkeai-compose-r2 UNIFY (completes the R1 flip): when App.tsx was
   // launched with `composeMode=editor` (ribbon Open-in-Compose modal path), we
@@ -1255,14 +1414,17 @@ export function WorkspacePane({
   // explicit-close only (agency; see handleTabClose). No-op off the home surface.
   React.useEffect(() => {
     if (!isHomeSurface) return;
-    const composeTabs = tabState.tabs.filter(t => t.widgetType === 'compose');
+    // The manager's own tabs: at a session switch the prior session's are gone from it already, and are not this session's.
+    const composeTabs = managerRef.current.getSnapshot().tabs.filter(t => t.widgetType === 'compose');
     if (composeTabs.length === 0) return;
     const now = Date.now();
     let snap = readComposeRunState(now);
     let changed = false;
     for (const t of composeTabs) {
-      const instanceKey = composeTabInstanceKey(t);
+      const instanceKey = persistedComposeKey(t);
       if (!instanceKey) continue; // no durable document identity → cannot reliably restore; skip
+      const draft = unsavedDraftHtmlOf(t.widgetType, t.widgetData);
+      if (draft !== null && saver.isDraftStored(chatSessionId, t.id, draft)) continue; // the server returns it with the session
       snap = upsertPersistedComposeTab(snap, {
         instanceKey,
         widgetType: 'compose',
@@ -1274,7 +1436,7 @@ export function WorkspacePane({
       changed = true;
     }
     if (changed) writeComposeRunState(snap);
-  }, [tabState.tabs, chatSessionId, isHomeSurface]);
+  }, [tabState.tabs, chatSessionId, isHomeSurface, saver]);
 
   // Background-run capture (round-4 dismiss signal): `nda_review_background_run` fires true when a
   // review whose progress modal was dismissed ("Continue working in background") is still executing.
@@ -1301,7 +1463,7 @@ export function WorkspacePane({
     if (!isHomeSurfaceRef.current) return;
     const activeTab = managerRef.current.getActiveTab();
     if (!activeTab || activeTab.widgetType !== 'compose') return;
-    const instanceKey = composeTabInstanceKey(activeTab);
+    const instanceKey = persistedComposeKey(activeTab);
     if (!instanceKey) return;
     const now = Date.now();
     const current = readComposeRunState(now);
@@ -1400,7 +1562,14 @@ export function WorkspacePane({
           if (cancelled) return;
           const outputs = (await resp.json()) as ComposeLedgerOutputLike[];
           if (cancelled) return;
+          const reviews = Array.isArray(outputs) ? outputs.filter(o => o?.disposition === 'compose') : [];
+          if (reviews.some(o => o.state === 'try-again')) return; // not an empty ledger: ask again at the next tick
           const present = hasFindings(outputs);
+          if (!present && reviews.some(o => o.state === 'unavailable')) {
+            // The outputs are there and are not returned to this person; the open document says so. Nothing will arrive.
+            finish();
+            return;
+          }
           if (present && sawEmpty) {
             // Findings arrived AFTER an empty observation → the reopened tab's own
             // mount-materialize already ran empty and will NOT re-fire. Place them
@@ -1447,11 +1616,12 @@ export function WorkspacePane({
   // `widget_load{ compose }` door a normal open uses (so ComposeDirectWidget →
   // ComposeWorkspace resumes the document via the threaded `composeSessionId` and
   // FR-16 recall re-materializes completed findings on mount). For a still-young
-  // in-flight run, start the resume poll (spinner + findings-on-arrival).
+  // in-flight run, start the resume poll (spinner + findings-on-arrival). It waits for
+  // the session's stored tabs, which may hold the same document or draft.
   const composeRunRestoreRef = React.useRef(false);
   React.useEffect(() => {
     if (!isAuthenticated) return;
-    if (!tabRestoreSettled) return;
+    if (!tabRestoreSettled || !areStoredTabsHere) return;
     if (!isHomeSurface) return;
     if (composeRunRestoreRef.current) return;
     composeRunRestoreRef.current = true;
@@ -1468,7 +1638,8 @@ export function WorkspacePane({
         .map(t => composeTabInstanceKey(t))
         .filter((k): k is string => !!k)
     );
-    const toRestore = snapshot.tabs.filter(t => !openKeys.has(t.instanceKey));
+    // Unsaved drafts are opened with the tabs of the session they belong to (see the restore effect).
+    const toRestore = snapshot.tabs.filter(t => draftHtmlOfEntry(t) === null && !openKeys.has(t.instanceKey));
     if (toRestore.length === 0) return;
 
     // Macrotask deferral — same subscription-race guard as the auto-install effects:
@@ -1494,7 +1665,7 @@ export function WorkspacePane({
       }
     }, 0);
     return () => window.clearTimeout(timerId);
-  }, [isAuthenticated, tabRestoreSettled, isHomeSurface, dispatch, runResumePoll]);
+  }, [isAuthenticated, tabRestoreSettled, areStoredTabsHere, isHomeSurface, dispatch, runResumePoll]);
 
   // ---------------------------------------------------------------------------
   // Analysis entry-matrix auto-install (task 050 — spec §12 / FR-14)
@@ -1552,6 +1723,7 @@ export function WorkspacePane({
     let cancelled = false;
     const timerId = window.setTimeout(() => {
       void (async () => {
+        let boundSessionId: string | null = null;
         try {
           const lookupUrl = buildBffApiUrl(
             bffBaseUrl,
@@ -1565,6 +1737,7 @@ export function WorkspacePane({
           // through to the document-only surface below; never mint an empty session (task 031).
           const session = (await response.json()) as { sessionId?: string };
           if (!cancelled && session.sessionId) {
+            boundSessionId = session.sessionId;
             // Restores the transcript (Assistant history) + session-keyed
             // review/findings widgets. The Compose document is mounted separately
             // below so it survives a cross-browser reopen (no localStorage tab).
@@ -1586,17 +1759,11 @@ export function WorkspacePane({
         //
         // Cross-browser reopen MUST-HAVE (durable Compose + history together): mount
         // the document even when a session was restored above. `session_switch`
-        // restores the CONVERSATION transcript (server-backed by-analysis lookup), but
-        // the Compose WORKSPACE tab only restores from the per-Analysis localStorage
-        // snapshot — absent in a fresh browser / cleared storage. Without this,
-        // cross-browser reopen lands on chat history with NO editor. Guard against
-        // double-mount in the same-browser case where restoreFromPersistence already
-        // rehydrated a compose tab from localStorage (tabRestoreSettled gate above
-        // guarantees restore has completed, so this snapshot is authoritative).
+        // restores the CONVERSATION transcript (server-backed by-analysis lookup); the
+        // session's stored tabs stay out of view, so this is the one tab that is shown.
+        // When they hold the same document, this tab takes the place of the stored one.
         if (cancelled) return;
-        const hasComposeTab =
-          managerRef.current?.getSnapshot().tabs.some((t) => t.widgetType === "compose") ?? false;
-        if (hasComposeTab) return;
+        setAnalysisSessionId(boundSessionId);
         try {
           // task 022 (spec FR-09; hub A3 deferred deep-threading leg — open-existing door):
           // $expand the persisted `sprk_agreementtype` lookup so a reopened Analysis's sub-domain
@@ -1811,7 +1978,7 @@ export function WorkspacePane({
   //     output-stream widget + `correlationId = streamId` + tab title
   //     `Summary: <fileName>` BEFORE the SSE stream opens. The existing
   //     `widget_load` handler below (~line 720+) installs a NEW tab via
-  //     `addTab`, which honors `MAX_WORKSPACE_TABS` FIFO eviction.
+  //     `addTab`, which honors `MAX_WORKSPACE_TABS`.
   //   - The subsequent `streaming_started` event flows to the same tab via
   //     the widget's `correlationId === streamId` gate.
   //
@@ -2055,7 +2222,9 @@ export function WorkspacePane({
         const composeTabs = snapshot0.tabs.filter(t => t.widgetType === 'compose');
         let reuseTab: (typeof composeTabs)[number] | undefined;
         if (instanceKey) {
-          reuseTab = composeTabs.find(t => composeTabInstanceKey(t) === instanceKey);
+          reuseTab = composeTabs.find(
+            t => composeTabInstanceKey(t) === instanceKey || savedUploadsRef.current.get(t.id) === instanceKey
+          );
         } else if (!hasComposeSeed && !isComposeLayoutLoad && hasSourceReactivationMarker) {
           // Source-only re-activation (explicit `widgetData.source`) — reuse the ACTIVE compose tab,
           // else the first open one. Never mints a duplicate (source-only opens carry no new
@@ -2082,7 +2251,9 @@ export function WorkspacePane({
           // new seed (fresh draft/upload) still wins. The tab's stable identity
           // is re-derived from this seed on the next reuse decision, so nothing
           // extra is stamped onto it (keeps the seed shape clean).
-          const mergedCompose = newData.compose ?? existingData.compose;
+          // The upload of a tab that was saved as a document: the tab keeps that document.
+          const isSavedUpload = composeTabInstanceKey(existingComposeTab) !== instanceKey && !!instanceKey;
+          const mergedCompose = isSavedUpload ? existingData.compose : (newData.compose ?? existingData.compose);
           const reuseWidgetData: Record<string, unknown> = {
             ...(widgetData ?? {}),
             ...(mergedCompose !== undefined ? { compose: mergedCompose } : {}),
@@ -2119,6 +2290,12 @@ export function WorkspacePane({
         // identical to the pre-fix behavior.
         const composeLabel = deriveComposeTabLabel(seedFilename, displayName);
         const composeTabId = manager.addTab('compose', composeWidgetData, composeLabel.displayName, composeLabel.tooltip);
+        setIsTabRefused(composeTabId === null);
+        if (composeTabId === null) {
+          // Not acked: the server's tool call must not claim that something was opened. No tab adopts a session either.
+          composeAdoptionSessionRef.current = null;
+          return;
+        }
         syncState();
         // UC-5 truthfulness (task 020 / FR-C1): a NEW compose tab's widget has
         // NOT resolved yet — only the empty shell exists. Acking here would
@@ -2253,8 +2430,10 @@ export function WorkspacePane({
         return;
       }
 
-      // Add the tab — this enforces MAX_WORKSPACE_TABS eviction internally.
+      // Add the tab — this enforces MAX_WORKSPACE_TABS eviction internally. A tab there is no room for is not acked.
       const tabId = manager.addTab(widgetType, effectiveWidgetData, displayName);
+      setIsTabRefused(tabId === null);
+      if (tabId === null) return;
       syncState();
 
       // Lazy-resolve the widget component; update the tab once resolved.
@@ -2384,6 +2563,8 @@ export function WorkspacePane({
       const displayName = widgetConfig.displayName ?? meta?.displayName ?? widgetType;
 
       const tabId = manager.addTab(widgetType, widgetData, displayName);
+      setIsTabRefused(tabId === null);
+      if (tabId === null) break;
       syncState();
 
       // Lazy-resolve the widget component — same pattern as workspace channel.
@@ -2468,23 +2649,32 @@ export function WorkspacePane({
     // re-runs the sync when the editor's handler registers/unregisters.
   }, [tabState.activeTabId, composeVisibility, publishActiveItem]);
 
+  /** The tab is gone for good, closed or evicted: that is what lets the server and the browser's own copies remove it. */
+  const forgetTab = React.useCallback(
+    (tab: WorkspaceTab): void => {
+      if (chatSessionIdRef.current) saver.tabClosed(chatSessionIdRef.current, tab.id);
+      const anchorKey = tabRequestRef.current.tabAnchorKey;
+      if (anchorKey) removeLocalTab(anchorKey, tab.id);
+
+      // UAT round-5 (item #13): do not resurrect this Compose tab on return: drop it from the home-surface persisted snapshot.
+      // (Navigation teardown never comes here, so those tabs are retained.)
+      if (isHomeSurfaceRef.current && tab.widgetType === 'compose') {
+        const instanceKey = tab.state ? draftTabKey(tab.id) : persistedComposeKey(tab);
+        if (instanceKey) {
+          writeComposeRunState(removePersistedComposeTab(readComposeRunState(Date.now()), instanceKey));
+        }
+      }
+    },
+    [saver]
+  );
+  forgetTabRef.current = forgetTab;
+
   const handleTabClose = React.useCallback(
     (tabId: string): void => {
       const manager = managerRef.current;
-
-      // UAT round-5 (item #13): an EXPLICIT close is an agency signal — do not
-      // resurrect this Compose tab on return. Capture its instance key BEFORE the
-      // close removes it, then drop it from the home-surface persisted snapshot.
-      // (Navigation teardown never calls closeTab, so those tabs are retained.)
-      if (isHomeSurfaceRef.current) {
-        const closingTab = manager.getSnapshot().tabs.find(t => t.id === tabId);
-        if (closingTab?.widgetType === 'compose') {
-          const instanceKey = composeTabInstanceKey(closingTab);
-          if (instanceKey) {
-            writeComposeRunState(removePersistedComposeTab(readComposeRunState(Date.now()), instanceKey));
-          }
-        }
-      }
+      const closing = manager.getSnapshot().tabs.find(t => t.id === tabId);
+      if (closing) forgetTab(closing);
+      setIsTabRefused(false);
 
       const newActiveId = manager.closeTab(tabId);
       syncState();
@@ -2511,7 +2701,24 @@ export function WorkspacePane({
         });
       }
     },
-    [dispatch, syncState]
+    [dispatch, syncState, forgetTab]
+  );
+
+  // ---------------------------------------------------------------------------
+  // Tab title handler — a widget reports the name of what it has loaded. Only a
+  // general title is replaced: a title given when the tab was opened stays.
+  // ---------------------------------------------------------------------------
+
+  const handleTabTitleChange = React.useCallback(
+    (tabId: string, title: string): void => {
+      const manager = managerRef.current;
+      const tab = manager.getSnapshot().tabs.find((t) => t.id === tabId);
+      if (!tab || !title || tab.displayName !== generalTitleOf(tab.widgetType) || title === tab.displayName) return;
+      const label = tab.widgetType === 'compose' ? deriveComposeTabLabel(title) : { displayName: title };
+      manager.setTabTitle(tabId, label.displayName, label.tooltip);
+      syncState();
+    },
+    [syncState]
   );
 
   // ---------------------------------------------------------------------------
@@ -2553,11 +2760,27 @@ export function WorkspacePane({
           ? (current.widgetData as Record<string, unknown>)
           : {};
       const patchData = patch !== null && typeof patch === 'object' ? (patch as Record<string, unknown>) : {};
+      const nextData = { ...currentData, ...patchData };
 
-      manager.updateTab(tabId, { ...currentData, ...patchData });
+      // The draft was saved as a document: its text is not needed any more, here or on the server.
+      if (holdsDraft(current) && unsavedDraftHtmlOf(current.widgetType, nextData) === null) {
+        if (chatSessionIdRef.current) saver.draftDiscarded(chatSessionIdRef.current, tabId);
+      }
+
+      // The tab shows another document from here on, for example the one its upload or draft was saved as.
+      const priorKey = current.widgetType === 'compose' ? persistedComposeKey(current) : undefined;
+      const nextKey = composeTabInstanceKey({ widgetData: nextData });
+      if (priorKey && priorKey !== nextKey) {
+        if (priorKey.startsWith('upload:')) savedUploadsRef.current.set(tabId, priorKey);
+        if (isHomeSurfaceRef.current) {
+          writeComposeRunState(movePersistedComposeTab(readComposeRunState(Date.now()), priorKey, nextKey, nextData));
+        }
+      }
+
+      manager.updateTab(tabId, nextData);
       syncState();
     },
-    [publishActiveItem, syncState]
+    [publishActiveItem, syncState, saver]
   );
 
   // ---------------------------------------------------------------------------
@@ -2638,6 +2861,16 @@ export function WorkspacePane({
     />
   );
 
+  const notices = (
+    <WorkspaceNotices
+      saveProblem={saveProblem && saveProblem.sessionId === chatSessionId ? saveProblem.problem : null}
+      isTabLoadFailed={isTabLoadFailed}
+      isTabRefused={isTabRefused}
+      onTabRefusedRead={() => setIsTabRefused(false)}
+      onLoadTabsAgain={() => setTabLoadRequest((n) => n + 1)}
+    />
+  );
+
   if (tabs.length === 0) {
     // First-paint placeholder (the Home tab was removed, so `tabs.length === 0`
     // is genuinely reachable): rendered before any auto-install / restore /
@@ -2646,6 +2879,7 @@ export function WorkspacePane({
     return (
       <div className={styles.root} data-testid="workspace-first-paint">
         {header}
+        {notices}
         <div className={styles.firstPaintPlaceholder}>
           <Spinner size="tiny" />
         </div>
@@ -2656,12 +2890,18 @@ export function WorkspacePane({
   return (
     <div className={styles.root}>
       {header}
+      {notices}
       <WorkspaceTabManagerComponent
+        sessionId={chatSessionId}
         tabs={tabs}
         activeTabId={activeTabId}
         onTabChange={handleTabChange}
         onTabClose={handleTabClose}
         onTabDataChange={handleTabDataChange}
+        onTabTitleChange={handleTabTitleChange}
+        onTabUnsavedWorkChange={handleTabUnsavedWorkChange}
+        onTabTryAgain={handleTabTryAgain}
+        tryingTabIds={tryingTabIds}
         // UAT round-4 (item #10a): a dismissed-but-still-running review shows a tiny circular
         // progress indicator on the running Compose tab header until completion.
         // UAT round-5 (item #13): the SAME slot shows while a restored Compose tab's

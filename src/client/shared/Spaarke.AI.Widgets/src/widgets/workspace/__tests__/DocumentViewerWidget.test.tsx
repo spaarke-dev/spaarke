@@ -35,7 +35,7 @@
 
 import '@testing-library/jest-dom';
 import * as React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import type { IRichFilePreviewProps } from '@spaarke/ui-components';
 import type { WorkspaceWidgetProps } from '../../../types/widget-types';
 
@@ -430,6 +430,31 @@ describe('DocumentViewerWidget — FR-D restore: re-derive from documentId, neve
 
     const props = lastRendererProps();
     await expect(props.fetchPreviewUrl()).resolves.toBeNull();
+  });
+
+  it('names a tab that holds only a document id once the preview is loaded, and tells the host', async () => {
+    const authenticatedFetch = jest.fn(
+      async () =>
+        ({ ok: true, json: async () => ({ previewUrl: null, documentInfo: { name: 'Synthetic.pdf' } }) }) as unknown as Response
+    );
+    const onTitleChange = jest.fn();
+    render(
+      <AiSessionContext.Provider value={{ bffBaseUrl: 'https://bff.example', authenticatedFetch } as never}>
+        <DocumentViewerWidget
+          data={{ documentId: 'doc-1' } as never}
+          widgetType="document-viewer"
+          onTitleChange={onTitleChange}
+        />
+      </AiSessionContext.Provider>
+    );
+    expect(lastRendererProps().documentName).toBe('Unknown file');
+    const { fetchPreviewUrl } = lastRendererProps();
+
+    await act(async () => void (await fetchPreviewUrl()));
+
+    expect(lastRendererProps().documentName).toBe('Synthetic.pdf');
+    expect(lastRendererProps().fetchPreviewUrl).toBe(fetchPreviewUrl); // the renderer does not load twice
+    expect(onTitleChange).toHaveBeenCalledWith('Synthetic.pdf');
   });
 
   it('treats a blob previewUrl as absent even with NO session (resolves null, never reuses the blob)', async () => {

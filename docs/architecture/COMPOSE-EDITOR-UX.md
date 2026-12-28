@@ -15,12 +15,12 @@
 
 ## 2. Draft-safe autosave — CLIENT-ONLY (FR-03)
 
-- **Store**: `composeDraftStore.ts` — a best-effort, single-slot **localStorage** draft keyed by the stable logical identity (§4). **No BFF surface**: the draft path imports nothing network-related and never calls `triggerSave`. Only an explicit **Save** appends an SPE version (NFR-03 — no version-per-tick).
+- **Store**: `composeDraftStore.ts` — best-effort **localStorage** drafts, kept per signed-in person (`personalStorage.ts` in `Spaarke.UI.Components`) and per document or tab (`composeIdentity.ts`); the 50 newest are kept, and those of the editors open in this window are never removed. When the browser's storage is full, the stored drafts stay and the new text is not written; the Save icon shows it as unsaved. Without a known person no draft is kept, and a draft is given back only to that person, in the tab or document it was written in. **No BFF surface**: the draft path imports nothing network-related and never calls `triggerSave`. Only an explicit **Save** appends an SPE version (NFR-03 — no version-per-tick).
 - **Cadence**: a ~15s dirty-only autosave effect in `ComposeWorkspace.tsx` (ref-mirror convention, `autoSaveEnabled`-gated); cleared on successful save.
-- **Data-loss guard**: a `beforeunload` handler warns only when `hasUnsavedWork`; recovery-on-mount re-seeds the draft via the existing `mountDraftHtml` reducer path.
+- **Data-loss guard**: a `beforeunload` handler warns only when `hasUnsavedWork`; recovery-on-mount re-seeds the draft via the existing `mountDraftHtml` reducer path. An uploaded file is mounted itself and its draft is offered (`ComposeTabDraftNotice.tsx`). A file opened with Browse is not kept: its text comes back, and the notice says that the file's formatting is not in it and that the file can be opened again.
 - **Indicator**: the toolbar shows Saving… / Saved / Unsaved + Auto Save On/Off (`aria-live`, `data-save-state`).
 - **Documented ADR exception (Path A)**: this **flips the R6 "no autosave" invariant** — client-only autosave now exists; there is still NO automatic SERVER save. The invariant comments + the `unmountFlush` test docblock were reconciled to the new intended behavior.
-- **Accepted limitation**: drafts are per-device (localStorage); a device switch does not carry the draft. Large-document drafts can exceed the ~5 MB localStorage cap and silently no-op — the indicator reflects `isDirty`, never a false "Saved", so crash-recovery for very large docs is best-effort (UAT note).
+- **Accepted limitation**: drafts are kept per device (localStorage), so they do not follow the person to another one. When the browser's storage is full, the text is not written and the Save icon shows it as unsaved; an explicit **Save** stores it.
 
 ## 3. Editor hotkeys (FR-04/FR-05)
 

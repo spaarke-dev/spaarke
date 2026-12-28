@@ -4,21 +4,38 @@ import {
   COMPOSE_ACTIVE_DRAFT_ID_KEY,
   mintComposeLogicalId,
   startNewComposeLogicalId,
-  recoverActiveComposeLogicalId,
+  composeSeedKey,
+  draftsOfTab,
+  draftToReopen,
   persistActiveComposeLogicalId,
   clearActiveComposeLogicalId,
   uniquifyForkFileName,
 } from './composeIdentity';
+import { personalStorage } from '@spaarke/ui-components';
+import { composeDraftKey, saveComposeDraft } from './composeDraftStore';
+import { NO_DRAFT_TAB } from '../context/composeDraftTab';
+import { signInAs } from '../__tests__/helpers/signedInPerson';
 import { getComposeLogicalIdentity } from '../types/compose-contracts';
 import { composeWorkspaceReducer, INITIAL_STATE } from './ComposeWorkspace.types';
 
+const notesInLocalStorage = (): string[] =>
+  Object.keys(window.localStorage).filter(key => key.startsWith(COMPOSE_ACTIVE_DRAFT_ID_KEY));
+
+/** The id of the draft a blank `tab` gets back. */
+const idIn = (tab: string | null): string | null => draftToReopen(tab, '')?.logicalId ?? null;
+
+/** A new document in `tab`, with text. */
+function start(tab: string | null, seed?: string): string {
+  const id = startNewComposeLogicalId(tab, seed);
+  saveComposeDraft(id, `<p>${id}</p>`);
+  return id;
+}
+
 describe('composeIdentity — mint + persistence (FR-07b)', () => {
   beforeEach(() => {
-    try {
-      window.localStorage.clear();
-    } catch {
-      /* jsdom always provides localStorage */
-    }
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    signInAs('person-1');
   });
 
   it('mints distinct, non-empty ids', () => {
@@ -29,37 +46,121 @@ describe('composeIdentity — mint + persistence (FR-07b)', () => {
     expect(a).not.toEqual(b);
   });
 
-  it('startNewComposeLogicalId persists the id to the active-draft slot', () => {
-    const id = startNewComposeLogicalId();
-    expect(window.localStorage.getItem(COMPOSE_ACTIVE_DRAFT_ID_KEY)).toEqual(id);
-    expect(recoverActiveComposeLogicalId()).toEqual(id);
+  it('gives a tab the draft that was written last in it, and keeps the others of the tab', () => {
+    const first = start('tab-1');
+    const second = start('tab-1');
+    expect(idIn('tab-1')).toEqual(second);
+    expect(draftsOfTab('tab-1').map(draft => draft.logicalId)).toEqual([second, first]);
   });
 
-  it('the logical id is STABLE across a simulated re-mount / reload (no fresh mint)', () => {
-    // First mount: user starts a new document.
-    const minted = startNewComposeLogicalId();
-    // Simulate widget unmount + page reload: in-memory state is gone, but the storage slot
-    // persists. The recovery path reads the SAME id back — no fresh mint.
-    const recovered = recoverActiveComposeLogicalId();
-    expect(recovered).toEqual(minted);
+  it('gives a tab that is opened with an upload or a draft only what was started from the same', () => {
+    const uploaded = composeSeedKey({ upload: { sessionId: 's-1', sessionFileId: 'f-1' } });
+    const drafted = composeSeedKey({ draft: { html: '<p>one</p>' } });
+    const fromUpload = start('tab-1', uploaded);
+    const fromDraft = start('tab-1', drafted);
+    expect(draftToReopen('tab-1', uploaded)?.logicalId).toEqual(fromUpload);
+    expect(draftToReopen('tab-1', drafted)?.logicalId).toEqual(fromDraft);
+    expect(draftToReopen('tab-1', composeSeedKey({ draft: { html: '<p>two</p>' } }))).toBeNull();
+    expect(draftToReopen('tab-2', uploaded)).toBeNull();
   });
 
-  it('a NEW document replaces the slot (a distinct logical id)', () => {
-    const first = startNewComposeLogicalId();
-    const second = startNewComposeLogicalId();
-    expect(second).not.toEqual(first);
-    expect(recoverActiveComposeLogicalId()).toEqual(second);
+  it('tells what tabs are opened with apart, without the text of a draft', () => {
+    const keys = [
+      composeSeedKey({}),
+      composeSeedKey({ upload: { sessionId: 's-1', sessionFileId: 'f-1' } }),
+      composeSeedKey({ upload: { sessionId: 's-1', sessionFileId: 'f-2' } }),
+      composeSeedKey({ draft: { ledgerRef: 'b1@t1', sessionId: 's-1' } }),
+      composeSeedKey({ draft: { ledgerRef: 'b1@t2', sessionId: 's-1' } }),
+      composeSeedKey({ draft: { html: '<p>one</p>' } }),
+      composeSeedKey({ draft: { html: '<p>two</p>' } }),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys[0]).toBe('');
+    expect(keys[5]).not.toContain('one');
   });
 
-  it('clearActiveComposeLogicalId empties the slot (promotion → no recovery)', () => {
-    startNewComposeLogicalId();
-    clearActiveComposeLogicalId();
-    expect(recoverActiveComposeLogicalId()).toBeNull();
+  it('leaves out a document in which nothing was written', () => {
+    startNewComposeLogicalId('tab-1');
+    expect(draftsOfTab('tab-1')).toEqual([]);
+    const written = start('tab-1');
+    startNewComposeLogicalId('tab-1');
+    expect(idIn('tab-1')).toEqual(written);
+  });
+
+  it('gives a tab nothing when the draft was started in another tab, however recent', () => {
+    const first = start('tab-1');
+    start('tab-2');
+    start(null);
+    expect(idIn('tab-3')).toBeNull();
+    expect(idIn('tab-1')).toEqual(first);
+  });
+
+  it('gives another person nothing', () => {
+    const id = start('tab-1');
+    signInAs('person-2');
+    expect(idIn('tab-1')).toBeNull();
+    clearActiveComposeLogicalId(id, 'tab-1');
+    signInAs('person-1');
+    expect(idIn('tab-1')).toEqual(id);
+  });
+
+  it('notes nothing while the person is not known, and does not open a note that names no person', () => {
+    signInAs(null);
+    start('tab-1');
+    expect(window.localStorage).toHaveLength(0);
+    window.localStorage.setItem('spaarke.compose.activeDraftId', 'unnamed-id');
+    expect(idIn('tab-1')).toBeNull();
+    signInAs('person-1');
+    expect(idIn('tab-1')).toBeNull();
+  });
+
+  it('notes nothing for a tab that cannot be told apart from others', () => {
+    start(NO_DRAFT_TAB);
+    expect(idIn(NO_DRAFT_TAB)).toBeNull();
+    expect(notesInLocalStorage()).toEqual([]);
+  });
+
+  it('keeps the draft of a host without tabs to the browser tab', () => {
+    const id = start(null);
+    expect(notesInLocalStorage()).toEqual([]);
+    expect(idIn(null)).toEqual(id);
+    window.sessionStorage.clear();
+    expect(idIn(null)).toBeNull();
+  });
+
+  it('clearActiveComposeLogicalId forgets that draft only (promotion → no recovery)', () => {
+    const first = start('tab-1');
+    const second = start('tab-1');
+    const other = start('tab-2');
+    clearActiveComposeLogicalId(second, 'tab-1');
+    expect(idIn('tab-1')).toEqual(first);
+    expect(idIn('tab-2')).toEqual(other);
   });
 
   it('persistActiveComposeLogicalId round-trips an explicit id (recovery re-mount)', () => {
-    persistActiveComposeLogicalId('explicit-logical-id');
-    expect(recoverActiveComposeLogicalId()).toEqual('explicit-logical-id');
+    persistActiveComposeLogicalId('explicit-logical-id', 'tab-1');
+    saveComposeDraft('explicit-logical-id', '<p>text</p>');
+    expect(idIn('tab-1')).toEqual('explicit-logical-id');
+  });
+
+  it('keeps a bounded number of notes: those without a text go first, and those of this window stay', () => {
+    const storage = personalStorage()!;
+    const ids = Array.from({ length: 60 }, (_, i) => `other-${i}`);
+    storage.setItem(COMPOSE_ACTIVE_DRAFT_ID_KEY, JSON.stringify(ids.map(id => [`tab-of-${id}`, id, ''])));
+    // The last ten have no text.
+    ids
+      .slice(0, 50)
+      .forEach(logicalId =>
+        storage.setItem(composeDraftKey(logicalId), JSON.stringify({ logicalId, html: 'x', savedAt: '' }))
+      );
+    expect(idIn('tab-of-other-1')).toEqual('other-1');
+    startNewComposeLogicalId('tab-here');
+
+    const noted = (JSON.parse(storage.getItem(COMPOSE_ACTIVE_DRAFT_ID_KEY)!) as string[][]).map(([, id]) => id);
+    expect(noted).toHaveLength(50);
+    expect(ids.filter(id => !noted.includes(id))).toEqual(
+      ['0', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59'].map(n => `other-${n}`)
+    );
   });
 
   it('helpers never throw when storage is unavailable', () => {
@@ -71,9 +172,9 @@ describe('composeIdentity — mint + persistence (FR-07b)', () => {
       },
     });
     try {
-      expect(() => startNewComposeLogicalId()).not.toThrow();
-      expect(recoverActiveComposeLogicalId()).toBeNull();
-      expect(() => clearActiveComposeLogicalId()).not.toThrow();
+      expect(() => start('tab-1')).not.toThrow();
+      expect(idIn('tab-1')).toBeNull();
+      expect(() => clearActiveComposeLogicalId('id', 'tab-1')).not.toThrow();
     } finally {
       if (original) Object.defineProperty(window, 'localStorage', original);
     }

@@ -9,6 +9,10 @@
  */
 
 import {
+  draftHtmlOfEntry,
+  draftTabKey,
+  removeStoredDrafts,
+  tabIdOfDraftKey,
   COMPOSE_RUN_STATE_STORAGE_KEY,
   COMPOSE_RUN_STATE_SCHEMA_VERSION,
   COMPOSE_RUN_STATE_TTL_MS,
@@ -51,9 +55,9 @@ function makeStorage(seed?: Record<string, string>): StorageLike & { map: Map<st
 
 function tab(overrides: Partial<PersistedComposeTab> = {}): PersistedComposeTab {
   return {
-    instanceKey: 'upload:file-1',
+    instanceKey: 'upload:11111111-1111-4111-8111-111111111111',
     widgetType: 'compose',
-    widgetData: { compose: { upload: { sessionId: 's1', sessionFileId: 'file-1' }, fileName: 'NDA.docx' } },
+    widgetData: { compose: { upload: { sessionId: '22222222-2222-4222-8222-222222222222', sessionFileId: '11111111-1111-4111-8111-111111111111' }, fileName: 'NDA.docx' } },
     displayName: 'NDA.docx',
     savedAt: 1_000,
     ...overrides,
@@ -78,7 +82,7 @@ describe('readComposeRunState / writeComposeRunState', () => {
     const read = readComposeRunState(NOW, store);
     expect(read).not.toBeNull();
     expect(read?.tabs).toHaveLength(1);
-    expect(read?.tabs[0].instanceKey).toBe('upload:file-1');
+    expect(read?.tabs[0].instanceKey).toBe('upload:11111111-1111-4111-8111-111111111111');
   });
 
   it('returns null when nothing is stored', () => {
@@ -150,7 +154,7 @@ describe('upsertPersistedComposeTab', () => {
       tabs: [tab({ sessionId: 'sess-keep', run: { inFlight: true, dispatchedAt: 42 }, savedAt: 1 })],
     };
     const out = upsertPersistedComposeTab(prior, {
-      instanceKey: 'upload:file-1',
+      instanceKey: 'upload:11111111-1111-4111-8111-111111111111',
       widgetType: 'compose',
       widgetData: { compose: { upload: { sessionFileId: 'file-1' } }, filename: 'renamed.docx' },
       displayName: 'renamed.docx',
@@ -380,5 +384,55 @@ describe('withComposeSessionId', () => {
     const wd = { compose: { speDriveItemId: 'd1' } };
     withComposeSessionId(wd, 'sess-9');
     expect((wd.compose as { composeSessionId?: string }).composeSessionId).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// What an entry holds, and unsaved drafts
+// ---------------------------------------------------------------------------
+
+describe('unsaved drafts', () => {
+  const draftTab = (savedAt: number) =>
+    tab({
+      instanceKey: draftTabKey('wstab-7-compose'),
+      widgetData: { filename: 'Synthetic.docx', compose: { draft: { html: '<p>x</p>', fileName: 'Synthetic.docx' } } },
+      savedAt,
+    });
+  const snapshot = (...tabs: PersistedComposeTab[]): ComposeRunPersistenceSnapshot => ({
+    version: COMPOSE_RUN_STATE_SCHEMA_VERSION,
+    tabs,
+  });
+
+  it('are stored under the id of their tab, without a file name, and outlive the time limit', () => {
+    const store = makeStorage();
+    writeComposeRunState(snapshot(draftTab(1)), store);
+    const [entry] = readComposeRunState(NOW + COMPOSE_RUN_STATE_TTL_MS * 2, store)!.tabs;
+    expect(tabIdOfDraftKey(entry.instanceKey)).toBe('wstab-7-compose');
+    expect(draftHtmlOfEntry(entry)).toBe('<p>x</p>');
+    expect(store.map.get(COMPOSE_RUN_STATE_STORAGE_KEY)).not.toContain('Synthetic');
+  });
+
+  it('stay, unopened, under a key without a person, and nothing else does', () => {
+    const named = { ...draftTab(NOW), instanceKey: 'name:Draft response' };
+    localStorage.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, JSON.stringify(snapshot(named, tab({ savedAt: NOW }))));
+    expect(readComposeRunState(NOW)).toBeNull();
+    writeComposeRunState(snapshot(tab({ savedAt: NOW })));
+    const left = JSON.parse(localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY)!) as ComposeRunPersistenceSnapshot;
+    expect(left.tabs.map(draftHtmlOfEntry)).toEqual(['<p>x</p>']);
+    expect(left.version).toBe(COMPOSE_RUN_STATE_SCHEMA_VERSION);
+
+    for (const raw of [JSON.stringify(snapshot(tab({ savedAt: NOW }))), '{not json']) {
+      localStorage.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, raw);
+      expect(readComposeRunState(NOW)).toBeNull();
+      expect(localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY)).toBeNull();
+    }
+  });
+
+  it('leave the store only when the server holds the same text', () => {
+    const stored = snapshot(draftTab(NOW), tab({ savedAt: NOW }));
+    expect(removeStoredDrafts(stored, (_id, html) => html === '<p>y</p>')?.tabs).toHaveLength(2);
+    expect(removeStoredDrafts(stored, (id) => id === 'wstab-7-compose')?.tabs.map(t => t.instanceKey)).toEqual([
+      tab().instanceKey,
+    ]);
   });
 });
