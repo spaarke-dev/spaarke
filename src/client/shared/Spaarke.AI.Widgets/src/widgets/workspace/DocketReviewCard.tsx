@@ -10,7 +10,7 @@
  * - An older read of the card never replaces a newer one.
  * - A decision is sent once per click and never repeated by itself. "Record another one" sends exactly the ids shown.
  * - A withheld value, or a withheld plan, turns confirm and correct off, with the reason beside them. An open correction turns
- *   confirm off.
+ *   confirm off. While a decision is being saved, the correction fields are read-only.
  * - Dismissing cannot be undone and is asked first. So is dropping a typed correction: it stays on screen until the person says so.
  * - While a recording still runs, nothing is offered; once it has stopped, the reason is said.
  * - A waiting suggestion that has a stop reason says it above its decisions.
@@ -575,6 +575,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
           draft={draft}
           editable={open && !withheld && version !== null && draftStillFits(draft, card)}
           busy={blocked}
+          saving={busy}
           focusKey={formFocus}
           onChange={next => {
             setDraft(next);

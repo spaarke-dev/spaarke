@@ -32,7 +32,7 @@ public sealed class OwnerAnswersRouteAuthTests
         await using var host = await _world.StartAsync();
 
         (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
-        _world.Reads.Should().Equal("caller", "batch");
+        _world.Reads.Should().Equal("caller", "batch", "proof");
     }
 
     [Fact]
@@ -117,7 +117,8 @@ public sealed class OwnerAnswersRouteAuthTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await OwnerAnswersHost.CodeAsync(response, "batchStatus")).Should().Be(said);
-        _world.Reads.Should().Equal(claimed ? ["caller", "batch"] : ["caller", "batch", "proof"]);
+        _world.Reads.Should().Equal(
+            claimed ? ["caller", "batch", "proof"] : ["caller", "batch", "proof", "proof"], "an empty loader is proven, then an empty team");
     }
 
     // ── An empty loader: the BFF's read of the secured column is proven first ─────────────────────────────────────
@@ -147,7 +148,7 @@ public sealed class OwnerAnswersRouteAuthTests
         await using var host = await _world.StartAsync();
 
         (await host.AskAsync()).StatusCode.Should().Be(answer);
-        _world.Reads.Should().Equal("caller", "batch", "proof");
+        _world.Reads.Should().Equal(answer == HttpStatusCode.OK ? ["caller", "batch", "proof", "proof"] : ["caller", "batch", "proof"]);
     }
 
     [Theory]
@@ -175,11 +176,107 @@ public sealed class OwnerAnswersRouteAuthTests
     public async Task TheProof_IsNotAsked_ForALoaderThatHasAValue_OrAnotherStatus(ImportBatchStatus status, bool claimed, HttpStatusCode answer)
     {
         _world.BatchRow = World.BatchIn(status, claimed ? new EntityReference("systemuser", World.Loader) : null);
+        _world.HoldTeam(World.FallbackTeam, World.FallbackTeam);
         _world.ReadGrants.Clear();
         await using var host = await _world.StartAsync();
 
         (await host.AskAsync()).StatusCode.Should().Be(answer);
         _world.Reads.Should().Equal("caller", "batch");
+    }
+
+    // ── The fallback team: an empty chosen or approved team is proven, and one that cannot be read is no answer ───────
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task AnEmptyTeamTheBffMayNotRead_Is503(ImportBatchStatus status, string column)
+    {
+        _world.BatchRow = World.BatchIn(status, new EntityReference("systemuser", World.Loader));
+        _world.ReadGrants.Remove((ImportBatchStore.EntityName, column));
+        await using var host = await _world.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+        _world.Reads.Should().Equal("caller", "batch", "proof");
+    }
+
+    [Fact]
+    public async Task AnEmptyTeam_WhoseProofFaults_Is503()
+    {
+        _world.ProofFault = new TimeoutException();
+        await using var host = await _world.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Staged, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    [InlineData(ImportBatchStatus.Loading, ImportBatchStore.FallbackTeamColumn, ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task ATeamThatIsNoTeam_Is503(ImportBatchStatus status, params string[] columns)
+    {
+        _world.BatchRow = World.BatchIn(status, new EntityReference("systemuser", World.Loader));
+        foreach (var column in columns)
+            _world.BatchRow[column] = new EntityReference("systemuser", World.Person);
+        await using var host = await _world.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+        _world.Log.Entries.Should().NotContain(e => e.Message.Contains("refused to", StringComparison.Ordinal), "nothing is told of the approval");
+    }
+
+    /// <summary>The batch holds one of the two teams. The other comes back empty, which it is only while the BFF may read its column.</summary>
+    [Theory]
+    [InlineData(ImportBatchStore.FallbackTeamColumn)]
+    [InlineData(ImportBatchStore.ApprovedFallbackTeamColumn)]
+    public async Task ALoadingBatch_WithOneTeam_Is404_OnlyWhileTheOtherIsProvenEmpty(string empty)
+    {
+        _world.HoldTeam(
+            chosen: empty == ImportBatchStore.FallbackTeamColumn ? null : World.FallbackTeam,
+            approved: empty == ImportBatchStore.ApprovedFallbackTeamColumn ? null : World.FallbackTeam);
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _world.Reads.Should().Equal("caller", "batch", "proof");
+
+        _world.ReadGrants.Remove((ImportBatchStore.EntityName, empty));
+        await ShouldBeUnavailable(await host.AskAsync());
+    }
+
+    /// <summary>What another identity is told does not turn on the teams.</summary>
+    [Fact]
+    public async Task ALoadingBatch_OfAnotherIdentity_Is404_WithoutAProofOfItsTeams()
+    {
+        _world.BatchRow = World.BatchIn(ImportBatchStatus.Loading, new EntityReference("systemuser", World.OtherLoader));
+        _world.HoldTeam(World.FallbackTeam, null);
+        _world.ReadGrants.Clear();
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _world.Reads.Should().Equal("caller", "batch");
+    }
+
+    /// <summary>The route needs no more than the chosen and the approved team; who chose it is the approval's and the operator route's.</summary>
+    [Fact]
+    public async Task WhoChoseTheTeam_IsNotAskedFor()
+    {
+        _world.ReadGrants.Remove((ImportBatchStore.EntityName, ImportBatchStore.FallbackTeamByColumn));
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ALoadingBatch_WithTheTeamThatWasApproved_IsAnswered()
+    {
+        _world.BatchRow = World.LoadingBatch();
+        _world.BatchRow[ImportBatchStore.FallbackTeamColumn] = _world.BatchRow[ImportBatchStore.ApprovedFallbackTeamColumn] =
+            new EntityReference("team", World.OtherLoader);
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -198,6 +295,7 @@ public sealed class OwnerAnswersRouteAuthTests
         {
             "no such batch", "loading, nobody claimed it", "loading, another identity", "staged, another identity", "unknown status",
             "loading, no approval", "loading, another mapping version", "loading, another report", "loading, another policy",
+            "loading, another fallback team", "loading, a team that was not approved",
         };
         foreach (var status in Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Loading, ImportBatchStatus.Staged]))
             data.Add(status.ToString());
@@ -214,7 +312,7 @@ public sealed class OwnerAnswersRouteAuthTests
         var response = await host.AskAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        // The proof of an empty loader logs its own line, about the column and not the batch.
+        // The proof of an empty column logs its own line, about the column and not the batch.
         var logged = _world.Log.Entries.Should().ContainSingle(e => !e.Message.StartsWith("[FLS-READ]", StringComparison.Ordinal)).Subject;
         logged.Level.Should().Be(LogLevel.Information);
         logged.Message.Should().Contain(World.Batch.ToString("D")).And.Contain(World.Loader.ToString("D"));
@@ -245,6 +343,11 @@ public sealed class OwnerAnswersRouteAuthTests
             case "loading, another mapping version": row[ImportBatchStore.MappingVersionColumn] = 4; break;
             case "loading, another report": row[ImportBatchStore.ReportHashColumn] = "cd34"; break;
             case "loading, another policy": row[ImportBatchStore.TriggerPolicyColumn] = "{ }"; break;
+            case "loading, another fallback team":
+                row[ImportBatchStore.FallbackTeamColumn] = new EntityReference("team", World.OtherLoader);
+                row[ImportBatchStore.ApprovedFallbackTeamColumn] = new EntityReference("team", World.Loader);
+                break;
+            case "loading, a team that was not approved": row[ImportBatchStore.FallbackTeamColumn] = new EntityReference("team", World.Loader); break;
             default: throw new ArgumentOutOfRangeException(nameof(batch), batch, null);
         }
 
@@ -254,6 +357,8 @@ public sealed class OwnerAnswersRouteAuthTests
     [Theory]
     [InlineData(ImportBatchStatus.Loading, "missing column")]
     [InlineData(ImportBatchStatus.Staged, "missing column")]
+    [InlineData(ImportBatchStatus.Loading, "no fallback team columns")]
+    [InlineData(ImportBatchStatus.Staged, "no fallback team columns")]
     [InlineData(ImportBatchStatus.Loading, "failed read")]
     [InlineData(ImportBatchStatus.Staged, "failed read")]
     [InlineData(ImportBatchStatus.Loading, "a team")]
@@ -268,6 +373,7 @@ public sealed class OwnerAnswersRouteAuthTests
         switch (fault)
         {
             case "missing column": _world.LoadedByExists = false; break;
+            case "no fallback team columns": _world.FallbackTeamsExist = false; break;
             case "failed read": _world.BatchReadFault = new TimeoutException(); break;
             case "a team": _world.BatchRow[ImportBatchStore.LoadedByColumn] = new EntityReference("team", World.Loader); break;
             case "text": _world.BatchRow[ImportBatchStore.LoadedByColumn] = World.Loader.ToString("D"); break;

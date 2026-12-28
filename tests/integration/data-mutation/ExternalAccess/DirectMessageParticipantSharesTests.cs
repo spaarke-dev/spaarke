@@ -1326,6 +1326,8 @@ public class DirectMessageParticipantSharesTests
 
         removed.Should().BeTrue("the premise: the message's own share was removed first");
         outcome.Complete.Should().BeFalse();
+        outcome.Status.Should().Be(DirectMessageParticipantShares.Status.Unknown, "the pass stops at the owner change");
+        outcome.Detail.Should().Be("the message's owner changed before a hidden-row revoke");
         ReadersAre(rows.Where(r => r.Table != "sprk_communication").ToList(), Outsider);
     }
 
@@ -1390,6 +1392,61 @@ public class DirectMessageParticipantSharesTests
         _time.Advance(TimeSpan.FromMinutes(2));
         (await job.ExecuteAsync(RunContext(), CancellationToken.None)).Success.Should().BeTrue();
         ReadersAre(rows, Caller);
+    }
+
+    // ── One content row's shares that cannot be read (#1821) ──
+
+    /// <summary>The reconciler over the world with a log, and the document's shares unreadable: the read throws <paramref name="fault"/>.</summary>
+    private DirectMessageParticipantShares WithUnreadableShares(
+        Guid document, Func<Exception> fault, RecordingLogger<DirectMessageParticipantShares> log)
+    {
+        _shares.BeforeStrictRead = (table, id) =>
+        {
+            if (table == "sprk_document" && id == document)
+                throw fault();
+        };
+        return new DirectMessageParticipantShares(SecureChildShareWorld.EntitiesOver(() => _world).Object, _shares, Lookup(), _configuration,
+            SecureChildShareWorld.ColumnProbe(), _users, log);
+    }
+
+    /// <summary>A time-out surfaces as a cancellation nobody asked for: it is a failed read of one row, not a cancelled pass.</summary>
+    [Theory(DisplayName = "#1821 must-fire: a content row whose shares fault or time out is retried and logged; the other rows are granted")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unpaired_AContentRowWhoseSharesCannotBeRead_IsRetried_AndTheOtherRowsAreGranted(bool timesOut)
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        var log = new RecordingLogger<DirectMessageParticipantShares>();
+        var reconciler = WithUnreadableShares(document,
+            () => timesOut ? new TaskCanceledException("Test: timed out.") : new InvalidOperationException("Test: faulted."), log);
+
+        var outcome = await reconciler.GrantContentToMessageReadersAsync(message, DirectTeam, "no pair", CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse("the row that was not read is retried");
+        ReadersAre([("sprk_document", document)]);
+        ReadersAre(rows.Where(r => r.Table != "sprk_document").ToList(), Caller);
+        log.Entries.Should().ContainSingle(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+            && e.Message.Contains($"sprk_document {document} (of sprk_communication {message}): its shares could not be read; it is retried."));
+    }
+
+    [Fact(DisplayName = "#1821 must-fire: a cancelled pass stops at the row's share read, it is not read as a fault")]
+    public async Task Unpaired_ACancelledPass_AtARowsShares_Throws()
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        using var cancelled = new CancellationTokenSource();
+        var log = new RecordingLogger<DirectMessageParticipantShares>();
+        var reconciler = WithUnreadableShares(document, () =>
+        {
+            cancelled.Cancel();
+            return new OperationCanceledException(cancelled.Token);
+        }, log);
+
+        var pass = () => reconciler.GrantContentToMessageReadersAsync(message, DirectTeam, "no pair", cancelled.Token);
+
+        await pass.Should().ThrowAsync<OperationCanceledException>();
+        log.Entries.Should().NotContain(e => e.Message.Contains("its shares could not be read"));
     }
 
     [Fact]
@@ -1975,6 +2032,29 @@ public class DirectMessageParticipantSharesTests
         outcome.HiddenRevoked.Should().HaveCount(rows.Count).And.OnlyContain(r => r.UserId == Other);
     }
 
+    [Fact(DisplayName = "#1821 must-fire: a hidden share whose removal fails on a message with a pair is not reported removed, and the message is retried")]
+    public async Task R197b_AHiddenShareWhoseRemovalFails_IsNotReported_AndIsRetried()
+    {
+        var (message, rows) = DirectMessage();
+        _users.Flags[Other] = true;
+        foreach (var (table, id) in rows)
+        {
+            _shares.Seed(table, id, DataversePrincipalRef.User(Caller), Read);
+            _shares.Seed(table, id, DataversePrincipalRef.User(Other), Read);
+        }
+
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        _shares.FailWritesOnRecord = ("sprk_documents", document);
+        var stub = NoRoot(rows).Set("sprk_communication", message, VHidden,
+            Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibilityReason.CommunicationHidden);
+
+        var outcome = await Reconciler198(stub.Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse("the share that was not removed is retried");
+        outcome.HiddenRevoked.Should().HaveCount(rows.Count - 1).And.NotContain(r => r.RowId == document);
+        Holds("sprk_document", document, Other).Should().BeTrue();
+    }
+
     [Fact(DisplayName = "197b must-not-fire: the review log a flagged participant already holds is revoked (never external)")]
     public async Task R197b_TheReviewLog_IsRevokedFromAFlaggedParticipant()
     {
@@ -2200,5 +2280,26 @@ public class DirectMessageParticipantSharesTests
 
         bounded[("sprk_communication", message)].Should().Be(DirectMessageParticipantShares.FlaggedAnswer.Grant);
         unbounded[("sprk_communication", message)].Should().Be(DirectMessageParticipantShares.FlaggedAnswer.Withhold);
+    }
+
+    /// <summary>The reconcile of a message with no pair: a content row with no root is hidden once the message has an answer, and
+    /// waits while the message's answer is not known yet.</summary>
+    [Theory(DisplayName = "#1821: with no pair, a content row with no root is hidden under a decided message and deferred under an undecided one")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NoRootHides_AContentRowFollowsWhetherItsMessageIsDecided(bool messageDecided)
+    {
+        var message = Guid.NewGuid();
+        var document = Guid.NewGuid();
+        var rows = new List<(string Table, Guid Id)> { ("sprk_document", document) };
+        var stub = NoRoot(rows); // the message itself is visible unless set below
+        if (!messageDecided)
+            stub.Set("sprk_communication", message, VUndecided, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibilityReason.ReadFailed);
+
+        var answers = await DirectMessageParticipantShares.DecideForDirectParticipantsAsync(
+            stub.Seam, message, rows, directPairRecognized: false, NullLogger.Instance, CancellationToken.None, noRootHides: true);
+
+        answers[("sprk_document", document)].Should().Be(messageDecided
+            ? DirectMessageParticipantShares.FlaggedAnswer.Hidden : DirectMessageParticipantShares.FlaggedAnswer.Defer);
     }
 }

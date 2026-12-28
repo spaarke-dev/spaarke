@@ -37,6 +37,8 @@ namespace Spaarke.ArchTests;
 public class OntologyWriterUnitScriptGuardTests
 {
     private const string HelperPath = "scripts/common/OntologyWriterUnit.ps1";
+
+    private const string FallbackTeamCheckPath = "src/server/api/Sprk.Bff.Api/Services/Onboarding/FallbackTeamCheck.cs";
     private const string ExternalCollaboratorConfigPath = "config/external-collaborator-role.json";
     private const string ProcedurePath =
         "src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs";
@@ -101,7 +103,7 @@ public class OntologyWriterUnitScriptGuardTests
         });
     }
 
-    [Fact(DisplayName = "Ontology writer unit: the helper names the unit H7b names")]
+    [Fact(DisplayName = "Ontology writer unit: the helper and the BFF name the unit H7b names")]
     public void TheHelperNamesTheUnitH7bNames()
     {
         var helper = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, HelperPath));
@@ -112,6 +114,12 @@ public class OntologyWriterUnitScriptGuardTests
         Assert.True(inProcedure.Success, "SecureRecordSetupProcedure.OntologyWriterBusinessUnitName was not found");
         Assert.True(inHelper.Success, "the helper's $OntologyWriterBusinessUnitName was not found");
         Assert.Equal(inProcedure.Groups[1].Value, inHelper.Groups[1].Value);
+
+        // spaarke-data-onboarding-r1 task 035: the BFF references no provisioning project, so it has a constant of its own.
+        var check = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, FallbackTeamCheckPath));
+        var inBff = Regex.Match(check, @"internal const string OntologyWriterBusinessUnitName = ""([^""]+)"";");
+        Assert.True(inBff.Success, "FallbackTeamCheck.OntologyWriterBusinessUnitName was not found");
+        Assert.Equal(inProcedure.Groups[1].Value, inBff.Groups[1].Value);
         Assert.Contains("function Split-DvDefaultTeamsByOntologyWriterUnit", helper, StringComparison.Ordinal);
         Assert.Contains("function Get-DvOntologyWriterUnitTeamsOnProfile", helper, StringComparison.Ordinal);
     }
