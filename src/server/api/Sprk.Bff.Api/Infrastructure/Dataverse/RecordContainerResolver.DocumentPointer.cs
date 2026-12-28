@@ -1005,15 +1005,13 @@ public sealed partial class RecordContainerResolver
             var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct).ConfigureAwait(false);
             return viaParent.Decided
                 ? viaParent with { Reason = $"the parent document's: {viaParent.Reason}" }
-                : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}")
-                    with { OrdinaryWithoutContainer = viaParent.OrdinaryWithoutContainer };
+                : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}") with { OrdinaryWithoutContainer = viaParent.OrdinaryWithoutContainer };
         }
 
         var distinctSecure = secure.Distinct(StringComparer.Ordinal).ToList();
         if (distinctSecure.Count > 1)
         {
-            return DocumentContainerDerivation.Undecided("its records resolve to two different secure containers (ambiguous)")
-                with { TwoSecureContainers = true };
+            return DocumentContainerDerivation.Undecided("its records resolve to two different secure containers (ambiguous)") with { TwoSecureContainers = true };
         }
 
         if (distinctSecure.Count == 1)
@@ -1034,8 +1032,7 @@ public sealed partial class RecordContainerResolver
         if (consulted.Count > 0)
         {
             return DocumentContainerDerivation.Undecided(
-                $"its records ({string.Join(", ", consulted)}) resolve to no container (their business units stamp none)")
-                with { OrdinaryWithoutContainer = true };
+                $"its records ({string.Join(", ", consulted)}) resolve to no container (their business units stamp none)") with { OrdinaryWithoutContainer = true };
         }
 
         // Unfiled: the owning business unit's container — where the record-less upload routes store the bytes.
@@ -1056,8 +1053,7 @@ public sealed partial class RecordContainerResolver
             { Unfiled = true };
         }
 
-        return DocumentContainerDerivation.Undecided("it is unfiled and its business unit stamps no container")
-            with { OrdinaryWithoutContainer = true };
+        return DocumentContainerDerivation.Undecided("it is unfiled and its business unit stamps no container") with { OrdinaryWithoutContainer = true };
     }
 
     /// <summary>
