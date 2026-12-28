@@ -3648,3 +3648,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 merged: PR 4790 as 6899aa1dbb, PR 4794 as 901e4ac66a, PR 4795 as 3bd0440b8b (ends the change tracking hold on sprk_iprenewal).
 - 2026-12-28 #4636: consolidation-r1's rows and three proposals agreed with points (by message); code may start. Every route for a playbook run asks for its starter: own small PR.
 - 2026-12-28 PR 4797 (mcp-r3, wording when a project-matter link fails): AGREE at bff899ed7f102e2dfcf812655d320196068422b3 for the filing/access texts only.
+- 2026-12-28 PR 4688 (System alerts list, step 1 code): AGREE for access at aca86a425d5c695c5f3f5bae1de2389ff5beed83, on a passing full CI run. The setting, the group and giving the role each need the owner's go per environment; each new producer that counts business records gets one read.
