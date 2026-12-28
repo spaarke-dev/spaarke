@@ -100,3 +100,7 @@ Reading CI logs for "Failed!", `grep -P` refused the locale in Git Bash, no log 
 - 2026-12-27: a full environment copy (`pac admin copy`) drops the target's security group. Read it back; keep administration mode on or set the group again.
 - 2026-12-27: adding a table to an app in the app designer switches its change tracking on. The SpaarkeMaster source must then say 1, or the next import may switch it off. Tell the owning project.
 - 2026-12-27: a full SpaarkeMaster upgrade can take longer than pac's `--max-async-wait-time 60`. pac then prints "Solution import failed" while the server is still importing. Never repeat the command: read `asyncoperations(<id>)` and `importjobs` on the environment. Plan the real window for more than an hour and give pac a longer wait.
+
+## 2026-12-28: a wizard page does not build in a fresh checkout with its own install only
+
+The build stops at `@lexical/react/LexicalComposer`: the page bundles the shared library's source, whose own packages must be installed. **Next time:** `npm install --legacy-peer-deps` and `npm run build` in `Spaarke.Auth`, then `Spaarke.UI.Components`, before the pages (the same order as for a PCF).

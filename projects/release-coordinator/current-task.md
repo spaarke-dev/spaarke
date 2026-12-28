@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | BFF build 106 LIVE on dev since 09:50:44Z, read-back clean; watch until 10:21Z (scratchpad `gate106.txt`) |
-| **Next action** | Read the watch, finish the log entry; then the portal (2), the Console round with FormWizardHost (3, 5), then the two-hourly session check due since ~09:50Z. The PC is slow but usable; prefer builds on GitHub |
+| **Active** | Live on dev: build 106, the portal, the Console and four wizard pages. FormWizardHost 1.0.2 is being built in `C:/wtcon-4b9813e656` |
+| **Next action** | Import FormWizardHost 1.0.2 (5), check, notices; then build 107 when #4804 is merged (4); the other PCFs (6). The PC is slow but usable |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
 | **Uncommitted** | None |
@@ -17,7 +17,7 @@
 
 1. **BFF build 106**: live; notices sent to uac-r2, intake, messaging, rules-engine, word-add-in, mcp-r3. Open: the end of the watch, intake's next inbound email.
 2. **External portal D-25**: LIVE 10:37:05Z (deploy log). Open: spa-r4's signed-in read-back with the owner.
-3. **Console round, RUNNING**: commit `4b9813e6560aacc104314a2a09da82d24a8a2e28`; Console run 52279135222 (started 10:48Z); wizard pages build in `C:\wtcon-4b9813e656` (scratchpad `wizbuild.sh`), then `Deploy-WizardCodePages.ps1 -Name <page>`, one name at a time. Restore points of all five pages saved. The Console also carries rules-engine's review screen (#4794; nothing opens it yet) and IP's parts. From a master commit with #4797 (`1f2051ea538336dd3f272e677cb48577841d7a6a`): `sprk_spaarkeai` (`gh workflow run deploy-spaarke-ai.yml -f environment=dev`; also carries #4753's two titles), `sprk_creatematterwizard`, `sprk_createprojectwizard`, `sprk_createworkassignmentwizard`, `sprk_summarizefileswizard`. Pages one by one with restore points, never the batch script. A load check on each is enough; then tell mcp-r3 (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`), which runs the full retest. It carries IP from master too: tell IP.
+3. **Console round**: LIVE at `4b9813e656` (Console 10:51:07Z, four pages 11:40:42Z; deploy log). Open: mcp-r3's full retest.
 4. **BFF build 107**: #4775 (`36cd7eb08e`), #4785, #4793, #4794, #4796, #4790 (`6899aa1dbb`), #4797 (the Copilot create form ships inside the BFF), #4802, #4806 (`4b9813e656`; word-add-in: new setting in `CommunicationOptions`, read it at the gate). Also #4804 (uac-r2, the own level of every record on the way counts; not merged at 10:05Z, it sends the merge SHA): no setting, schema or role step; after the deploy uac-r2 checks one writing run of the access reconcile job, so do not close the watch as final before it reports. Best the ACME cut commit. All gates and agreements again; read what #4775 changes for the docket candidate conditions.
 5. **FormWizardHost 1.0.2** (provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`), with the Console round, from master at or after `5b90320857` (#4800): its own solution `SpaarkeFormWizardHost` by `pcf-deploy`, never a SpaarkeMaster import, no form change. Read dev's version first and keep its live bundle. Check: from a Matter a create wizard opens inside the app, `data-sprk-control-version` is 1.0.2, no sign-in popup when the form opens. uac-r2 agreed to the sign-in part (head `264cde41af`, 08:30Z). Build it from a commit with #4801 if that is merged by then. Then tell provisioning and mcp-r3.
 6. Remaining PCFs (`notes/conditions.md`, eight PCFs; checkout `C:\wtpcf-aee6f64718`), then the add-ins. Then remove `C:\wtpcf-aee6f64718`, `C:\wtbffe-2b99622153`, `C:\wtbffe-bd39b306fe` with the safe script (keep a checkout while it holds the current rollback snapshot).
@@ -40,7 +40,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Surface | Commit / version | Rollback |
 |---|---|---|
 | BFF | Build 106 `bd39b306fe` (master), since 2026-12-28 09:50:44Z, 245 settings | Build 105, `C:/wtbffe-bd39b306fe/deploy/rollback/wwwroot-20261228T032735Z`; conditions in `notes/conditions.md` |
-| Console `sprk_spaarkeai` | `6dfc10772c`, 2026-12-26 03:36:43Z, sha `8fc146f1…` | `sprk_spaarkeai-20261225T161629Z.html` |
+| Console `sprk_spaarkeai` | `4b9813e656`, 2026-12-28 10:51:07Z, sha `b501ae33…` | `sprk_spaarkeai-20261226T033643Z.html` |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
 | Control plane (API and Worker) | `2b99622153`, 2026-12-26 16:54Z | Only while no run has started with it (H7b version 19): swap the API slots back (staging holds `8e32dd6d35`), redeploy the Worker at `8e32dd6d35`. After a run, fix forward |
