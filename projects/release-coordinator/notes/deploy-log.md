@@ -2,6 +2,25 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-28 — Eight PCF controls at `3967cbe1cf` (dev was behind since #4723): LIVE, look at the forms still open
+
+- **Imported** one by one with `Import-SolutionScoped.ps1`, 16:43:46Z to 16:51:24Z. For each: solution version as built, import job 100% without a failure, live `bundle.js` equal to the build.
+
+| Control | Version | Was | Live sha |
+|---|---|---|---|
+| SpaarkeGridCustomizer | 1.1.2 | 1.1.1 | `9df6915e98c4` |
+| CommunicationAttachments | 1.3.11 | 1.3.10 | `a8c1743ab55d` |
+| CommunicationConnections | 1.8.2 | 1.8.1 | `0e5c21c69afd` |
+| DocumentRelationshipViewer | 1.0.44 | 1.0.43 | `559b21a6062c` |
+| RegardingResolver | 1.6.14 | 1.6.13 | `dcf6078239fb` |
+| RelatedDocumentCount | 1.21.14 | 1.21.13 | `cde6ec0d2154` |
+| SpeDocumentViewer | 1.0.35 | 1.0.34 | `383d82cca78b` |
+| TrackingFieldTrio | 1.0.76 | 1.0.74 | `b548acf83cb7` |
+
+- **On active forms:** RegardingResolver, RelatedDocumentCount, SpeDocumentViewer, TrackingFieldTrio. The other four are on no active form (read from `systemforms`).
+- **Not checked yet:** how they look and work on a Document, Message and Matter form (needs the owner's sign-in in the browser pane after the PC restart).
+- **Rollback:** the live files from before: restore points `dev/pcf/eight-controls-20261228T1600Z`; or the previous solution version from git.
+
 ## 2026-12-28 — Dev BFF build 107 `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`: LIVE, watch PASSED
 
 - **Content since 106:** #4775, #4785, #4786, #4790, #4793, #4794, #4796, #4797 (Copilot create form), #4801, #4802, #4804, #4806, #4807. No setting, package or schema step.
