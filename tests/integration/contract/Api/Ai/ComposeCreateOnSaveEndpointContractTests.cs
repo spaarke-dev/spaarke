@@ -496,10 +496,10 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
             "the email link was the 17th column the 2026-09-05 hoist missed");
     }
 
-    // Task 041 B-MED-3, changed by unified-access-control-r2: a failed source read still creates the document, unassociated and
-    // Restricted, and the owner question then names the source itself (SecureChildOwnershipComposeTests).
+    // Task 041 B-MED-3, changed by unified-access-control-r2: when the source document cannot be read, the file is stored and no
+    // record is created; the next save asks again.
     [Fact]
-    public async Task CreateOnSave_WhenSourceRecordReadFails_StillCreatesTheDocument_Unassociated_AndRestricted()
+    public async Task CreateOnSave_WhenSourceRecordReadFails_StoresTheFile_AndRecordsNothing()
     {
         const string containerId = "b!container-bu-pdf-2";
         var newDocumentId = Guid.NewGuid();
@@ -551,12 +551,10 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
                 sourceDocumentRecordId = sourceDocumentId,
             });
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK,
-            "a source whose links cannot be read, but whose owner can be decided, does not fail the save");
-        createdEntity.Should().NotBeNull();
-        createdEntity!.Contains("sprk_matter").Should().BeFalse("no links could be inherited");
-        createdEntity.GetAttributeValue<OptionSetValue>("sprk_accesspermission").Value.Should().Be(100000002,
-            "a copy of a document that could not be read is Restricted");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the step projection rides on the body");
+        createdEntity.Should().BeNull("where the document belongs is not known");
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("partially-recorded").And.NotContain("source record unreadable");
     }
 
     // ── REWRITTEN for issue #858 (was: CreateOnSave_WhenContainerIdMissing_Returns400) ────────────

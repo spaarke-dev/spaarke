@@ -294,9 +294,9 @@ internal sealed class ComposeCreateOnSavePromoter
         // INHERITS the source PDF record's link lookups so the new Word document files ALONGSIDE the
         // PDF (same matter/project/… — containers are BU-level, so placement is already shared; the
         // RECORD association is what was missing). The copied set is the ADR-024 sprk_document link
-        // vocabulary (mirrors AttachmentDocumentAssociationRung's map). A failed source read logs LOUDLY
-        // and the create proceeds unassociated, but never as an ordinary document: see sourceLinksRead
-        // below. The idempotent existing-row branch above never reaches here, so an
+        // vocabulary (mirrors AttachmentDocumentAssociationRung's map). A source that cannot be read (tried
+        // twice) refuses the create: where the copy belongs and who may see it are not known then, and the
+        // next save asks again. The idempotent existing-row branch above never reaches here, so an
         // existing record's links are never mutated.
         // Task 146: the records the new document is FILED to — exactly the inherited links. The dedup canonical link
         // below joins the question as a SECURE-ONLY parent (UAC 194b V-fix 3, RecordOwnershipResolver.IsSecureOnlyParent): a
@@ -306,79 +306,35 @@ internal sealed class ComposeCreateOnSavePromoter
         var filedUnder = new List<KeyValuePair<string, Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?>>();
         if (request.SourceDocumentRecordId is { } sourceRecordId)
         {
-            var sourceLinksRead = false;
-            try
+            var sourceEntity = await ReadSourceLinksAsync(sourceRecordId, cancellationToken).ConfigureAwait(false);
+
+            // Column for column, deliberately — including the legacy unprefixed lookups. A subgrid
+            // binds to ONE relationship, so re-filing the copy under a different column than the
+            // source would stop the two appearing together, which is the whole point.
+            var links = Documents.DocumentLinkFieldMap.ProjectForCopy(field =>
             {
-                var sourceEntity = await _dataverse.RetrieveAsync(
-                        ComposeService.DocumentLogicalName,
-                        sourceRecordId,
-                        ComposeService.DocumentAssociationLookupAttributes,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                var reference = sourceEntity.GetAttributeValue<EntityReference>(field.LogicalName);
+                return reference is null || reference.Id == Guid.Empty ? null : reference;
+            });
 
-                var inherited = 0;
-                if (sourceEntity is not null)
-                {
-                    sourceLinksRead = true;
-                    // Column for column, deliberately — including the legacy unprefixed lookups. A subgrid
-                    // binds to ONE relationship, so re-filing the copy under a different column than the
-                    // source would stop the two appearing together, which is the whole point.
-                    var links = Documents.DocumentLinkFieldMap.ProjectForCopy(field =>
-                    {
-                        var reference = sourceEntity.GetAttributeValue<EntityReference>(field.LogicalName);
-                        return reference is null || reference.Id == Guid.Empty ? null : reference;
-                    });
-
-                    foreach (var (attribute, reference) in links)
-                    {
-                        entity[attribute] = new EntityReference(reference.LogicalName, reference.Id);
-                        filedUnder.Add(KeyValuePair.Create(
-                            attribute,
-                            (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
-                                reference.LogicalName, reference.Id)));
-                        inherited++;
-                    }
-                }
-
-                if (inherited > 0)
-                {
-                    _logger.LogInformation(
-                        "Compose promote: inherited {Count} record link(s) from source document {SourceRecordId} (PDF-sourced create — filed alongside the source).",
-                        inherited, sourceRecordId);
-                }
-                else if (sourceLinksRead)
-                {
-                    _logger.LogInformation(
-                        "Compose promote: source document {SourceRecordId} carries no record links to inherit — the new document is created unassociated (mirrors the source).",
-                        sourceRecordId);
-                }
-            }
-            catch (Exception ex)
+            foreach (var (attribute, reference) in links)
             {
-                _logger.LogWarning(ex,
-                    "Compose promote: link inheritance from source document {SourceRecordId} failed — creating the new document UNASSOCIATED. Associate manually or re-file from the Documents surface.",
-                    sourceRecordId);
-            }
-
-            if (!sourceLinksRead)
-            {
-                // The source's records are not known, so the source itself joins the ownership question as a Secure-only parent (the
-                // rule for a copy, RecordOwnershipResolver.IsSecureOnlyParent): it never decides the business unit, and when it cannot
-                // be decided the create is refused below. The link itself is not written: the copy is not byte-identical.
+                entity[attribute] = new EntityReference(reference.LogicalName, reference.Id);
                 filedUnder.Add(KeyValuePair.Create(
-                    ComposeService.CanonicalDocumentAttribute,
+                    attribute,
                     (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
-                        ComposeService.DocumentLogicalName, sourceRecordId)));
+                        reference.LogicalName, reference.Id)));
             }
 
             // The new document takes over the source document's Access Permission as its own, as an attachment copy does; Restricted when
-            // the source or its records could not be read. Standard writes nothing.
-            var sourceLevel = sourceLinksRead
-                ? await Sprk.Bff.Api.Services.Dataverse.SourceDocumentAccessPermission
-                    .ReadAsync(_dataverse, sourceRecordId, _logger, cancellationToken).ConfigureAwait(false)
-                : Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
+            // it could not be read. Standard writes nothing.
+            var sourceLevel = await Sprk.Bff.Api.Services.Dataverse.SourceDocumentAccessPermission
+                .ReadAsync(_dataverse, sourceRecordId, _logger, cancellationToken).ConfigureAwait(false);
             Communication.CommunicationService.StageEmbeddedAttachmentNarrowing(
                 entity, sourceLevel == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard ? null : sourceLevel);
+            _logger.LogInformation(
+                "Compose promote: the new document takes over {Count} record link(s) and Access Permission {Level} from source document {SourceRecordId}.",
+                filedUnder.Count, sourceLevel, sourceRecordId);
         }
 
         // ── FR-C3 content-dedup, graduate-on-divergence (CREATE branch) ─────────────────────────────
@@ -552,6 +508,47 @@ internal sealed class ComposeCreateOnSavePromoter
     // the aggregate reads Partial (record + index exist, profile pending) and never reads Failed on a
     // best-effort profile miss (which happens off-thread and is only logged).
     // =========================================================================
+
+    /// <summary>The refusal code of a new document whose source document's record links could not be read.</summary>
+    internal const string SourceNotReadCode = "compose_source_document_not_read";
+
+    /// <summary>
+    /// The source document's record links, asked twice at most. Without them it is not known where the new document belongs, so
+    /// the create is refused on the contract of an unresolved owner: nothing is recorded, and the next save asks again.
+    /// </summary>
+    /// <exception cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException">The source document could not be read.</exception>
+    private async Task<Entity> ReadSourceLinksAsync(Guid sourceRecordId, CancellationToken cancellationToken)
+    {
+        const int attempts = 2;
+        for (var attempt = 1; sourceRecordId != Guid.Empty && attempt <= attempts; attempt++)
+        {
+            try
+            {
+                var source = await _dataverse.RetrieveAsync(
+                        ComposeService.DocumentLogicalName,
+                        sourceRecordId,
+                        ComposeService.DocumentAssociationLookupAttributes,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (source is not null)
+                    return source;
+
+                _logger.LogWarning(
+                    "Compose promote: source document {SourceRecordId} was not answered (attempt {Attempt} of {Attempts}).",
+                    sourceRecordId, attempt, attempts);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Compose promote: source document {SourceRecordId} could not be read (attempt {Attempt} of {Attempts}).",
+                    sourceRecordId, attempt, attempts);
+            }
+        }
+
+        throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException(
+            ComposeService.DocumentLogicalName, SourceNotReadCode,
+            "The document this one was made from could not be read, so the new document was not recorded. Save again to try once more.");
+    }
 
     /// <summary>
     /// The interim R5-E success bar for FR-05 create-on-save (documented exception, 2026-07-09):

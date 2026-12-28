@@ -146,33 +146,74 @@ public sealed class SecureChildOwnershipComposeTests
         row.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(SecureMatter);
     }
 
-    [Theory(DisplayName = "When the source's records cannot be read, the copy is Restricted and asks the source itself: a secure source gives the named Secure team, an ordinary one the saving user's team")]
+    [Theory(DisplayName = "A source whose record links cannot be read refuses the create after two reads: nothing is recorded")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Promote_WhenTheRecordsOfTheSourceCannotBeRead_IsRestricted_AndAsksTheSourceItself(bool secure)
+    public async Task Promote_WhenTheRecordsOfTheSourceCannotBeRead_IsRefusedBeforeTheUpsert(bool faults)
     {
-        SourceCannotBeRead();
-        _world.WithRecord("sprk_document", SourcePdf,
-            secure ? Directory.SecureBu : Directory.ChildBu, owningTeam: secure ? Directory.SecureNamedTeam : Directory.ChildTeam);
+        if (faults)
+            SourceCannotBeRead();
+        else
+            Source(null!);
+
+        var act = () => Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>())
+            .Which.RefusalCode.Should().Be(ComposeCreateOnSavePromoter.SourceNotReadCode);
+        _upserts.Should().BeEmpty("where the copy belongs is not known, so no row is written");
+        SourceReads().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Promote_WhenTheSourceIsNamedByAnEmptyId_IsRefused_AndNothingIsRead()
+    {
+        var act = () => Promoter().PromoteIfEphemeralAsync(Request(Guid.Empty), SavingUser(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>())
+            .Which.RefusalCode.Should().Be(ComposeCreateOnSavePromoter.SourceNotReadCode);
+        _upserts.Should().BeEmpty();
+        _dataverse.Verify(d => d.RetrieveAsync("sprk_document", Guid.Empty, It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Promote_WhenTheFirstReadOfTheSourceFails_AndTheSecondAnswers_IsFiledAsTheSource()
+    {
+        var source = new Entity("sprk_document", SourcePdf)
+        {
+            ["sprk_matter"] = new EntityReference("sprk_matter", SecureMatter),
+            [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Limited),
+        };
+        _dataverse
+            .SetupSequence(d => d.RetrieveAsync("sprk_document", SourcePdf, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("planted"))
+            .ReturnsAsync(source)
+            .ReturnsAsync(source);
 
         await Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), CancellationToken.None);
 
         var row = _upserts.Should().ContainSingle().Subject;
-        ShouldHoldItsOwn(row, InheritedAccessPermission.Restricted);
-        row.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(secure ? Directory.SecureNamedTeam : Directory.GeneralTeam);
-        row.Attributes.Should().NotContainKey("sprk_canonicaldocument", "the copy is not byte-identical, so the link is not written");
+        row.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(SecureMatter);
+        ShouldHoldItsOwn(row, InheritedAccessPermission.Limited);
     }
 
     [Fact]
-    public async Task Promote_WhenTheSourceCannotBeDecidedAtAll_IsRefusedBeforeTheUpsert()
+    public async Task Promote_WhenTheSaveIsCancelledWhileTheSourceIsRead_IsCancelled_NotRefused()
     {
-        SourceCannotBeRead(); // and the directory holds no such document
+        using var cancelled = new CancellationTokenSource();
+        _dataverse
+            .Setup(d => d.RetrieveAsync("sprk_document", SourcePdf, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Callback(cancelled.Cancel)
+            .ThrowsAsync(new OperationCanceledException());
 
-        var act = () => Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), CancellationToken.None);
+        var act = () => Promoter().PromoteIfEphemeralAsync(Request(SourcePdf), SavingUser(), cancelled.Token);
 
-        await act.Should().ThrowAsync<Exception>();
-        _upserts.Should().BeEmpty("a copy whose source is not known is not created as an ordinary document");
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        SourceReads().Should().Be(1);
+        _upserts.Should().BeEmpty();
     }
+
+    private int SourceReads() =>
+        _dataverse.Invocations.Count(i => i.Method.Name == "RetrieveAsync" && i.Arguments[1] is Guid id && id == SourcePdf);
 
     private static void ShouldHoldItsOwn(Entity row, int level)
     {

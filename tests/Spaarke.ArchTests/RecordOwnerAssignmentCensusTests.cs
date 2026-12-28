@@ -275,7 +275,7 @@ public partial class RecordOwnerAssignmentCensusTests
             + "re-filed under its record (ReparentAsync)."),
         new CensusEntry("ComposeCreateOnSavePromoter.cs", "sprk_document", 1, Disposition.Routed,
             "Compose promote: owned from the inherited filing links (secure-if-any) or the caller; the SPE alternate "
-            + "key is NOT relaxed; a refusal is a 409."),
+            + "key is NOT relaxed; a refusal writes no row and the save answers partially-recorded."),
         new CensusEntry("TaskActionCore.cs", "sprk_event", 1, Disposition.Routed,
             "AI create-task: ForChild over the stamped parents; the caller-supplied owner no longer owns a filed task "
             + "(B2: the assignee belongs in Assigned To, task 152)."),
