@@ -182,6 +182,28 @@ Owner decision 2026-12-27: the responsible person on the right's matter reviews 
 | `IpRightParents` | `WatchedRightReader`'s own read and walk | It is that code, moved; that class decides what goes to an office | A second copy of the walk with its own bound |
 | `reviewerState` on the card | `ownerId`, `needsOwner` | Two values cannot say "not known" | A card claims that a reviewer is missing, or is right, when neither was checked |
 
+## A confirmed Action that is moved or changed
+
+The evaluation refuses such an Action, so no Tasks are made from it. Before, only the review item of the run said so, which no screen reads. Now it is a case on the attention list, and the confirmer and the reviewer get a notice.
+
+- **First news.** The evaluation that refuses it writes the reason on the candidate's register entry. If that write faults, the evaluation is tried again (`rules.evaluate.candidate_unavailable`), so a refusal for good is on the list. The next run of the check tells the people.
+- **Safety net.** `CandidateRegisterCheck.Actions.cs`: each run takes the entries with a difference, and the finished entries that were not written for a day, the longest waiting first, at most 50 of each. So a change after the Tasks were made is found too. What happens to those Tasks is not decided here.
+- **What it compares.** What the evaluation compares, with the same code (`CandidateActionCheck`), on the type, date and right the Action has now. An Action with no right counts as moved.
+- **Which right.** The case and the notice name the right the candidate was confirmed for, never the one the Action is on now.
+- **Told once** per reason. After the Action was as confirmed in between, a new difference is told anew (`ActionRestored` counts that).
+- **A deleted Action** is neither a case nor a notice here, and ends the case it had.
+- **Not known** (a read faults, a row is not read whole, a query does not find what a read by id does not call missing): nothing is added and nothing ends.
+- **The run's log line** gives how many were compared and how long ago the oldest was compared before. Finished candidates only become more. When that age grows from run to run, 50 is too small.
+- **Limits.** A finished candidate without a register entry that can be used is not compared; an evaluation that refuses its Action logs an error. Finished candidates that were dismissed take their turn too, at the cost of one query for all of a run.
+
+### Component justification of this part (root CLAUDE.md section 11)
+
+| New surface | Existing | Extension | Without it |
+|---|---|---|---|
+| Case kind `actionNotAsConfirmed`, notice kind `candidate-action-changed` | The other kinds of the same list and envelope | They are more values of both; no route, setting, job, table or column | Nobody learns that a confirmed Action has no Tasks |
+| `ActionMismatch`, `ActionRestored`, `ActionCheckedAt` on the register entry | `CheckedAt`, `EventNotTold` | More members of the same record; `CheckedAt` is about the candidate's row | The list has no source, a second change is not told, and the age is not known |
+| `CompareRowAsync`, `ActionsToCheckAsync`, the second pass of the check | `CompareAsync`, `CandidatesToCheckAsync` | They use the same comparison and the same rows; the existing query leaves finished entries out | A change after the evaluation is never found |
+
 ## The version of the card, and a stopped confirmation
 
 Before, a decision applied to what was stored when it arrived, also when a source or a colleague had changed the candidate after the card was opened. Now the card gives `version`, and confirm, correct, reassign and dismiss need it.
@@ -244,6 +266,7 @@ Component justification: the adapters replace the existing stand-ins and need no
 | `rowRefused` | the reason of `CandidateRow.Check` | the entry, for its right | the row passes the check |
 | `reviewerCannotRead` | none | the entry | the reviewer can read the right, or is another person |
 | `eventNotTold` | none | the entry (`RunCandidate.EventNotTold`) | it stays |
+| `actionNotAsConfirmed` | `moved`, `not_as_confirmed` | the entry (`RunCandidate.ActionMismatch`) | the Action is as confirmed again, or is deleted |
 
 - **Route.** `GET /api/rules/review-queue/attention`, gated like the labelled examples and paged by candidate. A case is listed when the caller can read its right. `notAllShown` is one flag for the whole list and is the same on every page.
 - **Confirming a stopped candidate again** stores the person and time of that confirmation, clears the reason and begins the tries again.
@@ -262,13 +285,14 @@ It is in the BFF for the reasons under "BFF placement justification". The check 
 
 ## Slice 2b: notices
 
-`CandidateNotifier` tells people through `RulesNoticeDelivery` (ADR-047). It is registered whatever the setting says; while the setting is off nothing calls it with a candidate. A notice names the right, no rule, and one of three kinds. The kinds and their texts are constants of `RulesNoticeEnvelope`. No notice says a reason, a date, a number, a code, a band or a method, and none says which of the right's candidates it is about.
+`CandidateNotifier` tells people through `RulesNoticeDelivery` (ADR-047). It is registered whatever the setting says; while the setting is off nothing calls it with a candidate. A notice names the right, no rule, and one of four kinds. The kinds and their texts are constants of `RulesNoticeEnvelope`. No notice says a reason, a date, a number, a code, a band or a method, and none says which of the right's candidates it is about.
 
 | Kind | To | Sent by |
 |---|---|---|
 | `candidate-stopped` | the confirmer and the reviewer | `CandidateResumer`, at the end of each run, from what is stored |
 | `candidate-deleted` | the reviewer the register entry names | `CandidateRegisterCheck`, after the write that records it and at each later turn of the entry |
 | `candidate-event-joined` | the decider and the reviewer | `ConnectorPoller`, before the event is marked seen |
+| `candidate-action-changed` | the confirmer and the reviewer | `CandidateRegisterCheck`, after the write that records it and in each later run while it lasts |
 
 - **Each person.** Already told (the outbox row exists): one read and nothing else. Otherwise `CanUserReadAsync` now, then the delivery with its own checks. A person in both roles gets one notice. A fault about one person does not stop the other and is tried again; the one who was told gets no second notice.
 - **Answer.** Told: at least one person was. Nobody can be told: everybody is a definite no, or there is nobody. Not known: nobody was told and there was a fault.
@@ -286,8 +310,9 @@ It is in the BFF for the reasons under "BFF placement justification". The check 
 |---|---|---|
 | `notAllShown` on the attention list | Something is not in the list: a case of a right you cannot open, an open candidate whose register entry is gone, renamed, closed or changed by somebody else, or more rows than one read takes | Ask a docketing administrator who can open more rights. For the other causes, look for the warnings of the check's last run in the log; they give the count or the ids. Do not edit entries or candidates by hand: a changed one is not trusted again |
 | A log line that names an event that holds the key of a candidate, or a refused candidate row | A row looks like a candidate or holds its key, and is not one the application wrote unchanged. While it is there, candidates of that key, or for a refused row of that right, are not stored | Open the row by the id in the line. An event that a person made with the candidate type gets its right type. A candidate that somebody changed cannot be used again: enter its event as an Action first, then delete the row |
+| `actionNotAsConfirmed` on the attention list | The Action of a confirmed candidate was moved to another right, or its type or date was changed. No Tasks are made from it; Tasks made before are still there | `moved`: move the Action back, and record a new one on the right it belongs to. `not_as_confirmed`: delete the Action (its Tasks are deleted with it) and record it by hand |
 | `nobodyTold` above 0 in a poll's result | An event joined a decided candidate, and neither the decider nor the reviewer can open the right | Give the right a reviewer who can open it; the next poll tells them |
-| `rules.candidate.earlier_correction` | Another correction was stored first and stands | Open the recorded Action and change it there |
+| `rules.candidate.earlier_correction` | Another correction was stored first and stands | Open the recorded Action. If it is wrong, delete it and record it by hand; no Tasks are made from a changed one |
 
 ### Component justification of this part (root CLAUDE.md section 11)
 

@@ -97,12 +97,19 @@ Write `edit-plan.json` (`references/edit-plan.schema.json`):
   only the part the topic's "If missing" line names (for example its first sentence), in its own order
   and with no other words in that text (no heading, nothing before or after it). Change only the
   party role names, to the agreement's own defined terms (the playbook's "Receiving Party" becomes "the
-  Recipient" when the agreement says so), and the jurisdiction when the "If missing" line directs it (a
-  party's home state in place of the model's state). Do not re-insert wording that is already in the
+  Recipient" when the agreement says so), and the state (with its county), only to the home state that
+  the topic's Preferred or "If missing" line names, never to another state because the agreement names
+  it. Do not re-insert wording that is already in the
   clause: add only what is missing. A short phrase that completes the agreement's own sentence matches
   its voice and defined terms. When a topic has no model language, the comment says the wording was
   drafted;
-- comment-only entries (omit `replace`) for business confirmations: dates, names, venue choice;
+- **no clause by design:** when a topic's model language is `n/a` (`model_language_na` in the parsed
+  playbook), never insert a clause for it: delete or narrow the agreement's own text, or add a
+  comment-only entry. Only a house position on the topic allows a drafted clause there. A topic with no
+  Model language line at all is not `n/a`: the drafting rule above applies;
+- comment-only entries (omit `replace`) for business confirmations, never an edit: effective date, legal
+  names, notice details and signatory authority (`nda.housekeeping`), and venue choice
+  (`nda.governing-law-venue`);
 - a bookmark per touched section (`NDA_Sec<N>`, `NDA_Preamble`, `NDA_Signature`);
 - one `summary` row per commented change, numbered 1..n in plan order;
 - `review_basis`, `provenance` (the line from step 2), `agreement`, `unchanged` (topics reviewed
@@ -113,9 +120,10 @@ Exit 3 names the edit that does not fit; fix the plan and repeat. Then check the
 `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile> --check-plan edit-plan.json`
 (the playbook or baseline of step 2; leave out `--profile` when there is no attorney profile; skip it for a
 `.docx` playbook, which is not parsed; exit 4 lists each edit whose clause is not the model language:
-write only its sentences, word for word and in order, and repeat). `warnings` (other party role names,
-a partial model language, a jurisdiction swap: confirm each is what the "If missing" line directs, and
-that a county named beside a new state is right) and `unchecked` (a whole clause
+write only its sentences, word for word and in order, and repeat). `warnings` (other party role names:
+confirm they are the agreement's own terms; a partial model language: confirm the "If missing" line directs it; a jurisdiction swap: confirm the new
+state is the home state the Preferred or "If missing" line names, and that a county beside it is right; an
+insertion on an `n/a` topic: remove it unless it only narrows the agreement's own clause) and `unchecked` (a whole clause
 with no topic or an unknown one: add the right topic) do not stop the build but must be looked at;
 `skipped` lists clauses on a topic with a house position. Then check the review and the
 plan agree: `python scripts/review_visuals.py review.json edit-plan.json --topics references/topics.json`
