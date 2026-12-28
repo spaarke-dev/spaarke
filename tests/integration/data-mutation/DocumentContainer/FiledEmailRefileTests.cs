@@ -188,6 +188,18 @@ public class FiledEmailRefileTests
         }
     }
 
+    [Theory(DisplayName = "Task 172 slice 2: while the setting is unset the place of a narrowed unconfirmed email's file is the answer from before")]
+    [InlineData(null, RecordContainer)]
+    [InlineData(Since, Archive)]
+    public async Task ANarrowedUnconfirmedEmailsPlace_DependsOnTheSetting(string? since, string primary)
+    {
+        var world = Environment(since);
+        world.Rows[("sprk_communication", Email)]["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Suggested);
+        Level(AddFile(world, T.DocumentId, OutlookEml, RecordContainer), Restricted);
+
+        (await world.Build().DeriveDocumentContainersAsync(T.DocumentId)).PrimaryContainer.Should().Be(primary);
+    }
+
     [Fact(DisplayName = "Task 172 slice 2: a stored level that is no known level is asked again, for a confirmed email and an unconfirmed one")]
     public async Task AnUnknownStoredLevel_IsUndecidable()
     {
