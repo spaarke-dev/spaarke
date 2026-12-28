@@ -80,7 +80,7 @@ Section 11 of the root CLAUDE.md, for Way 1:
 
 ## 6. Question for the owner
 
-**Answered on 2026-12-28: Way 2, the commands and a clickable list in the app.** Tasks 023, 023b, 023c and 023d; FR-22, FR-23 and FR-27 in `spec.md`. The question as it was asked:
+**Answered on 2026-12-28: Way 2, the commands and a clickable list in the app.** Tasks 023, 023b, 023c and 023d; FR-22, FR-23 and FR-27 in `spec.md`. On the advice of uac-r2 the lines of the list are rows of `sprk_systemalert`, not of `sprk_processingjob` as section 4 says: the list then has the right readers without a new job type or a change of a role. The question as it was asked:
 
 **May this project add one admin route that lists held e-mails, sends them again and removes them (Way 1), and is that route, named in the alert row, enough for "an administrator can find every held e-mail"?**
 Recommendation: yes. Jobs and intake runs already work this way, and a clickable list (Way 2) can be added later without changing Way 1. With a no, today's bell stays beside the row. Until the answer, the row and the sweep can be built; the route and the removal of the bell wait.
