@@ -3732,3 +3732,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 IP 064c-4: a simpler first version agreed with rules-engine-r1 (by message; note in the shared folder), so its new column is no longer needed for now. Two Opus passes, SHA to uac-r2.
 - 2026-12-28 Console and four wizard pages live on dev since 20:47Z (f74ba49091, Release coordinator); next BFF deploy only after ebilling's publish test and PR 4841.
 - 2026-12-28 rules 500b, recalculation part landed: work/spaarke-ip-module-r1 contains 75a35d8d0ae2d9e3a8d220ee48ac7ee59d6f9374; complete local run reported clean (one load time-out, its class passes alone).
+- 2026-12-28 PR 4844 (intake levels) landed 19b40e369b3132aeaab04a335933c523f8962278 = the agreed head e297bfa570 merged into master; not deployed yet. The change on top comes to uac-r2 after one Opus pass.
