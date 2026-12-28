@@ -422,6 +422,32 @@ public class IntakeStatusNotifierTests
         Texts(bed.Run).Should().Equal(InReviewText, AwaitingApprovalText, ReturnedText);
     }
 
+    // ── Task 043: the email door's return email is the requester's notice of the return ────────────────────────
+
+    [Theory]
+    [InlineData(IntakeChannels.Email, false)]
+    [InlineData(IntakeChannels.FrontDoor, true)]
+    [InlineData(IntakeChannels.Console, true)]
+    [InlineData(IntakeChannels.Copilot, true)]
+    public async Task ReturnedIsEmailedOnEveryChannelButEmail_AndTheOtherStagesOnEveryChannel(int channel, bool returnedIsEmailed)
+    {
+        var bed = OptedIn();
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestChannel] = new OptionSetValue(channel);
+        bed.Dataverse.Seed(request);
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, CancellationToken.None);
+        await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: false, IntakeStatusCycles.Return, CancellationToken.None);
+
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        Texts(bed).Should().Equal(returnedIsEmailed ? [InReviewText, ReturnedText] : [InReviewText]);
+        bed.Status.Markers.Claimed.ContainsKey(IntakeStatusNotifier.MarkerKey(
+                new IntakeStageChange(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, IntakeStatusCycles.Return)))
+            .Should().Be(returnedIsEmailed, "a status email that is not sent uses no marker");
+        Failures(bed, runId).Should().BeEmpty();
+    }
+
     // ── Review F1-3: a write that leaves the stage as it was does not email, and neither does its redelivery ──
 
     [Fact]

@@ -54,7 +54,8 @@ $script:ReferenceTables = @('sprk_mattertype_ref', 'sprk_practicearea_ref', 'spr
 # The tables the field mappings are read from (uac-r2 2026-12-24): Read at Global and nothing else. At a narrower depth Dataverse leaves
 # rows out and says nothing, so Test-OnboardingIdentityRoles also proves the depth the identity really has.
 $script:MappingReadTables = @('sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule')
-$script:IdentityTables = @('systemuser', 'team', 'businessunit')
+# No systemuser (uac-r2 2026-12-27): the job reads no user row, and Dataverse offers no own-row depth for it (Local is the lowest).
+$script:IdentityTables = @('team', 'businessunit')
 $script:OverridePrivilege = 'prvOverrideCreatedOnCreatedBy'
 
 # The reserved business units (NFR-05): the migration user is never placed in one, nor a member of any of their teams. Never an operator
@@ -117,7 +118,6 @@ function Get-OnboardingMigrationRoleRules {
     $rules[$script:ProcessingJobTable]['Assign'] = 'Deep'
     foreach ($t in $script:ReferenceTables) { $rules[$t] = [ordered]@{ Read = 'Global'; AppendTo = 'Global' } }
     foreach ($t in $script:MappingReadTables) { $rules[$t] = [ordered]@{ Read = 'Global' } }
-    $rules['systemuser'] = [ordered]@{ Read = 'Deep' }
     $rules['team'] = [ordered]@{ Read = 'Global' }
     $rules['businessunit'] = [ordered]@{ Read = 'Global' }
     return $rules
@@ -224,7 +224,6 @@ function Get-PrivilegeReason([string]$Table, [string]$Verb) {
     }
     if ($script:MappingReadTables -contains $Table) { return 'the load reads the field mappings; below Global, rows would be missing without an error' }
     switch ($Table) {
-        'systemuser' { return 'resolve source users (user_ref) inside the application user''s subtree; no AppendTo until task 035 maps a person lookup' }
         'team' { return 'recognise the business unit default teams and the reserved teams by id' }
         'businessunit' { return 'recognise the customer unit and the reserved units by id' }
     }

@@ -109,6 +109,15 @@ public class TableDescriptorRegistryTests
     }
 
     [Fact]
+    public void Lookup_WithSeveralTargets_CannotBeStated() // so a rule about the target always sees all of it
+    {
+        Failures(Extra(json => LookupOf(json, "sprk_matter")["targetTables"] = new JsonArray("sprk_matter", "contact")))
+            .Should().ContainSingle().Which.Should().StartWith("extra.json: not a table descriptor.");
+        Failures(Extra(json => LookupOf(json, "sprk_matter")["targetTable"] = new JsonArray("sprk_matter", "contact")))
+            .Should().ContainSingle().Which.Should().StartWith("extra.json: not a table descriptor.");
+    }
+
+    [Fact]
     public void NewTable_WithADescriptorAndAnInvariant_IsAcceptedEverywhere()
     {
         const string rule = "TestTableRule";

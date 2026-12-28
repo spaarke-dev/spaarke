@@ -32,6 +32,7 @@
       "targetEntitySet": "sprk_organizations"
     }
   ],
+  "holdsPeople": true,
   "hasSourceChoice": false,
   "triggerPolicy": {
     "codeColumns": ["sprk_contacttype"]

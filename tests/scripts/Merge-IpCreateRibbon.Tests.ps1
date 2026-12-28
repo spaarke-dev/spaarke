@@ -79,12 +79,20 @@ Describe 'Merge-IpCreateRibbon.ps1' {
         Remove-Item $p
     }
 
-    It 'hides subgrid Add and every Delete of a link, inventor, inventor link, owner, trademark class, design item or renewal table, with no replacement button' -ForEach @('sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal') {
+    It 'hides subgrid Add, the New of the list page and the form and every Delete of a link, inventor, inventor link, owner, trademark class, design item or renewal table, with no replacement button' -ForEach @('sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal') {
         $p = New-Ribbon
         Merge $p $_ -apply
         $hides = Hides $p
-        foreach ($loc in "Mscrm.SubGrid.$_.AddNewStandard", "Mscrm.SubGrid.$_.AddExistingStandard", "Mscrm.Form.$_.Delete", "Mscrm.HomepageGrid.$_.DeleteMenu", "Mscrm.SubGrid.$_.Delete", "Mscrm.SubGrid.$_.BulkDelete") { $hides | Should -Contain $loc }
+        foreach ($loc in "Mscrm.SubGrid.$_.AddNewStandard", "Mscrm.SubGrid.$_.AddExistingStandard", "Mscrm.SubGrid.$_.NewRecord", "Mscrm.HomepageGrid.$_.NewRecord", "Mscrm.Form.$_.NewRecord", "Mscrm.Form.$_.SaveAndNew", "Mscrm.Form.$_.Delete", "Mscrm.HomepageGrid.$_.DeleteMenu", "Mscrm.SubGrid.$_.Delete", "Mscrm.SubGrid.$_.BulkDelete") { $hides | Should -Contain $loc }
         ([xml](Get-Content -Raw -LiteralPath $p)).SelectNodes("//*[local-name()='Button' and starts-with(@Id,'sprk.IpCreate.')]").Count | Should -Be 0
+        Remove-Item $p
+    }
+
+    It 'the SpaarkeMaster ribbon of every hide table carries exactly the hides the script writes' -ForEach @('sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal') {
+        $p = New-Ribbon
+        Merge $p $_ -apply
+        $source = Join-Path $PSScriptRoot "../../src/dataverse/solutions/SpaarkeMaster/Entities/$_/RibbonDiff.xml"
+        (Hides $source | Sort-Object) | Should -Be (Hides $p | Sort-Object)
         Remove-Item $p
     }
 

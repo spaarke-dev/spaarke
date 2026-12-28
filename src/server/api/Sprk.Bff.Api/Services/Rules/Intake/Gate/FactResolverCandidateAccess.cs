@@ -297,7 +297,7 @@ internal sealed class FactResolverCandidateAccess : ICandidateAccess
         row.GetAttributeValue<EntityReference>(column) is { } named && named.Id != Guid.Empty ? named.Id : null;
 
     /// <summary>One row read as the application, or null when there is none.</summary>
-    private static async Task<Entity?> RowAsync(IGenericEntityService entities, string table, Guid id, string[] columns, CancellationToken ct)
+    internal static async Task<Entity?> RowAsync(IGenericEntityService entities, string table, Guid id, string[] columns, CancellationToken ct)
     {
         var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns), TopCount = 1 };
         query.Criteria.AddCondition(table + "id", ConditionOperator.Equal, id);

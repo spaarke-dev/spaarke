@@ -44,6 +44,8 @@ internal static class ReviewCardBuilder
     /// <param name="reviewer">One of <see cref="ReviewReviewer"/> (<see cref="ReviewQueueService.ReviewerAsync"/>).</param>
     internal static ReviewCard Card(DocketCandidate candidate, DateOnly today, ReviewCardVisibility visible, string reviewer) => new(
         WithReviewer(Item(candidate with { OwnerId = null }, today), candidate.OwnerId, reviewer),
+        ReviewVersion.Of(candidate),
+        ReviewStopReason.Of(candidate),
         reviewer,
         candidate.IsFromOfficeFeed ? null : candidate.Resolution.Method.ToString(),
         candidate.IsFromOfficeFeed ? null : candidate.Resolution.Confidence,

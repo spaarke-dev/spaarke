@@ -123,7 +123,10 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
   const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
-  const hostRecordId = React.useMemo(() => getHostRecordId(), []);
+  // A new record has no id until it is saved, so read it again on each render until there is one, then keep it.
+  const hostRecordIdRef = React.useRef<string | undefined>(undefined);
+  if (!hostRecordIdRef.current) hostRecordIdRef.current = getHostRecordId();
+  const hostRecordId = hostRecordIdRef.current;
   const webApi = context.webAPI;
 
   const [status, setStatus] = React.useState<ReturnType<typeof describeSendOutcome> | null>(null);
@@ -245,11 +248,21 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
     [target.threadId, target.inReplyToMessageId, target.mode, bffBaseUrl]
   );
 
+  // Nothing to respond to (#4767): users open emails on the same form as Messages, and a new record is not a message yet.
+  // Before the notices: a sign-in error of a control that has nothing to offer here would only distract.
+  if (target.mode === 'notMessage' || (hostEntityName === SPRK_COMMUNICATION && !hostRecordId)) return null;
+
   let notice: PcfShellNotice | undefined;
   if (authError) {
     notice = { kind: 'error', message: authError };
   } else if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
     notice = { kind: 'loading', label: 'Preparing message actions…' };
+  } else if (target.mode === 'unsupported' && hostEntityName === SPRK_COMMUNICATION) {
+    notice = {
+      kind: 'error',
+      message:
+        'Message actions are unavailable because the type of this communication is not known. Try refreshing the page.',
+    };
   } else if (target.mode === 'unsupported') {
     notice = {
       kind: 'info',
