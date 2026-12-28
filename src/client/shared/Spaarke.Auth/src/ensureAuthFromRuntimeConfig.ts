@@ -47,7 +47,10 @@ export function ensureAuthFromRuntimeConfig(options: EnsureAuthOptions = {}): Pr
       });
       // initAuth resolves without a token when the silent steps fail; a retry finds the same provider and asks again.
       if (options.requireSilentOnly && !provider.isAuthenticated() && !(await provider.getAccessToken())) {
-        throw new AuthError('No token could be acquired silently; no sign-in popup was opened.', 'silent_sign_in_failed');
+        throw new AuthError(
+          'No token could be acquired silently; no sign-in popup was opened.',
+          'silent_sign_in_failed'
+        );
       }
       return config.bffBaseUrl;
     })();
