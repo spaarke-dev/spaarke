@@ -42,7 +42,7 @@ export const OTHERS_EXIST = "There are also entries for rights you can't open. A
 const SAYS: Record<string, string> = {
   CHANGE_OPEN: 'This right was changed, and the follow-up of the change is not finished.',
   CHANGE_NOT_USABLE: "There are recorded changes that can't be used, so their follow-up does not run.",
-  OTHER_FILING_DATE: 'This right has another filing date than its PCT application.',
+  OTHER_FILING_DATE: 'This right has another filing date than the PCT application or European patent it comes from.',
   ENGINE_REFUSED: 'The rules engine did not accept the follow-up of this right.',
   MISTAKE_NOT_TRUSTED: "A renewal of this right is reported as closed by mistake, and that report can't be used.",
   SETTLEMENT_NOT_TRUSTED: "A renewal of this right that was closed by mistake has a true outcome, and its records can't be used.",
@@ -52,7 +52,7 @@ const SAYS: Record<string, string> = {
 
 /** The codes that change what a kind says. */
 const SAYS_BY_CODE: Record<string, string> = {
-  NO_DATE: 'This right has no filing date, and its PCT application has one.',
+  NO_DATE: 'This right has no filing date, and the PCT application or European patent it comes from has one.',
   'ip_filing_type.action_deleted_earlier': 'The filing type of this right was changed, and the Action of the new type was deleted earlier, so none was added.',
 };
 
@@ -60,7 +60,7 @@ const SAYS_BY_CODE: Record<string, string> = {
 const PARTS: Record<string, string> = {
   CHANGE_OPEN: 'follow-ups of changes',
   CHANGE_NOT_USABLE: "recorded changes that can't be used",
-  OTHER_FILING_DATE: 'filing dates of national and regional phase rights',
+  OTHER_FILING_DATE: 'filing dates that come from a PCT application or a European patent',
   ENGINE_REFUSED: 'follow-ups the rules engine did not accept',
   MISTAKE_NOT_TRUSTED: 'renewals reported as closed by mistake',
   SETTLEMENT_NOT_TRUSTED: 'true outcomes of such renewals',
