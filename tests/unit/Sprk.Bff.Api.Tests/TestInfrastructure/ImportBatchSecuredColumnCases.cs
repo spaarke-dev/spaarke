@@ -26,7 +26,8 @@ internal static class ImportBatchSecuredColumnCases
     public static (string Table, string Set, Guid Id)? LookupOf(string column) => column switch
     {
         ImportBatchStore.ApprovalColumn => ("sprk_decisionrecord", "sprk_decisionrecords", Target),
-        ImportBatchStore.LoadedByColumn => ("systemuser", "systemusers", Target),
+        ImportBatchStore.LoadedByColumn or ImportBatchStore.FallbackTeamByColumn => ("systemuser", "systemusers", Target),
+        ImportBatchStore.FallbackTeamColumn or ImportBatchStore.ApprovedFallbackTeamColumn => ("team", "teams", Target),
         _ => null,
     };
 

@@ -810,6 +810,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.OwnerUnresolved);
         outcome.Refusal.Code.Should().Be(RecordOwnerRefusal.NoOwnerSource);
         outcome.Refusal.Detail.Should().Contain("could not be decided consistently").And.Contain("NOT created");
+        outcome.Refusal.OwnerDecision!.NoParentAndNoActingUser.Should().BeFalse("the row names a parent");
         Problem(outcome, "sprk_workassignment").Status.Should().Be(StatusCodes.Status409Conflict);
         _createAttempts.Should().BeEmpty();
     }
@@ -828,6 +829,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.OwnerUnresolved, outcome.Refusal.Detail);
         outcome.Refusal.Code.Should().Be(RecordOwnerRefusal.NoOwnerSource);
         outcome.Refusal.Detail.Should().Contain("cannot be filed under a secure record").And.Contain("NOT created");
+        outcome.Refusal.OwnerDecision!.NoParentAndNoActingUser.Should().BeFalse("the row names a parent");
         Problem(outcome, "task").Status.Should().Be(StatusCodes.Status409Conflict);
         _createAttempts.Should().BeEmpty();
     }
