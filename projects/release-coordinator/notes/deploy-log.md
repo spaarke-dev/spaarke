@@ -19,7 +19,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 
 - **Owner's go:** "Yes all seven", here and in IP's session (00:25Z). File `IpRibbons_seven-tables_v2_2026-12-27.zip`, SHA-256 `f27cae0a...6024bcf2`; source merged in #4765.
 - **Before:** a fresh export equal to the approved state. **Import (scoped publish):** 00:37:12Z to 00:38:04Z, 100%, no failure or warning.
-- **Read-back:** 21 hides added, nothing removed, no table setting changed; the seven field locks and change tracking of nine tables still on. The effective ribbon no longer has the buttons (two tables read). **Seen in the app ~01:15Z: New still shown** on two lists: the known lag of the app feed. Look again after 08:00Z; no re-import.
+- **Read-back:** 21 hides added, nothing removed, no table setting changed; the seven field locks and change tracking of nine tables still on. The effective ribbon no longer has the buttons (two tables read). **Not live in the app: New still shown** on two lists at 01:15Z, 07:57Z and ~10:03Z. Cause read ~10:05Z in the app feed (`GetClientMetadata`): it is one import behind, with the 2026-12-27 hides and without these. A browser cache clear or a re-import does not help; the remedy is Regenerate ribbon metadata by the owner (Command checker), which also brings #4570.
 - **Way back:** `C:\code_files\spaarke-restore-points\dev\ribbons-ip-20261228T002720Z\IpRibbons-before.zip`.
 
 ## 2026-12-27 — Trial run of SpaarkeMaster 1.6.0.0 on a temporary copy of ACME: PASSED (the real ACME is unchanged)

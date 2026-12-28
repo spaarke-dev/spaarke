@@ -7,21 +7,15 @@
 
 | Field | Value |
 |---|---|
-| **Active** | BFF build 106 is built and approved, NOT deployed: the PC hangs or delays every fresh program start (since ~04:00Z, cause not proven). Dev runs build 105, healthy |
-| **Next action** | Wait for system-monitor's message that several fresh starts in a row take about a second (`local_c77256be-5437-4c17-a693-ba947ce9cd45`; it tests, I run no probe). Then deploy 106 (below), then the portal, then the Console round |
+| **Active** | BFF build 106 LIVE on dev since 09:50:44Z, read-back clean; watch until 10:21Z (scratchpad `gate106.txt`) |
+| **Next action** | Read the watch, finish the log entry; then the portal (2), the Console round with FormWizardHost (3, 5), then the two-hourly session check due since ~09:50Z. The PC is slow but usable; prefer builds on GitHub |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
 | **Uncommitted** | None |
 
 ## Queue, in this order
 
-1. **BFF build 106**, `bd39b306fec64838315c29ad8fe5ccb9fdeb896a`, checkout `C:\wtbffe-bd39b306fe`.
-   - Done: full tests green (run 52213630394, 0 failed in every shard log), both schema `-Verify` exit 0, 245 settings, switches absent, stop condition not triggered; rules-engine, intake, uac-r2 agree to exactly this commit; snapshot of 105 in `deploy/rollback/wwwroot-20261228T032735Z`; built 05:49:40Z in `deploy\api-publish`, 7 widgets embedded. First attempt 03:55Z stopped before anything was sent.
-   - Right before: no running engine execution (last one 2026-12-24 16:25Z) and no fresh intake run; three old open `sprk_processingjob` rows (12-10, 12-11, 12-24) are known.
-   - Deploy: from the checkout `pwsh -File scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild`; `scripts/Test-BffDevDeployReadback.ps1`; settings compare (scratchpad `names106.txt`); 30-minute watch `notes/gate-bff-dev.ps1`; `Set-DocumentModifiedByPersonSchema.ps1 -Verify` again; log; notices.
-   - Notices: uac-r2 at the live minute (it checks #4196: a playbook data query, a long one through $batch, the next scheduled notification playbook); intake the start time (checks the next inbound email); messaging the build number, live time and the UTC window of the process change; rules-engine; word-add-in; field-mapping; mcp-r3 (#4566 live). Tell the owner that the NDA test is free again.
-   - Watch, expected: Dataverse 403 inside playbook queries (that person is skipped); warning 46102 for single playbooks (name to uac-r2, no rollback); 429 retried up to 3 times; one startup warning about an audit field and slower first membership reads (#2153); "its files no longer belong in the container the save chose" for a saved email's attachments (repeated ones for ordinary records: word-add-in and uac-r2).
-   - NOT expected, uac-r2 at once: 401 on those calls, 400 from $batch, 46102 for all scheduled playbooks, 403 outside playbook runs, a node failing because the run has no person or the caller is a contact. A new engine row: id to rules-engine (must carry a seal).
+1. **BFF build 106**: live; notices sent to uac-r2, intake, messaging, rules-engine, word-add-in, mcp-r3. Open: the end of the watch, uac-r2's check of #4196, intake's next inbound email.
 2. **External portal D-25** (spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`), after 106's watch, from `bd39b306fe`; both holds clear, the grid rows are on dev. Tags `external-spa-dev-rollback-604e525e59` on `604e525e59` and `external-spa-dev-<sha>`; `gh workflow run deploy-external-spa.yml --ref external-spa-dev-<sha> -f environment=dev`; send spa-r4 tag and SHA (it arranges the signed-in read-back with the owner). Rollback: portal first, rows after.
 3. **Console round** from a master commit with #4797 (`1f2051ea538336dd3f272e677cb48577841d7a6a`): `sprk_spaarkeai` (`gh workflow run deploy-spaarke-ai.yml -f environment=dev`; also carries #4753's two titles), `sprk_creatematterwizard`, `sprk_createprojectwizard`, `sprk_createworkassignmentwizard`, `sprk_summarizefileswizard`. Pages one by one with restore points, never the batch script. A load check on each is enough; then tell mcp-r3 (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`), which runs the full retest. It carries IP from master too: tell IP.
 4. **BFF build 107**: #4775 (`36cd7eb08e`), #4785, #4793, #4794, #4796, #4790 (`6899aa1dbb`), #4797 (the Copilot create form ships inside the BFF). Best the ACME cut commit. All gates and agreements again; read what #4775 changes for the docket candidate conditions.
@@ -30,7 +24,7 @@
 
 ## IP buttons on dev
 
-Imported 00:38Z, stored definitions right (IP confirmed). The app's inventors list still showed New at ~07:57Z. Look again at ~10:00Z (trademark classes, inventors, one form). If New still shows, it is not the usual lag: work it out with IP (`local_81160a7a-39e8-4363-82bb-3c1491cfb17d`); the known remedy is "Regenerate ribbon metadata" by the owner (answered "later" on 2026-12-24 for #4570). No re-import. Then correct the log entry.
+Imported 00:38Z, stored definitions right; NOT live in the app. The server's app feed is one import behind (read ~10:05Z). Only the owner can fix it now: Regenerate ribbon metadata (Command checker, a real browser, about 15 minutes, then clear the browser cache); it also brings #4570. The owner answered "later" on 2026-12-24: told again 2026-12-28 as information, do not press. Otherwise it may catch up by itself. IP told. No re-import.
 
 ## ACME
 
@@ -44,7 +38,7 @@ Imported 00:38Z, stored definitions right (IP confirmed). The app's inventors li
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 105 `bc95e5efb4` (master), since 2026-12-27 12:28:42Z, 245 settings | Build 104, `deploy/rollback/wwwroot-20261227T120323Z` (it seals; tell uac-r2, intake, rules-engine). After a rules release with the new renewal conditions: never below 105 (rules-engine announces it first). Never 102 or older |
+| BFF | Build 106 `bd39b306fe` (master), since 2026-12-28 09:50:44Z, 245 settings | Build 105, `C:/wtbffe-bd39b306fe/deploy/rollback/wwwroot-20261228T032735Z`; conditions in `notes/conditions.md` |
 | Console `sprk_spaarkeai` | `6dfc10772c`, 2026-12-26 03:36:43Z, sha `8fc146f1…` | `sprk_spaarkeai-20261225T161629Z.html` |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
