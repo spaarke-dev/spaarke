@@ -20,7 +20,9 @@
 
     MODES (exactly one; a plain run is the writing one).
       -WhatIf       read only: what a plain run would create.
-      (no switch)   creates what is absent and publishes the three tables (entity-scoped, only when this run wrote). A second run writes nothing.
+      (no switch)   creates what is absent, switches auditing on for a person column where it is off (Dataverse creates a lookup that comes
+                    with its relationship unaudited), and publishes the three tables (entity-scoped, only when this run wrote). A second run
+                    writes nothing.
       -Verify       read only, exit 0 = pass, 1 = a gap (each named): the columns, and auditing on the three tables, without which an
                     earlier person is not kept. The locks have their own -Verify.
 
@@ -107,6 +109,28 @@ function Get-PersonColumnGaps($c) {
     return , $gaps
 }
 
+# Dataverse creates a lookup that comes with its relationship without auditing, whatever the create asked for. Switched on afterwards, on every run
+# that finds it off. The update sends the column's own definition back with that one value changed. (Set-LookupAudit in Setup-OnboardingBatchSchema.ps1.)
+function Set-PersonColumnAudit([string]$Table, [string]$Column) {
+    $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.LookupAttributeMetadata"
+    $attr = Get-DvOrNull $path -Retries $(if ($DryRun) { 0 } else { 4 })
+    if (-not $attr -and -not $DryRun) { throw "$Table.$Column was not found, so its auditing could not be checked." }
+    if ($attr -and $attr.IsAuditEnabled.Value -eq $true) { return }
+    if ($DryRun) {
+        $State.Changed.Add("$Table.$Column auditing")
+        Write-Host "  WOULD SET auditing on $Table.$Column$(if (-not $attr) { ' (after the create)' })" -ForegroundColor Cyan
+        return
+    }
+    $attr.IsAuditEnabled.Value = $true
+    Invoke-Dv -Path $path -Method PUT -Body $attr -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null
+    $State.Changed.Add("$Table.$Column auditing")   # before the re-read: the write happened, so this run publishes
+    for ($i = 0; $i -lt 12; $i++) {
+        if ((Get-DvOrNull "$path`?`$select=IsAuditEnabled").IsAuditEnabled.Value -eq $true) { Write-Host "  CHANGED  $Table.$Column auditing off -> on" -ForegroundColor Green; return }
+        Start-Sleep -Seconds 5
+    }
+    throw "$Table.$Column auditing is still off after the update."
+}
+
 Write-Host ''
 Write-Host 'eBilling #4482 - who published, re-dated or retired' -ForegroundColor Cyan
 Write-Host ("Environment: {0}   Solution: {1}   Mode: {2}" -f $EnvironmentUrl, $SolutionUniqueName, $(if ($Verify) { 'VERIFY (read only)' } elseif ($DryRun) { 'WHATIF (no writes)' } else { 'APPLY' }))
@@ -133,10 +157,12 @@ try {
         }
     }
 
+    foreach ($c in @($Columns | Where-Object { $_.Type -eq 'Lookup' })) { Set-PersonColumnAudit $c.Table $c.Column }
+
     if ($DryRun) {
         Write-Host '  WhatIf: publish skipped' -ForegroundColor Cyan
-    } elseif ($State.Created.Count -eq 0) {
-        Write-Host '  nothing created - no publish' -ForegroundColor Yellow
+    } elseif ($State.Created.Count -eq 0 -and $State.Changed.Count -eq 0) {
+        Write-Host '  nothing created or changed - no publish' -ForegroundColor Yellow
     } else {
         $xml = ($Tables | ForEach-Object { "<entity>$_</entity>" }) -join ''
         Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities>$xml</entities></importexportxml>" } | Out-Null
@@ -155,6 +181,7 @@ catch {
 
 Write-Host ''
 Write-Host ("created : {0}  {1}" -f $State.Created.Count, ($State.Created -join ', '))
+Write-Host ("changed : {0}  {1}" -f $State.Changed.Count, ($State.Changed -join ', '))
 Write-Host ("skipped : {0}" -f $State.Skipped.Count)
 if ($DryRun) { Write-Host 'WhatIf run: nothing was written.' -ForegroundColor Cyan }
 exit 0
