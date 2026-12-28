@@ -26,7 +26,7 @@ import {
 import { buildRegardingRecordUrl } from '@spaarke/ui-components';
 import type { IpAdminApi, UnfinishedEntry, UnfinishedList } from '../services/ipAdminApi';
 import type { ApiFailure } from '../../../_ebilling-shared/apiFailure';
-import { failureText } from './failureText';
+import { readFailureText } from './failureText';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, padding: tokens.spacingHorizontalL, maxWidth: '900px' },
@@ -112,14 +112,14 @@ export const UnfinishedPanel: React.FC<UnfinishedPanelProps> = ({ api }) => {
       {read.state === 'loading' && <Spinner size="tiny" label="Loading the unfinished follow-ups…" />}
       {read.state === 'failed' && (
         <MessageBar intent="error" data-testid="unfinished-failed">
-          <MessageBarBody>{failureText(read.failure, 'read the unfinished follow-ups')}</MessageBarBody>
+          <MessageBarBody>{readFailureText(read.failure, 'read the unfinished follow-ups')}</MessageBarBody>
         </MessageBar>
       )}
       {list && list.notRead.length > 0 && (
         <MessageBar intent="error" layout="multiline" data-testid="unfinished-not-read">
           <MessageBarBody>
-            These parts could not be read completely, so entries can be missing: {list.notRead.map(kind => PARTS[kind] ?? kind).join('; ')}. Refresh the list in a few
-            minutes.
+            These parts could not be read completely, so entries can be missing: {list.notRead.map(kind => PARTS[kind] ?? kind).join('; ')}. Refresh the list. If they
+            still can&apos;t be read, ask your system administrator.
           </MessageBarBody>
         </MessageBar>
       )}

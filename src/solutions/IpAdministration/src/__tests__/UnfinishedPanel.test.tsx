@@ -72,6 +72,23 @@ describe('UnfinishedPanel', () => {
     expect(states()).toEqual(['not-read']);
   });
 
+  it('a part that was not read: the text says what to do when it stays so, and promises no time', async () => {
+    renderList({ notRead: ['CHANGE_OPEN'] });
+    const text = (await screen.findByTestId('unfinished-not-read')).textContent;
+    expect(text).toMatch(/: follow-ups of changes\. Refresh the list\. If they still can't be read, ask your system administrator\.$/);
+    expect(text).not.toMatch(/minutes/);
+  });
+
+  it('an entry without a time shows none', async () => {
+    renderList({ entries: [entry({ kind: 'ENGINE_REFUSED', code: 'engine.code', since: null })] });
+    const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent)).toEqual([
+      'A widget',
+      'The rules engine did not accept the follow-up of this right.engine.code',
+      '',
+    ]);
+  });
+
   it('a list that is not complete says so and is never "nothing"', async () => {
     renderList({ notComplete: true });
     expect(await screen.findByTestId('unfinished-not-complete')).toHaveTextContent('This list is not complete.');
@@ -83,6 +100,16 @@ describe('UnfinishedPanel', () => {
     expect(await screen.findByTestId('unfinished-others')).toHaveTextContent(OTHERS_EXIST);
     expect(OTHERS_EXIST).toBe("There are also entries for rights you can't open. Ask somebody with access to secure rights to open this list.");
     expect(states()).toEqual(['others']);
+  });
+
+  it.each([
+    [0, 'Could not read the unfinished follow-ups. Try again in a few minutes.'],
+    [500, 'Could not read the unfinished follow-ups. Try again in a few minutes.'],
+    [409, 'Could not read the unfinished follow-ups. Try again in a few minutes.'],
+    [403, 'You are not allowed to read the unfinished follow-ups. Only an IP administrator can.'],
+  ])('a failed read (%i) without words of the server says nothing about changes', async (status, text) => {
+    renderPanel(fakeApi({ getUnfinished: jest.fn(async () => bad({ status, detail: null })) }));
+    expect((await screen.findByTestId('unfinished-failed')).textContent).toBe(text);
   });
 
   it("a failed read shows the server's words, and Refresh reads again", async () => {
