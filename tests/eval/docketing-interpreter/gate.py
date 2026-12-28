@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -31,6 +32,7 @@ TARGET_PRECISION = 0.99
 MIN_POOLED = 299
 MIN_PER_TYPE = 30
 NONE = scoring.NONE_CODE
+DATED_MODEL = re.compile(r"\S+-\d{4}-\d{2}-\d{2}")  # A name without a version stays the same when the version changes.
 NOT_OFFERED = "NOT_OFFERED"  # Written by the runner for an answer with a code that was not among the candidates.
 THRESHOLDS = REPO / "content" / "docketing" / "settings" / "interpreter-thresholds.json"
 BASELINE = HERE / "baseline.json"
@@ -75,6 +77,13 @@ def counts(rows: List[Row]) -> Dict[str, int]:
     return {"right": len(right), "rightAtHigh": sum(map(at_high, right)), "wrongAtHigh": sum(at_high(r) for r in rows) - sum(map(at_high, right))}
 
 
+def answering_model(meta: Dict[str, Any]) -> Any:
+    """The one model that gave every answer, as the service named it, or None: not recorded for every answer, more than one,
+    a name without a version, or only the deployment's name, which stays the same when another model is put behind it."""
+    names = meta.get("answeredBy") or []
+    return names[0] if len(names) == 1 and DATED_MODEL.fullmatch(names[0]) and names[0] != meta["model"] else None
+
+
 def gate(meta: Dict[str, Any], rows: List[Row]) -> Dict[str, Any]:
     """U-11: pooled 299 right at or above HIGH with no error, 30 of the type, and nothing wrong above HIGH."""
     right = Counter(r["predicted"] for r in rows if at_high(r) and r["predicted"] == r["expected"])
@@ -108,7 +117,7 @@ def thresholds(meta: Dict[str, Any], rows: List[Row]) -> Dict[str, Any]:
     real = meta["backend"] == "replay"
     red_only, high = [], {}
     for code, t in result["types"].items():
-        reasons = t["reasons"] + ([] if real else ["notMeasured"])
+        reasons = t["reasons"] + ([] if real else ["notMeasured"]) + ([] if answering_model(meta) else ["modelNotKnown"])
         if reasons:
             red_only.append({"actionTypeCode": code, "samples": t["samples"], "reasons": reasons})
         else:
@@ -119,6 +128,7 @@ def thresholds(meta: Dict[str, Any], rows: List[Row]) -> Dict[str, Any]:
         "actionCode": "docket-interpret",
         "actionVersion": meta["actionVersion"],
         "model": meta["model"],
+        "answeringModel": answering_model(meta),
         "modelTier": meta["modelTier"],
         "gate": {"high": HIGH, "targetPrecision": TARGET_PRECISION, "minPooled": MIN_POOLED, "minPerType": MIN_PER_TYPE},
         "highThresholds": high,

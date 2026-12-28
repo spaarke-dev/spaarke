@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Step 3 on dev</title>
+    <phase>4 Azure alerts</phase>
+    <gate>owner yes: permission to read Azure alerts on dev</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Runs written procedures</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live change</parallel-reason>
+    <deps>028, 031</deps>
+    <tags>deploy, azure, bff-api</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Have the permission given and step 3 deployed on dev, and check that a fired alert shows and closes.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>A fired Azure alert on dev is in the list, and the Azure e-mail still arrives.</goal>
+  <context>
+    <background>Last live step of the project (design.md §8). Requirements: FR-26.</background>
+    <relevant-files>
+      <file role="new">projects/admin-monitoring-list-r1/notes/032-step-3-dev.md</file>
+      <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/030-azure-alerts.md</file>
+      <file role="canonical-reference">docs/procedures/release-coordination.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="028" status="pending">Step 2 on dev</dependency>
+      <dependency task="031" status="pending">Read fired Azure alerts in the sweep</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">The permission covers reading alerts on dev's resource group only.</constraint>
+    <constraint source="docs/procedures/release-coordination.md">The release coordinator carries out the permission, setting and deploy after the owner's yes.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>docs/procedures/release-coordination.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+    </files>
+    <patterns>
+      <pattern name="030-azure-alerts.md" location="projects/admin-monitoring-list-r1/notes/030-azure-alerts.md">Reference to follow for this task</pattern>
+      <pattern name="release-coordination.md" location="docs/procedures/release-coordination.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="prescriptive">
+    <step order="1">Ask the owner for the yes, naming role, scope and environment.</step>
+    <step order="2">Send the request to the release coordinator.</step>
+    <step order="3">Compare the list with the fired alerts in Azure.</step>
+    <step order="4">Check that the Azure e-mail still arrives.</step>
+    <step order="5">Write the result.</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before the permission is given, because it is a live step for this environment (design.md §8). Prepare the request meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>No new component: the notes file records a live check</existing>
+    <extension>No existing notes file covers it.</extension>
+    <cost-of-doing-nothing>Nobody can tell whether step 3 works on dev.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/032-step-3-dev.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Each alert fired on dev is in the list under its code or the general one.</criterion>
+    <criterion testable="true">A resolved alert closes its row.</criterion>
+    <criterion testable="true">No alert rule and no action group was changed.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

@@ -34,13 +34,13 @@ public class DocketSignalInterpreterTests
         return new(_resolver.Object, _runner.Object, Microsoft.Extensions.Options.Options.Create(options ?? Options()), factory.CreateLogger<DocketSignalInterpreter>());
     }
 
-    private void ModelReturns(JsonElement output, AiModelTier tier = AiModelTier.Fast, double? probability = null)
+    private void ModelReturns(JsonElement output, AiModelTier tier = AiModelTier.Fast, double? probability = null, string? model = Model)
     {
         _resolver.Setup(r => r.ResolveAsync(DocketSignalInterpreter.ConsumerType, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AnalysisAction { Name = "Docket Interpret", SystemPrompt = "{}", OutputSchemaJson = "{}", ModelTier = tier });
         _runner.Setup(r => r.RunScoredAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), "actionTypeCode", It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
             .Callback<AnalysisAction, BoundInputs, string, LinearRunContext, CancellationToken>((_, inputs, _, _, _) => _sent = inputs)
-            .ReturnsAsync(new ScoredActionOutput(output, probability));
+            .ReturnsAsync(new ScoredActionOutput(output, probability, model));
     }
 
     private void NoModelCall() => _runner.VerifyNoOtherCalls();
@@ -71,6 +71,39 @@ public class DocketSignalInterpreterTests
 
         result.Score.Should().Be(probability);
         result.Band.Should().Be(yellow ? ConfidenceBand.Yellow : ConfidenceBand.Red);
+    }
+
+    [Theory]
+    [InlineData(Model, true)]
+    [InlineData("gpt-4.1-mini-2026-01-01", false)] // A new version under the same deployment name.
+    [InlineData("gpt-4.1-mini", false)] // An alias: it does not say which version.
+    [InlineData("gpt-4o-mini", false)] // The deployment's name is not the model that answered.
+    [InlineData("GPT-4.1-MINI-2025-04-14", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public async Task AThreshold_CountsOnlyForTheModelItWasMeasuredWith(string? answeredBy, bool yellow)
+    {
+        ModelReturns(Answer(), probability: 1.0, model: answeredBy);
+
+        var result = await Sut().InterpretAsync(Item());
+
+        result.Band.Should().Be(yellow ? ConfidenceBand.Yellow : ConfidenceBand.Red);
+        result.AnsweringModel.Should().Be(answeredBy);
+        result.FailedChecks.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(Model, 0.999, false)]
+    [InlineData("gpt-4.1-mini-2026-01-01", 0.999, true)]
+    [InlineData(null, 0.999, true)]
+    [InlineData("gpt-4.1-mini-2026-01-01", null, false)] // Nothing is calibrated, so nothing is lost.
+    public async Task AnotherModelThanTheCalibratedOne_IsWarnedAbout_WithItsName(string? answeredBy, double? threshold, bool warned)
+    {
+        ModelReturns(Answer(), probability: 1.0, model: answeredBy);
+
+        await Sut(Options(threshold)).InterpretAsync(Item());
+
+        _sink.Lines.Should().ContainSingle().Which.Should().Contain($"model={answeredBy ?? "none"}").And.Contain($"otherModelThanCalibrated={warned}");
     }
 
     [Fact]
@@ -180,7 +213,8 @@ public class DocketSignalInterpreterTests
     {
         ModelReturns(ParseJson(json));
 
-        (await Sut().InterpretAsync(Item())).Should().BeEquivalentTo(DocketInterpretationResult.Unresolved(DocketSignalInterpreter.FailureCodes.MalformedOutput));
+        (await Sut().InterpretAsync(Item())).Should().BeEquivalentTo(
+            DocketInterpretationResult.Unresolved(DocketSignalInterpreter.FailureCodes.MalformedOutput) with { AnsweringModel = Model });
     }
 
     [Fact]
@@ -267,11 +301,26 @@ public class DocketSignalInterpreterTests
     [Fact]
     public async Task FlagOn_ResolvesTheInterpreter_WithTheConfiguredThresholds()
     {
-        await using var provider = Build(new() { ["Rules:Interpreter:Enabled"] = "true", [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999" }, () => { });
+        await using var provider = Build(new() { ["Rules:Interpreter:Enabled"] = "true", [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999", ["Rules:Interpreter:CalibratedModel"] = Model }, () => { });
         await using var scope = provider.CreateAsyncScope();
 
         scope.ServiceProvider.GetRequiredService<IDocketSignalInterpreter>().Should().BeOfType<DocketSignalInterpreter>();
         provider.GetRequiredService<IOptions<DocketInterpreterOptions>>().Value.HighThresholds.Should().Equal(new Dictionary<string, double> { [Code] = 0.999 });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    [InlineData("gpt-4.1-mini")] // An alias would also match the next version.
+    [InlineData("-2025-04-14")]
+    [InlineData("gpt-4.1-mini-2025-04-14\n")]
+    public async Task ThresholdsWithoutTheirModelAndVersion_FailValidation(string? model)
+    {
+        await using var provider = Build(new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999", ["Rules:Interpreter:CalibratedModel"] = model }, () => { });
+
+        var act = () => provider.GetRequiredService<IOptions<DocketInterpreterOptions>>().Value;
+
+        act.Should().Throw<OptionsValidationException>().WithMessage("*the model and version they were measured with*");
     }
 
     [Theory]
@@ -280,11 +329,11 @@ public class DocketSignalInterpreterTests
     [InlineData("NaN")]
     public async Task AThresholdOutsideItsRange_FailsValidation(string threshold)
     {
-        await using var provider = Build(new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = threshold }, () => { });
+        await using var provider = Build(new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = threshold, ["Rules:Interpreter:CalibratedModel"] = Model }, () => { });
 
         var act = () => provider.GetRequiredService<IOptions<DocketInterpreterOptions>>().Value;
 
-        act.Should().Throw<OptionsValidationException>();
+        act.Should().Throw<OptionsValidationException>().WithMessage("*above 0 and at most 1*");
     }
 
     [Theory]

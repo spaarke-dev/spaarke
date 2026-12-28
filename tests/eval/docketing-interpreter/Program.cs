@@ -53,8 +53,10 @@ if (backend == "live")
     live = Live.Client(models);
 }
 
-// Every candidate gets the fixed high threshold (U-11), so the band shows what would be pre-selected if its type were calibrated.
-var options = new DocketInterpreterOptions { Enabled = true };
+// Every candidate gets the fixed high threshold (U-11), so the band shows what would be pre-selected if its type were calibrated
+// with the model that answered. Which model that was is in the rows' meta, and gate.py decides on it.
+const string calibratedModel = "eval";
+var options = new DocketInterpreterOptions { Enabled = true, CalibratedModel = calibratedModel };
 foreach (var code in corpus.Items.SelectMany(i => i.Request.Candidates).Select(c => c.Code).Distinct())
 {
     options.HighThresholds[code] = 0.999;
@@ -68,13 +70,17 @@ await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length), new ParallelOption
     var item = corpus.Items[index];
     Func<string, Task<StructuredCompletion>> answer = _ => Task.FromResult(Answers.Oracle(item, degraded: backend == "degraded" && index % 5 == 0, notOffered: index % 10 == 0));
     StructuredCompletion? raw = null;
-    var client = ModelStub.Create(async (prompt, call) => raw = recording is null
-        ? await answer(prompt)
-        : await recording.AnswerAsync(item.Id, prompt, models.FastModel, live is null ? null : async () =>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(5), ct);
-            return await call(live);
-        }));
+    var client = ModelStub.Create(async (prompt, call) =>
+    {
+        var given = recording is null
+            ? await answer(prompt)
+            : await recording.AnswerAsync(item.Id, prompt, models.FastModel, live is null ? null : async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                return await call(live);
+            });
+        return raw = given with { Model = calibratedModel };
+    });
     var runner = new ActionRunner(client, new PromptSchemaRenderer(NullLogger<PromptSchemaRenderer>.Instance), NullLogger<ActionRunner>.Instance, Options.Create(models));
     var interpreter = new DocketSignalInterpreter(new FixedAction(action), runner, Options.Create(options), NullLogger<DocketSignalInterpreter>.Instance);
 
@@ -116,6 +122,7 @@ var meta = new JsonObject
     ["backend"] = backend,
     ["actionVersion"] = Corpus.Hash(action.SystemPrompt + "\n" + action.OutputSchemaJson),
     ["model"] = usesRecording ? models.FastModel : null,
+    ["answeredBy"] = recording is null ? null : new JsonArray(recording.AnsweredBy.Select(m => (JsonNode)m).ToArray()),
     ["modelTier"] = options.PinnedModelTier.ToString(),
     ["candidates"] = new JsonArray(options.HighThresholds.Keys.Order(StringComparer.Ordinal).Select(c => (JsonNode)c).ToArray()),
 };
