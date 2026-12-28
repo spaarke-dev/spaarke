@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | PCF round: `pcf8.sh` (scratch folder) builds the eight PCFs in `C:/wtpcf-3967cbe1cf` in the background; no upload yet. Its output prints size, sha12, version and committed size per control |
-| **Next action** | When it ends: compare with the live files, pack, import one by one, check on forms, log (1 below) |
+| **Active** | PCF round: all eight built and packed; `imp8.sh` (scratch) imports them to dev one by one since ~16:45Z and stops at the first failure (`imp-<control>.log`; `pcfver.py` verifies version, import job, live hash). Build 108 builds locally; its full tests run |
+| **Next action** | When the imports end: look at the controls on forms, log in `deploy-log.md`. Then the gates for 108 (2 below), not while the owner's NDA test runs |
 | **Not to do** | Nothing at ACME. Nothing on `sprk_event` on dev. No ACME cut commit before #4482's fix is merged and checked on dev. No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
