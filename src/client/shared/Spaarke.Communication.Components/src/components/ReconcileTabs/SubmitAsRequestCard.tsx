@@ -221,6 +221,7 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
           requestExists: item.requestExists === true,
           hasUnstoredAttachment: item.hasUnstoredAttachment === true,
         });
+        // eslint-disable-next-line no-restricted-syntax -- the suggestion is optional: a failed read shows no card, and the email stays usable
       } catch {
         /* a failed read shows no card */
       }
