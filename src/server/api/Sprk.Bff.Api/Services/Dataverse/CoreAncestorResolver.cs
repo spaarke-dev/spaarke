@@ -1382,21 +1382,21 @@ public sealed class CoreAncestorResolver
     private async Task<int?> StrictestOwnLevelAsync(
         ParentLineageWalk walk, IReadOnlyList<string> columns, IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
     {
-        const string table = "sprk_document";
+        const string subjectTable = "sprk_document";
         var levels = new List<int?>();
         foreach (var documentId in documentIds.Distinct())
         {
             string? unknown;
             try
             {
-                var row = await _entityService.RetrieveAsync(table, documentId, [.. columns], ct).ConfigureAwait(false);
+                var row = await _entityService.RetrieveAsync(subjectTable, documentId, [.. columns], ct).ConfigureAwait(false);
                 var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
 
                 // A Standard document narrows nothing, whatever its parents give, so they are asked only for a stricter one.
                 var parents = SecureRootInheritance.RankOf(stored) > 0 ? await walk.ParentsOfAsync(row, ct).ConfigureAwait(false) : [];
                 var inherited = parents.Count == 0
                     ? InheritedAccessPermission.Answer.NoParent
-                    : await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (table, documentId)).ConfigureAwait(false);
+                    : await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (subjectTable, documentId)).ConfigureAwait(false);
                 var decision = InheritedAccessPermission.DecideDocument(
                     stored, row.GetAttributeValue<string>(AccessInheritance.Column), parents, inherited.Value);
                 levels.Add(decision.Own);
