@@ -66,7 +66,7 @@ public static class KeyTermCellRowName
     /// <summary>The id of the row of one cell: a name-based id over the run, the agreement and the column ONLY.</summary>
     public static Guid RowId(Guid runId, Guid documentId, string columnId)
     {
-        if (documentId == Guid.Empty || columnId is null || !ColumnIdPattern.IsMatch(columnId))
+        if (documentId == Guid.Empty || columnId is null || !IsColumnId(columnId))
         {
             throw new ArgumentException("A key-term row names an agreement and a column id.", nameof(columnId));
         }
@@ -80,7 +80,7 @@ public static class KeyTermCellRowName
     /// <summary>The row name of one cell. Anything that is not a document id and a kebab-case column id is an <see cref="ArgumentException"/>.</summary>
     public static string Build(Guid documentId, string columnId)
     {
-        if (documentId == Guid.Empty || columnId is null || !ColumnIdPattern.IsMatch(columnId))
+        if (documentId == Guid.Empty || columnId is null || !IsColumnId(columnId))
         {
             throw new ArgumentException("A key-term row names an agreement and a column id.");
         }
@@ -107,7 +107,7 @@ public static class KeyTermCellRowName
         var id = name.Substring(Prefix.Length, DocumentIdChars);
         var column = name[(separator + 1)..];
         if (!Guid.TryParseExact(id, "N", out var parsed) || parsed == Guid.Empty || !string.Equals(parsed.ToString("N", CultureInfo.InvariantCulture), id, StringComparison.Ordinal)
-            || !ColumnIdPattern.IsMatch(column))
+            || !IsColumnId(column))
         {
             return false;
         }
@@ -150,7 +150,7 @@ public static class KeyTermCellRowName
 
         foreach (var column in table.Columns)
         {
-            if (column is null || column.ColumnId is null || !ColumnIdPattern.IsMatch(column.ColumnId)
+            if (column is null || column.ColumnId is null || !IsColumnId(column.ColumnId)
                 || string.IsNullOrWhiteSpace(column.Label) || column.Label.Length > AgreementKeyTermsLimits.MaxLabelChars
                 || !AgreementKeyTermTypes.IsKnown(column.Type))
             {
@@ -283,7 +283,7 @@ public static class KeyTermCellRowName
         {
             var read = JsonSerializer.Deserialize<EndContent>(content, ContentJson);
             if (read?.Columns is not { Count: >= 1 and <= MaxColumns } columns || read.Agreements is not { Count: >= 1 and <= MaxAgreements } documents
-                || columns.Any(c => c is null || c.ColumnId is null || !ColumnIdPattern.IsMatch(c.ColumnId) || string.IsNullOrWhiteSpace(c.Label) || c.Label.Length > AgreementKeyTermsLimits.MaxLabelChars
+                || columns.Any(c => c is null || c.ColumnId is null || !IsColumnId(c.ColumnId) || string.IsNullOrWhiteSpace(c.Label) || c.Label.Length > AgreementKeyTermsLimits.MaxLabelChars
                     || !AgreementKeyTermTypes.IsKnown(c.Type))
                 || columns.Select(c => c.ColumnId).Distinct(StringComparer.Ordinal).Count() != columns.Count)
             {
@@ -329,11 +329,15 @@ public static class KeyTermCellRowName
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    // The column id of the facade's request (kebab-case), bounded at the facade's own label bound. \z so a trailing newline fails.
+    // The column id of the facade's request: kebab-case, bounded at the facade's own label bound.
+    private static bool IsColumnId(string value) => value.Length <= AgreementKeyTermsLimits.MaxLabelChars && ColumnIdPattern.IsMatch(value);
+
+    // NonBacktracking matches in linear time, so neither pattern needs a match timeout. A timeout is wall-clock time: on a busy server it refused a valid short id (#4594).
+    // \z so a trailing newline fails.
     private static readonly Regex ColumnIdPattern = new(
-        @"^(?=.{1,80}\z)[a-z0-9]+(-[a-z0-9]+)*\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
+        @"^[a-z0-9]+(-[a-z0-9]+)*\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // The Action name and version (AGREEMENT-KEY-TERMS@v1), bounded.
     private static readonly Regex ActionVersionPattern = new(
-        @"^[A-Z][A-Z0-9-]{0,62}@v[1-9][0-9]{0,2}\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
+        @"^[A-Z][A-Z0-9-]{0,62}@v[1-9][0-9]{0,2}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 }

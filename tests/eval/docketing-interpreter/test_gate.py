@@ -13,7 +13,7 @@ CODES = [f"T{i}" for i in range(10)]
 
 
 def meta(backend="replay"):
-    return {"backend": backend, "actionVersion": "v", "model": "m", "modelTier": "Fast", "candidates": CODES}
+    return {"backend": backend, "actionVersion": "v", "model": "m", "answeredBy": ["m-2025-04-14"], "modelTier": "Fast", "candidates": CODES}
 
 
 def row(expected, predicted=None, score=0.9995, band="Yellow", notice=True):
@@ -39,6 +39,19 @@ class GateTests(unittest.TestCase):
     def test_made_up_answers_never_calibrate(self):
         result = gate.thresholds(meta("oracle"), full())
         self.assertEqual((result["status"], result["highThresholds"]), ("notCalibrated", {}))
+
+    def test_the_answering_model_is_in_the_thresholds(self):
+        self.assertEqual(gate.thresholds(meta(), full())["answeringModel"], "m-2025-04-14")
+
+    def test_answers_of_an_unknown_model_or_of_two_never_calibrate(self):
+        for names in (None, [], [""], [" "], ["m"], ["gpt-4.1-mini"], ["", "m-2025-04-14"], ["m-2025-04-14", "m-2026-01-01"]):
+            result = gate.thresholds({**meta(), "answeredBy": names}, full())
+            self.assertEqual((result["status"], result["highThresholds"], result["answeringModel"]), ("notCalibrated", {}, None), names)
+            self.assertTrue(all(r["reasons"] == ["modelNotKnown"] for r in result["redOnly"]), names)
+
+    def test_a_deployment_named_like_a_version_is_not_the_answering_model(self):
+        named = {**meta(), "model": "m-2025-04-14"}
+        self.assertIsNone(gate.answering_model(named))
 
     def test_a_type_below_its_minimum_is_red_only(self):
         rows = full()[1:] + [row("T1")]

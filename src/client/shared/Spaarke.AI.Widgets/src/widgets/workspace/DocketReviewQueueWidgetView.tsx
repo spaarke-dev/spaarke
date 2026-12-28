@@ -71,6 +71,7 @@ import { usePagedList, type PagedList } from './DocketReviewQueueWidgetPaging';
 import { DocketReviewCard, OPEN_RIGHT_LABEL, type NotSavedDecision, type ReviewHost } from './DocketReviewCard';
 import { forgetNotSaved, keepNotSaved, useNotSaved } from './DocketReviewQueueWidgetNotSaved';
 import { NoticeList, useReviewNotices } from './DocketReviewQueueWidgetNotices';
+import { announceNoticesChanged } from './noticesChanged';
 
 export const QUEUE_TAB_LABEL = 'Queue';
 export const ATTENTION_TAB_LABEL = 'Needs attention';
@@ -534,7 +535,8 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
       return;
     }
     list.refresh();
-    notices.refresh();
+    // Read again here and wherever else notices are counted.
+    announceNoticesChanged();
     if (attention.failure && attention.failure.status !== 403) attention.refresh();
   };
 

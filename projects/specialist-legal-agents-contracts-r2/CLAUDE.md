@@ -72,7 +72,8 @@ ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec.
 - **2026-12-06, firm positions:** lower layers may override unlocked firm positions; locked ones never. Every override is listed in `CompiledAgentProfile.Overrides` and shown on the profile page (owner: "Keep as is").
 - **2026-12-06, production format and clean-up (owner):** the contracts area agent, plugin changes, Actions and every other resource this project ships are written in customer/production format (production names, ids and manifests, no `-test` or `spike` naming). Test conventions apply only to artifacts built for testing; remove those when their test closes, and keep nothing we do not use now or will not use later.
 - **2026-12-05, D-A13:** Legal for Cowork is off for Spaarke users; the Word legal plugin stays; recommend, never compose.
-- **2026-12-05, D-A12:** one agent per area plus starters; review id; route code; nothing switches off automatically.
+- **2026-12-23, one Spaarke agent (replaces the "one agent per area" part of D-A12):** contracts is a function of the one "Spaarke" agent (`docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §6.1). "Never draft contract text" applies to contract review only. Routing is measured again before our agent becomes the general one (last result 26 of 36, target 95%).
+- **2026-12-05, D-A12, still in force:** a starter per function; review id; route code; the hard routing rules; nothing switches off automatically.
 
 ## 4. Coordination
 
@@ -81,14 +82,14 @@ ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec.
 | `spaarke-intake-pipeline-r1` | `IAgreementAi`, `AgreementAiContracts`, the `agreement-edit-plan` Action, `IntakeEngineContract.cs`, the engine job (`envelope.py`, `main.py`) | We write additive diffs; intake reviews before merge. intake keeps its own run row (D3) |
 | `spaarkeai-mcp-bff-api-r2` / successor | `Api/Mcp/**`, `McpToolCatalog`, `McpModule`, `src/solutions/CopilotPlugins/spaarke/**`, `sprk_playbookrun` columns | Reviews the plugin change, new tools and column additions |
 | `spaarke-legal-ai-accelerator-r1` (session acclerator-r1, `local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | `src/accelerators/**` | Owns the engines, positions seeds, golden sets and document-check engines. We only read and copy, with one owner-approved exception (2026-12-08): we own and edit `src/accelerators/core/schemas/agent-positions.schema.json` (task 001; location agreed by acclerator-r1, who reviews changes to it). Results go by session message only |
-| `unified-access-control-r2` (session uac-r2, `local_54acf7b0-9732-48a1-aa4c-2d840ded57e5`) | Dev BFF deploys | Every dev BFF deploy goes through it, with the owner's per-SHA go |
+| Release coordinator (`projects/release-coordinator/`; since 2026-12-23, before that uac-r2) | Every deploy, dev and production | Send it the request; it is the only session that deploys (`docs/procedures/release-coordination.md`) |
 | Consolidation session `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f` | D7-3 check, register rows, #3660 | R4 rows and any Legal for Cowork toggle go there first |
 | `customer-provisioning-orchestration-r1` | Per-tenant Legal for Cowork switch-off | Hand-off once FR-17 and FR-18 ship |
 
 ## 5. Environment and live actions
 
 - **DEV only.** Every DEV Dataverse write (tables, rows, Actions) needs the owner's explicit go.
-- **Dev BFF deploys** go only through uac-r2 with the owner's per-SHA go (NFR-07). Never run `bff-deploy` directly.
+- **Deploys** go only through the release coordinator (`docs/procedures/release-coordination.md`; this replaces NFR-07's uac-r2 route). Never run `bff-deploy` directly.
 - **Run tables need app-only privileges (uac-r2 owns), 2026-12-09.** uac-r2's role change on `sprk_playbookrun` / `sprk_playbooknoderun` must be LIVE in an environment before task 021's redline storage deploys there (dev and every customer stamp). Tasks 040 and 041 check it first. **DEV: applied 2026-12-10 00:56Z (uac-r2).** Customer stamps: not yet. A user's own Dataverse token now gets 403 on those tables; test through the BFF. In PRs and notes use only this wording; the details stay in uac-r2's private notes.
 - **Never change:**
   - OAuth registration A1;

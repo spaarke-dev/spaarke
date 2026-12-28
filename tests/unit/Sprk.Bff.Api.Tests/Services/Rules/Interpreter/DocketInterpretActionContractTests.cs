@@ -44,13 +44,13 @@ public class DocketInterpretActionContractTests
         var example = Read("infra", "dataverse", "actions", "docket-interpret.examples.json").GetProperty("examples")
             .EnumerateArray().Single(e => e.GetProperty("id").GetString() == id);
         var request = RequestOf(example.GetProperty("input"));
-        var options = new DocketInterpreterOptions();
+        var options = new DocketInterpreterOptions { CalibratedModel = InterpreterTestSupport.Model };
         foreach (var candidate in request.Candidates)
         {
             options.HighThresholds[candidate.Code] = 0.999;
         }
 
-        var result = DocketSignalInterpreter.Decide(request, DocketSignalInterpreter.ParseProposal(example.GetProperty("output"))!, score: 1, options);
+        var result = DocketSignalInterpreter.Decide(request, DocketSignalInterpreter.ParseProposal(example.GetProperty("output"))!, score: 1, InterpreterTestSupport.Model, options);
 
         if (expected == DocketSignalInterpreter.NoneCode)
         {

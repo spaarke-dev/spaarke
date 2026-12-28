@@ -151,7 +151,7 @@ public sealed class ActionRunner : IActionRunner
                     maxOutputTokens: MaxOutputTokensCeiling,
                     temperature: temperature,
                     cancellationToken: cancellationToken);
-                return new ScoredActionOutput(Parse(completion.Json), FieldProbability.Of(completion, scoredField));
+                return new ScoredActionOutput(Parse(completion.Json), FieldProbability.Of(completion, scoredField), completion.Model);
             },
             cancellationToken);
 

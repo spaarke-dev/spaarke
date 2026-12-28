@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// <para><b>The closed list is enforced here, not by the model.</b> The Action cannot declare a per-call enum (task 507), so a code that is not
 /// one of the request's candidates is refused after the call and is neither returned nor logged.</para>
 /// <para><b>The score</b> is the token probability of the chosen code (task 013). An Action type is yellow only at or above its calibrated
-/// threshold; none is calibrated yet (task 509), so every result is still red. The model's own <c>confidence</c> field was 1.0 on every probe
+/// threshold, and only when the model that answered is the one the thresholds were measured with; none is calibrated yet (task 509), so every
+/// result is still red. The model's own <c>confidence</c> field was 1.0 on every probe
 /// answer, wrong ones included: it is never read.</para>
 /// <para><b>Data sent.</b> The item's parts, the candidates, the right's office and type, the codes expected next, and an office number only when the
 /// item itself prints it: no identifier the notice does not already carry (ADR-015).</para>
@@ -97,9 +98,10 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
             return Finish(DocketInterpretationResult.Unresolved(FailureCodeOf(call.Failure)), call.Exception);
         }
 
-        return ParseProposal(call.Output) is { } proposal
-            ? Finish(Decide(request, proposal, call.Probability, _options))
-            : Finish(DocketInterpretationResult.Unresolved(FailureCodes.MalformedOutput));
+        var answered = ParseProposal(call.Output) is { } proposal
+            ? Decide(request, proposal, call.Probability, call.Model, _options)
+            : DocketInterpretationResult.Unresolved(FailureCodes.MalformedOutput);
+        return Finish(answered with { AnsweringModel = call.Model });
 
         DocketInterpretationResult Finish(DocketInterpretationResult result, Exception? ex = null)
         {
@@ -110,7 +112,7 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
 
     /// <summary>The result of a parsed answer: pure, so the band can be shown for any score (the eval harness of task 509 uses that).</summary>
     internal static DocketInterpretationResult Decide(
-        DocketInterpretationRequest request, DocketInterpretationProposal proposal, double? score, DocketInterpreterOptions options)
+        DocketInterpretationRequest request, DocketInterpretationProposal proposal, double? score, string? model, DocketInterpreterOptions options)
     {
         if (string.Equals(proposal.ActionTypeCode, NoneCode, StringComparison.Ordinal))
         {
@@ -132,7 +134,7 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
             Fields = report.Fields,
             FailedChecks = report.Failed,
             Score = score,
-            HighThreshold = options.HighThresholds.TryGetValue(chosen.Code, out var threshold) ? threshold : null,
+            HighThreshold = options.AreMeasuredWith(model) && options.HighThresholds.TryGetValue(chosen.Code, out var threshold) ? threshold : null,
         };
     }
 
@@ -212,10 +214,12 @@ internal sealed class DocketSignalInterpreter : IDocketSignalInterpreter
 
     private void Log(DocketInterpretationRequest request, DocketInterpretationResult result, int chars, Exception? ex)
     {
+        // Thresholds that were measured with another model (or an unnamed one) do nothing, so say it: everything stays red until they are measured again.
+        var otherModel = result.Outcome != DocketInterpretationOutcome.Unresolved && _options.HighThresholds.Count > 0 && !_options.AreMeasuredWith(result.AnsweringModel);
         _logger.Log(
-            result.Outcome == DocketInterpretationOutcome.Unresolved ? LogLevel.Warning : LogLevel.Information,
-            "Docket interpretation for source {SourceId}: outcome={Outcome}, band={Band}, score={Score}, actionType={ActionTypeCode}, failure={FailureCode}, failedChecks=[{FailedChecks}], fields={FieldCount}, candidates={CandidateCount}, parts={PartCount}, chars={TotalChars}, exception={ExceptionType}.",
+            result.Outcome == DocketInterpretationOutcome.Unresolved || otherModel ? LogLevel.Warning : LogLevel.Information,
+            "Docket interpretation for source {SourceId}: outcome={Outcome}, band={Band}, score={Score}, actionType={ActionTypeCode}, failure={FailureCode}, failedChecks=[{FailedChecks}], fields={FieldCount}, candidates={CandidateCount}, parts={PartCount}, chars={TotalChars}, model={AnsweringModel}, otherModelThanCalibrated={OtherModel}, exception={ExceptionType}.",
             request.SourceId, result.Outcome, result.Band, result.Score, result.ActionTypeCode ?? "none", result.FailureCode ?? "none", string.Join(",", result.FailedChecks),
-            result.Fields.Count, request.Candidates.Count, request.Parts.Count, chars, ex?.GetType().Name ?? "none");
+            result.Fields.Count, request.Candidates.Count, request.Parts.Count, chars, result.AnsweringModel ?? "none", otherModel, ex?.GetType().Name ?? "none");
     }
 }

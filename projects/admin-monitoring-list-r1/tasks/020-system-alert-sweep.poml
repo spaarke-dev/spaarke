@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Sweep of failed messages per queue</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>after 017</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One job with a reference to copy</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017</deps>
+    <tags>bff-api, job, background</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Add the scheduled job system-alert-sweep that raises one row per queue with failed messages and closes it when there are none.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>A registered IScheduledJob that runs every 15 minutes and covers every queue in DeadLetterQueueService.AllowedQueueNames.</goal>
+  <context>
+    <background>Failed messages are visible only on request today (#2848). Requirements: FR-21.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</file>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/SystemAlertSweepJobTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/SystemAlertsModule.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/DanglingRegardingPairReportJob.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Admin/FakeDlqServiceBus.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">Step 1 review and merge</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-21">New alert code queues:failed (Warning) with the queue as subject. Affected is the number from GetSummaryAsync; at 100 the text says "100 or more". At 0 the row is resolved.</constraint>
+    <constraint source="FR-21">A queue that cannot be read neither raises nor resolves its row and does not stop the others. When at least one queue could not be read, the run returns "not successful", so the job's own alert shows it.</constraint>
+    <constraint source="ADR-036">Registered with AddScheduledJob every 15 minutes; one structured heartbeat per attempt, also with nothing to do; safe to run twice. The job depends on neither the store, the host nor the registry.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="DanglingRegardingPairReportJob.cs" location="src/server/api/Sprk.Bff.Api/Services/Dataverse/DanglingRegardingPairReportJob.cs">Reference to follow for this task</pattern>
+      <pattern name="DeadLetterQueueService.cs" location="src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the reference job and the queue service.</step>
+    <step order="2">Add the code.</step>
+    <step order="3">Write the job as a list of checks, one per queue, so that later tasks add a check without changing the others.</step>
+    <step order="4">Register it and start the whole host once, to prove there is no cycle.</step>
+    <step order="5">Write the tests; measure the publish size.</step>
+    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>notes/reuse-scan.md row 4; src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs</existing>
+    <extension>No. It answers when asked, and nothing asks on a schedule; the job calls it.</extension>
+    <cost-of-doing-nothing>Messages that failed for good stay unseen (#2848).</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/SystemAlertSweepJobTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests for 0, some and 100 messages.</criterion>
+    <criterion testable="true">Negative: with one queue that cannot be read, its row is untouched, the others are handled and the run is not successful.</criterion>
+    <criterion testable="true">A second run right after the first changes only counter and last seen.</criterion>
+    <criterion testable="true">The BFF host starts.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>
