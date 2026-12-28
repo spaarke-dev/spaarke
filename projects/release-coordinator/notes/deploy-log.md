@@ -40,7 +40,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Steps:** `Set-SystemAlertSchema.ps1 -Apply` 21:23Z (table, 15 columns), `Deploy-SystemAlertUi.ps1 -Apply` 21:27Z (2 views, form, 1 ADMIN menu entry), the table added in the app designer without a menu entry and published ~21:40Z (`AddAppComponents` does nothing on dev).
 - **Read-back:** both `-Verify` PASS (21:43Z), both second applies 0 changes. The app gained this one table, lost none; menu 113 to 114 entries, order unchanged. The first UI read-back failed on two form texts: publishing delay, gone minutes later.
 - **Seen:** adding a table in the app designer switches its change tracking on (false before, true after).
-- **Way back:** menu, form and view backups in `C:\tmp\aml004\backup`; the empty table can stay. Alerts stay off (setting).
+- **Way back:** menu, form and view backups in rules-engine's side-session notes folder (`system-alerts-004-dev-run`); the empty table can stay. Alerts stay off (setting).
 
 ## 2026-12-27 — PCF CommunicationTimeline 1.0.17 at master `aee6f64718` (#4745): LIVE
 
