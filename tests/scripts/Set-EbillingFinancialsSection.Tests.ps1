@@ -878,12 +878,58 @@ Describe 'the script is read-only except behind Confirm-Write (T5)' {
 }
 
 Describe 'the SpaarkeMaster source (T6)' {
-    It 'names the RecordSection control in no form unless SpaarkeMaster contains the control (an import would fail otherwise)' {
-        $master = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster'
-        $hasControl = Test-Path -LiteralPath (Join-Path $master 'Controls' 'sprk_Spaarke.Records.RecordSection')
-        $naming = @(Get-ChildItem -Path (Join-Path $master 'Entities') -Recurse -Filter '*.xml' -File |
-            Where-Object { $_.FullName -match '[\\/]FormXml[\\/]' -and [System.IO.File]::ReadAllText($_.FullName).Contains('sprk_Spaarke.Records.RecordSection') })
-        if (-not $hasControl) { $naming | Should -BeNullOrEmpty -Because 'the next SpaarkeMaster assemble and export from dev brings the control and the forms together' }
+    BeforeAll {
+        $script:Master = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster'
+        # The label text of a field cell is blank in a _managed file (the platform shows the column's display name), so cell labels are left out.
+        function Get-SourceShape([string]$FormXml) {
+            $d = [xml]$FormXml
+            foreach ($l in @($d.SelectNodes('//cell/labels/label'))) { $l.SetAttribute('description', '') }
+            return ConvertTo-CanonicalXml $d.OuterXml
+        }
+        function Get-SourceForm($Spec, [string]$Suffix) {
+            $path = Join-Path $script:Master 'Entities' $Spec.Table 'FormXml' 'main' "{$($Spec.Id)}$Suffix.xml"
+            if (-not (Test-Path -LiteralPath $path)) {
+                # The entity folder is spelled with the schema name (sprk_Matter); a case-sensitive file system needs the exact spelling.
+                $dir = Get-ChildItem -LiteralPath (Join-Path $script:Master 'Entities') -Directory | Where-Object { $_.Name -ieq $Spec.Table }
+                $path = Join-Path $dir.FullName 'FormXml' 'main' "{$($Spec.Id)}$Suffix.xml"
+            }
+            return ([xml][System.IO.File]::ReadAllText($path)).SelectSingleNode('/forms/systemform/form').OuterXml
+        }
+    }
+
+    It 'contains the RecordSection control, registered and with its files (a form that names a missing control fails to import)' {
+        $dir = Join-Path $script:Master 'Controls' $ControlName
+        foreach ($f in 'ControlManifest.xml', 'ControlManifest.xml.data.xml', 'bundle.js') { Join-Path $dir $f | Should -Exist }
+        $solution = [xml][System.IO.File]::ReadAllText((Join-Path $script:Master 'Other' 'Solution.xml'))
+        @($solution.SelectNodes("//RootComponent[@type='66'][@schemaName='$ControlName']")).Count | Should -Be 1
+    }
+
+    It 'holds the Matter and Project main forms and their _managed copies in the placed shape' {
+        foreach ($spec in $ExpectedForms) {
+            foreach ($suffix in '', '_managed') {
+                $form = Get-SourceForm $spec $suffix
+                $built = ConvertTo-FormWithFinancialsSection $form $spec
+                $built.Problems | Should -BeNullOrEmpty -Because "$($spec.Table)$suffix"
+                (Get-SourceShape $form) -ceq (Get-SourceShape $built.Xml) | Should -BeTrue -Because "$($spec.Table)$suffix must be what the placement script builds"
+            }
+        }
+    }
+
+    It 'the shape check fires when a source form loses the control (control of the check above)' {
+        $spec = $ExpectedForms[0]
+        $doc = [xml](Get-SourceForm $spec '')
+        $cell = $doc.SelectSingleNode("//section[@name='$SectionName']/rows/row/cell")
+        [void]$cell.ParentNode.RemoveChild($cell)
+        (Get-SourceShape $doc.OuterXml) -ceq (Get-SourceShape (ConvertTo-FormWithFinancialsSection $doc.OuterXml $spec).Xml) | Should -BeFalse
+    }
+
+    It 'opens the Procedures page from the Spaarke Administration menu, in the plain and the _managed site map' {
+        foreach ($f in 'AppModuleSiteMap.xml', 'AppModuleSiteMap_managed.xml') {
+            $map = [xml][System.IO.File]::ReadAllText((Join-Path $script:Master 'AppModuleSiteMaps' 'sprk_SpaarkeAdministration' $f))
+            $entry = @($map.SelectNodes("//Group[SubArea[@Id='subarea_eb_rulereview']]/SubArea[@Id='subarea_eb_procedures']"))
+            $entry.Count | Should -Be 1 -Because $f
+            $entry[0].GetAttribute('Url') | Should -BeExactly '$webresource:sprk_procedurespage'
+        }
     }
 
     It 'the script no longer edits the solution source' {

@@ -179,7 +179,7 @@ public sealed class OwnerAnswersDecisionTests
     {
         var id = Guid.NewGuid();
 
-        var answers = await _world.Answers().AnswerAsync([new AskedOwnerQuestion(id, SecureRows[name])], CancellationToken.None);
+        var answers = await _world.Answers().AnswerAsync([new AskedOwnerQuestion(id, SecureRows[name])], null, CancellationToken.None);
 
         var answer = answers.Should().ContainSingle().Subject;
         (answer.State, answer.TeamId, answer.Code).Should().Be(("secure", null, null));
@@ -333,7 +333,7 @@ public sealed class OwnerAnswersDecisionTests
         var asked = Unfiled.Select(table => Ask(table, actingUser: person)).Append(owned).Append(secure)
             .Select(question => new AskedOwnerQuestion(Guid.NewGuid(), question)).ToList();
 
-        var answers = await _world.Answers().AnswerAsync(asked, CancellationToken.None);
+        var answers = await _world.Answers().AnswerAsync(asked, null, CancellationToken.None);
 
         answers.Take(Unfiled.Length).Should().OnlyContain(a => a.State == "refused" && a.Code == "onboarding.owner_answers.unavailable");
         (answers[^2].State, answers[^2].TeamId).Should().Be(("owned", Directory.CustomerChildTeam), answers[^2].Code);
@@ -349,7 +349,7 @@ public sealed class OwnerAnswersDecisionTests
         DenyReadsOf("businessunit", new TimeoutException(), _ => !failed && (failed = true));
         var question = Ask(MatterTable, actingUser: World.Person);
 
-        var answers = await _world.Answers().AnswerAsync([new(Guid.NewGuid(), question), new(Guid.NewGuid(), question)], CancellationToken.None);
+        var answers = await _world.Answers().AnswerAsync([new(Guid.NewGuid(), question), new(Guid.NewGuid(), question)], null, CancellationToken.None);
 
         answers.Select(a => a.Code ?? a.State).Should().Equal("onboarding.owner_answers.unavailable", "owned");
     }
@@ -485,7 +485,7 @@ public sealed class OwnerAnswersDecisionTests
             new(Guid.NewGuid(), Ask(Document, [(MatterTable, World.Matter)])),
         ];
 
-        var answers = await _world.Answers().AnswerAsync(asked, CancellationToken.None);
+        var answers = await _world.Answers().AnswerAsync(asked, null, CancellationToken.None);
 
         answers.Select(a => a.Id).Should().Equal(asked.Select(a => a.Id));
         answers.Select(a => a.Code).Should().Equal(
@@ -579,7 +579,7 @@ public sealed class OwnerAnswersDecisionTests
         using var cancelled = new CancellationTokenSource();
         _world.Directory.BeforeAnswer = _ => { cancelled.Cancel(); cancelled.Token.ThrowIfCancellationRequested(); };
 
-        var act = () => _world.Answers().AnswerAsync([new(Guid.NewGuid(), Ask(Event, actingUser: World.Person))], cancelled.Token);
+        var act = () => _world.Answers().AnswerAsync([new(Guid.NewGuid(), Ask(Event, actingUser: World.Person))], null, cancelled.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
@@ -594,7 +594,7 @@ public sealed class OwnerAnswersDecisionTests
             _world.Directory.WithOrdinaryRoot(MatterTable, matter);
         var asked = matters.Concat(matters).Select(m => new AskedOwnerQuestion(Guid.NewGuid(), Ask(Document, [(MatterTable, m)]))).ToList();
 
-        var answers = await _world.Answers().AnswerAsync(asked, CancellationToken.None);
+        var answers = await _world.Answers().AnswerAsync(asked, null, CancellationToken.None);
 
         answers.Should().HaveCount(10).And.OnlyContain(a => a.TeamId == Directory.ChildTeam);
         _world.Directory.QueriedEntities.GroupBy(e => e).ToDictionary(g => g.Key, g => g.Count()).Should().Equal(
@@ -623,7 +623,7 @@ public sealed class OwnerAnswersDecisionTests
         async Task<(int Users, int Units)> ReadsOf(Guid user)
         {
             var (users, units) = (_world.Directory.UserKeyColumns.Count, _world.Directory.BusinessUnitIdReads);
-            var answer = (await answers.AnswerAsync([new(Guid.NewGuid(), Ask(MatterTable, actingUser: user))], CancellationToken.None)).Single();
+            var answer = (await answers.AnswerAsync([new(Guid.NewGuid(), Ask(MatterTable, actingUser: user))], null, CancellationToken.None)).Single();
             answer.State.Should().Be("owned", answer.Code);
             return (_world.Directory.UserKeyColumns.Count - users, _world.Directory.BusinessUnitIdReads - units);
         }
@@ -639,7 +639,7 @@ public sealed class OwnerAnswersDecisionTests
 
         var answers = await _world.Answers().AnswerAsync(
             [new(Guid.NewGuid(), Ask(MatterTable, actingUser: World.Person)), new(Guid.NewGuid(), Ask(MatterTable, actingUser: other))],
-            CancellationToken.None);
+            null, CancellationToken.None);
 
         answers.Select(a => a.Code ?? a.State).Should().Equal("onboarding.owner_answers.unavailable", "owned");
     }
@@ -728,7 +728,7 @@ public sealed class OwnerAnswersDecisionTests
         invalid.Should().BeNull();
         asked!.Single().Question.Should().Be(question);
 
-        var answers = _world.Answers().AnswerAsync(asked!, CancellationToken.None).GetAwaiter().GetResult();
+        var answers = _world.Answers().AnswerAsync(asked!, null, CancellationToken.None).GetAwaiter().GetResult();
         var response = JsonSerializer.Deserialize<OwnerAnswersResponse>(
             JsonSerializer.Serialize(new OwnerAnswersResponse(OwnerAnswersContract.LoadingStatus, answers)));
         return OwnerAnswersContract.Read(response, [id], OwnerAnswerUse.Write)[id];

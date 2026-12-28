@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Onboarding;
@@ -69,8 +70,46 @@ public enum OnboardingPolicyRequestOutcome
 /// <summary>The trigger policy request's result.</summary>
 public sealed record OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcome Outcome, ImportBatchStatus? Status);
 
+/// <summary>What became of a choice of a batch's fallback team (task 035).</summary>
+public enum OnboardingFallbackTeamOutcome
+{
+    /// <summary>The batch or the team could not be read, or the check of the team could not finish; nothing was written.</summary>
+    Unavailable,
+
+    /// <summary>The choice was stored, with the caller as the person who made it.</summary>
+    Stored,
+
+    /// <summary>The batch already holds this choice; nothing was written and the recorded person stays.</summary>
+    Unchanged,
+
+    /// <summary>The batch is not Staged; nothing was written.</summary>
+    WrongState,
+
+    /// <summary>The team may not own the batch's rows (<see cref="FallbackTeamCheck"/>); nothing was written.</summary>
+    TeamNotAllowed,
+
+    /// <summary>The batch changed between the read and the write; nothing was written.</summary>
+    Changed,
+
+    /// <summary>The batch does not exist (it vanished after the filter ran).</summary>
+    NotFound,
+}
+
+/// <summary>The result of a choice of a fallback team.</summary>
+/// <param name="Outcome">What became of it.</param>
+/// <param name="Status">The batch's status, when it was read.</param>
+/// <param name="TeamId">The team stored; null when the choice was to have none, and on every refusal.</param>
+/// <param name="TeamName">Its name.</param>
+/// <param name="EnabledPeople">How many enabled people are in it; null when that is not known.</param>
+public sealed record OnboardingFallbackTeamResult(
+    OnboardingFallbackTeamOutcome Outcome, ImportBatchStatus? Status, Guid? TeamId = null, string? TeamName = null, int? EnabledPeople = null)
+{
+    /// <summary>No log names a team.</summary>
+    public override string ToString() => $"{nameof(OnboardingFallbackTeamResult)} {{ {Outcome}, {Status}, {TeamId} }}";
+}
+
 /// <summary>
-/// The one creator of import batches, and the one writer of their trigger policy request (spaarke-data-onboarding-r1 task 048; uac-r2
+/// The one creator of import batches, and the one writer of their trigger policy request and their fallback team (spaarke-data-onboarding-r1 task 048; uac-r2
 /// 2026-12-08; owner D-ON-21, D-ON-24). The routes' filter has already decided the caller holds <see cref="OnboardingCapability.OperateBatch"/>.
 /// </summary>
 /// <remarks>
@@ -89,6 +128,9 @@ public sealed record OnboardingPolicyRequestResult(OnboardingPolicyRequestOutcom
 /// <para><b>Four-eyes (uac-r2 ruling F1(A), 2026-12-09).</b> A request replaces the stored one whole, and every write of it (the create
 /// and each change) records its author in <c>sprk_triggerpolicyrequestedby</c>, a column no stage start writes, which
 /// <see cref="OnboardingApprovalService"/> bars. On a Draft batch only its creator may change it; Validated and later are refused.</para>
+/// <para><b>Fallback team (task 035).</b> <see cref="SetFallbackTeamAsync"/> stores the team that owns the rows nothing else gives an owner, or
+/// clears it, while the batch is Staged, and records the caller, whom four-eyes bars as well. The team is checked in the same call
+/// (<see cref="FallbackTeamCheck"/>); it owns rows of the load, never the batch.</para>
 /// <para>§11: <i>Existing</i> - nothing creates a batch (uac-r2 open item 2026-12-08); <see cref="OnboardingStageRunCreator"/> is the
 /// pattern. <i>Extension</i> - the stage-run creator creates runs of an existing batch and cannot create the batch it needs.
 /// <i>Cost of doing nothing</i> - no batch can be created with an owner and a recorded person, and no trigger policy can be chosen.</para>
@@ -110,11 +152,16 @@ public class OnboardingBatchCreateService
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
     private readonly ImportBatchStore _store;
+    private readonly IConfiguration _configuration;
+    private readonly DirectMessageOwnerTeam _directMessageOwnerTeam;
     private readonly ILogger<OnboardingBatchCreateService> _logger;
 
     public OnboardingBatchCreateService(
-        IGenericEntityService entities, IRecordOwnershipResolver ownership, ImportBatchStore store, ILogger<OnboardingBatchCreateService> logger)
+        IGenericEntityService entities, IRecordOwnershipResolver ownership, ImportBatchStore store, IConfiguration configuration,
+        DirectMessageOwnerTeam directMessageOwnerTeam, ILogger<OnboardingBatchCreateService> logger)
     {
+        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+        _directMessageOwnerTeam = directMessageOwnerTeam ?? throw new ArgumentNullException(nameof(directMessageOwnerTeam));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -127,6 +174,8 @@ public class OnboardingBatchCreateService
         _entities = null!;
         _ownership = null!;
         _store = null!;
+        _configuration = null!;
+        _directMessageOwnerTeam = null!;
         _logger = null!;
     }
 
@@ -237,6 +286,74 @@ public class OnboardingBatchCreateService
         };
     }
 
+    /// <summary>
+    /// Stores <paramref name="teamId"/> as the batch's fallback team for <paramref name="callingPerson"/>, or clears it when null. In this order:
+    /// the batch and its team columns are read and known, the batch is Staged, the team passes the check, and the store writes the team and the
+    /// person in one update on the version read.
+    /// </summary>
+    public virtual async Task<OnboardingFallbackTeamResult> SetFallbackTeamAsync(
+        Guid batchId, Guid? teamId, Guid callingPerson, CancellationToken ct)
+    {
+        ImportBatchSnapshot? batch;
+        try
+        {
+            batch = await _store.ReadAsync(batchId, ImportBatchSecuredColumns.FallbackTeam, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError("Import batch {BatchId}: could not be read for its fallback team ({Fault})", batchId, ex.GetType().Name);
+            return new(OnboardingFallbackTeamOutcome.Unavailable, null);
+        }
+
+        if (batch is null)
+        {
+            return new(OnboardingFallbackTeamOutcome.NotFound, null);
+        }
+
+        if (!await FallbackTeamColumns.AreKnownAsync(batch, ImportBatchSecuredColumns.FallbackTeam, _entities, _logger, ct).ConfigureAwait(false))
+        {
+            _logger.LogError("Import batch {BatchId}: its fallback team columns could not be read; nothing stored", batchId);
+            return new(OnboardingFallbackTeamOutcome.Unavailable, batch.Status);
+        }
+
+        if (batch.Status != ImportBatchStatus.Staged)
+        {
+            return new(OnboardingFallbackTeamOutcome.WrongState, batch.Status);
+        }
+
+        var teams = new FallbackTeamCheck(_entities, _configuration, _directMessageOwnerTeam, _logger);
+        string? name = null;
+        if (teamId is { } chosen)
+        {
+            var check = await teams.CheckAsync(chosen, ct).ConfigureAwait(false);
+            if (check.Verdict != FallbackTeamVerdict.Allowed)
+            {
+                return new(check.Verdict == FallbackTeamVerdict.NotAllowed
+                    ? OnboardingFallbackTeamOutcome.TeamNotAllowed
+                    : OnboardingFallbackTeamOutcome.Unavailable, batch.Status);
+            }
+
+            name = check.Name;
+        }
+
+        var result = await _store.SetFallbackTeamAsync(batch, teamId, callingPerson, ct).ConfigureAwait(false);
+        OnboardingFallbackTeamOutcome? held = result.Outcome switch
+        {
+            ImportBatchTransitionOutcome.Applied => OnboardingFallbackTeamOutcome.Stored,
+            ImportBatchTransitionOutcome.NoOp => OnboardingFallbackTeamOutcome.Unchanged,
+            _ => null,
+        };
+        if (held is not { } outcome)
+        {
+            return new(result.Outcome == ImportBatchTransitionOutcome.Changed
+                ? OnboardingFallbackTeamOutcome.Changed
+                : OnboardingFallbackTeamOutcome.WrongState, batch.Status);
+        }
+
+        var people = teamId is { } team ? await teams.EnabledPeopleAsync(team, ct).ConfigureAwait(false) : null;
+        return new(outcome, batch.Status, teamId, name, people);
+    }
+
     private static bool SameBatch(Entity existing, OnboardingBatchCreateInput input, Guid teamId)
     {
         var owner = existing.GetAttributeValue<EntityReference>(ImportBatchStore.OwnerColumn);
@@ -283,7 +400,7 @@ public class OnboardingBatchCreateService
 }
 
 /// <summary>
-/// Strict parsing of the two routes' bodies (task 048; ADR-019: a refusal names the field, never the value). Unknown and duplicate
+/// Strict parsing of the bodies of the create, the trigger policy and the fallback team routes (task 048; ADR-019: a refusal names the field, never the value). Unknown and duplicate
 /// properties are refused, so a body naming a person (or any other column) changes nothing.
 /// </summary>
 public static partial class OnboardingBatchRequests
@@ -372,6 +489,25 @@ public static partial class OnboardingBatchRequests
         return parsed.Request is { } request
             ? (request.Canonical, null)
             : (null, new Refusal(InvalidRequestCode, parsed.InvalidField ?? "request"));
+    }
+
+    /// <summary>Parses <c>{ "teamId": "&lt;guid&gt;" | null }</c> (task 035). The member is required, so a body that leaves it out never clears a
+    /// team; the empty id is refused.</summary>
+    public static (Guid? TeamId, Refusal? Refusal) ParseFallbackTeam(JsonElement root)
+    {
+        if (TriggerPolicyRequest.ReadObject(root, ["teamId"]) is not { } properties)
+        {
+            return (null, new Refusal(InvalidRequestCode, "body"));
+        }
+
+        if (properties.TryGetValue("teamId", out var value) && value.ValueKind == JsonValueKind.Null)
+        {
+            return (null, null);
+        }
+
+        return Guid.TryParseExact(TriggerPolicyRequest.ReadText(properties, "teamId"), "D", out var teamId) && teamId != Guid.Empty
+            ? (teamId, null)
+            : (null, new Refusal(InvalidRequestCode, "teamId"));
     }
 
     /// <summary>An absolute <c>yyyy-MM-dd</c> date a Dataverse date column holds (<see cref="TriggerPolicyRequest.TryParseDate"/>).</summary>

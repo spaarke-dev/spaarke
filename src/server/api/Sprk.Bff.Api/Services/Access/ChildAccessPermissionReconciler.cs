@@ -156,22 +156,24 @@ internal sealed record ChildAccessPermissionRun
 
 /// <summary>
 /// unified-access-control-r2 task 173 — keeps <c>sprk_accesspermission</c> on To Do, Event, Communication and Document
-/// equal to the most restrictive value of the records at the top of their filing (<see cref="InheritedAccessPermission"/>),
-/// within one run of <see cref="SecureChildReconciliationJob"/>. A parentless row is never written (its own value stands).
+/// equal to the most restrictive of the values at the top of their filing and the own narrowing of every communication and
+/// document on the way (<see cref="InheritedAccessPermission"/>), within one run of <see cref="SecureChildReconciliationJob"/>. A parentless row is never written (its own value stands).
 /// </summary>
 /// <remarks>
 /// <para><b>What a run looks at.</b> (1) Every row modified since the window start in the tables that can sit on a filing
 /// above one of the four (the roots, the four, and the intermediates between: analysis, invoice, agreement, budget, report
 /// card, communication thread) — a re-file, a hand edit, a root whose value changed. (2) Their descendants, walked DOWN
 /// level by level through the filing lookups (rows of any owner, at most <see cref="ParentLineageWalk.MaxDepth"/> levels):
-/// a matter turned Restricted reaches every To Do, Event, Communication and Document filed under it, at any depth. (3) The
+/// a matter turned Restricted reaches every To Do, Event, Communication and Document filed under it, at any depth, and so does a
+/// communication or document whose own level changed. (3) The
 /// rows an earlier run could not decide. (4) A capped sweep window over every row of the four tables, while the job's
 /// per-instance catch-up has not covered them (the backfill of rows created before this task, and drift a restart's
 /// lost window would miss).</para>
 /// <para><b>Each row</b> is decided by <see cref="InheritedAccessPermission.ResolveAsync"/> over ONE
 /// <see cref="ParentLineageWalk"/> per run (its parents' reads shared), and written only when its stored value differs —
 /// one column, nothing else (a document: its value and its record, below). A write changes <c>modifiedon</c>, so the next run
-/// sees the row again and finds it correct.</para>
+/// sees the row again and finds it correct. The walk's rows are the ones read when the run began, so a provisional narrowing this run
+/// releases still counts for the rows below it: that write lists them again, and they follow in the next run.</para>
 /// <para><b>Fail safe.</b> A listing that cannot complete decides nothing (<see cref="ChildAccessPermissionRun.Failure"/>).
 /// An undecidable row is left as it is, logged as a warning and carried. On To Do, Event and Communication the value is
 /// display only: no access decision reads it.</para>
@@ -274,9 +276,9 @@ internal sealed class ChildAccessPermissionReconciler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _linkColumnsSecured = linkColumnsSecured ?? throw new ArgumentNullException(nameof(linkColumnsSecured));
-        // Round 122 fix round 1 (F1): the walk also reads each document's own-narrowing record (where the table has it), so the
-        // release can tell a person's narrowing on the documents between a row and its link.
-        _walk = new ParentLineageWalk(dataverse, probe, [InheritedAccessPermission.Column, AccessInheritance.Column]);
+        // The walk also reads each record's own-narrowing record (where the table has it): the own level of every record on the way
+        // counts, and (round 122 fix round 1, F1) the release can tell a person's narrowing on the documents between a row and its link.
+        _walk = ParentLineageWalk.ForAccessPermission(dataverse, probe);
     }
 
     /// <summary>
@@ -501,7 +503,7 @@ internal sealed class ChildAccessPermissionReconciler
                 _logger.LogWarning(
                     "[CHILD-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
                     "its stored value is left as it is.", table, id, answer.Reason);
-                // #3705: every top was read and one ranks as Restricted (an unknown value included): nothing is written, the
+                // #3705: every record that counts was read and one ranks as Restricted (an unknown value included): nothing is written, the
                 // row stays undetermined, and the bar runs on it. A read fault or a missing top bars nothing.
                 if (answer.AnyTopRanksAsRestricted)
                     DueForBar(table, id, written: false);
@@ -537,7 +539,7 @@ internal sealed class ChildAccessPermissionReconciler
                 would++;
                 _logger.LogInformation(
                     "[CHILD-ACCESS-PERMISSION] plan: {Table} {Id} {From} -> {To} (inherited from {Tops}).",
-                    table, id, stored?.ToString() ?? "null", inherited, InheritedAccessPermission.Describe(answer.Tops));
+                    table, id, stored?.ToString() ?? "null", inherited, InheritedAccessPermission.Describe(answer));
                 continue;
             }
 
@@ -550,7 +552,7 @@ internal sealed class ChildAccessPermissionReconciler
                 changed++;
                 _logger.LogInformation(
                     "[CHILD-ACCESS-PERMISSION] set: {Table} {Id} {From} -> {To} (inherited from {Tops}).",
-                    table, id, stored?.ToString() ?? "null", inherited, InheritedAccessPermission.Describe(answer.Tops));
+                    table, id, stored?.ToString() ?? "null", inherited, InheritedAccessPermission.Describe(answer));
                 // Task 198 Part D: a communication whose filing BECAME Restricted loses its external-flagged shares (R3: first
                 // in this run's bar phase, below).
                 if (inheritsRestricted)
@@ -747,7 +749,7 @@ internal sealed class ChildAccessPermissionReconciler
                     _logger.LogWarning(
                         "[CHILD-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
                         "its stored value is left as it is.", table, id, answer.Reason);
-                    // #3705: every top was read and one ranks as Restricted: the bar runs on it (fail closed; it only removes).
+                    // #3705: every record that counts was read and one ranks as Restricted: the bar runs on it (fail closed; it only removes).
                     // #4311: so it does when its recorded own narrowing is Restricted (its effective value is at least that).
                     if (isCommunication && (answer.AnyTopRanksAsRestricted
                         || InheritedAccessPermission.RanksAsRestricted(AccessInheritance.Parse(recordText).Value?.OwnPermission)))
@@ -831,7 +833,7 @@ internal sealed class ChildAccessPermissionReconciler
 
             var from = stored?.ToString() ?? "null";
             var inheritedText = answer?.Value?.ToString() ?? "none";
-            var tops = answer is null ? "no parent" : InheritedAccessPermission.Describe(answer.Tops);
+            var tops = answer is null ? "no parent" : InheritedAccessPermission.Describe(answer);
             var own = decision.RaiseOnly ? "unknown" : decision.Own?.ToString() ?? "none";
             var recordAction = decision.Record is null ? "kept" : "written";
             if (!writes)

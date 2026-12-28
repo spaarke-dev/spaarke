@@ -473,7 +473,7 @@ public class InheritedAccessPermissionStampTests
     private CoreAncestorResolver Resolver(params string[] tablesWithoutColumn) =>
         new(World(), Probe(tablesWithoutColumn), _log);
 
-    private ParentLineageWalk Walk() => new(World(), Probe(), [Column]);
+    private ParentLineageWalk Walk() => ParentLineageWalk.ForAccessPermission(World(), Probe());
 
     /// <summary>The world's column probe (every lineage lookup, root and stamp column; sprk_accesspermission except where named).</summary>
     internal static CoreAncestorResolver.EntityColumnProbe Probe(params string[] tablesWithoutColumn) =>

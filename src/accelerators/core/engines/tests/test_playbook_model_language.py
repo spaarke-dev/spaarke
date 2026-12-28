@@ -170,6 +170,24 @@ class CheckPlanTests(unittest.TestCase):
                           edit("nda.residuals", after="x", insert=ANYTHING))  # n/a
         self.assertEqual((rep["checked"], rep["violations"], rep["unchecked"]), (0, [], []))
 
+    def test_must_fire_an_inserted_clause_on_an_na_topic_is_a_warning(self):
+        """n/a means that no clause is meant to exist; an insertion may only narrow the document's own clause."""
+        rep = self.report(edit("nda.residuals", after="x", insert=ANYTHING))
+        self.assertEqual([(w["edit"], w["topic"], w["reason"]) for w in rep["warnings"]],
+                         [(0, "nda.residuals", pp.NO_CLAUSE_WARNING)])
+        self.assertEqual((rep["checked"], rep["violations"]), (0, []))
+
+    def test_must_not_fire_other_edits_on_an_na_topic_or_insertions_on_other_topics(self):
+        for e in (edit("nda.residuals", find="*", replace="Intentionally Omitted."),  # the clause deleted
+                  edit("nda.residuals", find="*", replace=ANYTHING),  # the document's own clause rewritten
+                  edit("nda.residuals", find="any person", replace="either party"),
+                  edit("nda.residuals", find="residuals", comment="escalated"),
+                  edit("nda.residuals", after="x", insert=", for both parties"),  # a phrase, not a clause
+                  edit("nda.assignment", after="x", insert=ANYTHING)):  # no Model language line: drafting is allowed
+            self.assertEqual(self.report(e)["warnings"], [], e)
+        self.assertEqual(self.report(edit("nda.residuals", after="x", insert=ANYTHING),
+                                     house=("nda.residuals",))["warnings"], [])  # the attorney's position wins
+
     def test_a_whole_clause_with_no_topic_or_an_unknown_topic_is_reported_unchecked(self):
         rep = self.report(edit("nda.unknown", after="x", insert=ANYTHING),
                           {"para": "p", "after": "x", "insert": ANYTHING},
@@ -455,8 +473,8 @@ class PartialModelLanguageTests(unittest.TestCase):
                                                           "Texas have exclusive jurisdiction."}]}, model)
         self.assertEqual(rep["violations"], [])
         self.assertEqual(self.reasons(rep),
-                         ["jurisdiction swapped: Delaware -> Texas (county 'Travis County' not verified); confirm the "
-                          "playbook's If missing line directs the home-state change"])
+                         ["jurisdiction swapped: Delaware -> Texas (county 'Travis County' not verified); confirm "
+                          "it is the home state the playbook's Preferred or If missing line names"])
 
     def test_must_not_fire_the_venue_kept_and_the_state_changed(self):
         first, second = pp.split_sentences(self.ml["nda.governing-law-venue"])
@@ -602,8 +620,8 @@ class PartialModelLanguageTests(unittest.TestCase):
                 rep = self.county(self.COUNTY_ML.replace("New Castle County, Delaware", f"{county}, {state}"))
                 self.assertEqual(rep["violations"], [])
                 self.assertEqual(self.reasons(rep), [f"jurisdiction swapped: Delaware -> {state} (county '{county}' "
-                                                     "not verified); confirm the playbook's If missing line directs "
-                                                     "the home-state change"])
+                                                     "not verified); confirm it is the home state the playbook's "
+                                                     "Preferred or If missing line names"])
 
     def test_must_fire_a_jurisdiction_change_with_no_state_swapped(self):
         rep = self.county(self.COUNTY_ML.replace("New Castle County", "Kent County"))  # Delaware kept
@@ -617,8 +635,8 @@ class PartialModelLanguageTests(unittest.TestCase):
                 rep = self.county(self.COUNTY_ML.replace("New Castle County, Delaware", f"{place}, {state}"))
                 self.assertEqual(rep["violations"], [])
                 self.assertEqual(self.reasons(rep), [f"jurisdiction swapped: Delaware -> {state} (county '{place}' "
-                                                     "not verified); confirm the playbook's If missing line directs "
-                                                     "the home-state change"])
+                                                     "not verified); confirm it is the home state the playbook's "
+                                                     "Preferred or If missing line names"])
         st_louis = ("The state and federal courts located in St. Louis County, Missouri have exclusive jurisdiction. "
                     "Each party consents to that jurisdiction.")
         self.assertEqual(len(pp.split_sentences(st_louis)), 2)

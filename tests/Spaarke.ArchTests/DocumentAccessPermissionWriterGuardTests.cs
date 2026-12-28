@@ -74,7 +74,9 @@ public class DocumentAccessPermissionWriterGuardTests
             "spaarke-intake-pipeline-r1 task 015 (marker added by task 021b): NdaIntakeHarness.RestrictUntilReturn sets Restricted " +
             "with the NON-provisional AccessInheritance.OwnNarrowingUntilReturn(Restricted) record (the until-return marker, " +
             "AccessInheritanceUntilReturnMarkerGuardTests) on each NDA intake output, so the requester's external listing hides it " +
-            "until the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists the record setters)."),
+            "until the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists the record setters). " +
+            "spaarke-intake-pipeline-r1 task 041: IntakeRequestSubmitService.TakeOverSourceLevel sets Limited with the NON-provisional " +
+            "AccessInheritance.OwnNarrowing(Limited) on a copy of an email's attachment document, when that document or its email is Limited."),
         new Writer(Resolver, "BuildReturnReleaseUpdate",
             "spaarke-intake-pipeline-r1 task 021b (uac-r2 release shape; owner 2026-12-02: we build, uac-r2 reviews): the Front " +
             "Door Return release. It lowers only a document whose record carries the until-return marker and whose stored value " +
@@ -105,7 +107,8 @@ public class DocumentAccessPermissionWriterGuardTests
             "messaging-communication-app-r4 task 005 FR-09 (c) (owner 2026-12-08): MessageAttachmentMaterializer.MaterializeAsync " +
             "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
             "(the same value + NON-provisional record pair, in the copy's one create). #3880: a group Message's attachment is then " +
-            "created through EmailDocumentFilingMirror.CreateFiling, whose decision keeps max(that own value, inherited)."),
+            "created through EmailDocumentFilingMirror.CreateFiling, whose decision keeps max(that own value, inherited). " +
+            "spaarkeai-word-add-in-r1 task 172: also the separate copy of each sent attachment, with its OWN source's level."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "StageReplySourceNarrowingAsync",
             "#4311 F2-2 (owner ruling): a NEW reply/forward carries its source's narrowing (Limited or Restricted; unreadable = " +
             "Restricted) as its OWN value, staged before ApplyNewCommunicationAccessPermissionAsync decides it (max(own, " +
@@ -119,6 +122,10 @@ public class DocumentAccessPermissionWriterGuardTests
             "DecideNewDocumentAccessPermissionAsync (as BindInCreateAccessPermission), over the document's own staged value and its " +
             "staged parents, and is written with that decision's record in the same create; an undecided value leaves the document " +
             "unfiled with none of it written (condition 5)."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "ApplyAccessOnlyAsync",
+            "spaarkeai-word-add-in-r1 task 172 (uac-r2 2026-12-28): the copy of a sent attachment that is created NOT filed like its " +
+            "communication. The same decision as DecideAsync's (CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync over its " +
+            "own staged value and its staged parents), value and record in the same create; an undecided answer writes nothing."),
         new Writer("src/server/shared/Spaarke.Dataverse/Invariants/InheritedAccessPermissionJudgment.cs", "SettleCreate",
             "data-onboarding task 015 slice 4d-3 (contract row 7; uac-r2 reviews): the bulk load's value for a NEW row, never a " +
             "stored one. It does not call DecideDocument, which the load cannot reference. The value is the inherited one, with the " +

@@ -106,6 +106,7 @@ public sealed class CommunicationProposalApplySeamTests
         return new CommunicationProposalApplyService(
             _callerResolver.Object, _generic.Object, _actionSeam.Object, _envelopeReader.Object,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
+            new Sprk.Bff.Api.Tests.Services.Communication.SubmitAsRequestWorld(on: false).Accept(),
             NullLogger<CommunicationProposalApplyService>.Instance);
     }
 
@@ -186,9 +187,9 @@ public sealed class CommunicationProposalApplySeamTests
         result.TargetField.Should().Be(TargetField);
     }
 
-    // intake-pipeline-r1 task 041: a "Submit as request" suggestion names no record and no value; it is not a field update.
+    // intake-pipeline-r1 task 041: a "Submit as request" suggestion is never a field update; what accepting it does is in SubmitAsRequestProposalTests.
     [Fact]
-    public async Task ApplyAsync_WhenTheRowIsASubmitAsRequestSuggestion_Refuses422AndChangesNothing()
+    public async Task ApplyAsync_WhenTheRowIsASubmitAsRequestSuggestion_NeverUpdatesARecord()
     {
         var sut = BuildSut();
         var row = ProposedRow();
@@ -201,14 +202,18 @@ public sealed class CommunicationProposalApplySeamTests
             .Setup(g => g.RetrieveAsync("sprk_emailreviewlog", ReviewLogId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(row);
 
-        // Also with a value supplied by the caller: it does not make the suggestion a field update.
-        foreach (var request in new[] { null, new ApplyProposalRequest("2026-09-20") })
+        // A value supplied by the caller does not make the suggestion a field update; without one, the submit door is off here.
+        foreach (var (request, status, code) in new[]
+        {
+            (null, 503, "INTAKE_DISABLED"),
+            (new ApplyProposalRequest("2026-09-20"), 422, "OVERRIDE_NOT_SUPPORTED"),
+        })
         {
             var act = () => sut.ApplyAsync(ReviewLogId, request, new ClaimsPrincipal(), CancellationToken.None);
 
             var refusal = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
-            refusal.StatusCode.Should().Be(422);
-            refusal.Code.Should().Be("PROPOSAL_MALFORMED");
+            refusal.StatusCode.Should().Be(status);
+            refusal.Code.Should().Be(code);
         }
 
         _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Never);

@@ -7,8 +7,7 @@
 // H9 uses it for the ADR-036 A1 rule 2 scheduled-jobs slot guard
 // (Scheduling__RunScheduledJobs=false) BEFORE its Kudu zip-deploy to the
 // staging slot (GitHub #987) — parity with scripts/Deploy-BffApi.ps1
-// -UseSlotDeploy and .github/workflows/deploy-bff-api.yml, which run that az
-// command before their own staging deploys.
+// -UseSlotDeploy, which runs that az command before its own staging deploy.
 //
 // SEMANTICS (binding for every implementation):
 //   - MERGE, NEVER REPLACE. The slot's app settings are read and written back

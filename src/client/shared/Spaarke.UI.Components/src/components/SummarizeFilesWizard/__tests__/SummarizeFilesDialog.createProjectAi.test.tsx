@@ -3,6 +3,9 @@
  * Project follow-on step (ontology task 239 review). Without them the step's "Generate with AI" button is hidden, so
  * a dropped prop would silently lose the button (it once showed but never called the AI).
  *
+ * Also pins #4272 here: leaving the step and returning (it remounts) neither re-runs the AI pre-fill nor replaces what
+ * the user typed.
+ *
  * The wizard shell and the follow-on grid are stubbed (as in the provisioningHost test); the real
  * SummarizeCreateProjectStep renders the real CreateProjectStep, so the assertion is on the rendered button.
  */
@@ -13,6 +16,7 @@ import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import type { IWizardShellProps } from '../../Wizard/wizardShellTypes';
 import type { IFollowOnGridProps } from '../../WizardFollowOns';
 import type { IDataService } from '../../../types/serviceInterfaces';
+import type { IUploadedFile } from '../../FileUpload/fileUploadTypes';
 import { SummarizeFilesDialog } from '../SummarizeFilesDialog';
 
 jest.mock('../../Wizard/WizardShell', () => {
@@ -38,6 +42,7 @@ jest.mock('../../WizardFollowOns', () => {
           { onClick: () => props.onSelectionChange(['create-project']) },
           'select create-project'
         ),
+        ReactActual.createElement('button', { onClick: () => props.onSelectionChange([]) }, 'leave the step'),
         props.selected.includes('create-project')
           ? props.cards.find(c => c.id === 'create-project')!.renderStep()
           : null
@@ -45,7 +50,8 @@ jest.mock('../../WizardFollowOns', () => {
   };
 });
 
-jest.mock('../../CreateRecordWizard/useHandoffFileLeg', () => ({ useHandoffFileLeg: () => [] }));
+let mockHandoffFiles: IUploadedFile[] = [];
+jest.mock('../../CreateRecordWizard/useHandoffFileLeg', () => ({ useHandoffFileLeg: () => mockHandoffFiles }));
 
 const BFF = 'https://bff.example.test';
 
@@ -83,6 +89,7 @@ describe('SummarizeFilesDialog — Create Project follow-on "Generate with AI" w
   });
 
   afterEach(() => {
+    mockHandoffFiles = [];
     spies.forEach(s => s.mockRestore());
     (globalThis as { fetch?: typeof fetch }).fetch = realFetch;
   });
@@ -97,5 +104,28 @@ describe('SummarizeFilesDialog — Create Project follow-on "Generate with AI" w
     await openCreateProjectStep({});
 
     expect(screen.queryByRole('button', { name: /generate description with ai/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps a typed project name when the user leaves the step and returns (#4272)', async () => {
+    mockHandoffFiles = [
+      { id: 'f1', name: 'Brief.pdf', sizeBytes: 8, fileType: 'pdf', file: new File(['%PDF-1.4'], 'Brief.pdf') },
+    ] as unknown as IUploadedFile[];
+    const authenticatedFetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ projectName: 'AI project', description: 'AI description' }),
+    }));
+    await openCreateProjectStep({ authenticatedFetch, bffBaseUrl: BFF });
+    const name = () => screen.getByRole('textbox', { name: 'Project Name' });
+    await waitFor(() => expect(name()).toHaveValue('AI project'));
+    await userEvent.clear(name());
+    await userEvent.type(name(), 'My project');
+
+    await userEvent.click(screen.getByRole('button', { name: 'leave the step' }));
+    expect(screen.queryByRole('textbox', { name: 'Project Name' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'select create-project' }));
+
+    expect(name()).toHaveValue('My project');
+    expect(authenticatedFetch).toHaveBeenCalledTimes(1);
   });
 });

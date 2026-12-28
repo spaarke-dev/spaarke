@@ -211,7 +211,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
     //    closed to the browser's own Entra session (ADR-028 A7, #1656).
     const loginHint = expectedOid === null ? undefined : resolveLoginHint(account);
     try {
-      console.info('[BrowserMsalStrategy] ssoSilent', loginHint ? `hint=${loginHint}` : '(no hint)');
+      console.info('[BrowserMsalStrategy] ssoSilent', loginHint ? '(hint)' : '(no hint)');
       const result = await msal.ssoSilent({ scopes, loginHint });
       const token = this._accept(result, expectedOid);
       if (token) return token;
