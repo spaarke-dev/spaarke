@@ -89,7 +89,8 @@ def not_measured(meta: Dict[str, Any]) -> List[str]:
     return (
         ([] if meta["backend"] == "replay" else ["notMeasured"])  # Made-up answers.
         + ([] if answering_model(meta) else ["modelNotKnown"])
-        + ([] if meta.get("answeredFor") == [meta["actionVersion"]] else ["actionVersionNotKnown"])  # Not recorded, or another Action's.
+        + ([] if meta["actionVersion"] and meta.get("answeredFor") == [meta["actionVersion"]] else ["actionVersionNotKnown"])  # None, not recorded, or another.
+        + ([] if meta.get("lineEndings") == ["linux"] else ["otherLineEndings"])  # Not said, or not the request a server sends.
     )
 
 

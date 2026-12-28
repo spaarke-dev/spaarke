@@ -151,6 +151,19 @@ public class DocketSignalInterpreterTests
         line.Should().NotContain("office's notice", "the log names the version, not the prompt");
     }
 
+    /// <summary>Its request also holds reference text that is found on the day, so no measurement holds for the next request.</summary>
+    [Fact]
+    public async Task AnActionWithReferenceKnowledge_IsRed_EvenWhenNothingElseChanged()
+    {
+        var measured = InterpreterTestSupport.Action with { AllowsKnowledge = true };
+        ModelReturns(Answer(), probability: 1.0, action: measured);
+        var options = Options();
+        options.CalibratedActionVersion = DocketActionVersion.Of(measured);
+
+        (await Sut(options).InterpretAsync(Item())).Band.Should().Be(ConfidenceBand.Red);
+        _sink.Lines.Should().ContainSingle().Which.Should().Contain("actionVersion=none").And.Contain("otherActionThanCalibrated=True");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
