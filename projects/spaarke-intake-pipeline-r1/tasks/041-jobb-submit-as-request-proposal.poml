@@ -122,7 +122,8 @@
     <criterion testable="true">Build and all tests pass; the PR states the Placement Justification and publish-size delta (≤ 60 MB, no new HIGH CVE). Test scope: cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in task notes. One seeding proof for "no request without Accept".</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-18. Dependency on 040 added beyond the brief's 029 because the gate reads 040's intake flag. Run `/conflict-check` (Services/Communication is shared with the email-communication projects).</notes>
+  <notes>Spec FR-18. Dependency on 040 added beyond the brief's 029 because the gate reads 040's intake flag. Run `/conflict-check` (Services/Communication is shared with the email-communication projects).
+Owner decision 2026-12-27, replacing "channel Email" and the key `intake-jobb:{reviewLogId}` above: the accepting person replies to the sender themselves, so the request is on channel Console, no email is sent, and its id is the one the email door gives that email.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

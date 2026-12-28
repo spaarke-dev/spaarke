@@ -43,8 +43,13 @@ public sealed record IntakeRunSummaryDto(
 /// <summary>Why a run needs an administrator: a closed code and the text the orchestrator wrote (ids and codes, never content).</summary>
 public sealed record IntakeAttentionDto(string? Code, string? Message);
 
-/// <summary>The 200 body of the run list.</summary>
-public sealed record IntakeRunListDto(IReadOnlyList<IntakeRunSummaryDto> Runs, int Page, int Top, bool HasMore);
+/// <summary>
+/// The 200 body of the run list. <see cref="RequestsWithoutRun"/>, whatever the filters and the page are: the requests a person started from an
+/// email whose submit stopped before its run (task 041), oldest first, at most 50; null when they could not be read. Accept the email's
+/// suggestion again, or deactivate the request: the suggestion can then be dismissed.
+/// </summary>
+public sealed record IntakeRunListDto(
+    IReadOnlyList<IntakeRunSummaryDto> Runs, int Page, int Top, bool HasMore, IReadOnlyList<IntakeRequestWithoutRun>? RequestsWithoutRun = null);
 
 /// <summary>One of the ten stages of a run: completed when its result is stored, current when it is the stage the run shows.</summary>
 public sealed record IntakeStageDto(string Name, bool Completed, bool Current);
@@ -190,6 +195,7 @@ public static class IntakeRunsAdminEndpoints
     internal const int DefaultDlqTop = 50;
     internal const int MaxDlqTop = 100;
     internal const int MaxRedriveBatch = 50;
+    internal const int MaxRequestsWithoutRun = 50;
 
     private const int DlqScanPageSize = 50;
     private const int DlqMaxScanPages = 10;
@@ -263,6 +269,7 @@ public static class IntakeRunsAdminEndpoints
         [FromQuery] string? status,
         [FromQuery] string? top,
         [FromQuery] string? page,
+        ILogger<Program> logger,
         CancellationToken cancellationToken)
     {
         if (!TryParseStatus(status, out var statusValue))
@@ -284,7 +291,23 @@ public static class IntakeRunsAdminEndpoints
         }
 
         var result = await store.ListRunsAsync(statusValue, stageName, pageSize, pageNumber, cancellationToken).ConfigureAwait(false);
-        return Results.Ok(new IntakeRunListDto(result.Runs.Select(ToSummary).ToList(), pageNumber, pageSize, result.HasMore));
+        return Results.Ok(new IntakeRunListDto(
+            result.Runs.Select(ToSummary).ToList(), pageNumber, pageSize, result.HasMore,
+            await RequestsWithoutRunAsync(store, logger, cancellationToken).ConfigureAwait(false)));
+    }
+
+    /// <summary>Beside the runs: a fault here is told by null and never costs the run list.</summary>
+    private static async Task<IReadOnlyList<IntakeRequestWithoutRun>?> RequestsWithoutRunAsync(IntakeRunStore store, ILogger logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await store.ListAcceptedWithoutRunAsync(MaxRequestsWithoutRun, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Intake run list: the requests without a run could not be read ({ExceptionType})", ex.GetType().Name);
+            return null;
+        }
     }
 
     private static async Task<IResult> GetRunAsync(

@@ -327,6 +327,31 @@ public class IntakeRunStore
         return new IntakeRunAdminPage(result.Entities.Select(row => ToAdminView(row, withState: false)).ToList(), result.MoreRecords);
     }
 
+    /// <summary>
+    /// Task 041: the requests a person started from an email that have no current run and have not ended, oldest first. Such a request waits for
+    /// somebody to accept the email again, or to end it. One whose accept is still under way is among them; its creation time tells.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<IntakeRequestWithoutRun>> ListAcceptedWithoutRunAsync(int max, CancellationToken ct)
+    {
+        var query = new QueryExpression(RequestEntity)
+        {
+            ColumnSet = new ColumnSet(IntakeRequestSubmitService.RequestCommunication, RequestIntakeStage, "statecode", RunCreatedOn),
+            TopCount = MaxWithoutRunRead,
+        };
+        query.Criteria.AddCondition(RequestChannel, ConditionOperator.Equal, IntakeChannels.Console);
+        query.Criteria.AddCondition(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.NotNull);
+        query.Criteria.AddCondition(RequestCurrentRun, ConditionOperator.Null);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Ascending));
+
+        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        return [.. rows.Where(row => !HasEnded(row)).Take(max).Select(row => new IntakeRequestWithoutRun(
+            row.Id, row.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication).Id, AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn))))];
+    }
+
+    /// <summary>More than are listed: a request whose stage has ended is left out after the read.</summary>
+    private const int MaxWithoutRunRead = 500;
+
     /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row is never returned).</summary>
     public virtual async Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct)
     {

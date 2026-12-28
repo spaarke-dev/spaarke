@@ -61,7 +61,7 @@ public class ChildRowOwnershipBuilderGuardTests
         new(Bff("Api.ExternalAccess.ExternalIntakeEndpoints"), "SubmitServiceRequestAsync",
             "A new service request is a root owned by its requester contact's business unit: no parent order."),
         new(Bff("Services.Intake.IntakeRequestSubmitService"), "SubmitMailAsync",
-            "spaarke-intake-pipeline-r1 task 040: a new service request from an email is a root owned by its mailbox's business unit: no parent order."),
+            "spaarke-intake-pipeline-r1 task 040: a new service request from an email is a root owned by its mailbox's business unit, or (task 041) by the team of the person who accepted the email: no parent order."),
         new(Bff("Services.Dataverse.RecordOwnershipResolver"), "ResolveReparentOwnerAsync",
             "The resolver's own re-file: InPrimaryOrder over the row's columns after the change, then its thread filing and inherited parents."),
         new(Bff("Services.Dataverse.RecordOwnershipResolver"), "ResolveOwnerOnlyAsync",
