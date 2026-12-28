@@ -41,7 +41,8 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
     /// <summary>What the requester is told when the run finishes without documents (ADR-015: no content).</summary>
     internal const string WithoutDocumentsText = "Your request has been reviewed. No documents are returned with it.";
 
-    /// <summary>The run marker a hold sets when the release landed but the message after it did not.</summary>
+    /// <summary>The run marker a hold sets when the release landed but the message after it did not. It says that a release once happened,
+    /// never that an output is open now: the outputs' rows say that.</summary>
     internal const string ReleasedMarker = "released";
 
     /// <summary>The sub-codes of the holds that wait for an administrator's decision: the documents' Access Permission keeps every output
@@ -136,8 +137,9 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
             return (stopped, Returned.None);
         }
 
+        // Kept by hand, every one: the run waits for a decision, unless an earlier attempt released them and one is still open.
         var withheld = plan.Rows.Count(r => r.Withheld);
-        if (withheld == plan.Rows.Count && !context.Markers.ContainsKey(ReleasedMarker))
+        if (withheld == plan.Rows.Count && (!context.Markers.ContainsKey(ReleasedMarker) || plan.Rows.All(r => r.Closed)))
         {
             return (HoldRelease(context, CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand), Returned.None);
         }
@@ -168,10 +170,7 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
         var outputs = context.DocumentIdsByRole
             .Where(o => NdaIntakeHarness.ReturnRoles.Contains(IntakeSubjectKeys.Split(o.Key).Name, StringComparer.OrdinalIgnoreCase))
             .Select(o => o.Value).ToList();
-        var refusal = context.Markers.ContainsKey(ReleasedMarker)
-            ? CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned
-            : await _release.CheckNothingReturnedAsync(outputs, context.SubjectDocumentIds, ct).ConfigureAwait(false);
-        if (refusal is not null)
+        if (await _release.CheckNothingReturnedAsync(outputs, ct).ConfigureAwait(false) is { } refusal)
         {
             return HoldRelease(context, refusal);
         }

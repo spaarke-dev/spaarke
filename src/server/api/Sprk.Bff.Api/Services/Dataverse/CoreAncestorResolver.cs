@@ -1137,6 +1137,9 @@ public sealed class CoreAncestorResolver
         /// <summary>A person's narrowing keeps the output stricter than the release would leave it: it is not one of the returned documents.
         /// False for a row a person set to the release's own level.</summary>
         public bool Withheld { get; init; }
+
+        /// <summary>The output is closed on the request: its own level is Restricted (<see cref="OwnLevelOf"/>).</summary>
+        public bool Closed { get; init; }
     }
 
     /// <summary>
@@ -1269,6 +1272,7 @@ public sealed class CoreAncestorResolver
                         released ? ReturnReleaseKind.AlreadyReleased : ReturnReleaseKind.KeptByHand, Stored: stored)
                     {
                         Withheld = !released && storedRank > subjectRank,
+                        Closed = OwnLevelOf(record, stored) == InheritedAccessPermission.Restricted,
                     });
                     continue;
                 }
@@ -1324,16 +1328,14 @@ public sealed class CoreAncestorResolver
     }
 
     /// <summary>
-    /// Whether none of the run's outputs is open on the request, for a run that finishes without documents: each still carries an
-    /// own Restricted (the until-return hold is one), or an own narrowing stricter than the subjects' own level (only Restricted when that
-    /// level cannot be told). Null when so; otherwise the hold code (<see cref="ReturnReleaseHoldCodes.AlreadyReturned"/>, or why it cannot be told).
+    /// Whether none of the run's outputs is open on the request, for a run that finishes without documents: each carries an own Restricted
+    /// (the until-return hold is one). Any other own level, or none, is open, whatever the subjects' level is now. Null when none is open;
+    /// otherwise the hold code (<see cref="ReturnReleaseHoldCodes.AlreadyReturned"/>, or why it cannot be told).
     /// Writes nothing. Never throws (cancellation aside).
     /// </summary>
-    internal async Task<string?> CheckNothingReturnedAsync(
-        IReadOnlyCollection<Guid> documentIds, IReadOnlyCollection<Guid> subjectDocumentIds, CancellationToken ct)
+    internal async Task<string?> CheckNothingReturnedAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(documentIds);
-        ArgumentNullException.ThrowIfNull(subjectDocumentIds);
         try
         {
             var walk = ParentLineageWalk.ForAccessPermission(_entityService, _columnProbe);
@@ -1341,8 +1343,6 @@ public sealed class CoreAncestorResolver
             if (!columns.Contains(InheritedAccessPermission.Column) || !columns.Contains(AccessInheritance.Column))
                 return ReturnReleaseHoldCodes.NoColumns;
 
-            var subjectRank = SecureRootInheritance.RankOf(
-                await StrictestOwnLevelAsync(walk, columns, subjectDocumentIds, ct).ConfigureAwait(false) ?? InheritedAccessPermission.Limited);
             foreach (var documentId in documentIds.Distinct())
             {
                 var row = await _entityService.RetrieveAsync("sprk_document", documentId, [.. columns], ct).ConfigureAwait(false);
@@ -1353,8 +1353,7 @@ public sealed class CoreAncestorResolver
                 if (SecureRootInheritance.RankOf(stored) < 0)
                     return ReturnReleaseHoldCodes.StoredLevelUnknown;
 
-                var own = record is not null && record.IsUntouched(stored) ? record.OwnPermission : stored;
-                if (own != InheritedAccessPermission.Restricted && SecureRootInheritance.RankOf(own) <= subjectRank)
+                if (OwnLevelOf(record, stored) != InheritedAccessPermission.Restricted)
                     return ReturnReleaseHoldCodes.AlreadyReturned;
             }
 
@@ -1367,6 +1366,11 @@ public sealed class CoreAncestorResolver
             return ReturnReleaseHoldCodes.ReadFailed;
         }
     }
+
+    /// <summary>The level an output carries itself: its record's own level, or the stored one when it was changed since (or has no record).
+    /// A level the output only takes from its parents is not one.</summary>
+    private static int? OwnLevelOf(AccessInheritance? record, int? stored) =>
+        record is not null && record.IsUntouched(stored) ? record.OwnPermission : stored;
 
     /// <summary>
     /// The strictest OWN level of the documents as they are stored now: Standard when none narrows itself. A level a document only takes from

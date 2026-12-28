@@ -919,6 +919,91 @@ public class FrontDoorReturnTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ReturnAsync_WithoutDocuments_AfterALimitedReleaseThatStoredNothing_AndTheSubjectOpened_HoldsUntilTheOutputsAreClosed(bool console)
+    {
+        // The release landed at Limited; the delivery ended before the message and before any marker was stored.
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+        _markerWriteFault = new TimeoutException("Test: the run write timed out.");
+        await FluentActions.Awaiting(() => DeliverAsync(door)).Should().ThrowAsync<TimeoutException>();
+        StoredLevel(External).Should().Be(InheritedAccessPermission.Limited);
+        _markers.Should().BeEmpty();
+        NarrowSource(SourceDocument, Standard);
+
+        var open = await DeliverAsync(door, withoutDocuments: true);
+
+        open.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        open.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned);
+        Told(console).Should().BeEmpty();
+
+        NarrowOutput(External, Restricted);
+        NarrowOutput(Clean, Restricted);
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        Told(console).Should().Equal(console
+            ? $"No documents are returned with request {RequestNumber}."
+            : $"{IntakeDoorReturnBase.WithoutDocumentsText} Request {RequestNumber}.");
+    }
+
+    /// <summary>The Front Door's release landed, its message was refused, and the released marker is stored.</summary>
+    private async Task<TestDoor> ReleasedWithoutItsMessageAsync()
+    {
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Thread unavailable", statusCode: 503);
+        (await DeliverAsync(door)).HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        _markers.Should().ContainKey(IntakeDoorReturnBase.ReleasedMarker);
+        door.PostFault = null;
+        return door;
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AfterAReleaseWhoseMessageFailed_AndTheSubjectRestricted_CanEndWithoutDocumentsOnceTheOutputsAreClosed()
+    {
+        var door = await ReleasedWithoutItsMessageAsync();
+        NarrowSource(SourceDocument, Restricted);
+        (await DeliverAsync(door)).Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject);
+
+        NarrowOutput(External, Restricted);
+        NarrowOutput(Clean, Restricted);
+        (await DeliverAsync(door)).Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        _posts.Should().BeEmpty();
+
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        Told(console: false).Should().Equal($"{IntakeDoorReturnBase.WithoutDocumentsText} Request {RequestNumber}.");
+        _transactions.Should().ContainSingle("only the first release wrote");
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AfterAReleaseWhoseMessageFailed_AndEveryOutputClosedByHand_HoldsForADecision_AndTellsNothing()
+    {
+        var door = await ReleasedWithoutItsMessageAsync();
+        NarrowOutput(External, Restricted);
+        NarrowOutput(Clean, Restricted);
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand);
+        _posts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AfterAReleaseWhoseMessageFailed_WithOneOutputStillOpen_SpeaksOfTheResultOnly()
+    {
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        var door = await ReleasedWithoutItsMessageAsync();
+        NarrowSource(SourceDocument, Standard);
+        NarrowOutput(Clean, Restricted);
+
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned, "the other output is on the request at Limited");
+
+        Told(console: false).Should().Equal($"{FrontDoorReturn.SomeReturnedText} Request {RequestNumber}.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ReturnAsync_WhenASubjectsLevelCannotBeTold_HoldsTheRun_AndTheReDriveReturns(bool console)
     {
         _world.Set(Document, SourceDocument, AccessInheritance.Column, "{not json");

@@ -694,7 +694,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // 10. Record. The requester's status email is sent by the store after the Returned stage write (task 020). The approval's
         // Decision Record is written by the approval endpoint (task 017). The terminal status is the LAST write.
         await WriteAsync(d, IntakeRunStage.Record, s => s.Markers["record"] = MarkerKey("record", d.RunId), ct).ConfigureAwait(false);
-        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.Returned, makeCurrentRun: false, IntakeStatusCycles.Return, ct).ConfigureAwait(false);
+        var cycle = state.WithoutDocuments is null ? IntakeStatusCycles.Return : IntakeStatusCycles.ReturnWithoutDocuments;
+        await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.Returned, makeCurrentRun: false, cycle, ct).ConfigureAwait(false);
         return await CompleteAsync(d, IntakeRunStage.Record, ct).ConfigureAwait(false);
     }
 

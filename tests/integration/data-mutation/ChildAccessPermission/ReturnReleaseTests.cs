@@ -567,7 +567,7 @@ public class ReturnReleaseTests
     [Theory]
     [InlineData("held", Standard, null)]
     [InlineData("held", Restricted, null)]
-    [InlineData("narrowed to Limited by hand", Standard, null)]
+    [InlineData("narrowed to Limited by hand", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
     [InlineData("narrowed to Limited by hand", Limited, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
     [InlineData("narrowed to Limited by hand", Restricted, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
     [InlineData("the hold lowered to Limited by hand", Limited, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
@@ -614,22 +614,10 @@ public class ReturnReleaseTests
 
         _transactions.Clear();
 
-        (await Resolver().CheckNothingReturnedAsync([closed, output], [subject], default)).Should().Be(expected);
+        (await Resolver().CheckNothingReturnedAsync([closed, output], default)).Should().Be(expected);
 
         _transactions.Should().BeEmpty();
         StoredLevel(closed).Should().Be(Restricted);
-    }
-
-    [Theory]
-    [InlineData(Restricted, null)]
-    [InlineData(Limited, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
-    public async Task CheckNothingReturned_WhenTheSubjectsLevelCannotBeTold_OnlyARestrictedOutputCountsAsClosed(int own, string? expected)
-    {
-        var subject = Subject(Standard);
-        _world.Set(Document, subject, AccessInheritance.Column, "{not json");
-        var output = Subject(own);
-
-        (await Resolver().CheckNothingReturnedAsync([output], [subject], default)).Should().Be(expected);
     }
 
     // ── harness ──────────────────────────────────────────────────────────────────────────────────────────────────

@@ -524,6 +524,24 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
     }
 
     [Fact]
+    public async Task RedriveRun_WithoutDocuments_ByACallerWithoutAnObjectId_Is401_AndMarksAndSendsNothing()
+    {
+        var bed = _fixture.Arrange();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        var writes = bed.Dataverse.Writes.Count;
+        using var client = _fixture.CreateAdminClient();
+        client.DefaultRequestHeaders.Add(AdminJobsFakeAuthHandler.NoObjectIdHeader, "1");
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{runId}/redrive?withoutDocuments=true", new { });
+
+        status.Should().Be(HttpStatusCode.Unauthorized);
+        body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.CallerUnknownCode);
+        bed.Dataverse.Writes.Count.Should().Be(writes);
+        bed.Run(runId).State.WithoutDocuments.Should().BeNull();
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task RedriveRun_WithoutDocuments_OfAReplyThatWaitsForAnOpenReview_IsRefused_BeforeItTakesTheRequest()
     {
         var bed = _fixture.Arrange();
