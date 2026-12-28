@@ -120,7 +120,7 @@ internal sealed record DocketInterpretationResult
     /// <summary>The model and version that answered, as the service names it; null when none did or it gave no name.</summary>
     public string? AnsweringModel { get; init; }
 
-    /// <summary>The version of the Action that ran (<c>DocketActionVersion</c>); null when none did.</summary>
+    /// <summary>The version of the Action that ran (<c>DocketActionVersion</c>); null when none did or it uses reference knowledge.</summary>
     public string? ActionVersion { get; init; }
 
     /// <summary>Stable code when Unresolved (<c>rules.interpreter.*</c>); otherwise null.</summary>

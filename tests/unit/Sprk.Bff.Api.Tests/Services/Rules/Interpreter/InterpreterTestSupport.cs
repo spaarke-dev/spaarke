@@ -16,7 +16,7 @@ internal static class InterpreterTestSupport
     /// <summary>The Action the fake resolver gives.</summary>
     public static readonly AnalysisAction Action = new() { Name = "Docket Interpret", SystemPrompt = "{}", OutputSchemaJson = "{}", ModelTier = AiModelTier.Fast, Temperature = 0 };
 
-    public static readonly string ActionVersion = DocketActionVersion.Of(Action);
+    public static readonly string ActionVersion = DocketActionVersion.Of(Action)!;
 
     public const string Quote = "Claims 1-6 are refused.";
 

@@ -83,11 +83,11 @@ internal sealed class Recording : IDisposable
     private readonly Lock _gate = new();
     private readonly HashSet<string> _answeredBy = new(StringComparer.Ordinal);
     private readonly HashSet<string> _actionVersions = new(StringComparer.Ordinal);
-    private readonly string _actionVersion;
+    private readonly string? _actionVersion;
     private int _stale;
     private int _missing;
 
-    private Recording(string path, bool append, string actionVersion)
+    private Recording(string path, bool append, string? actionVersion)
     {
         _actionVersion = actionVersion;
         if (File.Exists(path))
@@ -119,7 +119,7 @@ internal sealed class Recording : IDisposable
     /// <param name="path">The recording.</param>
     /// <param name="append">Whether new answers may be added.</param>
     /// <param name="actionVersion">The version of the Action that runs now, stored with each new answer.</param>
-    public static Recording Open(string path, bool append, string actionVersion) =>
+    public static Recording Open(string path, bool append, string? actionVersion) =>
         append || File.Exists(path) ? new Recording(path, append, actionVersion) : throw new FileNotFoundException("no recording", path);
 
     public bool Has(string id) => _lines.ContainsKey(id);

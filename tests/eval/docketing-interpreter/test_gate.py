@@ -57,6 +57,11 @@ class GateTests(unittest.TestCase):
             self.assertEqual((result["status"], result["highThresholds"]), ("notCalibrated", {}), versions)
             self.assertTrue(all(r["reasons"] == ["actionVersionNotKnown"] for r in result["redOnly"]), versions)
 
+    def test_an_action_without_a_version_never_calibrates(self):
+        for version in (None, ""):  # One with reference knowledge has none.
+            result = gate.thresholds({**meta(), "actionVersion": version, "answeredFor": [version]}, full())
+            self.assertEqual((result["status"], result["highThresholds"]), ("notCalibrated", {}), version)
+
     def test_the_report_names_what_the_run_does_not_say(self):
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
