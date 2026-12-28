@@ -315,10 +315,12 @@ internal sealed class ActionPlanEvaluator
             _entities, actionId, null, typeCode, right, base0, ct, candidates: candidates ?? CandidateActionCheck.ReaderOver(_entities, _logger)).ConfigureAwait(false);
         if (baseDateCheck.Candidate is { } verdict)
         {
-            var code = verdict == CandidateActionVerdict.Unavailable ? ActionEvaluationCodes.CandidateUnavailable : ActionEvaluationCodes.CandidateMismatch;
-            _logger.LogWarning("[RULES-RIGHT] Action {ActionId}: it is a docket candidate's and is not evaluated ({Verdict}, {ExceptionType}, {Code}).",
-                actionId, verdict, baseDateCheck.FaultType, code);
-            return ActionPlanEvaluation.Unevaluated(code);
+            // A mismatch is counted by its code only: whether the Action is secure has not been asked yet.
+            if (verdict != CandidateActionVerdict.Unavailable)
+                return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.CandidateMismatch);
+            _logger.LogWarning("[RULES-RIGHT] Action {ActionId}: its candidate could not be read ({ExceptionType}, {Code}).",
+                actionId, baseDateCheck.FaultType, ActionEvaluationCodes.CandidateUnavailable);
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.CandidateUnavailable);
         }
 
         if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)

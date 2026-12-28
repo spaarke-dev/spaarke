@@ -26,9 +26,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (await Evaluate(job)).Status.Should().Be(JobStatus.Completed);
         ActionPlanEvaluatorTests.Rig.SupportRunSearch(_eval.Rows, []);
         _eval.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => AsksForClaims(q)), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression query, CancellationToken _) => new EntityCollection([.. _eval.Rows.Rows.Values.Where(row =>
-                query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_eventid").Values.Contains(row.Id)
-                && row.GetAttributeValue<string>("sprk_intentkey")?.StartsWith("cand-action:", StringComparison.OrdinalIgnoreCase) == true)]));
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => new EntityCollection([.. query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_eventid").Values
+                .Select(id => _eval.Rows.Rows.GetValueOrDefault((Guid)id))
+                .Where(row => row?.GetAttributeValue<string>("sprk_intentkey")?.StartsWith("cand-action:", StringComparison.OrdinalIgnoreCase) == true)]));
         _eval.Rows.Mock.Invocations.Clear();
         return (candidate, action);
     }
@@ -115,6 +115,46 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (evaluated.Plan, evaluated.Code).Should().Be((null, "rules.recalc.candidate_unavailable"));
         ActionEvaluationCodes.Final.Should().NotContain(evaluated.Code!);
         ActionEvaluationCodes.All.Should().Contain(evaluated.Code!);
+    }
+
+    /// <summary>A row like <paramref name="action"/> with the id and the claim of the first Action of <paramref name="candidate"/>.</summary>
+    private Guid AnActionLike(Entity action, Guid candidate)
+    {
+        var row = new Entity("sprk_event", CandidateActionRecorder.ActionIdOf(candidate, 1));
+        foreach (var (column, value) in action.Attributes)
+            row[column] = value;
+        row["sprk_intentkey"] = $"cand-action:{candidate:N}";
+        _eval.Rows.Rows[row.Id] = row;
+        return row.Id;
+    }
+
+    [Theory(DisplayName = "500b must-fire: a candidate whose payload was emptied confirms nothing when another one of the batch came with its payload; when none did, nothing is known of any")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEmptiedCandidate_IsJudgedOverTheBatch(bool anotherIsReadable)
+    {
+        var (candidate, action) = await AnEvaluatedCandidatesAction();
+        var other = _candidates.Seed(Cand.Candidate(Cand.Signal(right: _evaluatedRight)));
+        var otherAction = AnActionLike(action, other.Id);
+        _candidates.Change(candidate.Id, row => row["sprk_candidatepayload"] = null);
+        if (!anotherIsReadable)
+            _candidates.Change(other.Id, row => row["sprk_candidatepayload"] = null);
+
+        (await Recalculate(action.Id, await Batch(action.Id, otherAction))).Code
+            .Should().Be(anotherIsReadable ? "rules.recalc.candidate_mismatch" : "rules.recalc.candidate_unavailable");
+    }
+
+    [Fact(DisplayName = "500b must-fire: a batch of more Actions and candidates than one query takes reads them all")]
+    public async Task ALargeBatch_IsReadWhole()
+    {
+        var (_, action) = await AnEvaluatedCandidatesAction();
+        var none = Enumerable.Range(0, 500).Select(_ => Guid.NewGuid());
+        var gone = Enumerable.Range(0, 100).Select(_ => AnActionLike(action, Guid.NewGuid()));
+
+        var batch = await Batch([.. none, .. gone, action.Id]);
+
+        CandidateReads().Should().Be(3, "the metadata and the candidates in two parts");
+        (await Recalculate(action.Id, batch)).Code.Should().BeNull();
     }
 
     [Fact(DisplayName = "500b: a batch reads the candidates of its Actions with one query for the claims and one for the candidates; without a candidate's Action it reads none")]

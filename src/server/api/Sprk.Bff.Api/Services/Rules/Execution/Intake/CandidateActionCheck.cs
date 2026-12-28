@@ -132,7 +132,8 @@ internal static class CandidateActionCheck
 
     /// <summary>
     /// The reader of a batch: the candidates of those of <paramref name="actionIds"/> that are a candidate's Action, read now. With none of them no candidate is
-    /// read. A candidate the batch did not ask for, and every one after a fault, is unavailable: never "not there". Only the caller's cancellation is thrown.
+    /// read. A candidate the batch did not ask for, and every one after a fault, is unavailable: never "not there". A row without its payload is no confirmation when
+    /// another row came with one; when none did, the column is not readable and all are unavailable. Only the caller's cancellation is thrown.
     /// </summary>
     internal static async Task<CandidateReader> ReadAllAsync(IGenericEntityService dataverse, ILogger logger, IReadOnlyCollection<Guid> actionIds, CancellationToken ct)
     {
@@ -159,13 +160,24 @@ internal static class CandidateActionCheck
             if (readings.Count > 0 && await CandidateRow.UnsecuredColumnAsync(dataverse, ct).ConfigureAwait(false) is not null)
                 return (_, _, _) => Task.FromResult(new CandidateReading(null, "ColumnNotSecured"));
 
+            var emptied = new List<Guid>();
+            var readable = false;
             foreach (var some in readings.Keys.ToArray().Chunk(CandidatesPerQuery))
             {
                 var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(CandidateColumns), TopCount = some.Length };
                 query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.In, some.Select(id => (object)id).ToArray());
                 foreach (var row in (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities)
+                {
                     readings[row.Id] = ReadingOf(row, reader, logger);
+                    if (row.GetAttributeValue<object>(EngineEventColumns.CandidatePayload) is string { Length: > 0 })
+                        readable = true;
+                    else
+                        emptied.Add(row.Id);
+                }
             }
+
+            if (readable)
+                emptied.ForEach(id => readings[id] = new CandidateReading(null));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

@@ -59,7 +59,7 @@ The engine takes them as two Actions. A Task's key holds the id of its source Ac
 - The evaluate job takes an Action for a candidate's only when its id is the one derived from the candidate in its claim, its origin is System and this application created it on nobody's behalf, all from columns it read. Any other Action is checked as before, at no extra read.
 - It then reads the candidate as the application (the column metadata and one query) and compares: confirmed or corrected by a person in the payload, this Action's id or none yet, and the same type, date and right.
 - Different: `rules.evaluate.candidate_mismatch`, final, with a review item that says `moved` or `not_as_confirmed`; `EvaluateActionJobHandler.CandidateMismatchText` has the words of each. The candidate cannot be read: `rules.evaluate.candidate_unavailable`, retried. Nothing is planned, and the Tasks that are there stay. An Action that is put back is evaluated by its next job.
-- A recalculation does not read candidates yet: it answers `rules.recalc.base_date_mismatch` for a candidate's Action. The registration of slice 2b waits for that part, and for the screen that shows the review item.
+- A recalculation compares a candidate's Action with its candidate too, and reads the candidates of all its Actions once. Not as confirmed: `rules.recalc.candidate_mismatch`, counted as an error. Not readable: `rules.recalc.candidate_unavailable`, the job is tried again and stores nothing.
 
 ### Dates that are entered on the right
 

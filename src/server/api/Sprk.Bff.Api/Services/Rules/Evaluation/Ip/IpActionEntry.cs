@@ -489,7 +489,7 @@ internal class IpActionEntry
     /// <paramref name="actionRow"/> is the caller's own read of the Action when it selected <see cref="ActionColumns"/>' engine and creator
     /// columns (the job); null reads them here (recalculation, whose read does not select the engine's columns). <paramref name="actionColumns"/> are the columns
     /// that read selected; without them nothing is proven about whose Action it is. <paramref name="candidates"/> reads a proven Action's candidate; a caller that
-    /// passes none (recalculation) gets <see cref="IpBaseDateCheck.Mismatch"/> for a candidate's Action, never "not IP's". A fault, or an unknown
+    /// passes none gets <see cref="IpBaseDateCheck.Mismatch"/> for a candidate's Action, never "not IP's". A fault, or an unknown
     /// application identity, is <see cref="IpBaseDateCheck.Unavailable"/> with the exception's type name (never its message). Never throws
     /// except for the caller's cancellation.
     /// </summary>
