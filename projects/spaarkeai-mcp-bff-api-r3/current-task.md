@@ -10,9 +10,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4812 (owner said "Fix the marks", 2026-12-28): AI marks lost after Back then Next. Branch `fix/mcp-r3-ai-marks`, pushed, NO PR yet. Paused for a PC restart. |
-| **Step** | Code and tests written. One adversarial review done; its finding 1 (marks lost when a second run fails or is empty) and test gap 2 are fixed in the last commit. 2,108 of 2,109 wizard tests passed. |
-| **Next Action** | (1) Rerun `npx jest InAppWizardHost.formHost` in `src/client/shared/Spaarke.UI.Components`: 1 test failed in the last run ("Unable to find role=dialog", openLookup yields only while pending), passed in the run before, and two reruns gave no result while the PC hung. Compare with master if it fails again. (2) eslint `CreateProjectStep.tsx` (one-line change after the last lint) and rerun `prefillRemount`. (3) Open the PR (closes #4812), bind it, read CI, merge when all green and the unit verdict is pass. (4) After the publish: retest on DEV pages; Copilot needs a BFF build (tell the release coordinator). |
+| **Task** | #4812 (owner said "Fix the marks", 2026-12-28): AI marks lost after Back then Next. PR open from `fix/mcp-r3-ai-marks`. |
+| **Step** | Code, tests and one adversarial review done, its findings fixed. 2,109 wizard tests pass. The one `InAppWizardHost.formHost` failure before the PC restart did not come back (first 1 s wait for the dialog, PC hanging). |
+| **Next Action** | (1) Merge when every check is green and the unit verdict is pass. (2) Retest Back then Next on the DEV pages after the publish; the Copilot form needs a BFF build (tell the release coordinator). (3) The checks left below, then 049, 080 `[done]`, 090. |
 
 DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
