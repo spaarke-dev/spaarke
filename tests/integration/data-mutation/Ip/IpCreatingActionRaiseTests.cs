@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -6,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
@@ -51,6 +53,9 @@ public sealed class IpCreatingActionRaiseTests
     private readonly ListLogger<IpCreatingActionWriter> _writerLog = new();
     private AccessRights _callerRights = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
 
+    /// <summary>What happens to the rows directly after the Action is created, before the raiser goes on.</summary>
+    private Action? _afterTheCreate;
+
     public IpCreatingActionRaiseTests()
     {
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
@@ -62,6 +67,7 @@ public sealed class IpCreatingActionRaiseTests
                 _steps.Add("write");
                 if (row.Id == Guid.Empty || !_events.TryAdd(row.Id, Stored(row)))
                     throw new InvalidOperationException("Duplicate key: a record with that id already exists.");
+                _afterTheCreate?.Invoke();
                 return row.Id;
             });
 
@@ -146,13 +152,14 @@ public sealed class IpCreatingActionRaiseTests
         return row;
     }
 
-    /// <summary>The row as Dataverse stores an app-only create: the written columns plus <c>createdby</c> (the BFF identity), no on-behalf-of.</summary>
+    /// <summary>The row as Dataverse stores an app-only create: the written columns plus <c>createdby</c> (the BFF identity) and its version, no on-behalf-of.</summary>
     private static Entity Stored(Entity row)
     {
         var copy = new Entity(row.LogicalName, row.Id);
         foreach (var (k, v) in row.Attributes)
             copy[k] = v;
         copy["createdby"] = new EntityReference("systemuser", Me);
+        copy["versionnumber"] = 1L;
         return copy;
     }
 
@@ -276,6 +283,164 @@ public sealed class IpCreatingActionRaiseTests
         _events.Should().ContainSingle("the other delivery's row is the one Action");
         _engine.Calls.Should().ContainSingle("this delivery hands the existing Action to the engine; the engine is idempotent per Action")
             .Which.ActionEventId.Should().Be(id);
+    }
+
+    // =====================================================================================
+    // The right's date changes while its Action is created
+    // =====================================================================================
+
+    private static readonly DateOnly OtherDay = new(2026, 4, 2);
+    private static readonly DateOnly ThirdDay = new(2026, 5, 3);
+
+    private string BaseDateCodes() => string.Join(", ", _log.Entries
+        .Where(e => e.Message.Contains("ip_creating_action.base_date_", StringComparison.Ordinal))
+        .Select(e => e.Level + " " + e.Message.Split("Code: ")[1].Split(' ')[0]));
+
+    private DateTime BaseDate => TheAction.GetAttributeValue<DateTime>("sprk_basedate");
+
+    private void SetRight(string column, DateOnly? date) => _rights[Right][column] = date?.ToDateTime(TimeOnly.MinValue);
+
+    /// <summary>The application's update of the Action, on its version; <paramref name="before"/> runs first, with the number of the try.</summary>
+    private void TheActionCanBeSet(Action<int>? before = null)
+    {
+        var tries = 0;
+        _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+            {
+                before?.Invoke(++tries);
+                var update = requests.Should().ContainSingle().Which.Should().BeOfType<UpdateRequest>().Subject;
+                update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
+                update.Target.Attributes.Keys.Should().Equal("sprk_basedate");
+                var row = _events[update.Target.Id];
+                if (update.Target.RowVersion != row.GetAttributeValue<long>("versionnumber").ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    throw new DBConcurrencyException("scripted");
+                _steps.Add("set");
+                row["sprk_basedate"] = update.Target["sprk_basedate"];
+                row["versionnumber"] = row.GetAttributeValue<long>("versionnumber") + 1;
+                return Task.CompletedTask;
+            });
+    }
+
+    [Theory]
+    [InlineData("sprk_filingdate")]
+    [InlineData("sprk_nationalphaseentrydate")]
+    public async Task ADateThatChangedWhileTheActionWasCreated_IsSetOnTheAction_BeforeTheEngineIsTold(string column)
+    {
+        AddRight(column == "sprk_filingdate" ? FilingTypeFiling : FilingTypeNpe, filing: FilingDay, npe: FilingDay);
+        _afterTheCreate = () => SetRight(column, OtherDay);
+        TheActionCanBeSet();
+
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+
+        result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        BaseDate.Should().Be(new DateTime(2026, 4, 2));
+        _steps.Should().Equal("check", "write", "set", "raise");
+        BaseDateCodes().Should().Be("Information ip_creating_action.base_date_followed");
+    }
+
+    /// <summary>The date the Action runs from is the same: nothing is written, whatever the right's other date is.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADateThatDidNotChange_WritesNothingMore(bool otherDateChanges)
+    {
+        AddRight(FilingTypeNpe, filing: FilingDay, npe: FilingDay);
+        _afterTheCreate = otherDateChanges ? () => SetRight("sprk_filingdate", OtherDay) : null;
+
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+
+        _steps.Should().Equal("check", "write", "raise");
+        BaseDate.Should().Be(new DateTime(2026, 3, 14));
+        BaseDateCodes().Should().BeEmpty();
+    }
+
+    /// <summary>Somebody changes the Action in between: the right and the Action are read once more. After a second time the Action stays, and the log says so.</summary>
+    [Theory]
+    [InlineData(1, "Information ip_creating_action.base_date_followed")]
+    [InlineData(2, "Warning ip_creating_action.base_date_conflict")]
+    public async Task AnActionThatWasChangedMeanwhile_IsReadOnceMore(int conflicts, string code)
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        _afterTheCreate = () => SetRight("sprk_filingdate", OtherDay);
+        TheActionCanBeSet(before: attempt =>
+        {
+            attempt.Should().BeLessThanOrEqualTo(2);
+            if (attempt > conflicts)
+                return;
+            TheAction["versionnumber"] = TheAction.GetAttributeValue<long>("versionnumber") + 1;
+            SetRight("sprk_filingdate", ThirdDay);
+        });
+
+        (await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None)).Code.Should().Be(StubRulesEngine.EnqueuedCode);
+
+        BaseDate.Should().Be(conflicts == 1 ? new DateTime(2026, 5, 3) : new DateTime(2026, 3, 14));
+        BaseDateCodes().Should().Be(code);
+        _steps.Should().EndWith("raise");
+    }
+
+    /// <summary>The right goes back to the first date before the second try, and somebody else gave the Action the other one: it gets the right's date.</summary>
+    [Fact]
+    public async Task ADateThatGoesBackMeanwhile_IsTheOneTheActionGets()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        _afterTheCreate = () => SetRight("sprk_filingdate", OtherDay);
+        TheActionCanBeSet(before: attempt =>
+        {
+            if (attempt != 1)
+                return;
+            TheAction["versionnumber"] = 2L;
+            TheAction["sprk_basedate"] = new DateTime(2026, 4, 2);
+            SetRight("sprk_filingdate", FilingDay);
+        });
+
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+
+        BaseDate.Should().Be(new DateTime(2026, 3, 14));
+    }
+
+    [Theory]
+    [InlineData("no date")]
+    [InlineData("no right")]
+    [InlineData("the read faults")]
+    [InlineData("the write faults")]
+    public async Task ADateThatCanNotBeFollowed_LeavesTheAction_AndTheRaiseGoesOn(string what)
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        var fail = false;
+        _entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression q, CancellationToken _) => fail ? Task.FromException<EntityCollection>(new TimeoutException("scripted")) : Task.FromResult(Query(q)));
+        _afterTheCreate = () =>
+        {
+            fail = what == "the read faults";
+            SetRight("sprk_filingdate", what == "no date" ? null : OtherDay);
+            if (what == "no right")
+                _rights.Clear();
+        };
+        TheActionCanBeSet(before: _ => throw new TimeoutException("scripted"));
+
+        (await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None)).Code.Should().Be(StubRulesEngine.EnqueuedCode);
+
+        BaseDate.Should().Be(new DateTime(2026, 3, 14));
+        BaseDateCodes().Should().Be(what.StartsWith("no ", StringComparison.Ordinal)
+            ? "Warning ip_creating_action.base_date_gone"
+            : "Warning ip_creating_action.base_date_not_checked");
+        _log.Entries.Should().NotContain(e => e.Message.Contains("scripted", StringComparison.Ordinal) || e.Message.Contains("2026", StringComparison.Ordinal));
+    }
+
+    /// <summary>An Action that was there before is told to the engine again; its date is the date change's to keep, and the right is not read again for it.</summary>
+    [Fact]
+    public async Task AnActionThatWasThereBefore_KeepsItsDate()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+        SetRight("sprk_filingdate", OtherDay);
+        _entities.Invocations.Clear();
+
+        await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+
+        BaseDate.Should().Be(new DateTime(2026, 3, 14));
+        _steps.Count(s => s == "raise").Should().Be(2);
+        _entities.Verify(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // =====================================================================================
@@ -494,7 +659,7 @@ public sealed class IpCreatingActionRaiseTests
 
         await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
 
-        var written = TheAction.Attributes.Keys.Where(k => k != "createdby").Order(StringComparer.Ordinal).ToArray();
+        var written = TheAction.Attributes.Keys.Where(k => k is not ("createdby" or "versionnumber")).Order(StringComparer.Ordinal).ToArray();
         written.Should().Equal("ownerid", "sprk_basedate", "sprk_eventname", "sprk_eventtypecode", "sprk_regardingipright");
         IpCreatingActionWriter.BodyColumns.Should().BeEquivalentTo(written.Where(c => c != "ownerid"));
 

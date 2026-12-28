@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Xrm.Sdk;
@@ -6,6 +7,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip.Engine;
 
@@ -205,6 +207,32 @@ internal sealed class IpCreatingActionWriter
 
         await ReportSecondActionAsync(spec.RightId, id, me, ct).ConfigureAwait(false);
         return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.Created, id, CreatedCode, spec.Trigger);
+    }
+
+    /// <summary>
+    /// Sets the base date of the Action <paramref name="actionId"/> this writer just created for the right to <paramref name="baseDate"/>, the date the right
+    /// has now, on the version the Action has now (<see cref="BaseDateUpdate"/>). <c>false</c>: the Action was changed in between and nothing was written.
+    /// Its one caller is <see cref="IpCreatingActionRaiser"/>, before the engine is told. An Action that can't be used, and any other fault, throws.
+    /// </summary>
+    internal async Task<bool> FollowBaseDateAsync(Guid rightId, Guid actionId, DateOnly baseDate, CancellationToken ct)
+    {
+        var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var held = (await ReadActionsOfAsync(_entities, rightId, ct).ConfigureAwait(false)).FirstOrDefault(h => h.Id == actionId);
+        if (held is null || !IsAppWrittenActionOf(held, rightId, me) || VersionOf(held) is not { } version)
+            throw new InvalidOperationException("The right's creating Action could not be read.");
+        if (BaseDateOf(held) == baseDate)
+            return true;
+
+        try
+        {
+            await _entities.ExecuteTransactionAsync(
+                [BaseDateUpdate(actionId, baseDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), version)], ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -409,8 +437,8 @@ internal sealed class IpCreatingActionWriter
     /// B4 engine base-date sync: THE one update of an existing creating Action. It sets <see cref="BaseDateColumn"/> only (never the code, the
     /// right, the name, the owner or any origin, creator or engine stamp) to <paramref name="baseDate"/>, the value written to the right in the
     /// same transaction, conditional on <paramref name="rowVersion"/> (the version read with the trust check, uac-r2): a row changed since is a
-    /// version mismatch and the whole transaction rolls back. Its one caller is <see cref="IpBaseDateChange"/> (pinned by
-    /// <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
+    /// version mismatch and the whole transaction rolls back. Its two callers are <see cref="IpBaseDateChange"/> and, for the Action of the raise that is
+    /// under way, <see cref="FollowBaseDateAsync"/> (pinned by <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
     /// </summary>
     internal static UpdateRequest BaseDateUpdate(Guid actionId, DateTime baseDate, string rowVersion)
     {
