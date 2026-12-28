@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "AU-PAT-L1464",
+  "description": "Draft - not counsel-verified. First examination report: reminders at six and nine months, final date at twelve. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-27",
+  "calendarKnownAt": "2026-12-27T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "AU",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-APP"
+  },
+  "cases": [
+    {
+      "key": "reminders-and-final-date",
+      "title": "The twelve-month date is the final due date, once; it is not a second six-month reminder",
+      "source": "records the draft, not the law: rule AU-PAT-L1464 (legacy rules 1464, 1465, 1466 and 1471), with the Task of the final date corrected",
+      "action": {
+        "typeCode": "ACTION.RECEIPT_OF_FIRST_EXAMINERS_REPORT",
+        "baseDate": "2027-03-10"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_RESPONSE_TO_EXAMINERS_REPORT_6_MO_REMINDER",
+            "class": "Mandatory",
+            "computed": "2027-09-10",
+            "due": "2027-09-10",
+            "finalDue": "2028-03-10"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.FILE_RESPONSE_TO_EXAMINERS_REPORT_FINAL_DUE_DATE",
+            "class": "Mandatory",
+            "computed": "2028-03-10",
+            "due": "2028-03-10"
+          },
+          {
+            "member": "t2",
+            "taskType": "TASK.FILE_RESPONSE_TO_EXAMINERS_REPORT_9_MO_REMINDER",
+            "class": "Recommended",
+            "computed": "2027-12-10",
+            "due": "2027-12-10",
+            "finalDue": "2028-03-10"
+          },
+          {
+            "member": "t3",
+            "taskType": "TASK.FILE_DIVISIONAL_APPLICATION",
+            "class": "Recommended",
+            "computed": "2028-03-10",
+            "due": "2028-03-10",
+            "finalDue": "2028-03-10"
+          }
+        ]
+      }
+    }
+  ]
+}

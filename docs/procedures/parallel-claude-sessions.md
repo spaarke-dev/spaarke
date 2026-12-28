@@ -491,7 +491,10 @@ Two things back this up:
   each at most every 4 hours). It never deletes. It misses worktrees added by a script file or through a variable whose value the command does not show, and
   squash merges. Tests: `scripts/quality/tests/test_session_worktrees.py`.
 - **Safety net.** `scripts/worktree/Clean-DevMachine.ps1` runs from a Windows scheduled task. It removes merged, clean,
-  unused worktrees idle for 3 days. It never removes the home folder of a Claude desktop session that is not archived, a
+  unused worktrees idle for 3 days, and idle scratch folders, but only when their owner is known and finished: the session
+  that added the folder or worked in it is archived, so is every session that started it, and no open project is
+  involved (by folder, by branch, or by a name such as `ip-r1/...` or `feat/ebilling-...`). A folder whose owner the
+  script cannot tell is kept, and the log says so. So remove your own temporary worktrees; most others wait for that. It never removes the home folder of a Claude desktop session that is not archived, a
   folder such a session has worked in, or a folder any Claude session was started in within 14 days. `-WhatIf` previews.
 - **An open project's worktree is never removed, however long it is quiet.** That covers folders named `spaarke-wt-*`,
   `work/*` branches, and every folder or branch in `projects/INDEX.md`. It becomes removable, after 14 idle days, only when

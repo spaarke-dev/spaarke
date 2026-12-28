@@ -423,7 +423,9 @@ function Test-FieldCellInStep($Have, $Want) {
     $hc = $Have.SelectSingleNode('control'); $wc = $Want.SelectSingleNode('control')
     if ($hc.GetAttribute('classid') -ne $wc.GetAttribute('classid')) { return $false }
     if (($hc.GetAttribute('disabled') -eq 'true') -ne ($wc.GetAttribute('disabled') -eq 'true')) { return $false }
-    foreach ($a in 'colspan', 'rowspan') { if ($Have.GetAttribute($a) -ne $Want.GetAttribute($a)) { return $false } }
+    # A missing span means 1: the form designer writes colspan="1", the spec leaves it out.
+    $span = { param($cell, $name) $v = $cell.GetAttribute($name); if ($v) { $v } else { '1' } }
+    foreach ($a in 'colspan', 'rowspan') { if ((& $span $Have $a) -ne (& $span $Want $a)) { return $false } }
     $hl = $Have.SelectSingleNode("labels/label[@languagecode='1033']"); $wl = $Want.SelectSingleNode("labels/label[@languagecode='1033']")
     $hd = if ($hl) { $hl.GetAttribute('description') } else { '' }
     return $hd -ceq $wl.GetAttribute('description')
@@ -450,6 +452,18 @@ function Merge-SpecCells($Doc, $Section, $Cells) {
         [void]$rowsNode.AppendChild($frag); $dirty = $true
     }
     return $dirty
+}
+
+# The section the spec owns: by its name, else the one section that already holds every column of the spec as a field cell. The Matter main
+# form has its billing fields in tab_billing_section_6 (moved in the form designer); adding section_ebilling beside it would show both
+# fields twice, with duplicate cell ids.
+function Get-OwnedSection($Doc, [string]$Name, [string[]]$Cols) {
+    $named = $Doc.SelectSingleNode("//section[@name='$Name']")
+    if ($named) { return $named }
+    $holding = @($Doc.SelectNodes('//section') | Where-Object { $s = $_; @($Cols | Where-Object { @(Get-FieldCells $s $_).Count -eq 0 }).Count -eq 0 })
+    if ($holding.Count -gt 1) { throw "$($holding.Count) sections hold all of: $($Cols -join ', '). Edit the form by hand. Nothing was written." }
+    if ($holding.Count -eq 1) { return $holding[0] }
+    return $null
 }
 
 function Sync-Form([string]$Table, $S) {
@@ -480,7 +494,7 @@ function Sync-Form([string]$Table, $S) {
     $sec = $S.Sections[0]
     $secName = "section_$($sec.Name)"
     $wantSec = ([xml](New-SectionXml $meta $sec $false $force $secName)).DocumentElement
-    $oldSec = $doc.SelectSingleNode("//section[@name='$secName']")
+    $oldSec = Get-OwnedSection $doc $secName $sec.Cols
     $dirty = $false
     if ($oldSec) {
         # ISS-046: the section is MERGED, never replaced. Every cell the spec does not own (a quick view, a subgrid, a web resource, the

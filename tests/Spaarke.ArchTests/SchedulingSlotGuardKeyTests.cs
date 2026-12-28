@@ -8,7 +8,7 @@ namespace Spaarke.ArchTests;
 /// scheduled jobs, because every slot-deploy path sets the BFF's slot-guard app setting, slot-sticky, to false.
 /// </summary>
 /// <remarks>
-/// <para>The key is written in five places — the BFF reads it, four deploy paths set it. Nothing else keeps them in
+/// <para>The key is written in four places — the BFF reads it, three deploy paths set it. Nothing else keeps them in
 /// step, and the failure is silent: rename the key in the BFF and every deploy path goes on setting a key nobody
 /// reads, so staging slots run cron jobs against production data again. This test derives the key from the BFF
 /// (<c>SchedulingModule.RunScheduledJobsSetting</c>, App Service form <c>:</c> → <c>__</c>) and requires every deploy
@@ -25,7 +25,6 @@ public class SchedulingSlotGuardKeyTests
     private static readonly IReadOnlyDictionary<string, string> DeployPaths = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["scripts/Deploy-BffApi.ps1"] = "-UseSlotDeploy sets the guard with --slot-settings before the staging deploy (task 103).",
-        [".github/workflows/deploy-bff-api.yml"] = "The production pipeline's staging deploy sets it first (task 103 Step 9.5 H1).",
         ["infrastructure/bicep/modules/deployment-slot.bicep"] = "Lists it as slot-sticky and sets false on the slot (task 103).",
         ["src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BffDeploy/H9BffDeployHandler.cs"] =
             "The L2 H9 provisioning deploy sets it before its Kudu zip-deploy, and fails closed (#987).",

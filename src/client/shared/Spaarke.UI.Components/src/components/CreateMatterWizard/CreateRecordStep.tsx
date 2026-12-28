@@ -137,6 +137,12 @@ function combinedReducer(state: ICombinedState, action: FormAction): ICombinedSt
         if (val !== undefined && val !== '') {
           (nextForm as Record<string, string>)[key] = val as string;
           prefilledFields.add(key as keyof ICreateMatterFormState);
+          // A lookup name with no matching row arrives without an id: drop the earlier row's id, or the form would show
+          // the new name and save the old row.
+          const idKey = key.replace(/Name$/, 'Id');
+          if (idKey !== key && idKey in nextForm && !(fields as Record<string, string>)[idKey]) {
+            (nextForm as Record<string, string>)[idKey] = '';
+          }
         }
       });
 
@@ -297,8 +303,7 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
   uploadedFileNames: _uploadedFileNames,
   uploadedFiles,
   hostStagedFiles,
-  hostPrefillDone,
-  onHostPrefillApplied,
+  prefillSession,
   onValidChange,
   onSubmit,
   initialFormValues,
@@ -309,12 +314,11 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
   const styles = useStyles();
 
   // -- Reducer --
-  // When initialFormValues is provided with non-empty values (remount after
-  // user navigated back), start from those values to preserve user edits and
-  // Assign Resources overrides. Otherwise start empty for first mount.
+  // Start from the parent's values: on a first mount they are empty or the hand-off seed, on a remount (the user
+  // navigated back) they are what the user left, a cleared Matter Name included (#4272).
   const hasInitialValues = initialFormValues && initialFormValues.matterName.trim() !== '';
   const [state, dispatch] = React.useReducer(combinedReducer, undefined, () => ({
-    form: hasInitialValues ? { ...initialFormValues } : buildInitialFormState(),
+    form: initialFormValues ? { ...initialFormValues } : buildInitialFormState(),
     ai: buildInitialAiState(),
   }));
 
@@ -340,11 +344,17 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
     onSubmitRef.current(form);
   }, [form]);
 
+  // SET_FIELD and SET_LOOKUP from here are the user's own changes ("Generate with AI" included): a later pre-fill run
+  // leaves those fields alone (#4272). A lookup is recorded under its name field, which covers its id too.
+  const editField = React.useCallback(
+    (action: Extract<FormAction, { type: 'SET_FIELD' | 'SET_LOOKUP' }>) => {
+      prefillSession?.editedFields.add(action.type === 'SET_FIELD' ? action.field : action.nameField);
+      dispatch(action);
+    },
+    [prefillSession]
+  );
+
   // -- AI Pre-fill via shared hook --
-  const onHostPrefillAppliedRef = React.useRef(onHostPrefillApplied);
-  React.useEffect(() => {
-    onHostPrefillAppliedRef.current = onHostPrefillApplied;
-  }, [onHostPrefillApplied]);
   const handlePrefillApply = React.useCallback((resolved: IResolvedPrefillFields, _prefilledFieldNames: string[]) => {
     const fields: IAiPrefillFields = {};
     for (const [key, value] of Object.entries(resolved)) {
@@ -364,7 +374,6 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
       dispatch({ type: 'APPLY_AI_PREFILL', fields });
     }
     dispatch({ type: 'AI_PREFILL_SUCCESS' });
-    onHostPrefillAppliedRef.current?.();
   }, []);
 
   const prefill = useAiPrefill({
@@ -404,10 +413,9 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
     // (assistant-enhancements-r1 UAT W-3). The file arrives async, so `skipIfInitialized`
     // flips false once it lands and the (re-evaluated) hook then runs.
     // mcp-r3 task 030: a host-staged file counts as a file to analyze.
-    // Host mode: once the host pre-fill has been applied, a Back-then-Next remount must not re-run it (task 030 fix 1).
-    skipIfInitialized: hostStagedFiles?.length
-      ? !!hostPrefillDone
-      : !!hasInitialValues && uploadedFiles.length === 0 && !hostStagedFiles?.length,
+    skipIfInitialized: !hostStagedFiles?.length && !!hasInitialValues && uploadedFiles.length === 0,
+    // #4272 (and task 030 fix 1 for host files): a Back-then-Next remount does not re-run an applied pre-fill.
+    session: prefillSession,
     logPrefix: 'CreateMatter',
   });
 
@@ -449,66 +457,90 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
 
   // -- Lookup change handlers --
 
-  const handleMatterTypeChange = React.useCallback((item: ILookupItem | null) => {
-    dispatch({
-      type: 'SET_LOOKUP',
-      idField: 'matterTypeId',
-      nameField: 'matterTypeName',
-      id: item?.id ?? '',
-      name: item?.name ?? '',
-    });
-  }, []);
+  const handleMatterTypeChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editField({
+        type: 'SET_LOOKUP',
+        idField: 'matterTypeId',
+        nameField: 'matterTypeName',
+        id: item?.id ?? '',
+        name: item?.name ?? '',
+      });
+    },
+    [editField]
+  );
 
-  const handlePracticeAreaChange = React.useCallback((item: ILookupItem | null) => {
-    dispatch({
-      type: 'SET_LOOKUP',
-      idField: 'practiceAreaId',
-      nameField: 'practiceAreaName',
-      id: item?.id ?? '',
-      name: item?.name ?? '',
-    });
-  }, []);
+  const handlePracticeAreaChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editField({
+        type: 'SET_LOOKUP',
+        idField: 'practiceAreaId',
+        nameField: 'practiceAreaName',
+        id: item?.id ?? '',
+        name: item?.name ?? '',
+      });
+    },
+    [editField]
+  );
 
-  const _handleAttorneyChange = React.useCallback((item: ILookupItem | null) => {
-    dispatch({
-      type: 'SET_LOOKUP',
-      idField: 'assignedAttorneyId',
-      nameField: 'assignedAttorneyName',
-      id: item?.id ?? '',
-      name: item?.name ?? '',
-    });
-  }, []);
+  const _handleAttorneyChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editField({
+        type: 'SET_LOOKUP',
+        idField: 'assignedAttorneyId',
+        nameField: 'assignedAttorneyName',
+        id: item?.id ?? '',
+        name: item?.name ?? '',
+      });
+    },
+    [editField]
+  );
 
-  const _handleParalegalChange = React.useCallback((item: ILookupItem | null) => {
-    dispatch({
-      type: 'SET_LOOKUP',
-      idField: 'assignedParalegalId',
-      nameField: 'assignedParalegalName',
-      id: item?.id ?? '',
-      name: item?.name ?? '',
-    });
-  }, []);
+  const _handleParalegalChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editField({
+        type: 'SET_LOOKUP',
+        idField: 'assignedParalegalId',
+        nameField: 'assignedParalegalName',
+        id: item?.id ?? '',
+        name: item?.name ?? '',
+      });
+    },
+    [editField]
+  );
 
-  const _handleOutsideCounselChange = React.useCallback((item: ILookupItem | null) => {
-    dispatch({
-      type: 'SET_LOOKUP',
-      idField: 'assignedOutsideCounselId',
-      nameField: 'assignedOutsideCounselName',
-      id: item?.id ?? '',
-      name: item?.name ?? '',
-    });
-  }, []);
+  const _handleOutsideCounselChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editField({
+        type: 'SET_LOOKUP',
+        idField: 'assignedOutsideCounselId',
+        nameField: 'assignedOutsideCounselName',
+        id: item?.id ?? '',
+        name: item?.name ?? '',
+      });
+    },
+    [editField]
+  );
 
   // -- Text field change handler --
 
   const handleFieldChange = React.useCallback(
     (field: keyof ICreateMatterFormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      dispatch({ type: 'SET_FIELD', field, value: e.target.value });
+      editField({ type: 'SET_FIELD', field, value: e.target.value });
     },
-    []
+    [editField]
   );
 
   // -- AI Summary generation --
+
+  // A draft that finishes after the step is gone (Back) must not mark the field as edited: its text went nowhere.
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleGenerateSummary = React.useCallback(async () => {
     setIsGeneratingSummary(true);
@@ -521,16 +553,17 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
         authenticatedFetch,
         bffBaseUrl
       );
+      if (!mountedRef.current) return;
       // A failed draft (rate limit, AI disabled, timeout, network) leaves the user's text as it is.
       if (result.isFallback) {
         setSummaryDraftFailed(true);
       } else {
-        dispatch({ type: 'SET_FIELD', field: 'summary', value: result.summary });
+        editField({ type: 'SET_FIELD', field: 'summary', value: result.summary });
       }
     } finally {
       setIsGeneratingSummary(false);
     }
-  }, [form.matterName, form.matterTypeName, form.practiceAreaName, authenticatedFetch, bffBaseUrl]);
+  }, [form.matterName, form.matterTypeName, form.practiceAreaName, authenticatedFetch, bffBaseUrl, editField]);
 
   // -- Derived --
   const isLoading = ai.status === 'loading';
