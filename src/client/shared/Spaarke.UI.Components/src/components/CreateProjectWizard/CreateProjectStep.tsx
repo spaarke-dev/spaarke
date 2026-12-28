@@ -57,7 +57,12 @@ import { SecureProjectSection } from './SecureProjectSection';
 import type { ILookupItem } from '../../types/LookupTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { IHostStagedFile, IUploadedFile } from '../FileUpload/fileUploadTypes';
-import { useAiPrefill, type IAiPrefillSession, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
+import {
+  getSessionAiFields,
+  useAiPrefill,
+  type IAiPrefillSession,
+  type IResolvedPrefillFields,
+} from '../../hooks/useAiPrefill';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -274,10 +279,11 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   const canGenerateDescription = !!authFetch && !!bffBaseUrl;
 
   // ── AI pre-fill state ───────────────────────────────────────────────────
-  const [aiState, setAiState] = React.useState<IAiPrefillState>({
+  // On a remount the "AI" marks come back from the wizard session (#4812).
+  const [aiState, setAiState] = React.useState<IAiPrefillState>(() => ({
     status: 'idle',
-    prefilledFields: new Set(),
-  });
+    prefilledFields: getSessionAiFields(prefillSession, formState),
+  }));
 
   // ── Service ref (stable across re-renders) ─────────────────────────────
   const serviceRef = React.useRef<ProjectService>(new ProjectService(dataService));
@@ -339,7 +345,8 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     if (Object.keys(updates).length > 0) {
       setFormState(prev => ({ ...prev, ...updates }));
     }
-    setAiState({ status: 'success', prefilledFields: pfFields });
+    // A run that found nothing leaves the earlier AI values in the form, so their marks stay too (#4812).
+    setAiState(prev => ({ status: 'success', prefilledFields: pfFields.size > 0 ? pfFields : prev.prefilledFields }));
   }, []);
 
   // The AI pre-fill runs only through the host's authenticatedFetch (mcp-r3 task 027): with none it is skipped, and
@@ -387,11 +394,8 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
 
   // Sync hook status with local AI state for loading/error display
   React.useEffect(() => {
-    if (prefill.status === 'loading') {
-      setAiState({ status: 'loading', prefilledFields: new Set() });
-    } else if (prefill.status === 'error') {
-      setAiState({ status: 'error', prefilledFields: new Set() });
-    }
+    const status = prefill.status;
+    if (status === 'loading' || status === 'error') setAiState(prev => ({ ...prev, status }));
   }, [prefill.status]);
 
   // ── Lookup search callbacks (stable refs) ──────────────────────────────
@@ -483,7 +487,7 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
 
   // ── Derived ───────────────────────────────────────────────────────────
   const isLoading = aiState.status === 'loading';
-  const hasAnyPrefill = aiState.prefilledFields.size > 0;
+  const hasAnyPrefill = !isLoading && aiState.prefilledFields.size > 0;
 
   const isAiField = (field: keyof ICreateProjectFormState): boolean => aiState.prefilledFields.has(field);
 

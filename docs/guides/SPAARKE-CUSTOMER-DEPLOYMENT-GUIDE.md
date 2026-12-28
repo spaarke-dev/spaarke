@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-12-23
+> **Last Updated**: 2026-12-28
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -190,7 +190,7 @@ az keyvault list-deleted --query "[?name=='sprk-{customerId}-{env}-kv']"
 az storage account check-name --name "sprk{customerId}{env}sa"
 
 # App Service name must be globally available
-az webapp list --query "[?name=='spaarke-bff-{customerId}-{env}']"
+az webapp list --query "[?name=='sprk-{customerId}-{env}-api']"
 ```
 
 ---
@@ -267,7 +267,7 @@ is wanted, and it caps the stamp's Azure OpenAI use, not provisioning:
   refuses anything else, `quota-openai-monthly-limit-invalid`). H4b writes `AiSpendLimit__MonthlyLimitUsd` on the
   production and staging slots. Without it H4b writes nothing.
 - **Later — add, change or remove**: `scripts/Set-AiSpendLimit.ps1 -SubscriptionId <customer sub> -ResourceGroupName
-  rg-spaarke-{customerId}-prod -AppServiceName spaarke-bff-{customerId}-prod -MonthlyLimitUsd 500` (or `-Remove`). It
+  rg-spaarke-{customerId}-prod -AppServiceName sprk-{customerId}-prod-api -MonthlyLimitUsd 500` (or `-Remove`). It
   writes both slots, changes nothing when the value is already set, supports `-WhatIf`, and runs as the operator's own
   identity. Changing an app setting restarts the site — do it outside busy hours. **A later provisioning run that carries
   the intake value re-applies it** — overriding a change made with the script, or re-adding a removed limit; run
@@ -616,7 +616,7 @@ Columns added by this project (FR-26 / design.md §6.1 — the 12 v3.3 columns, 
 - `sprk_tenantid` (populated from H0.5 or run params)
 - `sprk_bffversion`, `sprk_solutionversion`, `sprk_ClientCacheBustToken` (§14A upgrade compat)
 - `sprk_credentialmode` (T225b secret-free marker, written by H4)
-- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the customer's Copilot agent auth config id; the operator writes it at the post-Ready Copilot gate, §7.12)
+- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the retired per-customer Copilot agent's auth config id; no longer written, §7.12)
 
 All of them are added by `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1` (idempotent; prereq PRQ-E-14 checks them). Run it **before** deploying any control-plane build that carries the T257 H13 (it promotes `sprk_bffappid`); otherwise Dataverse rejects H13's whole promoted-columns PATCH and the registry goes stale.
 
@@ -2938,139 +2938,26 @@ BFF to run its read-only isolation census — the same code as the BFF's 15-minu
 and refuses `Ready` unless the answer is `isolated` (§7.10). Any human who reaches the `Secure Record` unit quarantines
 the run with the census findings in its error detail; fix each finding, never by moving a user into `Secure Record`.
 
-### 7.12 Phase 12 — Per-customer Copilot agent (operator, then the customer's IT; after Ready)
+### 7.12 Phase 12 — Copilot access (the per-customer agent is retired)
 
-Each customer gets its own Microsoft Copilot agent, "Spaarke AI", bound to that customer's BFF only (owner, §9 Q2,
-2026-09-28). The owner accepted the design on 2026-10-09:
-[`t257-copilot-agent-design.md`](../../projects/customer-provisioning-orchestration-r1/notes/t257-copilot-agent-design.md)
-§3 and §5.
+**Do not deploy a per-customer Copilot agent.** The "Spaarke AI" agent (T257) was retired on 2026-11-25. Its template
+workflow, package and render scripts are no longer in the repository. Skip the post-Ready Copilot gate and record it as
+retired in the run.
 
-**Where it runs.** The customer's IT installs the agent in the customer's **home** tenant, the same way they install
-the Word and Outlook add-ins. Model 1 users are guests in Spaarke's tenant, and Microsoft documents no way for a guest
-to use an agent from the tenant where they are a guest. **Never publish a customer's agent in Spaarke's own catalog.**
-That catalog holds only the agents for Spaarke's own environments (`scripts/Deploy-CopilotAgent.ps1`).
+**Current procedure.** Copilot reaches Spaarke through the "Spaarke MCP" connector and the "Spaarke" plugin package:
+[`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md). What each surface gets is in
+[`SPAARKE-AI-SURFACES-AND-PACKAGING.md`](../architecture/SPAARKE-AI-SURFACES-AND-PACKAGING.md). The runbook's values are
+the dev environment's, and it has not yet been followed from scratch (#3509). It does not yet give the steps for a
+customer whose users are guests in Spaarke's tenant: settle those with the owner before offering that customer Copilot.
 
-**How it reaches only that customer's BFF:**
-- The agent signs the user in to **Spaarke's** tenant. This is the same guest identity the add-ins use (`tid` =
-  Spaarke, `acct` = 1).
-- Sign-in uses OAuth 2.0 + PKCE through one shared client app per control-plane environment, "Spaarke Copilot Agent -
-  {Env}" (naming: `docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md` §Entra ID App Registrations). It is a public
-  client with no secret. Dev: "Spaarke Copilot Agent - Dev", `3a36eac4-10c5-4b90-9a83-913138a466af` (created 2026-10-09).
-- The client gets a token for `api://{customerBffAppId}/user_impersonation`. H3 pre-authorizes the client on every
-  customer BFF app, so no user sees a consent prompt.
-- Each customer has its own **auth config**, which binds that scope and the BFF's base URL. A package can't reach
-  another customer's BFF.
-- What the user sees is decided by the stamp's Dataverse roles, as for every other client.
+**Leftovers in the control plane (removal tracked in #3173).** They are still in the code, so do not remove them by hand:
 
-The package has no `permissions`, `webApplicationInfo`, bot or knowledge capability. As a result:
-- it needs no Copilot licence and no metering, so users with a Microsoft 365 plan that includes Copilot Chat can use
-  it;
-- updates install without a consent prompt.
-
-**One-time platform setup (operator, Spaarke's tenant).** Each step is a live action and needs the owner's OK.
-
-1. **Create the client app "Spaarke Copilot Agent - {Env}"** (e.g. `Spaarke Copilot Agent - Dev`) in the Entra admin center
-   or through Graph (`POST /applications`, then `POST /oauth2PermissionGrants` with `consentType: AllPrincipals` for the
-   admin consent — this works where `az ad app permission admin-consent` does not):
-   - single tenant (Spaarke);
-   - platform **Single-page application**, redirect URI `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`;
-   - **no client secret and no certificate** (ADR-028 A4; the project's no-secret rule);
-   - API permissions: Microsoft Graph delegated `openid`, `profile` and `offline_access`, then **Grant admin consent**.
-     `az ad app permission admin-consent` fails for this (see the project gotchas).
-   - Add **no** permission for any customer BFF: H3's pre-authorization covers it.
-   - If the first live test hits `AADSTS9002327` (cross-origin SPA redemption), add the same redirect under "Mobile and
-     desktop applications" and remove the SPA one (design §2, item 3a).
-2. **Add the registry columns** on the admin environment:
-   `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1 -EnvironmentDomain <admin env host>`. The script is idempotent
-   and adds `sprk_bffappid` and `sprk_copilotauthconfigid`.
-   - Do this **before any** control-plane deploy that carries the T257 H13 (step 3, or any later L2 release). H13
-     promotes `sprk_bffappid`, and Dataverse rejects the whole promoted-columns PATCH if the column is missing.
-   - Prereq PRQ-E-14 checks all three columns before every run.
-3. **Add its id to the control plane.** Set `param copilotAgentClientAppId = '<application id>'` in
-   `infrastructure/bicep/parameters/platform-controlplane-{env}.bicepparam`. Then redeploy the control plane
-   (`scripts/provisioning/Deploy-ControlPlane.ps1 -Swap`).
-   - The Worker then emits the client as the next `EntraAppRegOptions__PreAuthorizedClientAppIds__N`, and every H3 run
-     pre-authorizes it.
-   - A stamp provisioned **before** this redeploy gets the client on its next run, because H3 reconciles the list
-     exactly.
-4. **Publish the template.** Run `publish-copilot-agent-template.yml` on `master` with `publish: true`. It writes
-   `copilot-agent-template-{version}.zip` and `copilot-agent-template-latest.json` to `provisioning-artifacts`.
-
-**Per customer (after `Setup Status = Ready`; the `/provision-environment` post-Ready Copilot gate):**
-
-5. **Check the pre-authorization (read-only).**
-   `az ad app show --id <bffAppRegId> --query "api.preAuthorizedApplications[].appId"` must list the Spaarke Copilot
-   Agent client id.
-6. **Create the customer's auth config.** This is a delegated step under the operator's own Microsoft 365 sign-in; no
-   API exists for it yet (design §2, item 2). In the Teams developer portal, go to Tools → OAuth client registration →
-   **New** and set:
-   - registration name `spaarke-copilot-{customerId}`. If one with that name already exists, reuse it; never create a
-     second one;
-   - base URL: the customer's BFF, `https://{sprk_appservicename}.azurewebsites.net`;
-   - "Restrict usage by org": **Any Microsoft 365 organization**, because the agent runs in the customer's tenant;
-   - "Restrict usage by app": **Any Teams app**. The first live test (design §3, step 8) tries restricting it to the
-     customer's derived manifest id;
-   - client id: the Spaarke Copilot Agent client id. **Leave the client secret empty**;
-   - authorization endpoint `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/authorize`;
-   - token and refresh endpoints `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/token`;
-   - scope `api://{bffAppRegId}/user_impersonation offline_access`;
-   - PKCE **on**.
-
-   **The portal form cannot save these values (T186 ACME, 2026-10-28):** it marks the client secret required, and the
-   Spaarke Copilot Agent client has no secret (SPA redirect + PKCE), so a dummy value would make every sign-in fail.
-   Use the Agents Toolkit `oauth/register` instead, which takes no secret when `isPKCEEnabled: true`. Copy
-   `provisioning-runs/acme-b6941254-ac1b-42a6-8b12-dec7587090fc/copilot-auth-config/m365agents.yml` into the
-   customer's run record, change the name, base URL and scope, then run (operator's own Microsoft 365 sign-in):
-   `npm install -g @microsoft/m365agentstoolkit-cli`, `atk auth login m365 --tenant {SpaarkeTenantId}`,
-   `atk provision --env {customerId} --folder {that folder}`. The id lands in `env/.env.{customerId}` as
-   `SPAARKE_COPILOT_AUTH_CONFIG_ID` — commit that file: the toolkit skips creation only while that variable has a
-   value, so a run from a fresh folder creates a second auth config. Scope is comma-separated there; `appId` is
-   required by the driver and unused with `AnyApp`. The portal's **Client password authentication method** does not
-   apply (no secret). The portal still shows, edits and deletes the auth config. **Sign in with the Spaarke work
-   account**, not a personal Microsoft account. The same address can be both (ACME: the operator's @spaarke.com
-   address also exists as a personal account); when Microsoft asks which one, pick **Work or school account**. The
-   browser also reuses an already signed-in account, and `--tenant` stops neither. A personal account fails `oauth/register` with `Request failed with status code 401`;
-   `~/.fx/account/homeId.cache.appStudio` then ends in the consumer tenant `9188040d-6c67-4c5b-b112-36a304b66dad`.
-   Fix: `atk auth logout m365`, sign in again choosing the work account, re-run `atk provision` (safe — nothing was
-   created).
-7. **Record the id** on the customer's registry row. PATCH `sprk_copilotauthconfigid` on `sprk_dataverseenvironment`
-   with your own identity (`pac data update` or the Web API). The id is not a secret; re-renders and decommission read
-   it from the row.
-   - If the row has no `sprk_bffappid`, set it in the same PATCH. This happens for a stamp that reached Ready before
-     T257, or when H13's promoted-columns PATCH failed. The value is the run's `interStepState.bffAppRegId`, or the
-     `appId` of the stamp's BFF app registration.
-   - Without it, the render refuses the row, and `-AllActive` skips the row and exits non-zero.
-8. **Render the package.** Everything here is read-only except the local file it writes.
-   - Download `copilot-agent-template-latest.json` and the template it names (`az storage blob download --auth-mode login`).
-   - Run:
-
-     ```powershell
-     scripts/copilot-agent/Render-CopilotAgentPackage.ps1 -TemplatePath <zip> -TemplateManifestPath <latest.json> `
-         -OutputFolder <folder> -CustomerId <customerId> -AdminEnvironmentUrl <admin env URL>
-     ```
-
-   - The result is `spaarke-copilot-{customerId}-{version}.zip`. Its manifest id is UUIDv5 of the customerId, so every
-     version updates the same app in the customer's catalog.
-9. **Send the package to the customer's IT** with
-   [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md). They upload it in **their**
-   Microsoft 365 admin center (Agents → Upload custom agent) and assign it to the staff they invited as guests.
-10. **Verify** with one invited guest:
-    - The guest opens Copilot in their home tenant → Spaarke AI → "What are my overdue tasks?" → signs in.
-    - The BFF log shows `tid` = Spaarke, `acct` = 1, `azp` = the Spaarke Copilot Agent client and `aud` = this
-      customer's BFF app.
-    - Record the result in `runs/{runId}.md`.
-
-**Releases.** Change the agent only when its instructions or its OpenAPI surface change; tool behaviour lives in the
-BFF.
-1. Bump `version` in `src/solutions/CopilotAgent/appPackage/manifest.json`.
-2. Merge, then publish the template.
-3. Render for every active, Ready customer: `Render-CopilotAgentPackage.ps1 -AllActive -AdminEnvironmentUrl <admin env URL> ...`.
-4. Send each package to that customer's IT. Users get the update without a prompt.
-
-**Decommission.**
-1. The customer's IT removes the app.
-2. The operator deletes the auth config in the Teams developer portal, which is the only place to delete one.
-3. The registry row is deactivated, never deleted.
+- H13 still promotes `sprk_bffappid`, and prereq PRQ-E-14 still checks `sprk_copilotauthconfigid`. Keep running the
+  registry schema script in §4.5.
+- `copilotAgentClientAppId` in
+  [`platform-controlplane.bicep`](../../infrastructure/bicep/platform-controlplane.bicep) still pre-authorizes the old
+  agent's client app on each customer BFF when it is set.
+- No step writes `sprk_copilotauthconfigid` any more.
 
 ### 7.13 Phase 13 — Microsoft's Legal plugins in the customer's tenant (customer's IT; after Ready)
 
@@ -3354,6 +3241,11 @@ Per D17. Rollback = quarantine + operator decision (repair or teardown). This ma
 
 ### 12.2 Provisioning sequence (interim)
 
+> ⚠️ **Do not provision with this sequence; use `/provision-environment`.** Phases 2 and 3 no longer match their scripts
+> (checked 2026-12-28): `Provision-Customer.ps1` has no `-Environment`, `-SubscriptionId` or `-Region`, and
+> `Register-EntraAppRegistrations.ps1` has no `-CustomerId`. The sequence stays for the order of the steps and for the
+> setup and `-Verify` commands of the later phases.
+
 ```powershell
 # Phase 2 — infra
 .\scripts\Provision-Customer.ps1 `
@@ -3433,7 +3325,9 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # three steps, -Verify exit 0) BEFORE this deploy. That BFF reads a BLANK sprk_isexternal as internal, so a B2B guest still
 # blank when it starts is shared with on Restricted records and receives internal-only messages. (A NEW environment has
 # no users yet: Phase 7b follows H11 below, before anyone is given access.)
-.\scripts\Deploy-BffApi.ps1 -CustomerId "acme" -Slot production
+# Deploys to the Azure CLI's current subscription: select the customer's first.
+.\scripts\Deploy-BffApi.ps1 -Environment production -ResourceGroupName "rg-spaarke-acme-prod" `
+    -AppServiceName "sprk-acme-prod-api" -UseSlotDeploy
 
 # Phase 7 — Dataverse App User + Graph app-role parity
 # Interim: PPAC UI + Graph SDK; see auth-deployment-setup stub for MI-first checklist
@@ -3525,7 +3419,7 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # Graph webhook subscriptions per Communication module — see COMMUNICATION-DEPLOYMENT-GUIDE.md
 
 # Phase 10 — acceptance gate
-.\scripts\Validate-DeployedEnvironment.ps1 -CustomerId "acme"
+.\scripts\Validate-DeployedEnvironment.ps1 -DataverseUrl "<dv-org-url>"
 # ONLY if this exits 0 mark Setup Status = Ready in Dataverse
 ```
 
@@ -3535,7 +3429,7 @@ Run each verification separately + record in the run's handoff notes:
 
 ```powershell
 # T1 — App Service keyVaultReferenceIdentity == UAMI
-az webapp config show --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config show --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "keyVaultReferenceIdentity"
 
 # T2 — UAMI registered as Dataverse App User
@@ -3555,24 +3449,24 @@ Get-ManagementRoleAssignment -RoleAssignee '<uami-principal-id>' | Select Name, 
 # read the T6 result in the run's H13 output rather than reproducing it from a workstation.
 
 # T7 — Customer__Id on BOTH slots == the customerId (§6.5.1)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='Customer__Id'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='Customer__Id'].value" -o tsv
 # T7 (T255) — the workforce tenant list on BOTH slots == the run's customerWorkforceTenantIds (§6.5.2)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?starts_with(name, 'WorkforceIdentity__CustomerTenantIds')].[name,value]" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?starts_with(name, 'WorkforceIdentity__CustomerTenantIds')].[name,value]" -o tsv
 # T7 (T265) — ExternalAccess__CustomerBusinessUnitId on BOTH slots == H10's customer business unit (the run's InterStepState.CustomerBusinessUnitId)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='ExternalAccess__CustomerBusinessUnitId'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='ExternalAccess__CustomerBusinessUnitId'].value" -o tsv
 # T7 (T266) — Ontology__Writer__ManagedIdentityClientId on BOTH slots == H2a's writer client id (never the stamp identity's)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='Ontology__Writer__ManagedIdentityClientId'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='Ontology__Writer__ManagedIdentityClientId'].value" -o tsv
 # T7 (T264) — the BFF app registration strips unverified emails (signed in to the run's tenant — Spaarke's for Model 1; expect true)
 # ($filter form: az.cmd's batch wrapper breaks on the bare ")" of applications(appId='…'); authenticationBehaviors is
@@ -3832,7 +3726,7 @@ Where to control it: Power Platform admin center, Environments, the environment,
 Per **NFR-05** (r3 task 061 landed): any Tier-1 `IOptions<T>` misconfig fails `/health` on startup, not runtime.
 
 Diagnostic:
-1. `az webapp log tail --name spaarke-bff-{customer}-{env}` — look for `OptionsValidationException`
+1. `az webapp log tail --name sprk-{customer}-{env}-api` — look for `OptionsValidationException`
 2. Verify KV RBAC — UAMI must have Key Vault Secrets User role
 3. Verify `keyVaultReferenceIdentity` == UAMI (T1)
 4. Re-check any renamed secret cited in the exception against Phase G rename map
@@ -3912,7 +3806,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | PCF controls (build + push workflow) | [`PCF-DEPLOYMENT-GUIDE.md`](PCF-DEPLOYMENT-GUIDE.md) |
 | AI Document Intelligence module | [`AI-DEPLOYMENT-GUIDE.md`](AI-DEPLOYMENT-GUIDE.md) |
 | Email / Communication Service | [`COMMUNICATION-DEPLOYMENT-GUIDE.md`](COMMUNICATION-DEPLOYMENT-GUIDE.md) |
-| Per-customer Copilot agent (T257) | §7.12 above; for the customer's IT: [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md) |
+| Copilot connector "Spaarke MCP" and plugin package (§7.12) | [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md) |
 | Office add-ins | [`office-addins-deployment-checklist.md`](office-addins-deployment-checklist.md) |
 | AI playbook deploy recipe | [`ai-guide-playbook-deploy-recipe.md`](ai-guide-playbook-deploy-recipe.md) |
 | Cross-cutting verification quick-reference | [`DEPLOYMENT-VERIFICATION-GUIDE.md`](DEPLOYMENT-VERIFICATION-GUIDE.md) |
@@ -3981,6 +3875,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
 | 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |
 | 2026-12-27 | §6.5 and §6.5.6 (new): `RecordRepair__Pass__GoLive`, the start of the repair pass for records created outside Spaarke. Off by default; turning it on needs the owner's go. | `field-mapping-server-write-path-r1` |
+| 2026-12-28 | §2.5, §3 (spend limit), §12.2, §12.3 and §13.1: the App Service name is `sprk-{customerId}-{env}-api` as in `customer.bicep`, and `Deploy-BffApi.ps1` and `Validate-DeployedEnvironment.ps1` are called with the parameters they have. §12.2 says that its phases 2 and 3 are out of date. | `customer-provisioning-orchestration-r1` |
 
 ---
 

@@ -35,7 +35,7 @@ Adding **schedule-driven** background work (cron, interval, daily-at-time) that 
 ### Contract
 - Implement `IScheduledJob`. The framework owns the host, the cron tick, the lease and `JobRetryPolicy` (which retries only when `ExecuteAsync` throws). **You own per-unit idempotency** — the lease makes a tick run once, but a retry re-runs units, and the store's `HasRunForScheduledTimeAsync` is process-local
 - `JobId` is the unique key — also used in `/api/admin/jobs/{jobId}/*` endpoints and in the lease's Redis key
-- Return `JobRunResult` with `Success`, `ErrorMessage`, `ProcessedItems`, `Duration`, optional `ResultJson` (e.g., per-child correlationIds for fan-out). Never set `Skipped` — the host sets it
+- Return `JobRunResult` with `Success`, `ErrorMessage`, `ProcessedItems`, `Duration`, optional `ResultJson` (e.g., per-child correlationIds for fan-out). Never set `Skipped` or `Cancelled` — the host sets them
 
 ### DI Lifetime (Singleton + Scoped)
 - `AddScheduledJob<TJob>` registers your job as a Singleton

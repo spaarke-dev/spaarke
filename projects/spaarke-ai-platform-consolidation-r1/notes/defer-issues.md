@@ -146,6 +146,66 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 ---
 
+### ISS-005: Chat dispatch runs leave no AI Run record
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-24 |
+| **Source** | Task 015; `SessionDispatchOrchestrator.cs` read on master |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4635 |
+
+**Description**: Prompted Actions and coded workflows started from chat write no `sprk_playbookrun` row, although ADR-039 requires one for every AI run. FR-14 (#3660) did not list this path.
+
+---
+
+### ISS-006: Restored chat tabs return saved widget data without a fresh access check
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-24 |
+| **Source** | `ChatEndpoints.cs` read on master |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4636 |
+
+**Description**: A person who has lost access to a record still sees the content that a tab saved earlier. The approach needs uac-r2.
+
+---
+
+### ISS-007: Four direct IRagService uses have no owner after task 050
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-27 |
+| **Source** | `McpAndAssistantFacadesOnlyRatchetTests.cs` baseline, read on master |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4782 |
+
+**Description**: The guard's baseline names finished task 050 as the remover of four entries (`DocumentSearchHandler.SearchDocuments`, `KnowledgeRetrievalHandler`, `RecallSessionFileHandler`, `DocumentClassifierHandler`). Move each to the shared component or record it as a permanent exception.
+
+---
+
+### ISS-008: Three AI paths write no run row
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-27 |
+| **Source** | Review of the chat run records (#4635) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4784 |
+
+**Description**: `RefusalCapabilityTool`, `EventRulesService` and `AssistantSuggestionService` call a model without a `sprk_playbookrun` row. The owner decides: record them, or narrow ADR-039.
+
+---
+
+### ISS-009: A chat turn drops the workspace tabs saved with the session
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-28 |
+| **Source** | `ChatSessionManager.MapChatSessionToStoredSession`, read in code, not reproduced |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4791 |
+
+**Description**: The chat-turn write replaces the stored session without its tabs, so a chat opened in another browser shows none until a tab changes.
+
+---
+
 ## In Progress
 
 *None.*
