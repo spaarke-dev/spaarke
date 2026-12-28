@@ -28,6 +28,14 @@
                         <control id="sprk_name" classid="{F9A8A302-114E-466A-B582-6771B2AE0D92}" datafieldname="sprk_name" uniqueid="{5b8cd123-f0a9-4cf6-9cae-6305ae750f1e}" />
                       </cell>
                     </row>
+                    <row>
+                      <cell id="{92f97d55-af9a-951d-253f-648f815db77f}" showlabel="false" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                        <control id="formwizardhost_sprk_name" classid="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}" datafieldname="sprk_name" disabled="true" uniqueid="{cef1e2c2-7917-57c1-343f-0d2efddc2b28}" />
+                      </cell>
+                    </row>
                   </rows>
                 </section>
                 <section showlabel="true" showbar="false" IsUserDefined="0" id="{6a0b94c5-c3f3-4923-93bd-39a93fb78923}" labelid="{e97fef44-bbe3-4657-892f-10fe2040f6e4}" celllabelposition="Top" name="overview_information" columns="11" visible="false">
@@ -603,6 +611,28 @@
               <title type="SingleLine.Text" static="true">WORK ASSIGNMENT INFORMATION</title>
               <showVersion type="TwoOptions" static="true">true</showVersion>
               <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Work Assignment","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_workassignmentnumber","span":1},{"name":"sprk_name","span":2,"required":true},{"name":"sprk_priority","span":1},{"name":"sprk_assignedto","span":1},{"name":"sprk_responseduedate","span":1},{"name":"sprk_highpriority","span":1},{"name":"sprk_description","span":3,"renderer":"textarea"}]}</layoutJson>
+            </parameters>
+          </customControl>
+        </controlDescription>
+        <controlDescription forControl="{cef1e2c2-7917-57c1-343f-0d2efddc2b28}">
+          <customControl id="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}">
+            <parameters>
+              <datafieldname>sprk_name</datafieldname>
+            </parameters>
+          </customControl>
+          <customControl formFactor="0" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_name</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="1" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_name</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="2" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_name</boundField>
             </parameters>
           </customControl>
         </controlDescription>
