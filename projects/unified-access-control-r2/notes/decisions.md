@@ -3712,3 +3712,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4840: AGREE at 03fd8fb35f6dffa343d7feec41d3205c6bc93a73, replaces eaa2002115 (requests are asked before the page is cut; same scope and answers).
 - 2026-12-28 PRs 4832, 4833, 4836 landed (e01e49075c, 9e5bebaaf7, c58792b995). PR 4843 (condition 6 of #4774, the scored run always sends Linux line endings): AGREE at 8fc737b9604e827a501222ce4dea3a6f9eac310b on clean checks. Open before a threshold: conditions 2, 7, 8.
 - 2026-12-28 PR 4840: AGREE at dd6acb25ce819ba1c3f88e4c0e7cb8c8be72ae88, replaces 03fd8fb35f (one client lint comment).
+- 2026-12-28 Rules row 141 (task 405ap): points 1, 2 and 4 agreed, 1 with additions; point 3 agreed for ordinary plans, changed for plans with two alternatives. Slice 1 may start; two Opus passes, then the full SHA to uac-r2 before it lands. Later slices come separately.
