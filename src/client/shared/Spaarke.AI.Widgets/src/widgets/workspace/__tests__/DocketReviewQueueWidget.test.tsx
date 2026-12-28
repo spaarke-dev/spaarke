@@ -520,6 +520,120 @@ describe('the queue and the card', () => {
   });
 });
 
+describe('the reviewer filter after the card was read again', () => {
+  const ONE = `/${CANDIDATE}`;
+  const mine = { ownerId: ME, needsOwner: false };
+  const theirs = { ownerId: COLLEAGUE, needsOwner: false };
+  const assigned = (owner: typeof mine) => ({ body: card({ reviewerState: 'assigned' }, owner) });
+  const unknown = { body: card({ reviewerState: 'unknown' }, { ownerId: null, needsOwner: false }) };
+  const reassigned = (ownerId: string) => ({
+    body: disposition({ status: 'open', ownerId, actionEventId: null }),
+  });
+  const gone = problem(503, 'rules.candidate.unavailable');
+  const toColleague = () => click(screen.getByRole('button', { name: 'Choose a reviewer' }));
+  const backToList = () => click(screen.getByRole('button', { name: 'Back to the list' }));
+  const filterBy = (value: string) =>
+    act(async () => {
+      fireEvent.change(screen.getByLabelText('Reviewer'), { target: { value } });
+    });
+
+  /** The list of two suggestions, the first of them open, under the reviewer filter given. */
+  async function openFirst(filter: string, routes: Record<string, Reply | Reply[]>) {
+    const set = setup(
+      { [QUEUE]: { body: page([item(mine), redItem(mine)]) }, ...routes },
+      { pickReviewer: async () => COLLEAGUE }
+    );
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await filterBy(filter);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await openRow();
+    await screen.findByRole('article');
+    return set;
+  }
+
+  it.each([
+    ['the card says so', assigned(theirs)],
+    ['the card cannot be read again', gone],
+  ])('does not show under "Me" a suggestion now assigned to somebody else, when %s', async (_, secondRead) => {
+    const { bff, container } = await openFirst('me', {
+      [`GET ${ONE}`]: [assigned(mine), secondRead],
+      [`POST ${ONE}/reassign`]: reassigned(COLLEAGUE),
+    });
+    await toColleague();
+    expect(screen.getByRole('article')).toBeInTheDocument();
+    const reads = queueReads(bff).length;
+    await backToList();
+
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent('Red');
+    expect(container.querySelector('[tabindex="-1"]')).toHaveFocus();
+    expect(queueReads(bff)).toHaveLength(reads);
+  });
+
+  it.each(['anyone', 'me'])('keeps the row under "%s" while it still matches, with the focus on it', async filter => {
+    await openFirst(filter, { [`GET ${ONE}`]: assigned(mine) });
+    await backToList();
+
+    expect(rows()).toHaveLength(2);
+    expect(within(rows()[0]).getByRole('button')).toHaveFocus();
+  });
+
+  it('keeps the row, with the new reviewer, when no filter is active', async () => {
+    await openFirst('anyone', {
+      [`GET ${ONE}`]: [assigned(mine), assigned(theirs)],
+      [`POST ${ONE}/reassign`]: reassigned(COLLEAGUE),
+    });
+    await toColleague();
+    await backToList();
+
+    expect(rows()).toHaveLength(2);
+    expect(await within(rows()[0]).findByText('Reviewer: Casey Colleague')).toBeInTheDocument();
+  });
+
+  it('shows the row again when the suggestion was taken back before going back', async () => {
+    await openFirst('me', {
+      [`GET ${ONE}`]: [assigned(mine), assigned(theirs), assigned(mine)],
+      [`POST ${ONE}/reassign`]: [reassigned(COLLEAGUE), reassigned(ME)],
+    });
+    await toColleague();
+    await click(screen.getByRole('button', { name: 'Assign to me' }));
+    await backToList();
+
+    expect(rows()).toHaveLength(2);
+    expect(within(rows()[0]).getByRole('button')).toHaveFocus();
+  });
+
+  it.each([
+    ['still lists it', [item(mine), redItem(mine)], 2],
+    ['no longer lists it', [redItem(mine)], 1],
+  ])('reads "Me" again on the way back when the card could not check, and the server %s', async (_, after, count) => {
+    const { wait, release } = held();
+    const all = { body: page([item(mine), redItem(mine)]) };
+    const { bff, container } = await openFirst('me', {
+      [QUEUE]: [all, all, { body: page(after), wait }],
+      [`GET ${ONE}`]: unknown,
+    });
+    const reads = queueReads(bff).length;
+    await backToList();
+    expect(queueReads(bff)).toHaveLength(reads + 1);
+    expect(queueReads(bff)[reads].query.get('ownerId')).toBe(ME);
+    await release();
+
+    expect(rows()).toHaveLength(count);
+    if (count === 2) expect(within(rows()[0]).getByRole('button')).toHaveFocus();
+    else expect(container.querySelector('[tabindex="-1"]')).toHaveFocus();
+  });
+
+  it('reads nothing again when the card could not check and no filter is active', async () => {
+    const { bff } = await openFirst('anyone', { [`GET ${ONE}`]: unknown });
+    const reads = queueReads(bff).length;
+    await backToList();
+
+    expect(rows()).toHaveLength(2);
+    expect(queueReads(bff)).toHaveLength(reads);
+  });
+});
+
 describe("the administrators' view", () => {
   const caseOf = (kind: string, reason: string | null = null, candidateId = CANDIDATE) => ({
     candidateId,
