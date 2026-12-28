@@ -80,15 +80,7 @@ Section 11 of the root CLAUDE.md, for Way 1:
 
 ## 6. Question for the owner
 
+**Answered on 2026-12-28: Way 2, the commands and a clickable list in the app.** Tasks 023, 023b, 023c and 023d; FR-22, FR-23 and FR-27 in `spec.md`. The question as it was asked:
+
 **May this project add one admin route that lists held e-mails, sends them again and removes them (Way 1), and is that route, named in the alert row, enough for "an administrator can find every held e-mail"?**
 Recommendation: yes. Jobs and intake runs already work this way, and a clickable list (Way 2) can be added later without changing Way 1. With a no, today's bell stays beside the row. Until the answer, the row and the sweep can be built; the route and the removal of the bell wait.
-
-## 7. Proposed new texts (if the answer is yes)
-
-**FR-22**: An inbound e-mail is held while its message is in the failed-message part of the communication queue. The sweep shows this as one row, code `communications:held` (Critical), with the number of different e-mails; that queue gets no `queues:failed` row. The row's text names the admin route that lists them, sends them again or removes them. A message that left the mailbox before its first delivery is not counted. The row is resolved only when the queue was read to its end and none is held; if a person closes it earlier, the next sweep opens it again. - Acceptance: tests for some, none, closed by a person, unreadable, limit reached, the same e-mail twice, and one row only; every held message is in the list.
-
-**FR-23**: The bells for e-mails that FR-22 covers (`IncomingCommunicationJobHandler`: `HoldAsync`, and `UnfinishedAsync` except "intake refused") stay until FR-22 is shown to work on dev, and are removed only where system alerts are switched on. The other bells about inbound e-mail and the setting `Communication:OwnershipHoldAlertUserIds` stay. - Acceptance: until that change, the existing behaviour and its tests are untouched; after it, the tests of the bells that stay are unchanged.
-
-**Unresolved Questions**: remove the first entry. **Scope** (spec and project `CLAUDE.md`): "no new endpoints, except the admin route for held e-mail (FR-22)".
-
-**Task 023**: *files to modify*, add `DeadLetterQueueService.cs`, `CommunicationJobProcessor.cs`, `JobOutcome.cs`, a new `Api/Admin/HeldEmailAdminEndpoints.cs` and the two contract test files of section 4. *Constraint FR-23*: replace "`AlertAdministratorsAsync` and its tests" with the text of FR-23 above. *Step 2*: add the queue, the code, the count rules of section 3 and the route. *Step 5*: "Remove the two bells of section 5; keep the setting; measure the publish size." *Criteria*: add those of FR-22, and "send again" refused after 14 days for a filed e-mail. *Estimate*: 2-3 days. *Review*: `uac-r2` for the route.
