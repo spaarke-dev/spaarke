@@ -222,6 +222,9 @@ public sealed class SystemAlertService
     {
         var mails = new ConcurrentBag<Task<bool>>();
         var places = new SemaphoreSlim(MaxMailsAtOnce);
+
+        // Read once, by the first mail that is due, so it holds up no bell.
+        var receiving = new Lazy<Task<IReadOnlySet<string>?>>(() => _recipients.ReceivingMailboxesAsync(problem.Key, ct));
         var bells = await _recipients.TellEachAsync(
             problem.Key,
             async (userId, sending) =>
@@ -236,7 +239,7 @@ public sealed class SystemAlertService
                     // has the token of the whole call and not "sending", which ends with the bells.
                     if (withMail)
                     {
-                        mails.Add(Task.Run(() => SendMailAsync(problem, userId, places, ct), CancellationToken.None));
+                        mails.Add(Task.Run(() => SendMailAsync(problem, userId, places, receiving, ct), CancellationToken.None));
                     }
                 }
             },
@@ -259,7 +262,8 @@ public sealed class SystemAlertService
             cancellationToken: ct);
 
     /// <summary>One mail to one allowed person. A fault is logged here and goes no further. True when it was sent.</summary>
-    private async Task<bool> SendMailAsync(SystemAlertProblem problem, Guid userId, SemaphoreSlim places, CancellationToken ct)
+    private async Task<bool> SendMailAsync(
+        SystemAlertProblem problem, Guid userId, SemaphoreSlim places, Lazy<Task<IReadOnlySet<string>?>> receiving, CancellationToken ct)
     {
         // The id the communication service uses in its own log lines and on its record.
         var correlationId = $"system-alert-{Guid.NewGuid():N}";
@@ -268,7 +272,8 @@ public sealed class SystemAlertService
             await places.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (await _recipients.MailAddressOfAsync(problem.Key, userId, ct).ConfigureAwait(false) is not { } address)
+                if (await receiving.Value.ConfigureAwait(false) is not { } mailboxes
+                    || await _recipients.MailAddressOfAsync(problem.Key, userId, mailboxes, ct).ConfigureAwait(false) is not { } address)
                 {
                     return false;
                 }
@@ -307,6 +312,8 @@ public sealed class SystemAlertService
         {
             body += $"<p><a href=\"{WebUtility.HtmlEncode(link)}\">{LinkText}</a></p>";
         }
+
+        body += "<p>Do not reply to this e-mail.</p>";
 
         return new SendCommunicationRequest
         {

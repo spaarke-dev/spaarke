@@ -2,6 +2,8 @@ using System.Net.Mail;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
@@ -87,25 +89,61 @@ public sealed class SystemAlertRecipients
     }
 
     /// <summary>
-    /// The e-mail address in the user record of a person <see cref="TellEachAsync"/> allowed in this call, or null for no mail, with one log
-    /// line. The address must be in the same domain as the person's sign-in name, so an alert never goes to a mailbox elsewhere.
+    /// The mailboxes Spaarke reads, as <see cref="ApExportDeliveryService.MailboxKey"/> spells them, or null when they could not be read, with
+    /// one log line: then no mail may be sent.
     /// </summary>
-    public async Task<string?> MailAddressOfAsync(string alertKey, Guid userId, CancellationToken ct)
+    public async Task<IReadOnlySet<string>?> ReceivingMailboxesAsync(string alertKey, CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var accounts = await scope.ServiceProvider.GetRequiredService<CommunicationAccountService>()
+                .QueryReceiveEnabledAccountsStrictAsync(ct).ConfigureAwait(false);
+            return accounts.Select(account => ApExportDeliveryService.MailboxKey(account.EmailAddress))
+                .OfType<string>().ToHashSet(StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "System alert {AlertKey}: no e-mail to anybody, the communication accounts could not be read, fault {FaultType}",
+                alertKey, ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The e-mail address in the user record of a person <see cref="TellEachAsync"/> allowed in this call, or null for no mail, with one log
+    /// line. The address must be in the same domain as the person's sign-in name (for a guest: the name at home), so an alert never goes to a
+    /// mailbox elsewhere, and it must not be one of <paramref name="receivingMailboxes"/>.
+    /// </summary>
+    public async Task<string?> MailAddressOfAsync(
+        string alertKey, Guid userId, IReadOnlySet<string> receivingMailboxes, CancellationToken ct)
     {
         var user = await _entities.RetrieveAsync("systemuser", userId, ["internalemailaddress", "domainname"], ct).ConfigureAwait(false);
         var address = user.GetAttributeValue<string>("internalemailaddress")?.Trim();
 
         // One plain address: the parser also takes "Name <address>", which is refused here.
-        var isAddress = MailAddress.TryCreate(address, out var mailbox) && mailbox.Address == address;
-        if (isAddress
-            && MailAddress.TryCreate(user.GetAttributeValue<string>("domainname")?.Trim(), out var signIn)
-            && string.Equals(mailbox!.Host, signIn.Host, StringComparison.OrdinalIgnoreCase))
+        string refusal;
+        if (!MailAddress.TryCreate(address, out var mailbox) || mailbox.Address != address)
+        {
+            refusal = "no-address";
+        }
+        else if (!MailAddress.TryCreate(
+                     SpaarkeGuestTokenValidator.HomeUpnOf(user.GetAttributeValue<string>("domainname")?.Trim() ?? string.Empty), out var signIn)
+                 || !string.Equals(mailbox.Host, signIn.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            refusal = "other-domain";
+        }
+        else if (receivingMailboxes.Contains(ApExportDeliveryService.MailboxKey(address)!))
+        {
+            refusal = "read-by-spaarke";
+        }
+        else
         {
             return address;
         }
 
-        _logger.LogWarning(
-            "System alert {AlertKey}: user {UserId} gets no e-mail ({Reason})", alertKey, userId, isAddress ? "other-domain" : "no-address");
+        _logger.LogWarning("System alert {AlertKey}: user {UserId} gets no e-mail ({Reason})", alertKey, userId, refusal);
         return null;
     }
 

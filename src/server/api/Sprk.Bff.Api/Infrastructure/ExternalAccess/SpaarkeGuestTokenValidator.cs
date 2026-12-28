@@ -231,8 +231,7 @@ public sealed class SpaarkeGuestTokenValidator
 
     /// <summary>
     /// The guest's home UPN, read from the guest token (design §5): the first <c>#EXT#</c> UPN among <c>upn</c>,
-    /// <c>unique_name</c> and <c>preferred_username</c>, decoded (<c>name_domain#EXT#@…</c> → <c>name@domain</c>: the LAST
-    /// underscore before the marker separates the domain, which cannot contain one); else <c>email</c>; else a
+    /// <c>unique_name</c> and <c>preferred_username</c>, decoded by <see cref="HomeUpnOf"/>; else <c>email</c>; else a
     /// <c>preferred_username</c> without the marker. Null when none is usable. Pure.
     /// </summary>
     internal static string? GuestHomeUpn(JsonWebToken jwt)
@@ -240,18 +239,33 @@ public sealed class SpaarkeGuestTokenValidator
         foreach (var type in new[] { "upn", "unique_name", "preferred_username" })
         {
             var value = Value(jwt, type);
-            var marker = value?.IndexOf(ExternalUpnMarker, StringComparison.OrdinalIgnoreCase) ?? -1;
-            if (value is not null && marker > 0)
+            if (value?.IndexOf(ExternalUpnMarker, StringComparison.OrdinalIgnoreCase) > 0)
             {
-                var local = value[..marker];
-                var separator = local.LastIndexOf('_');
-                return separator > 0 && separator < local.Length - 1
-                    ? $"{local[..separator]}@{local[(separator + 1)..]}"
-                    : null;
+                return HomeUpnOf(value);
             }
         }
 
         return Value(jwt, "email") ?? Value(jwt, "preferred_username");
+    }
+
+    /// <summary>
+    /// The home UPN in a user name: a guest name is decoded (<c>name_domain#EXT#@…</c> → <c>name@domain</c>: the LAST underscore
+    /// before the marker separates the domain, which cannot contain one), and null when that fails; any other name is returned as
+    /// it is. Pure.
+    /// </summary>
+    internal static string? HomeUpnOf(string userName)
+    {
+        var marker = userName.IndexOf(ExternalUpnMarker, StringComparison.OrdinalIgnoreCase);
+        if (marker < 0)
+        {
+            return userName;
+        }
+
+        var local = userName[..marker];
+        var separator = local.LastIndexOf('_');
+        return separator > 0 && separator < local.Length - 1
+            ? $"{local[..separator]}@{local[(separator + 1)..]}"
+            : null;
     }
 
     private static string? Value(JsonWebToken jwt, string type)

@@ -2902,6 +2902,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "A system-mail send must be a shared-mailbox email that is not archived to SharePoint Embedded.");
         }
 
+        // Admin-monitoring-list-r1 task 021: system mail without a stored body writes no record, so it cannot carry anything that is kept on
+        // one or found through one. Refused before anything is sent or written.
+        if (request.SystemMail is { StoredBody: null }
+            && (request.Associations is { Length: > 0 }
+                || request.AttachmentDocumentIds is { Length: > 0 }
+                || !string.IsNullOrWhiteSpace(request.InReplyToMessageId)
+                || request.InheritRegardingFromCommunicationId is not null
+                || request.ThreadId is not null
+                || request.PrivateContext is not null))
+        {
+            throw new InvalidOperationException(
+                "A system-mail send without a stored body must have no association, attachment, reply parent, thread or record context.");
+        }
+
         // Ebilling-r1 task 151c-1a (EB-D-182 (1)): the server-only send options (attachments from memory, the owner a record decides,
         // no enrichment) are defined for the send-as-user EMAIL path only, and never with an archive or system mail. Any other path
         // would ignore them and either drop the attachments or copy them into a container the unit can read. Refused before anything is

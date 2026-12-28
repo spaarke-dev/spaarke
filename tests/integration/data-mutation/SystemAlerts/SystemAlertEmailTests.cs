@@ -63,6 +63,11 @@ public sealed class SystemAlertEmailTests
     private readonly GraphDouble _graph = new();
     private readonly List<Entity> _members = [];
 
+    /// <summary>The answer to the read of the receive-enabled communication accounts.</summary>
+    private Func<Task<Entity[]>> _receiving = () => Task.FromResult(Array.Empty<Entity>());
+
+    private int _receivingReads;
+
     /// <summary>Runs before a bell is written, with its recipient.</summary>
     private Action<Guid>? _beforeBell;
 
@@ -121,7 +126,8 @@ public sealed class SystemAlertEmailTests
         _graph.Mails.Should().OnlyContain(mail => mail.Subject == Title + QueueName && mail.Body ==
             "<p>Test &lt;queue&gt; stopped &amp; waiting: sdap-jobs</p>"
             + "<p>Start it again, then look at &quot;Times Seen&quot; &lt;here&gt;.</p>"
-            + "<p><a href=\"https://org.crm.test" + bellLink.Replace("&", "&amp;") + "\">Open the alert</a></p>");
+            + "<p><a href=\"https://org.crm.test" + bellLink.Replace("&", "&amp;") + "\">Open the alert</a></p>"
+            + "<p>Do not reply to this e-mail.</p>");
         LogsHoldNoAddress();
     }
 
@@ -195,6 +201,79 @@ public sealed class SystemAlertEmailTests
             .Which.Message.Should().Contain(Second.ToString()).And.Contain(reason);
         _logs.AllText().Should().NotContain("elsewhere.test");
         LogsHoldNoAddress();
+    }
+
+    [Theory]
+    [InlineData("second_home.test#EXT#@host.onmicrosoft.com", "second@home.test", true)]
+    [InlineData("second_person_home.test#ext#@host.onmicrosoft.com", "second@HOME.test", true)]
+    [InlineData("second_home.test#EXT#@host.onmicrosoft.com", "second@elsewhere.test", false)]
+    [InlineData("second_home.test#EXT#@host.onmicrosoft.com", "second@host.onmicrosoft.com", false)]
+    [InlineData("second#EXT#@host.onmicrosoft.com", "second@host.onmicrosoft.com", false)]
+    public async Task RaiseAsync_Guest_GetsTheMailOnlyAtTheHomeDomain(string signInName, string address, bool mailed)
+    {
+        SeedUser(Second, address, signInName);
+
+        await Raise(Service(), Critical);
+
+        _bells.Select(RecipientOf).Should().Contain(Second);
+        _graph.Mails.SelectMany(mail => mail.Recipients).Should()
+            .BeEquivalentTo(mailed ? [AddressOf(First), address, AddressOf(Third)] : new[] { AddressOf(First), AddressOf(Third) });
+        _logs.Entries.Count(e => e.Message.Contains("no e-mail") && e.Message.Contains("other-domain")).Should().Be(mailed ? 0 : 1);
+        _logs.AllText().Should().NotContainEquivalentOf(address);
+    }
+
+    // ── Mailboxes that Spaarke reads ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task RaiseAsync_AddressIsAMailboxSpaarkeReads_BellButNoMailAndOneLogLine()
+    {
+        SeedUser(Second, "p02+alerts" + RecipientDomain);
+        _receiving = () => Task.FromResult(new[]
+        {
+            new Entity("sprk_communicationaccount", Guid.NewGuid()) { ["sprk_emailaddress"] = AddressOf(Second).ToUpperInvariant() },
+        });
+
+        await Raise(Service(), Critical);
+
+        _bells.Select(RecipientOf).Should().Contain(Second);
+        _graph.Mails.SelectMany(mail => mail.Recipients).Should().BeEquivalentTo([AddressOf(First), AddressOf(Third)]);
+        _logs.Entries.Where(e => e.Message.Contains("no e-mail")).Should().ContainSingle()
+            .Which.Message.Should().Contain(Second.ToString()).And.Contain("read-by-spaarke");
+        _receivingReads.Should().Be(1, "the accounts are read once per alert, not per person");
+        LogsHoldNoAddress();
+    }
+
+    [Fact]
+    public async Task RaiseAsync_AccountsCannotBeRead_EveryBellButNoMailAndOneLogLine()
+    {
+        _receiving = () => Task.FromException<Entity[]>(new InvalidOperationException("dataverse-fault"));
+
+        await Raise(Service(), Critical);
+
+        _bells.Select(RecipientOf).Should().BeEquivalentTo([First, Second, Third]);
+        _graph.Mails.Should().BeEmpty();
+        _logs.Entries.Where(e => e.Message.Contains("no e-mail")).Should().ContainSingle()
+            .Which.Message.Should().Contain("accounts could not be read").And.Contain(nameof(InvalidOperationException));
+        _receivingReads.Should().Be(1);
+        _logs.AllText().Should().NotContain("dataverse-fault");
+    }
+
+    [Fact]
+    public async Task RaiseAsync_ReadingTheAccountsNeverEnds_EveryBellArrivesAndTheCallEndsAtTheLimitOfTheBells()
+    {
+        AddPeople(20); // more than are handled at the same time
+        var never = new TaskCompletionSource<Entity[]>();
+        _receiving = () => never.Task;
+        var bells = WhenSent(bells: 20, mails: 0);
+
+        var call = Raise(Service(), Critical);
+        await bells.WaitAsync(Guard);
+
+        call.IsCompleted.Should().BeFalse("the mails still have time");
+        _time.Advance(TimeSpan.FromSeconds(30));
+        await call.WaitAsync(Guard);
+        _graph.Mails.Should().BeEmpty();
+        never.SetResult([]);
     }
 
     // ── Faults and time ─────────────────────────────────────────────────────────────────────────────
@@ -286,11 +365,21 @@ public sealed class SystemAlertEmailTests
 
     private SystemAlertService Service()
     {
+        var accounts = new Mock<ICommunicationDataverseService>();
+        accounts.Setup(d => d.QueryCommunicationAccountsAsync(
+                It.Is<string>(filter => filter.Contains("sprk_receiveenabled eq true")), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                Interlocked.Increment(ref _receivingReads);
+                return _receiving();
+            });
         var alertOptions = new SystemAlertOptions { Enabled = true, AdministratorTeamId = Team };
         var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == alertOptions);
         var scopes = new ServiceCollection()
             .AddTransient<CallerRecordAccessProbe>(_ => _probe)
             .AddSingleton(Communications())
+            .AddSingleton(new CommunicationAccountService(
+                accounts.Object, _rows.Object, Mock.Of<IDistributedCache>(), _logs.CreateLogger<CommunicationAccountService>()))
             .BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
         var recipients = new SystemAlertRecipients(
             _rows.Object, new ConfigurationBuilder().Build(), options, _identities.Object, scopes, _logs.CreateLogger<SystemAlertRecipients>());
@@ -342,10 +431,10 @@ public sealed class SystemAlertEmailTests
         }
     }
 
-    private void SeedUser(Guid id, string? address) => _rows.Seed(new Entity("systemuser", id)
+    private void SeedUser(Guid id, string? address, string? signInName = null) => _rows.Seed(new Entity("systemuser", id)
     {
         ["internalemailaddress"] = address,
-        ["domainname"] = "sign-in" + AddressOf(id).ToUpperInvariant(),
+        ["domainname"] = signInName ?? "sign-in" + AddressOf(id).ToUpperInvariant(),
     });
 
     /// <summary>Ends as soon as this many bells and mails have been sent.</summary>

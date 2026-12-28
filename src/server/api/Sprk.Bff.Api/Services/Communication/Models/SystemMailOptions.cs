@@ -22,6 +22,7 @@ namespace Sprk.Bff.Api.Services.Communication.Models;
 internal sealed record SystemMailOptions
 {
     /// <summary>The body to persist on the communication record: the sent body with its secret replaced. Null: the send leaves no record,
-    /// for a mail whose texts and recipients the readers of communications must not see (admin-monitoring-list-r1 FR-25).</summary>
+    /// for a mail whose texts and recipients the readers of communications must not see (admin-monitoring-list-r1 FR-25).
+    /// Such a send is refused when it has associations, attachments, a reply parent, a thread or a record context.</summary>
     public required string? StoredBody { get; init; }
 }

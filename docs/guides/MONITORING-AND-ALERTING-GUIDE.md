@@ -337,7 +337,7 @@ A bell is a notification in the app with the alert's title, what to do, and a bu
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.
-- **E-mail**: at the same moment and to the same people as the bell, one e-mail per person, from the BFF's default sender mailbox. The address is the primary e-mail address of the person's user record, and it must have the same domain as the sign-in name. Otherwise the person gets the bell only, with one log line. No copy is kept in Spaarke or in Sent Items. It counts toward the mailbox's daily send limit.
+- **E-mail**: at the same moment and to the same people as the bell, one e-mail per person, from the BFF's default sender mailbox. The address is the primary e-mail address of the person's user record. A person whose mail domain differs from the domain of the sign-in name gets the bell only; for a guest, the domain of the guest's own organization counts. A mailbox that Spaarke reads (a receive-enabled communication account) gets no mail, and when those accounts cannot be read, nobody gets a mail for that alert. Each of these cases leaves one log line. No copy is kept in Spaarke or in Sent Items. It counts toward the mailbox's daily send limit.
 - **Not sent**: a bell or e-mail that could not be sent is not sent again in the same opening. The row stays, so the list is what to rely on.
 
 ### Switching It On
