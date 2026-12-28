@@ -1206,7 +1206,7 @@ describe('IpRightActionsDialog: the filing date of a validation or a unitary pat
         bffBaseUrl="https://bff.test"
       />
     );
-    return { bff, onClose };
+    return { bff, data, onClose };
   }
   async function openDates() {
     await ready();
@@ -1262,7 +1262,7 @@ describe('IpRightActionsDialog: the filing date of a validation or a unitary pat
     expect(within(alert).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
   });
 
-  test('a direct national filing keeps an ordinary date field; a change to a validation shows the date of the European patent', async () => {
+  test('a direct national filing keeps an ordinary date field; a change to a validation with no parent asks for the filing date', async () => {
     const { bff, onClose } = renderRight(
       { ...row(G(10), '2026-01-15'), _sprk_parentrightid_value: null },
       { date: null }
@@ -1283,5 +1283,77 @@ describe('IpRightActionsDialog: the filing date of a validation or a unitary pat
     fireEvent.click(applyButton('Save key fields'));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: VAL, sprk_filingdate: '2019-03-04' }]);
+  });
+
+  test('a change to a validation under a European patent the person can read shows its date and does not send it', async () => {
+    const { bff, onClose } = renderRight(row(G(10), '2026-01-15'), { date: '2019-03-04' });
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+    await screen.findByRole('option', { name: 'Validation' });
+    choose(/^Filing type/, VAL);
+    expect(await screen.findByRole('group', { name: 'Filing date' })).toHaveTextContent('4 March 2019');
+    expect(screen.getByText('From the European patent. Currently: 2026-01-15')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Filing date/, { selector: 'input' })).not.toBeInTheDocument();
+    fireEvent.click(applyButton('Save key fields'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bff.patches().map(c => c.body)).toEqual([{ sprk_filingtypeid: VAL }]);
+  });
+
+  test('from a PCT source to a European one while the first read runs: only the answer of the later choice is shown', async () => {
+    const PCT_TYPE = G(16);
+    const PCT_APPLICATION = G(32);
+    const PHASE = G(14);
+    const { bff, data } = renderRight(
+      { ...row(G(10), '2026-01-15'), _sprk_parentrightid_value: PCT_APPLICATION },
+      { date: null }
+    );
+    const lists = (data.dataService.retrieveMultipleRecords as jest.Mock).getMockImplementation() as (
+      entity: string
+    ) => Promise<{ entities: unknown[] }>;
+    (data.dataService.retrieveMultipleRecords as jest.Mock).mockImplementation(async (entity: string) => {
+      const read = await lists(entity);
+      return entity === 'sprk_ipfilingtype_ref'
+        ? { entities: [...read.entities, { sprk_ipfilingtype_refid: PHASE, sprk_route: 659490002 }] }
+        : read;
+    });
+    const lookups = bff.fetch.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    bff.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      url.includes('/api/ip/lookups/filing-types')
+        ? response({
+            items: [
+              { id: PHASE, code: 'US-PAT-NS', name: 'National stage', parentRule: 'optional', parentSameOffice: false },
+              { id: VAL, code: 'XX-PAT-VAL', name: 'Validation', parentRule: 'optional', parentSameOffice: false },
+            ],
+          })
+        : lookups(url, init)
+    );
+    let answerPct: () => void = () => undefined;
+    const pctRead = new Promise<Record<string, unknown>>(resolve => {
+      answerPct = () => resolve({ sprk_filingdate: '2024-05-06', _sprk_filingtypeid_value: PCT_TYPE });
+    });
+    (data.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) => {
+      if (table === 'sprk_ipfilingtype_ref') return { sprk_code: id === PCT_TYPE ? 'WO-PAT-PCT' : 'EP-PAT-APP' };
+      if (id === PCT_APPLICATION) return pctRead;
+      return { sprk_filingdate: '2019-03-04', _sprk_filingtypeid_value: EP_TYPE };
+    });
+
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+    await screen.findByRole('option', { name: 'National stage' });
+    choose(/^Filing type/, PHASE);
+    expect(data.retrieveRecord).toHaveBeenCalledWith('sprk_ipright', PCT_APPLICATION, expect.any(String));
+    choose(/^Filing type/, VAL);
+    await screen.findByRole('option', { name: /P-0001/ });
+    choose(/^Parent right/, G(30));
+    expect(await screen.findByRole('group', { name: 'Filing date' })).toHaveTextContent('4 March 2019');
+
+    await act(async () => {
+      answerPct();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.getByRole('group', { name: 'Filing date' })).toHaveTextContent('4 March 2019');
+    expect(screen.queryByRole('group', { name: 'International filing date' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/6 May 2024|From the PCT application/)).not.toBeInTheDocument();
+    expect(applyButton('Save key fields')).toBeEnabled();
   });
 });
