@@ -151,6 +151,28 @@ public class DocketSignalInterpreterTests
         line.Should().NotContain("office's notice", "the log names the version, not the prompt");
     }
 
+    /// <summary>
+    /// Its request also holds a list that is read from Dataverse on the day. Whatever is not certainly free of such a reference counts as holding one;
+    /// a prompt that only mentions it in its text does not.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"output":{"fields":[{"name":"actionTypeCode","$choices":"lookup:sprk_mattertype_ref.sprk_mattertypename"}]}}""", false)]
+    [InlineData("""{"output":{"fields":[{"name":"actionTypeCode","\u0024choices":"optionset:sprk_matter.sprk_matterstatus"}]}}""", false)]
+    [InlineData("""{"output":{"fields":[{"name":"actionTypeCode","$Choices":"downstream:update.sprk_type"}]}}""", false)]
+    [InlineData("""{"sections":[[{"$choices":null}]]}""", false)]
+    [InlineData("""{"output":{"fields":[{"$choices":"lookup:sprk_mattertype_ref.sprk_mattertypename"}]""", false)] // Not readable as JSON.
+    [InlineData("""{"task":"Never use $choices here.","enum":["$choices"]}""", true)]
+    public async Task AnActionWithLiveChoices_IsRed_EvenWhenNothingElseChanged(string prompt, bool yellow)
+    {
+        var measured = InterpreterTestSupport.Action with { SystemPrompt = prompt };
+        ModelReturns(Answer(), probability: 1.0, action: measured);
+        var options = Options();
+        options.CalibratedActionVersion = DocketActionVersion.Of(measured);
+
+        (await Sut(options).InterpretAsync(Item())).Band.Should().Be(yellow ? ConfidenceBand.Yellow : ConfidenceBand.Red);
+        _sink.Lines.Should().ContainSingle().Which.Contains("actionVersion=none").Should().Be(!yellow);
+    }
+
     /// <summary>Its request also holds reference text that is found on the day, so no measurement holds for the next request.</summary>
     [Fact]
     public async Task AnActionWithReferenceKnowledge_IsRed_EvenWhenNothingElseChanged()
